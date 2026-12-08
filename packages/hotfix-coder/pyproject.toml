@@ -5,10 +5,39 @@ build-backend = "hatchling.build"
 [project]
 name = "hotfix-coder"
 version = "0.5.0a0"
-description = "Terminal coding agent and full-screen TUI client powered by hotfix-harness."
+description = "Terminal coding agent, Slate & Warm Paper Textual TUI, and Rich REPL powered by hotfix-harness."
 readme = "README.md"
-license = { text = "MIT" }
+license = { file = "LICENSE" }
 requires-python = ">=3.12"
+authors = [
+    { name = "James A. Rolfsen", email = "james@think.dev" }
+]
+maintainers = [
+    { name = "James A. Rolfsen", email = "james@think.dev" }
+]
+keywords = [
+    "ai",
+    "agents",
+    "cli",
+    "coding-agent",
+    "developer-tools",
+    "textual",
+    "thoughtflow",
+    "tui",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development",
+    "Topic :: Terminals",
+]
 dependencies = [
     "hotfix-harness>=0.5.0a0",
     "textual>=0.85",
@@ -18,9 +47,25 @@ dependencies = [
 [project.optional-dependencies]
 studio = ["hotfix-studio>=0.5.0a0"]
 
+[project.urls]
+Homepage = "https://github.com/jrolf/hotfix"
+Documentation = "https://github.com/jrolf/hotfix/tree/main/docs"
+Repository = "https://github.com/jrolf/hotfix"
+Issues = "https://github.com/jrolf/hotfix/issues"
+Changelog = "https://github.com/jrolf/hotfix/blob/main/packages/hotfix-coder/CHANGELOG.md"
+
 [project.scripts]
 hotfix = "hotfix_coder.cli:main"
 hfx = "hotfix_coder.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/hotfix_coder"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/README.md",
+    "/LICENSE",
+    "/CHANGELOG.md",
+]

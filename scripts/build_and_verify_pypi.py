@@ -223,6 +223,10 @@ def _audit_sdist(sdist_path):
         names = [m.name for m in members]
         if not any(n.endswith("/PKG-INFO") for n in names):
             problems.append("Missing PKG-INFO in %s" % sdist_path.name)
+        if not any(n.endswith("/LICENSE") for n in names):
+            problems.append("Missing LICENSE in %s" % sdist_path.name)
+        if not any(n.endswith("/CHANGELOG.md") for n in names):
+            problems.append("Missing CHANGELOG.md in %s" % sdist_path.name)
         for m in members:
             if not m.isfile():
                 continue

@@ -1,0 +1,14 @@
+# Changelog (`hotfix-studio`)
+
+## [0.5.0a0] - 2026-12-08
+
+### Added
+
+- Initial unified zero-Electron browser IDE package (`hotfix-studio` executable and `hotfix studio` CLI plugin) synthesizing `Harness IDE` and `Pi Studio` on top of `hotfix_harness`.
+- Added loopback REST + SSE server (`127.0.0.1` binding with `X-Hotfix-Token` CSRF protection and `os.path.commonpath` workspace jail), standalone `LoopbackTelemetryGateway` with token/dollar budget cutoffs, `SessionHub` supporting native `Hotfix` JSONL RPC, `Pi`, `qwen-code` ACP, and external CLI task harnesses, isolated scratch worktree `Arena` (`Adopt` / `Discard`), pre-turn git checkpoints, local compute `Control Room` health probes, and the 4-panel Slate & Warm Paper ES module web UI.
+
+## [0.0.1a0] - 2026-12-08
+
+### Added
+
+- Initial pre-release PyPI namespace reservation build for `hotfix-studio`.

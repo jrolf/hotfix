@@ -1,0 +1,297 @@
+"""Zero-YAML release orchestrator for the `jrolf/hotfix` 3-package monorepo.
+
+Coordinates synchronized version updates, changelog checks, public-repo sanitization,
+unit tests across `hotfix-harness`, `hotfix-coder`, and `hotfix-studio`, sdist + wheel
+verification (`build_and_verify_pypi.py`), PyPI / TestPyPI publishing (`uv publish`),
+and annotated GitHub releases (`gh release create`).
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+import build_and_verify_pypi as builder
+
+
+FORBIDDEN_TOKENS = (
+    "/Users/" + "jar",
+    "AI-" + "EMPIRE",
+    "taile" + "0825f",
+)
+
+
+def repo_root():
+    """Return the absolute Path to `repos/hotfix`."""
+    return Path(__file__).resolve().parent.parent
+
+
+def read_workspace_version(root):
+    """Read the current `version` from `packages/hotfix-harness/pyproject.toml`."""
+    pyproject = root / "packages" / "hotfix-harness" / "pyproject.toml"
+    text = pyproject.read_text(encoding="utf-8")
+    match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', text)
+    if not match:
+        raise RuntimeError("Could not parse version from %s" % pyproject)
+    return match.group(1)
+
+
+def set_workspace_version(root, new_version):
+    """Synchronize `new_version` across all three `pyproject.toml` and `__init__.py` files."""
+    builder._apply_version_override(root, new_version)
+
+
+def check_changelogs_for_version(root, version_str):
+    """Verify root and per-package `CHANGELOG.md` files exist and mention `version_str`."""
+    problems = []
+    targets = [
+        root / "CHANGELOG.md",
+        root / "packages" / "hotfix-harness" / "CHANGELOG.md",
+        root / "packages" / "hotfix-coder" / "CHANGELOG.md",
+        root / "packages" / "hotfix-studio" / "CHANGELOG.md",
+    ]
+    needle = "[%s]" % version_str
+    for path in targets:
+        if not path.is_file():
+            problems.append("Missing changelog: %s" % path)
+            continue
+        txt = path.read_text(encoding="utf-8")
+        if needle not in txt:
+            problems.append("Version %s not documented in %s" % (needle, path.relative_to(root)))
+    return problems
+
+
+def run_sanitization_audit(root):
+    """Scan the repository tree for forbidden personal paths, YAML files, secrets, or missing READMEs."""
+    problems = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if d not in (".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", "dist", "build", ".hotfix", ".tfc")
+            and not d.endswith(".egg-info")
+        ]
+        if "README.md" not in filenames:
+            problems.append("Missing README.md in %s" % Path(dirpath).relative_to(root))
+        for fn in filenames:
+            if fn == ".DS_Store" or fn.endswith(".pyc"):
+                continue
+            low = fn.lower()
+            rel = Path(dirpath, fn).relative_to(root)
+            if low.endswith((".yaml", ".yml")):
+                problems.append("Forbidden YAML file: %s" % rel)
+            if low in (".env", "secrets.json"):
+                problems.append("Forbidden secret file: %s" % rel)
+            if low.endswith((".py", ".md", ".json", ".toml", ".js", ".html", ".css", ".txt")):
+                txt = Path(dirpath, fn).read_text(encoding="utf-8", errors="ignore")
+                for tok in FORBIDDEN_TOKENS:
+                    if tok in txt:
+                        problems.append("Forbidden token %r in %s" % (tok, rel))
+    return problems
+
+
+def run_all_unit_tests(root, python_bin):
+    """Run `unittest discover` across `hotfix-harness`, `hotfix-coder`, and `hotfix-studio`."""
+    results = {}
+    src_paths = [
+        str(root / "packages" / "hotfix-harness" / "src"),
+        str(root / "packages" / "hotfix-coder" / "src"),
+        str(root / "packages" / "hotfix-studio" / "src"),
+    ]
+    env = dict(os.environ)
+    existing_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = os.pathsep.join(src_paths + ([existing_pp] if existing_pp else []))
+    for pkg_name in ("hotfix-harness", "hotfix-coder", "hotfix-studio"):
+        pkg_dir = root / "packages" / pkg_name
+        proc = subprocess.run(
+            [str(python_bin), "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"],
+            cwd=str(pkg_dir),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                "Unit tests failed in %s:\n%s\n%s" % (pkg_name, proc.stdout, proc.stderr)
+            )
+        match = re.search(r"Ran (\d+) tests?", proc.stderr)
+        results[pkg_name] = int(match.group(1)) if match else 0
+    return results
+
+
+def _resolve_publish_token(dotenv_path=None):
+    """Resolve PyPI publish token from env (`UV_PUBLISH_TOKEN` or `PYPI_API_TOKEN`) or optional `.env`."""
+    for key in ("UV_PUBLISH_TOKEN", "PYPI_API_TOKEN", "TWINE_PASSWORD"):
+        val = os.environ.get(key, "").strip()
+        if val.startswith("pypi-"):
+            return val
+    candidates = []
+    if dotenv_path:
+        candidates.append(Path(dotenv_path).expanduser())
+    candidates.append(repo_root().parent.parent / ".env")
+    candidates.append(repo_root().parent.parent.parent / ".env")
+    for cand in candidates:
+        if not cand.is_file():
+            continue
+        for raw_line in cand.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, _, v = line.partition("=")
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k in ("UV_PUBLISH_TOKEN", "PYPI_API_TOKEN", "PYPI_TOKEN") and v.startswith("pypi-"):
+                return v
+    return ""
+
+
+def _publish_distributions(dist_dir, token, testpypi=False):
+    """Upload built wheels and sdists in `dist_dir` using `uv publish` without echoing `token`."""
+    uv_bin = shutil.which("uv")
+    if not uv_bin:
+        raise RuntimeError("uv executable not found on PATH.")
+    files = sorted(
+        str(p)
+        for p in Path(dist_dir).iterdir()
+        if p.is_file() and (p.name.endswith(".whl") or p.name.endswith(".tar.gz"))
+    )
+    if not files:
+        raise RuntimeError("No .whl or .tar.gz artifacts found in %s" % dist_dir)
+    cmd = [uv_bin, "publish"]
+    if testpypi:
+        cmd.extend(["--publish-url", "https://test.pypi.org/legacy/"])
+    cmd.extend(files)
+    env = dict(os.environ)
+    env["UV_PUBLISH_TOKEN"] = token
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError("uv publish failed (exit %d):\n%s" % (proc.returncode, proc.stderr))
+    return [Path(f).name for f in files]
+
+
+def _create_git_tag_and_github_release(root, version_str, dist_dir, create_gh_release=False):
+    """Create annotated git tag `v<version_str>` and optional `gh release create` with built assets."""
+    tag_name = "v%s" % version_str
+    existing = subprocess.run(
+        ["git", "-C", str(root), "tag", "-l", tag_name],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    if not existing:
+        subprocess.run(
+            ["git", "-C", str(root), "tag", "-a", tag_name, "-m", "Hotfix %s" % tag_name],
+            check=True,
+        )
+    if create_gh_release:
+        gh_bin = shutil.which("gh")
+        if not gh_bin:
+            raise RuntimeError("gh CLI not found on PATH.")
+        assets = sorted(
+            str(p)
+            for p in Path(dist_dir).iterdir()
+            if p.is_file() and (p.name.endswith(".whl") or p.name.endswith(".tar.gz"))
+        )
+        cmd = [
+            gh_bin,
+            "release",
+            "create",
+            tag_name,
+            "--title",
+            "Hotfix %s" % tag_name,
+            "--notes",
+            "Release %s of hotfix-harness, hotfix-coder, and hotfix-studio. See CHANGELOG.md for details." % tag_name,
+        ] + assets
+        subprocess.run(cmd, cwd=str(root), check=True)
+    return tag_name
+
+
+def main(argv=None):
+    """CLI entrypoint for `scripts/release.py`."""
+    parser = argparse.ArgumentParser(
+        description="Zero-YAML release verification and publishing driver for jrolf/hotfix."
+    )
+    parser.add_argument("--set-version", default="", help="Synchronize a new PEP 440 version across all 3 packages.")
+    parser.add_argument("--skip-tests", action="store_true", help="Skip full unittest suite when re-verifying built wheels.")
+    parser.add_argument("--out-dir", default="", help="Output directory for built distributions.")
+    parser.add_argument("--base-python", default="", help="Python interpreter used for tests and offline wheel smoke checks.")
+    parser.add_argument("--dotenv", default="", help="Optional path to .env holding UV_PUBLISH_TOKEN.")
+    parser.add_argument("--reserve-pypi", action="store_true", help="Build and publish 0.0.1a0 namespace reservations to PyPI.")
+    parser.add_argument("--testpypi", action="store_true", help="Publish built distributions to TestPyPI.")
+    parser.add_argument("--publish", action="store_true", help="Publish current workspace version distributions to PyPI.")
+    parser.add_argument("--tag", action="store_true", help="Create annotated git tag v<version>.")
+    parser.add_argument("--github-release", action="store_true", help="Create GitHub Release with wheel and sdist assets.")
+    args = parser.parse_args(argv)
+
+    root = repo_root()
+    python_bin = Path(os.path.abspath(os.path.expanduser(args.base_python))) if args.base_python else Path(sys.executable)
+
+    if args.set_version.strip():
+        set_workspace_version(root, args.set_version.strip())
+
+    active_version = "0.0.1a0" if args.reserve_pypi else read_workspace_version(root)
+    sanitization_issues = run_sanitization_audit(root)
+    changelog_issues = check_changelogs_for_version(root, active_version)
+    gate_issues = sanitization_issues + changelog_issues
+    if gate_issues:
+        sys.stderr.write("Pre-release gate FAILED:\n")
+        for item in gate_issues:
+            sys.stderr.write("  - %s\n" % item)
+        return 1
+
+    test_counts = {}
+    if not args.skip_tests:
+        test_counts = run_all_unit_tests(root, python_bin)
+
+    default_subdir = "reservation-0.0.1a0" if args.reserve_pypi else ("release-%s" % active_version)
+    out_dir = (
+        Path(args.out_dir).expanduser().resolve()
+        if args.out_dir
+        else (root / "dist" / default_subdir)
+    )
+
+    build_argv = ["--out-dir", str(out_dir), "--base-python", str(python_bin)]
+    if args.reserve_pypi:
+        build_argv.extend(["--version-override", "0.0.1a0"])
+    rc = builder.main(build_argv)
+    if rc != 0:
+        return rc
+
+    published = []
+    if args.reserve_pypi or args.publish or args.testpypi:
+        token = _resolve_publish_token(args.dotenv or None)
+        if not token:
+            sys.stderr.write(
+                "PyPI token not found in UV_PUBLISH_TOKEN / PYPI_API_TOKEN or .env. "
+                "Artifacts are verified at %s\n" % out_dir
+            )
+            return 2
+        published = _publish_distributions(out_dir, token, testpypi=bool(args.testpypi))
+
+    created_tag = None
+    if args.tag or args.github_release:
+        created_tag = _create_git_tag_and_github_release(
+            root,
+            active_version,
+            out_dir,
+            create_gh_release=bool(args.github_release),
+        )
+
+    report = {
+        "ok": True,
+        "version": active_version,
+        "test_counts": test_counts,
+        "out_dir": str(out_dir),
+        "published_files": published,
+        "git_tag": created_tag,
+    }
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
