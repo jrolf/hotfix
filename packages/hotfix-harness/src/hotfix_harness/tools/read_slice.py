@@ -1,0 +1,263 @@
+"""Unified single-numbered slice reader and Plane B context unpacker for workspace files and artifacts."""
+
+import os
+
+from thoughtflow import TOOL
+
+from hotfix_harness.config import DEFAULT_CONFIG, scaled_budgets
+from hotfix_harness.index.symbols import SOURCE_EXTENSIONS, extract_code_outline, format_symbol_outline
+from hotfix_harness.mmu.tokens import default_calibrator
+from hotfix_harness.sovereignty.redact import redact_text
+from hotfix_harness.tools.common import ToolError, check_abort, resolve_workspace_path
+
+
+DEFAULT_SLICE_LIMIT = 280
+MAX_SLICE_LIMIT = 600
+
+
+def _unpack_artifact_slice(runtime_ctx, target_id, start_line=1, limit=DEFAULT_SLICE_LIMIT, end_line=None):
+    """Read a bounded single-numbered window from Plane B ``ArtifactStore``."""
+    store = (runtime_ctx or {}).get("artifact_store")
+    if store is None:
+        return "Error: artifact_store is not configured."
+
+    clamped_start = max(1, int(start_line or 1))
+    clamped_end = None
+    if end_line is not None:
+        clamped_end = max(clamped_start, min(clamped_start + MAX_SLICE_LIMIT - 1, int(end_line)))
+    clamped_limit = max(1, min(MAX_SLICE_LIMIT, int(limit or DEFAULT_SLICE_LIMIT)))
+
+    try:
+        out = store.read_lines(
+            target_id,
+            start_line=clamped_start,
+            limit=clamped_limit,
+            end_line=clamped_end,
+        )
+    except KeyError as exc:
+        return "Error: %s" % exc
+
+    scrubbed_slice = redact_text(out)
+    if len(scrubbed_slice) > 9500:
+        scrubbed_slice = (
+            scrubbed_slice[:9500].rstrip()
+            + "\n... [slice clamped at 9500 chars; narrow end_line/limit or advance start_line]"
+        )
+    return scrubbed_slice
+
+
+def _format_oversized_file_snip(rel_path, all_lines, start_idx, end_idx, artifact_id, est_tokens):
+    """Build a single-numbered middle-out snip when even the requested slice exceeds 2,200 tokens."""
+    total = len(all_lines)
+    win_len = end_idx - start_idx
+    head_n = min(35, win_len)
+    tail_n = min(25, max(0, win_len - head_n))
+    tail_start = end_idx - tail_n
+
+    head_lines = [
+        "%6d|%s" % (idx + 1, all_lines[idx][:160])
+        for idx in range(start_idx, start_idx + head_n)
+    ]
+    tail_lines = [
+        "%6d|%s" % (idx + 1, all_lines[idx][:160])
+        for idx in range(tail_start, end_idx)
+    ]
+
+    bridge_parts = []
+    _, ext = os.path.splitext(rel_path.lower())
+    if ext in SOURCE_EXTENSIONS:
+        symbols, _ = extract_code_outline("\n".join(all_lines), filename=rel_path)
+        if symbols:
+            bridge_parts.append("Symbol spans in %s:\n%s" % (rel_path, format_symbol_outline(symbols, max_items=14)))
+
+    snipped_count = max(0, tail_start - (start_idx + head_n))
+    snip_start = start_idx + head_n + 1
+    snip_end = min(end_idx, snip_start + 119)
+    bridge_parts.append(
+        "[... %d middle lines (~%d tokens) snipped -> artifact_id=%r; "
+        "call read_slice(artifact_id=%r, start_line=%d, end_line=%d) to unpack exact lines ...]"
+        % (snipped_count, est_tokens, artifact_id, artifact_id, snip_start, max(snip_start, snip_end))
+    )
+
+    header = "[File %s | lines %d-%d of %d | raw stored as %s]" % (
+        rel_path,
+        start_idx + 1 if total else 0,
+        end_idx,
+        total,
+        artifact_id,
+    )
+    sections = [header, "\n".join(head_lines), "\n".join(bridge_parts)]
+    if tail_lines:
+        sections.append("\n".join(tail_lines))
+    return "\n".join(part for part in sections if part)
+
+
+def make_read_slice_tool(runtime_ctx):
+    """Build the ``read_slice`` ``thoughtflow.TOOL`` bound to ``runtime_ctx``."""
+
+    def _run_read_slice(path=None, artifact_id=None, id=None, start_line=1, end_line=None, limit=DEFAULT_SLICE_LIMIT):
+        """Read a single-numbered window from workspace ``path`` or Plane B ``artifact_id``."""
+        try:
+            check_abort(runtime_ctx)
+            target_art = artifact_id or id
+            if target_art:
+                return _unpack_artifact_slice(
+                    runtime_ctx,
+                    target_id=target_art,
+                    start_line=start_line,
+                    limit=limit,
+                    end_line=end_line,
+                )
+
+            if not path:
+                return "Error: provide either 'path' (workspace file) or 'artifact_id' (Plane B artifact)."
+
+            abs_path, rel_path = resolve_workspace_path(runtime_ctx["cwd"], path)
+            if not os.path.exists(abs_path):
+                return "Error: file not found: %s" % rel_path
+            if os.path.isdir(abs_path):
+                return "Error: %s is a directory; use ls instead." % rel_path
+
+            with open(abs_path, "r", encoding="utf-8", errors="replace") as handle:
+                raw_file_text = handle.read()
+            all_lines = raw_file_text.splitlines()
+
+            clamped_start = max(1, int(start_line or 1))
+            if end_line is not None:
+                req_limit = max(1, int(end_line) - clamped_start + 1)
+            else:
+                req_limit = int(limit or DEFAULT_SLICE_LIMIT)
+            clamped_limit = max(1, min(MAX_SLICE_LIMIT, req_limit))
+
+            total = len(all_lines)
+            start_idx = min(total, clamped_start - 1)
+            end_idx = min(total, start_idx + clamped_limit)
+            numbered = [
+                "%6d|%s" % (idx + 1, all_lines[idx])
+                for idx in range(start_idx, end_idx)
+            ]
+            header = "[File %s | lines %d-%d of %d]" % (
+                rel_path,
+                start_idx + 1 if total else 0,
+                end_idx,
+                total,
+            )
+            if end_idx < total:
+                footer = "\n... (%d more lines; call read_slice with path=%r, start_line=%d)" % (
+                    total - end_idx,
+                    rel_path,
+                    end_idx + 1,
+                )
+            else:
+                footer = ""
+            body = header + "\n" + "\n".join(numbered) + footer
+
+            extra_rules_block = ""
+            rule_hook = runtime_ctx.get("on_file_read")
+            if callable(rule_hook):
+                extra_rules = rule_hook(rel_path)
+                if extra_rules:
+                    extra_rules_block = "\n\n<scoped_rules path=\"%s\">\n%s\n</scoped_rules>" % (rel_path, extra_rules)
+
+            full_inline = redact_text(body + extra_rules_block)
+            cfg = runtime_ctx.get("config") or DEFAULT_CONFIG
+            slice_cap = scaled_budgets(cfg)["read_slice_inline_cap"]
+            cal = runtime_ctx.get("calibrator") or default_calibrator()
+            est_tokens = cal.estimate_text(full_inline, model_id=runtime_ctx.get("model_id"))
+
+            store = runtime_ctx.get("artifact_store")
+            if est_tokens <= slice_cap or store is None:
+                return full_inline
+
+            # Store RAW UN-NUMBERED file text on Plane B so subsequent artifact_id reads
+            # format '%6d|' once and never double-prefix line numbers.
+            rec = store.put(
+                raw_file_text,
+                kind="observation",
+                prefix="obs",
+                ext=".txt",
+                summary="raw file %s (%d lines)" % (rel_path, total),
+                source=rel_path,
+            )
+            on_art = runtime_ctx.get("on_artifact")
+            if callable(on_art):
+                on_art(rec)
+            vindex = runtime_ctx.get("vector_index")
+            if vindex is not None:
+                vindex.ingest_text(
+                    raw_file_text,
+                    kind="artifact",
+                    artifact_id=rec["artifact_id"],
+                    path=rel_path,
+                    window_lines=40,
+                    stride_lines=30,
+                )
+
+            snipped = _format_oversized_file_snip(
+                rel_path=rel_path,
+                all_lines=all_lines,
+                start_idx=start_idx,
+                end_idx=end_idx,
+                artifact_id=rec["artifact_id"],
+                est_tokens=est_tokens,
+            )
+            return redact_text(snipped + extra_rules_block)
+        except ToolError as exc:
+            return "Error: %s" % exc
+
+    return TOOL(
+        name="read_slice",
+        description=(
+            "Read a single-numbered line window from a workspace file (via path) or unpack an "
+            "offloaded/snipped Plane B artifact or archived message (via artifact_id). "
+            "Defaults to 140 lines from start_line=1."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Relative workspace file path to read."},
+                "artifact_id": {"type": "string", "description": "Plane B artifact ID (obs_<sha12> or msg_<sha12>)."},
+                "start_line": {"type": "integer", "description": "1-based starting line number (default 1)."},
+                "end_line": {"type": "integer", "description": "Optional 1-based inclusive ending line number."},
+                "limit": {"type": "integer", "description": "Maximum lines to read (default 140, max 400)."},
+            },
+        },
+        fn=_run_read_slice,
+    )
+
+
+def make_unpack_context_tool(runtime_ctx):
+    """Build the dedicated ``unpack_context(id, start_line, end_line)`` Plane B recovery tool."""
+
+    def _run_unpack_context(id, start_line=1, end_line=120):
+        """Retrieve exact line ranges from a snipped ``obs_<sha12>`` or ``msg_<sha12>`` artifact."""
+        try:
+            check_abort(runtime_ctx)
+            if not id:
+                return "Error: 'id' is required (for example obs_a1b2c3d4e5f6 or msg_a1b2c3d4e5f6)."
+            return _unpack_artifact_slice(
+                runtime_ctx,
+                target_id=id,
+                start_line=start_line,
+                end_line=end_line,
+            )
+        except ToolError as exc:
+            return "Error: %s" % exc
+
+    return TOOL(
+        name="unpack_context",
+        description=(
+            "Unpack exact line ranges from a middle-out snipped observation (obs_<sha12>) "
+            "or archived conversation message (msg_<sha12>) stored on Plane B."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Artifact ID from the snipped marker (obs_... or msg_...)."},
+                "start_line": {"type": "integer", "description": "1-based inclusive start line (default 1)."},
+                "end_line": {"type": "integer", "description": "1-based inclusive end line (default 120)."},
+            },
+            "required": ["id"],
+        },
+        fn=_run_unpack_context,
+    )

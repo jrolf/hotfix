@@ -1,0 +1,225 @@
+"""CLI entrypoint for the Hotfix terminal client (``hotfix`` / ``hfx``)."""
+
+import argparse
+import json
+import os
+import sys
+import threading
+
+from hotfix_coder import __version__
+from hotfix_harness.__main__ import run_self_check
+from hotfix_harness.config import load_config
+from hotfix_harness.conversation import INTERACTIVE_CONFIG, SessionEngine
+from hotfix_harness.conversation.store import default_sessions_dir
+from hotfix_harness.schedule import InboxStore
+from hotfix_harness.session_factory import (
+    build_session,
+    handle_management_subcommand,
+    resolve_resume_target,
+    switch_argv,
+)
+from hotfix_harness.sovereignty import is_repo_trusted
+
+
+def _dispatch_studio(rest):
+    """Invoke the optional hotfix-studio entry point."""
+    try:
+        from importlib.metadata import entry_points
+    except ImportError:
+        entry_points = None
+    if entry_points is not None:
+        eps = entry_points()
+        group = eps.select(group="hotfix.subcommands") if hasattr(eps, "select") else eps.get("hotfix.subcommands", [])
+        for ep in group:
+            if ep.name == "studio":
+                fn = ep.load()
+                return fn(rest)
+    try:
+        from hotfix_studio.cli import main as studio_main
+    except ImportError:
+        sys.stderr.write('Install studio support: pip install "hotfix-coder[studio]"\n')
+        return 1
+    return studio_main(rest)
+
+
+def exec_pending_switch(engine, cwd):
+    """Exec another Hotfix build after ``/harness`` switch (no-op when none pending)."""
+    pending = getattr(engine, "pending_switch", None)
+    if not pending:
+        return
+    argv = switch_argv(pending, cwd)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execv(argv[0], argv)
+
+
+def build_arg_parser():
+    """Build the argparse parser for ``hotfix``."""
+    parser = argparse.ArgumentParser(prog="hotfix", description="Hotfix coding agent (TUI, REPL, RPC)")
+    parser.add_argument("prompt_words", nargs="*", help="Prompt text or management subcommand.")
+    parser.add_argument("-p", "--print", dest="print_prompt", help="Run one prompt headlessly and exit.")
+    parser.add_argument("--mode", choices=["text", "json", "rpc"], default="text")
+    parser.add_argument("--cwd", default=os.getcwd())
+    parser.add_argument("--provider")
+    parser.add_argument("--model")
+    parser.add_argument("--thinking")
+    parser.add_argument("--tools")
+    parser.add_argument("--name", default="")
+    parser.add_argument("--cap-tokens", type=int)
+    parser.add_argument("--monolithic", action="store_true")
+    parser.add_argument("--bare", action="store_true")
+    parser.add_argument("--team")
+    parser.add_argument("--overlay-project", action="store_true")
+    parser.add_argument("--self-check", action="store_true")
+    parser.add_argument("--session", default="default")
+    parser.add_argument("--profile", choices=["interactive", "eval"], default="interactive")
+    parser.add_argument("--session-mode", dest="session_mode", choices=["agent", "plan", "auto", "ask"])
+    parser.add_argument("--resume", nargs="?", const="latest", default=None)
+    parser.add_argument("--tui", action="store_true", help="Launch the 3-pane Textual workbench.")
+    parser.add_argument("--repl", action="store_true", help="Use the scrolling terminal REPL.")
+    parser.add_argument("--plain", action="store_true", help="Plain output (alias for --repl on a TTY).")
+    parser.add_argument("--version", action="store_true")
+    return parser
+
+
+def main(argv=None):
+    """Main CLI entrypoint."""
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    cwd = os.path.abspath(os.getcwd())
+
+    if raw_args and raw_args[0] == "studio":
+        return _dispatch_studio(raw_args[1:])
+
+    mgmt = ("secrets", "trust", "inbox", "chron", "ledger", "migrate-tfc", "import", "evolve", "team")
+    if raw_args and raw_args[0] in mgmt:
+        cfg = load_config(cwd=cwd)
+        rc = handle_management_subcommand(raw_args, cwd=cwd, config=cfg)
+        if rc is not None:
+            return rc
+
+    parser = build_arg_parser()
+    args = parser.parse_args(raw_args)
+    if args.version:
+        print("hotfix %s" % __version__)
+        return 0
+
+    cwd = os.path.abspath(args.cwd)
+    overrides = {}
+    if args.profile == "interactive":
+        overrides.update(INTERACTIVE_CONFIG)
+    else:
+        overrides["profile"] = "eval"
+    if args.session_mode:
+        overrides["session_mode"] = args.session_mode
+    if args.provider:
+        overrides["default_provider"] = args.provider
+    if args.model:
+        overrides["default_model"] = args.model
+    if args.thinking:
+        overrides["default_thinking_level"] = args.thinking
+    if args.cap_tokens:
+        overrides["per_agent_context_cap_tokens"] = int(args.cap_tokens)
+    if args.monolithic:
+        overrides["force_strategist_delegation"] = False
+    if args.bare:
+        overrides["bare"] = True
+
+    config = load_config(cwd=cwd, overrides=overrides)
+    team_cfg = None
+    hermetic_team = False
+    if args.team:
+        from hotfix_harness.team import resolve_team_config
+
+        team_cfg = resolve_team_config(team_path=args.team, cwd=cwd, trusted=is_repo_trusted(cwd))
+        hermetic_team = not bool(args.overlay_project)
+
+    if args.self_check:
+        report = run_self_check(cwd=cwd, config=config)
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0 if report["ok"] else 1
+
+    if args.mode == "rpc":
+        from hotfix_harness.rpc.rpc_server import run_stdio_rpc_server
+
+        return run_stdio_rpc_server(
+            cwd=cwd,
+            config=config,
+            session_id=args.session,
+            session_name=args.name,
+            team_config=team_cfg,
+            hermetic_team=hermetic_team,
+            resume=args.resume,
+        )
+
+    cancel_ev = threading.Event()
+    emitter = None
+    if args.mode == "json":
+
+        def _json_emit(ev):
+            sys.stdout.write(json.dumps(ev, sort_keys=True) + "\n")
+            sys.stdout.flush()
+
+        emitter = _json_emit
+
+    session = build_session(
+        cwd=cwd,
+        config=config,
+        session_id=args.session,
+        emit_event=emitter,
+        cancel_event=cancel_ev,
+        stream_events=(args.mode == "json"),
+        team_config=team_cfg,
+        hermetic_team=hermetic_team,
+    )
+    engine = SessionEngine(session, sessions_dir=default_sessions_dir())
+    if emitter is not None:
+        engine.add_listener(emitter)
+    if args.resume:
+        target = resolve_resume_target(engine, args.resume)
+        if not target:
+            sys.stderr.write("hotfix: no saved session to resume for %s\n" % cwd)
+            return 1
+        engine.load_session(target)
+        if args.session_mode:
+            engine.set_mode(args.session_mode)
+
+    if args.tui:
+        from hotfix_coder.workbench import launch_tui
+
+        launch_tui(engine)
+        exec_pending_switch(engine, cwd)
+        return 0
+
+    prompt_text = args.print_prompt or (" ".join(args.prompt_words).strip() if args.prompt_words else "")
+    if prompt_text:
+        out = engine.run_turn_sync(prompt_text)
+        if out.get("suspended"):
+            InboxStore().enqueue_suspended(session.memory, cwd=cwd, session_id=session.session_id)
+        if args.mode == "json":
+            sys.stdout.write(json.dumps({"type": "turn_result", **out}, sort_keys=True, default=str) + "\n")
+            sys.stdout.flush()
+        else:
+            print(out.get("reply") or "")
+        return 0
+
+    use_repl = args.repl or args.plain or not (sys.stdin.isatty() and sys.stdout.isatty())
+    if not use_repl:
+        try:
+            from hotfix_coder.interface import launch_interface
+        except ImportError:
+            launch_interface = None
+        if launch_interface is not None:
+            launch_interface(engine)
+            exec_pending_switch(engine, cwd)
+            return 0
+        use_repl = True
+
+    from hotfix_coder.repl import run_repl
+
+    rc = run_repl(engine)
+    exec_pending_switch(engine, cwd)
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

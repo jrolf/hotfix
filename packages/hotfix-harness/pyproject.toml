@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hotfix-harness"
+version = "0.5.0a0"
+description = "Pure-Python context-engineered multi-agent coding harness built on ThoughtFlow."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12"
+dependencies = [
+    "thoughtflow>=0.3.1",
+    "numpy>=1.26",
+]
+
+[project.scripts]
+hotfix-harness = "hotfix_harness.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hotfix_harness"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src/hotfix_harness",
+]

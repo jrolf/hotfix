@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hotfix Studio</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <strong id="brand">Hotfix Studio</strong>
+      <span class="mono" id="workspace-label">workspace</span>
+      <span class="pill" id="git-branch">git</span>
+      <span class="pill" id="budget-meter">$0.00</span>
+    </header>
+    <div class="grid">
+      <aside class="panel files-panel">
+        <h2>Files and Git</h2>
+        <ul id="file-tree"></ul>
+        <div class="checkpoint-row">
+          <button type="button" id="btn-checkpoint">Checkpoint</button>
+          <button type="button" id="btn-restore-cp">Restore last</button>
+        </div>
+      </aside>
+      <main class="panel editor-panel">
+        <div class="tabs" id="dock-tabs">
+          <button type="button" data-tab="code" class="active">Code</button>
+          <button type="button" data-tab="diff">Diff</button>
+        </div>
+        <textarea id="editor" spellcheck="false"></textarea>
+        <pre id="diff-view" hidden></pre>
+        <div class="editor-actions">
+          <button type="button" id="btn-save">Save</button>
+        </div>
+      </main>
+      <section class="panel dock-panel">
+        <div class="dock-tabs">
+          <button type="button" data-dock="chat" class="active">Chat</button>
+          <button type="button" data-dock="graph">Work Graph</button>
+          <button type="button" data-dock="mmu">Context MMU</button>
+          <button type="button" data-dock="arena">Arena</button>
+          <button type="button" data-dock="control">Control Room</button>
+        </div>
+        <div id="dock-chat" class="dock-view">
+          <div class="mode-row">
+            <button type="button" data-mode="agent" class="active">agent</button>
+            <button type="button" data-mode="plan">plan</button>
+            <button type="button" data-mode="auto">auto</button>
+            <button type="button" data-mode="ask">ask</button>
+          </div>
+          <select id="harness-select"></select>
+          <select id="model-select"></select>
+          <div id="chat-log" class="chat-log"></div>
+          <div id="question-card" class="question-card" hidden></div>
+          <textarea id="chat-input" rows="3" placeholder="Message the harness..."></textarea>
+          <button type="button" id="btn-send">Send</button>
+        </div>
+        <pre id="dock-graph" class="dock-view" hidden></pre>
+        <pre id="dock-mmu" class="dock-view" hidden></pre>
+        <div id="dock-arena" class="dock-view" hidden>
+          <button type="button" id="btn-arena-spawn">Spawn Arena slot</button>
+          <pre id="arena-status"></pre>
+        </div>
+        <pre id="dock-control" class="dock-view" hidden></pre>
+      </section>
+      <footer class="panel terminal-panel">
+        <h2>Terminal</h2>
+        <pre id="terminal-log"></pre>
+        <input id="terminal-input" placeholder="Run command in workspace jail...">
+      </footer>
+    </div>
+  </div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

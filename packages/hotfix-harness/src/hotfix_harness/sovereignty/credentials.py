@@ -1,0 +1,168 @@
+"""Credential slots for the TUI keys screen, ``/keys``, and the Strategist's guidance.
+
+A *slot* is just a secret name (``BRAVE_API_KEY``). Values live in the mode-0600
+``<HOTFIX_HOME>/secrets.json`` (see ``secrets.py``); this module only decides WHICH names to
+show and reports their status. Raw values never leave ``secrets.py``: every dict returned
+here carries a masked hint at most.
+
+Slots come from three places, merged by name:
+
+```text
+slots = KNOWN_CREDENTIAL_SLOTS + $VAR placeholders in mcp.json files + names already in secrets.json
+```
+"""
+
+import json
+import os
+import re
+
+from hotfix_harness.config import project_hotfix_dir, project_legacy_tfc_dir, hotfix_home
+from hotfix_harness.sovereignty.secrets import (
+    delete_secret,
+    list_secret_names,
+    resolve_secret_with_source,
+    set_secret,
+)
+
+# The built-in slots, grouped for display. ``purpose`` is one plain sentence a person can act on.
+KNOWN_CREDENTIAL_SLOTS = [
+    {"name": "OPENROUTER_API_KEY", "label": "OpenRouter", "category": "Models", "purpose": "Remote models through OpenRouter."},
+    {"name": "AI_SERVER_API_KEY", "label": "AI-SERVER-01 (this Mac)", "category": "Models", "purpose": "Local MLX model server."},
+    {"name": "AI_SERVER_MBP_API_KEY", "label": "AI-SERVER-MBP (Tailscale)", "category": "Models", "purpose": "MLX server on the other Mac."},
+    {"name": "BRAVE_API_KEY", "label": "Brave Search", "category": "Web search", "purpose": "web_search uses Brave when set."},
+    {"name": "EXA_API_KEY", "label": "Exa", "category": "Web search", "purpose": "web_search uses Exa when Brave is not set."},
+    {"name": "GOOGLE_SEARCH_API_KEY", "label": "Google Custom Search key", "category": "Web search", "purpose": "Needs GOOGLE_SEARCH_CX too."},
+    {"name": "GOOGLE_SEARCH_CX", "label": "Google Custom Search engine id", "category": "Web search", "purpose": "Pairs with GOOGLE_SEARCH_API_KEY."},
+]
+
+_PLACEHOLDER_RE = re.compile(r"\$\{([A-Za-z0-9_]+)\}|\$([A-Za-z0-9_]+)")
+_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def secrets_file_path(home_dir=None):
+    """Return the path of the mode-0600 secrets file (``~/.hotfix/secrets.json`` by default)."""
+    return os.path.join(home_dir or hotfix_home(), "secrets.json")
+
+
+def mcp_config_paths(cwd=None, trusted=False, home_dir=None):
+    """Return the ``mcp.json`` files the harness reads (the project one only when ``trusted``)."""
+    paths = [os.path.join(home_dir or hotfix_home(), "mcp.json")]
+    if trusted and cwd:
+        paths.append(os.path.join(project_hotfix_dir(cwd), "mcp.json"))
+        paths.append(os.path.join(project_legacy_tfc_dir(cwd), "mcp.json"))
+    return paths
+
+
+def discover_mcp_slots(cwd=None, trusted=False, home_dir=None):
+    """Return ``{name: server_name}`` for every ``$VAR`` / ``${VAR}`` placeholder in the MCP configs.
+
+    Only urls, headers, and env values are scanned (the places ``mcp_router`` expands).
+    """
+    found = {}
+    for path in mcp_config_paths(cwd=cwd, trusted=trusted, home_dir=home_dir):
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                doc = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        servers = doc.get("mcpServers") if isinstance(doc, dict) else None
+        if not isinstance(servers, dict):
+            continue
+        for server_name, entry in servers.items():
+            if not isinstance(entry, dict):
+                continue
+            values = [entry.get("url")]
+            values.extend((entry.get("headers") or {}).values())
+            values.extend((entry.get("env") or {}).values())
+            for value in values:
+                if not isinstance(value, str):
+                    continue
+                for match in _PLACEHOLDER_RE.finditer(value):
+                    found.setdefault(match.group(1) or match.group(2), str(server_name))
+    return found
+
+
+def _masked_hint(value):
+    """Show only the last four characters of a long secret (enough to recognize it), else ``set``."""
+    if len(value) >= 12:
+        return "..." + value[-4:]
+    return "set"
+
+
+def describe_credentials(cwd=None, trusted=False, home_dir=None, env=None):
+    """Return redacted status rows for every credential slot, grouped-sortable by ``category``.
+
+    Each row: ``name``, ``label``, ``category``, ``purpose``, ``configured`` (bool), ``source``
+    (``secrets.json`` / ``environment`` / ``workspace .env`` / ``Keychain`` / ``AI-SERVER helper``
+    / ``not set``), and ``masked_hint``. ``in_file`` says whether the value is in secrets.json
+    (the only place the TUI can clear).
+
+    Example::
+
+        >>> rows = describe_credentials()                       # doctest: +SKIP
+        >>> [r["name"] for r in rows if not r["configured"]]    # doctest: +SKIP
+        ['BRAVE_API_KEY', 'EXA_API_KEY']
+    """
+    slots = [dict(slot) for slot in KNOWN_CREDENTIAL_SLOTS]
+    known = {slot["name"] for slot in slots}
+    for name, server in sorted(discover_mcp_slots(cwd=cwd, trusted=trusted, home_dir=home_dir).items()):
+        if name not in known:
+            slots.append({"name": name, "label": name, "category": "MCP servers", "purpose": "Used by MCP server %s." % server})
+            known.add(name)
+    for name in list_secret_names(home_dir=home_dir):
+        if name not in known:
+            slots.append({"name": name, "label": name, "category": "Custom", "purpose": "Saved in secrets.json."})
+            known.add(name)
+
+    stored = set(list_secret_names(home_dir=home_dir))
+    rows = []
+    for slot in slots:
+        value, source = resolve_secret_with_source(slot["name"], env=env, home_dir=home_dir)
+        if not value and slot["name"] == "AI_SERVER_API_KEY":
+            # Imported lazily: llm_factory pulls in thoughtflow, which this module otherwise avoids.
+            from hotfix_harness.llm_factory import _resolve_ai_server_key
+
+            value = _resolve_ai_server_key()
+            source = "AI-SERVER helper" if value else ""
+        row = dict(slot)
+        row["configured"] = bool(value)
+        row["source"] = source if value else "not set"
+        row["masked_hint"] = _masked_hint(value) if value else ""
+        row["in_file"] = slot["name"] in stored
+        rows.append(row)
+    return rows
+
+
+def save_credential(name, value, home_dir=None):
+    """Validate ``name`` and store ``value`` in secrets.json (mode 0600); raises ``ValueError`` on bad input."""
+    clean = str(name or "").strip()
+    if not _NAME_RE.match(clean):
+        raise ValueError("Credential names use letters, digits, and underscores (for example BRAVE_API_KEY).")
+    if not str(value or "").strip():
+        raise ValueError("Enter a value, or use Clear to remove the key.")
+    set_secret(clean, str(value).strip(), home_dir=home_dir)
+    return clean
+
+
+def clear_credential(name, home_dir=None):
+    """Remove ``name`` from secrets.json; True when it was there. Env and .env values are untouched."""
+    return delete_secret(name, home_dir=home_dir)
+
+
+def credentials_help_text(cwd=None, trusted=False, home_dir=None):
+    """Plain-text status table plus every way to set a key (used by ``/keys`` outside the TUI)."""
+    lines = ["API credentials (values are never shown):"]
+    category = None
+    for row in describe_credentials(cwd=cwd, trusted=trusted, home_dir=home_dir):
+        if row["category"] != category:
+            category = row["category"]
+            lines.append("  %s" % category)
+        state = "set via %s (%s)" % (row["source"], row["masked_hint"]) if row["configured"] else "not set"
+        lines.append("    %-24s %s" % (row["name"], state))
+    path = secrets_file_path(home_dir)
+    lines.extend([
+        "Set one: press Ctrl+K in the full-screen interface, or run: tfc secrets set <NAME>",
+        "Or edit %s (mode 0600) as JSON: {\"BRAVE_API_KEY\": \"...\"}" % path,
+        "MCP servers read keys through $NAME placeholders in %s." % os.path.join(home_dir or hotfix_home(), "mcp.json"),
+    ])
+    return "\n".join(lines)

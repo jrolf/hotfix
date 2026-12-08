@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hotfix-coder"
+version = "0.5.0a0"
+description = "Terminal coding agent and full-screen TUI client powered by hotfix-harness."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12"
+dependencies = [
+    "hotfix-harness>=0.5.0a0",
+    "textual>=0.85",
+    "rich>=13.7",
+]
+
+[project.optional-dependencies]
+studio = ["hotfix-studio>=0.5.0a0"]
+
+[project.scripts]
+hotfix = "hotfix_coder.cli:main"
+hfx = "hotfix_coder.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hotfix_coder"]

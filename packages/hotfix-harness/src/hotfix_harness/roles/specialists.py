@@ -1,0 +1,738 @@
+"""Ephemeral clean-room Specialist builder, Zone 2 evidence hydrator, and upward verdict extractor."""
+
+import json
+import os
+import re
+
+from thoughtflow import MEMORY, THOUGHT
+from thoughtflow._util import extract_balanced_json
+
+from hotfix_harness.llm_factory import price_usage
+from hotfix_harness.mmu.tokens import default_calibrator
+from hotfix_harness.prompt import (
+    format_progressive_skill_catalog,
+    load_always_rules,
+    load_project_instructions,
+    load_project_role_addendum,
+    load_role_disposition,
+    load_seed_skill,
+    make_rule_injector,
+)
+from hotfix_harness.roles.contracts import UPWARD_VERDICT_SCHEMA, validate_and_cap_verdict
+from hotfix_harness.roles.mmu_agent import MMUAgent
+from hotfix_harness.sovereignty.redact import redact_text
+from hotfix_harness.tools import build_specialist_tools
+
+
+_POINTER_SPAN_RE = re.compile(r"^([^:\s]+?)(?::(\d+)(?:-(\d+))?)?$")
+
+
+VERDICT_PROMPT_TEMPLATE = (
+    "Distill this specialist run into a concise, accurate JSON verdict matching the required schema.\n"
+    "Rules:\n"
+    "- Cite exact relative file:line spans and executed check outputs in 'summary' and 'evidence'.\n"
+    "- List only files, contracts, or artifact IDs actually written or created in 'artifacts_written'.\n"
+    "- Explicitly disclose any untested edge cases, skipped checks, or assumptions in 'uncertainties'.\n"
+    "- For 'verifier', set status='passed' ONLY if all requirements, contracts, and checks succeeded; otherwise 'failed'.\n\n"
+    "Task Contract:\n{contract_json}\n\n"
+    "Mutated Workspace Paths Observed:\n{mutated_paths}\n\n"
+    "Final Specialist Response:\n{final_response}\n\n"
+    "Recent Trajectory Tail:\n{recent_tail}\n"
+)
+
+
+def _hydrate_evidence_pointers(evidence_pointers, cwd, cap_tokens=1500, model_id=None, calibrator=None):
+    """Inline up to ``cap_tokens`` of single-numbered workspace slices referenced in ``evidence_pointers``.
+
+    Eliminates redundant cold re-reads across ``scout -> builder -> verifier`` by pre-hydrating
+    referenced ``path:start-end`` or ``path`` spans directly into the Specialist's Zone 2 brief.
+    """
+    if not evidence_pointers or not cwd or cap_tokens <= 0:
+        return ""
+
+    root_real = os.path.realpath(os.path.abspath(cwd))
+    cal = calibrator or default_calibrator()
+    used_tokens = 0
+    blocks = []
+    seen_keys = set()
+
+    for raw_ptr in evidence_pointers[:8]:
+        token = str(raw_ptr or "").strip()
+        if not token:
+            continue
+        # Allow entries like "pkg/mod.py:10-40 - helper note" by taking the leading path[:span] token.
+        lead = token.split()[0].rstrip(",;)")
+        match = _POINTER_SPAN_RE.match(lead)
+        if not match:
+            continue
+        rel_cand = match.group(1).lstrip("./")
+        if not rel_cand or rel_cand.startswith(".tfc"):
+            continue
+
+        joined = os.path.join(root_real, rel_cand)
+        real_target = os.path.realpath(joined)
+        if not (real_target.startswith(root_real + os.sep) and os.path.isfile(real_target)):
+            continue
+
+        start_s, end_s = match.group(2), match.group(3)
+        if start_s and end_s:
+            s_line = max(1, int(start_s))
+            e_line = max(s_line, min(s_line + 119, int(end_s)))
+        elif start_s:
+            anchor = max(1, int(start_s))
+            s_line = max(1, anchor - 20)
+            e_line = anchor + 35
+        else:
+            s_line = 1
+            e_line = 90
+
+        dedupe_key = (rel_cand, s_line, e_line)
+        if dedupe_key in seen_keys:
+            continue
+        seen_keys.add(dedupe_key)
+
+        try:
+            with open(real_target, "r", encoding="utf-8", errors="replace") as handle:
+                lines = handle.read().splitlines()
+        except OSError:
+            continue
+
+        total = len(lines)
+        start_idx = min(total, s_line - 1)
+        end_idx = min(total, e_line)
+        numbered = ["%6d|%s" % (idx + 1, lines[idx]) for idx in range(start_idx, end_idx)]
+        snippet = redact_text(
+            "[Pinned %s | lines %d-%d of %d]\n%s"
+            % (rel_cand, start_idx + 1 if total else 0, end_idx, total, "\n".join(numbered))
+        )
+        est = cal.estimate_text(snippet, model_id=model_id)
+        if used_tokens + est > cap_tokens:
+            remaining = cap_tokens - used_tokens
+            if remaining < 180:
+                break
+            max_chars = max(240, int(remaining * cal.ratio_for(model_id)))
+            snippet = snippet[:max_chars].rstrip() + "\n... [pinned slice trimmed to Zone 2 evidence cap]"
+            est = cal.estimate_text(snippet, model_id=model_id)
+
+        blocks.append(snippet)
+        used_tokens += est
+        if used_tokens >= cap_tokens:
+            break
+
+    if not blocks:
+        return ""
+    return "<pinned_evidence>\n%s\n</pinned_evidence>" % "\n\n".join(blocks)
+
+
+def _build_zone2_specialist_brief(
+    contract,
+    cwd,
+    artifact_store=None,
+    config=None,
+    home_dir=None,
+    trusted=False,
+    model_id=None,
+    calibrator=None,
+    inline_rules=None,
+    inline_skills=None,
+    hermetic=False,
+):
+    """Compile the Specialist's Zone 2 context (7-Part Contract + hydrated evidence + repo rules)."""
+    sections = ["## 7-Part Task Contract\n" + json.dumps(contract, indent=2, sort_keys=True)]
+
+    if artifact_store is not None and contract.get("locked_contracts"):
+        inlined = []
+        for cid in contract["locked_contracts"][:4]:
+            try:
+                body = artifact_store.get_text(cid)
+                inlined.append("[%s]\n%s" % (cid, body[:2000]))
+            except KeyError:
+                inlined.append("[%s]" % cid)
+        if inlined:
+            sections.append("## Locked Interface Contracts\n" + "\n\n".join(inlined))
+
+    ev_cap = int((config or {}).get("zone2_evidence_cap_tokens", 1500))
+    hydrated = _hydrate_evidence_pointers(
+        contract.get("evidence_pointers") or [],
+        cwd=cwd,
+        cap_tokens=ev_cap,
+        model_id=model_id,
+        calibrator=calibrator,
+    )
+    if hydrated:
+        sections.append("## Hydrated Evidence Slices\n" + hydrated)
+
+    role = contract["role"]
+    bare = bool((config or {}).get("bare"))
+    if not bare and not hermetic:
+        proj_addendum = load_project_role_addendum(role, cwd=cwd)
+        if proj_addendum:
+            sections.append("## Project Role Addendum\n" + proj_addendum)
+
+    proj_instructions = load_project_instructions(cwd=cwd, max_chars=4000)
+    if proj_instructions:
+        sections.append(proj_instructions)
+
+    always_rules = load_always_rules(
+        cwd=cwd,
+        home_dir=home_dir,
+        cap_tokens=int((config or {}).get("zone2_rules_cap_tokens") or 1800),
+        bare=bare,
+        trusted=trusted,
+        model_id=model_id,
+        inline_rules=inline_rules,
+        hermetic=hermetic,
+    )
+    if always_rules:
+        sections.append("## Workspace Rules\n" + always_rules)
+
+    extra_skills = format_progressive_skill_catalog(
+        role,
+        cwd=cwd,
+        home_dir=home_dir,
+        trusted=trusted,
+        bare=bare,
+        inline_skills=inline_skills,
+        hermetic=hermetic,
+    )
+    if extra_skills:
+        sections.append(extra_skills)
+
+    if cwd:
+        sections.append("Workspace Root: %s" % cwd)
+    return "\n\n".join(sections)
+
+
+def normalize_verifier_verdict(parsed):
+    """Map a V4a verifier object ``{passed, reason, next_action}`` onto the verdict schema.
+
+    V4a Slice D asks the clean-room verifier for exactly three keys, which are easier for
+    a model to fill faithfully than the generic seven-key verdict:
+
+        {"passed": false, "reason": "slugify('A  B') returns 'a--b'; the task wants 'a-b'",
+         "next_action": "Collapse repeated separators in slugify() before joining."}
+
+    It becomes ``status`` passed/failed, ``summary`` = reason, ``recommended_next`` =
+    next_action, and (when failed) ``uncertainties`` = [reason]. Dicts that already carry
+    ``status`` pass through untouched, so older verifier prompts keep working.
+    """
+    if not isinstance(parsed, dict) or "passed" not in parsed or "status" in parsed:
+        return parsed
+    raw_passed = parsed.get("passed")
+    if isinstance(raw_passed, str):
+        passed = raw_passed.strip().lower() in ("true", "yes", "pass", "passed")
+    else:
+        passed = bool(raw_passed)
+    reason = str(parsed.get("reason") or "").strip()
+    next_action = str(parsed.get("next_action") or "").strip()
+    return {
+        "status": "passed" if passed else "failed",
+        "summary": reason or ("Verifier passed." if passed else "Verifier failed without a stated reason."),
+        "artifacts_written": [],
+        "evidence": list(parsed.get("evidence") or []),
+        "locked_micro_decisions": [],
+        "uncertainties": [] if passed else [reason or "unspecified verifier failure"],
+        "recommended_next": "" if passed else next_action,
+    }
+
+
+def verifier_outcome(verdict):
+    """Return the plain V4a ``{passed, reason, next_action}`` dict for any verifier verdict.
+
+    Works on normalized verdicts (``status``/``summary``/``recommended_next``) so callers in
+    the strategist never need to know which prompt shape the verifier answered with.
+    A ``partial`` verdict (no verdict produced, for example cut off at its deadline) is
+    reported as not passed with an empty ``next_action``, which callers read as inconclusive.
+    """
+    v = verdict or {}
+    status = str(v.get("status") or "").strip().lower()
+    return {
+        "passed": status == "passed",
+        "reason": str(v.get("summary") or "").strip(),
+        "next_action": str(v.get("recommended_next") or "").strip(),
+        "inconclusive": status not in ("passed", "failed"),
+    }
+
+
+def _try_parse_inline_verdict(text):
+    """Extract a structured verdict JSON object from ``text`` if present.
+
+    Accepts the generic verdict (``status`` + ``summary``) and the V4a verifier object
+    (``passed`` + ``reason`` + ``next_action``), normalizing the latter.
+    """
+    raw = str(text or "").strip()
+    if not raw or "{" not in raw:
+        return None
+    # Prefer the trailing JSON object when prose precedes the closing verdict block.
+    last_brace = raw.rfind("{")
+    candidates = []
+    if last_brace > 0:
+        tail_ext = extract_balanced_json(raw[last_brace:])
+        if tail_ext:
+            candidates.append(tail_ext)
+    first_ext = extract_balanced_json(raw)
+    if first_ext and first_ext not in candidates:
+        candidates.append(first_ext)
+
+    for cand in reversed(candidates) if len(candidates) > 1 else candidates:
+        try:
+            parsed = json.loads(cand)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict) and "status" in parsed and "summary" in parsed:
+            return parsed
+        if isinstance(parsed, dict) and "passed" in parsed and ("reason" in parsed or "next_action" in parsed):
+            return normalize_verifier_verdict(parsed)
+    return None
+
+
+def strip_trailing_verdict_json(text):
+    """Return human-readable prose from ``text`` with trailing verdict JSON chrome removed."""
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    # Strip trailing fenced ```json ... ``` verdict block if present.
+    fenced_idx = raw.rfind("```")
+    if fenced_idx != -1:
+        open_fence = raw.rfind("```", 0, fenced_idx)
+        if open_fence != -1:
+            inner = raw[open_fence + 3:fenced_idx].strip()
+            if inner.lower().startswith("json"):
+                inner = inner[4:].strip()
+            try:
+                parsed = normalize_verifier_verdict(json.loads(inner))
+                if isinstance(parsed, dict) and "status" in parsed and "summary" in parsed:
+                    prose = raw[:open_fence].strip()
+                    return prose or str(parsed.get("summary") or "").strip()
+            except ValueError:
+                pass
+
+    # Strip bare trailing JSON object when it is a verdict dict.
+    extracted = _try_parse_inline_verdict(raw)
+    if extracted is not None:
+        json_str = extract_balanced_json(raw[raw.rfind("{"):]) or extract_balanced_json(raw)
+        if json_str and raw.rstrip().endswith(json_str):
+            prefix = raw[:raw.rfind(json_str)].strip()
+            if prefix:
+                return prefix
+            return str(extracted.get("summary") or "").strip()
+    return raw
+
+
+def _extract_specialist_verdict(
+    ephemeral_memory,
+    contract,
+    llm,
+    mutated_paths,
+    contracts_written,
+    artifact_store,
+    cwd,
+    config,
+    model_id=None,
+    calibrator=None,
+):
+    """Extract and cap the ``<=1,200``-token verdict dict and report any fallback THOUGHT usage."""
+    role = contract["role"]
+    last_msg = ephemeral_memory.last_asst_msg()
+    if isinstance(last_msg, dict):
+        final_resp = str(last_msg.get("content") or "").strip()
+    else:
+        final_resp = str(last_msg or "").strip()
+
+    raw_verdict = _try_parse_inline_verdict(final_resp)
+    thought_usage = None
+
+    skip_cold_thought = bool((config or {}).get("deterministic_fast_path_verdict", True)) and role != "verifier"
+    if raw_verdict is None and not skip_cold_thought and llm is not None and callable(getattr(llm, "call", None)):
+        msgs = ephemeral_memory.get_llm_msgs(format="openai")
+        tail_snippets = []
+        for m in msgs[-10:]:
+            tail_snippets.append("[%s] %s" % (m.get("role", "msg"), str(m.get("content") or "")[:500]))
+
+        verdict_mem = MEMORY()
+        thought = THOUGHT(
+            name="specialist_verdict",
+            llm=llm,
+            prompt=VERDICT_PROMPT_TEMPLATE,
+            template_mode="substitute",
+            include_history=False,
+            hold_msg=True,
+            max_retries=1,
+            output_schema=UPWARD_VERDICT_SCHEMA,
+        )
+        try:
+            verdict_mem = thought(
+                verdict_mem,
+                {
+                    "contract_json": json.dumps(contract, indent=2, sort_keys=True),
+                    "mutated_paths": ", ".join(mutated_paths + contracts_written) or "(none)",
+                    "final_response": final_resp[:2000],
+                    "recent_tail": "\n".join(tail_snippets),
+                },
+            )
+            last_u = getattr(llm, "last_usage", None)
+            if isinstance(last_u, dict):
+                thought_usage = dict(last_u)
+            outcome = verdict_mem.get_var("specialist_verdict_outcome") or {}
+            candidate = verdict_mem.get_var("specialist_verdict_result")
+            if outcome.get("ok") and isinstance(candidate, dict):
+                raw_verdict = dict(candidate)
+        except Exception:
+            raw_verdict = None
+
+    if raw_verdict is None:
+        default_status = "completed"
+        if role == "verifier":
+            # V4a: a verifier that produced no verdict (often cut off at its stage deadline)
+            # is inconclusive ("partial"), never an implicit pass.
+            lowered = final_resp.lower()
+            if "fail" in lowered or "defect" in lowered:
+                default_status = "failed"
+            else:
+                default_status = "partial"
+        raw_verdict = {
+            "status": default_status,
+            "summary": final_resp[:800] or ("Completed %s task %s." % (role, contract["task_id"])),
+            "artifacts_written": list(mutated_paths) + list(contracts_written),
+            "evidence": [],
+            "locked_micro_decisions": [],
+            "uncertainties": [],
+            "recommended_next": "",
+        }
+    else:
+        existing_arts = list(raw_verdict.get("artifacts_written") or [])
+        for path in list(mutated_paths) + list(contracts_written):
+            if path not in existing_arts:
+                existing_arts.append(path)
+        raw_verdict["artifacts_written"] = existing_arts
+
+    cap_tokens = int((config or {}).get("upward_verdict_cap_tokens") or 1200)
+    capped = validate_and_cap_verdict(
+        raw_verdict,
+        artifact_store=artifact_store,
+        cwd=cwd,
+        cap_tokens=cap_tokens,
+        model_id=model_id,
+        calibrator=calibrator,
+    )
+    return capped, thought_usage
+
+
+def execute_specialist_loop(
+    contract,
+    hop,
+    run_id,
+    llm,
+    model_spec,
+    config,
+    cwd,
+    artifact_store,
+    vector_index=None,
+    delegate_tool=None,
+    mcp_servers=None,
+    base_tree_hash=None,
+    epochs_dir=None,
+    home_dir=None,
+    trusted=False,
+    calibrator=None,
+    emit_event=None,
+    cancel_event=None,
+    stream_events=False,
+    agent_spec=None,
+    policy_engine=None,
+    hook_bus=None,
+    team_config=None,
+    hermetic_team=False,
+    stage_deadline_monotonic=None,
+):
+    """Instantiate a brand-new clean-room ``MEMORY()`` and run one Specialist to verdict.
+
+    ``stage_deadline_monotonic`` (V4a Slice A) is the absolute deadline for this specialist's
+    stage; it is bound onto the ``MMUAgent`` and its LLM. ``None`` keeps trial-only pacing.
+    """
+    role = contract["role"]
+    ephemeral_memory = MEMORY()
+    bare = bool((config or {}).get("bare"))
+    inline_rules = (team_config or {}).get("rules") if isinstance(team_config, dict) else None
+    inline_skills = (team_config or {}).get("skills") if isinstance(team_config, dict) else None
+
+    mutated_paths = []
+    contracts_written = []
+    file_snapshots = {}
+    resolved_model_id = (model_spec or {}).get("model")
+
+    runtime_ctx = {
+        "cwd": cwd,
+        "run_id": run_id,
+        "role": role,
+        "hop": hop,
+        "config": config,
+        "allowed_paths": contract.get("allowed_paths"),
+        "artifact_store": artifact_store,
+        "vector_index": vector_index,
+        "base_tree_hash": base_tree_hash,
+        "mutated_paths": mutated_paths,
+        "contracts_written": contracts_written,
+        "file_snapshots": file_snapshots,
+        "model_id": resolved_model_id,
+        "calibrator": calibrator,
+        "cancel": cancel_event,
+        "on_file_read": make_rule_injector(
+            cwd,
+            home_dir=home_dir,
+            bare=bare,
+            trusted=trusted,
+            inline_rules=inline_rules,
+            hermetic=bool(hermetic_team),
+        ),
+        "on_artifact": (
+            (lambda rec: emit_event({"type": "hotfix_artifact", **rec}))
+            if callable(emit_event)
+            else None
+        ),
+    }
+
+    tools = build_specialist_tools(
+        role=role,
+        runtime_ctx=runtime_ctx,
+        delegate_tool=delegate_tool,
+        mcp_servers=mcp_servers,
+        agent_spec=agent_spec,
+    )
+    if not bare and not hermetic_team:
+        from hotfix_harness.ext.tools_loader import build_unified_extra_tools
+
+        extra_tools = build_unified_extra_tools(
+            runtime_ctx=runtime_ctx,
+            mcp_servers=None,
+            cwd=cwd,
+            home_dir=home_dir,
+            trusted=trusted,
+            bare=False,
+        )
+        existing_names = {t.name for t in tools}
+        for et in extra_tools:
+            if et.name not in existing_names:
+                tools.append(et)
+                existing_names.add(et.name)
+
+    team_prompt = (agent_spec.get("system_prompt") or "") if isinstance(agent_spec, dict) else ""
+    team_seed = (agent_spec.get("seed_skill") or "") if isinstance(agent_spec, dict) else ""
+    custom_body = (
+        agent_spec.get("body")
+        if (agent_spec and agent_spec.get("scope") not in ("builtin", "team") and agent_spec.get("body"))
+        else ""
+    )
+    disposition = team_prompt or custom_body or load_role_disposition(role, cwd=cwd, home_dir=home_dir, zone1_frozen=True)
+    seed_skill = team_seed if (isinstance(agent_spec, dict) and "seed_skill" in agent_spec) else ("" if custom_body else load_seed_skill(role))
+
+    role_spec = {
+        "role": role,
+        "hop": hop,
+        "disposition": disposition,
+        "seed_skill": seed_skill,
+    }
+    zone2_brief = _build_zone2_specialist_brief(
+        contract=contract,
+        cwd=cwd,
+        artifact_store=artifact_store,
+        config=config,
+        home_dir=home_dir,
+        trusted=trusted,
+        model_id=resolved_model_id,
+        calibrator=calibrator,
+        inline_rules=inline_rules,
+        inline_skills=inline_skills,
+        hermetic=bool(hermetic_team),
+    )
+
+    hop_caps = list(config.get("hop_max_iterations") or [40, 36, 16, 8])
+    max_iters = hop_caps[min(hop, len(hop_caps) - 1)]
+
+    acceptance_text = "; ".join(contract.get("acceptance_checks") or ["Verify objective completion."])
+    if role == "verifier":
+        # V4a Slice D: the verifier answers with three keys; ``next_action`` feeds the warm
+        # repair prompt (then the debugger contract) when the audit fails.
+        task_prompt = (
+            "Execute Task %s (%s):\nObjective: %s\nAcceptance Checks: %s\n"
+            "State what you checked and what you observed first, then end your final message "
+            "with a single compact JSON object:\n"
+            '{"passed": true or false, "reason": "the decisive evidence, with file:line or check output", '
+            '"next_action": "if failed: the one concrete fix the builder should make; otherwise empty"}'
+        ) % (contract["task_id"], role, contract["objective"], acceptance_text)
+    else:
+        task_prompt = (
+            "Execute Task %s (%s):\nObjective: %s\nAcceptance Checks: %s\n"
+            "Provide a clear, direct explanation of your findings or changes first, then end your "
+            "final message with a single compact 4-key JSON object:\n"
+            '{"status": "completed", "blocked", or "partial", "summary": "concise findings with exact '
+            'file:line citations and check outputs", "artifacts_written": ["rel/path.py"], "uncertainties": []}'
+        ) % (contract["task_id"], role, contract["objective"], acceptance_text)
+    ephemeral_memory.add_msg("user", task_prompt)
+
+    agent = MMUAgent(
+        llm=llm,
+        tools=tools,
+        role_spec=role_spec,
+        config=config,
+        contract_or_rules=zone2_brief,
+        runtime_tail_fn=lambda ag, _m: {
+            "spec_accumulator": [contract["objective"]] + list(contract.get("acceptance_checks") or [])[:4],
+            "current_step": max(1, ag.iteration_count),
+            "max_steps": max_iters,
+        },
+        max_iterations=max_iters,
+        name="%s_%s" % (role, run_id),
+        agent_id=run_id,
+        model_spec=model_spec,
+        epochs_dir=epochs_dir,
+        vector_index=vector_index,
+        artifact_store=artifact_store,
+        calibrator=calibrator,
+        emit_event=emit_event,
+        cancel_event=cancel_event,
+        stream_events=stream_events,
+        allow=[t.name for t in tools],
+        policy_engine=policy_engine,
+        hook_bus=hook_bus,
+        stage_deadline_monotonic=stage_deadline_monotonic,
+    )
+
+    ephemeral_memory = agent(ephemeral_memory)
+
+    last_raw = ephemeral_memory.last_asst_msg()
+    raw_final_text = str(last_raw.get("content") or "") if isinstance(last_raw, dict) else str(last_raw or "")
+    prose_reply = strip_trailing_verdict_json(raw_final_text)
+
+    verdict, thought_usage = _extract_specialist_verdict(
+        ephemeral_memory=ephemeral_memory,
+        contract=contract,
+        llm=llm,
+        mutated_paths=mutated_paths,
+        contracts_written=contracts_written,
+        artifact_store=artifact_store,
+        cwd=cwd,
+        config=config,
+        model_id=resolved_model_id,
+        calibrator=calibrator,
+    )
+    if not prose_reply.strip():
+        prose_reply = str(verdict.get("summary") or "").strip()
+
+    combined_stats = dict(agent.stats)
+    if isinstance(thought_usage, dict):
+        p_tok = int(thought_usage.get("prompt_tokens") or thought_usage.get("input_tokens") or 0)
+        c_tok = int(thought_usage.get("completion_tokens") or thought_usage.get("output_tokens") or 0)
+        ca_tok = int(thought_usage.get("cached_tokens") or 0)
+        combined_stats["calls"] += 1
+        combined_stats["prompt_tokens"] += p_tok
+        combined_stats["completion_tokens"] += c_tok
+        combined_stats["cached_tokens"] += ca_tok
+        if (p_tok + c_tok) > combined_stats["peak_tokens"]:
+            combined_stats["peak_tokens"] = p_tok + c_tok
+        combined_stats["cost_usd"] = round(
+            combined_stats["cost_usd"] + price_usage(thought_usage, model_spec),
+            6,
+        )
+
+    return {
+        "agent": agent,
+        "memory": ephemeral_memory,
+        "verdict": verdict,
+        "prose_reply": prose_reply,
+        "mutated_paths": mutated_paths,
+        "contracts_written": contracts_written,
+        "file_snapshots": file_snapshots,
+        "stats": combined_stats,
+        "telemetry_history": list(agent.telemetry_history),
+        "tool_names": [t.name for t in tools],
+    }
+
+
+def continue_warm_specialist_loop(
+    agent,
+    memory,
+    contract,
+    repair_prompt,
+    llm,
+    model_spec,
+    mutated_paths,
+    contracts_written,
+    artifact_store,
+    cwd,
+    config,
+    max_extra_iters=6,
+    calibrator=None,
+    stage_deadline_monotonic=None,
+):
+    """Continue an existing specialist ``MMUAgent`` + ``MEMORY`` in-place to preserve KV cache.
+
+    Appends one warm ``user`` repair directive at the tail of the existing Zone-3 history
+    so Tier-1 deterministic check failures are fixed inside the builder's warm prefix
+    rather than spawning a cold-prefix debugger specialist.
+    """
+    before_stats = dict(agent.stats)
+    # V4a: the repair runs under its own stage deadline; reset the per-run nudge counters
+    # so green closure can fire again for edits made during this repair pass.
+    agent.set_stage_deadline(stage_deadline_monotonic)
+    agent.green_closure_nudges = 0
+    memory.add_msg("user", str(repair_prompt or "").strip())
+
+    prev_max = agent.max_iterations
+    agent.max_iterations = max(1, int(max_extra_iters or 6))
+    try:
+        memory = agent(memory)
+    finally:
+        agent.max_iterations = prev_max
+
+    last_raw = memory.last_asst_msg()
+    raw_final_text = str(last_raw.get("content") or "") if isinstance(last_raw, dict) else str(last_raw or "")
+    prose_reply = strip_trailing_verdict_json(raw_final_text)
+
+    resolved_model_id = (model_spec or {}).get("model") or getattr(llm, "model", None)
+    verdict, thought_usage = _extract_specialist_verdict(
+        ephemeral_memory=memory,
+        contract=contract,
+        llm=llm,
+        mutated_paths=mutated_paths,
+        contracts_written=contracts_written,
+        artifact_store=artifact_store,
+        cwd=cwd,
+        config=config,
+        model_id=resolved_model_id,
+        calibrator=calibrator,
+    )
+    if not prose_reply.strip():
+        prose_reply = str(verdict.get("summary") or "").strip()
+
+    # Compute exact delta stats for this warm continuation pass so callers do not double-count.
+    after_stats = dict(agent.stats)
+    delta_stats = {
+        "calls": max(0, int(after_stats.get("calls", 0)) - int(before_stats.get("calls", 0))),
+        "prompt_tokens": max(0, int(after_stats.get("prompt_tokens", 0)) - int(before_stats.get("prompt_tokens", 0))),
+        "completion_tokens": max(0, int(after_stats.get("completion_tokens", 0)) - int(before_stats.get("completion_tokens", 0))),
+        "cached_tokens": max(0, int(after_stats.get("cached_tokens", 0)) - int(before_stats.get("cached_tokens", 0))),
+        "peak_tokens": int(after_stats.get("peak_tokens", 0)),
+        "cost_usd": round(max(0.0, float(after_stats.get("cost_usd", 0.0)) - float(before_stats.get("cost_usd", 0.0))), 6),
+    }
+    if isinstance(thought_usage, dict):
+        p_tok = int(thought_usage.get("prompt_tokens") or thought_usage.get("input_tokens") or 0)
+        c_tok = int(thought_usage.get("completion_tokens") or thought_usage.get("output_tokens") or 0)
+        ca_tok = int(thought_usage.get("cached_tokens") or 0)
+        delta_stats["calls"] += 1
+        delta_stats["prompt_tokens"] += p_tok
+        delta_stats["completion_tokens"] += c_tok
+        delta_stats["cached_tokens"] += ca_tok
+        if (p_tok + c_tok) > delta_stats["peak_tokens"]:
+            delta_stats["peak_tokens"] = p_tok + c_tok
+        delta_stats["cost_usd"] = round(delta_stats["cost_usd"] + price_usage(thought_usage, model_spec), 6)
+
+    return {
+        "agent": agent,
+        "memory": memory,
+        "verdict": verdict,
+        "prose_reply": prose_reply,
+        "mutated_paths": list(mutated_paths),
+        "contracts_written": list(contracts_written),
+        "stats": delta_stats,
+    }

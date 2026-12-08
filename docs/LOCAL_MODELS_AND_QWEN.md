@@ -1,0 +1,1 @@
+Packaged catalogs live in hotfix_harness/data/models.json with OpenRouter presets and local OpenAI-compatible backends (MLX :8741, vLLM :8000, SGLang :30000, llama.cpp :8080, Ollama :11434) using qwen-chat-template compat for Qwen 3.8 and Qwen 4.

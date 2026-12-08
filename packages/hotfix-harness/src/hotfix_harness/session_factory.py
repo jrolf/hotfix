@@ -1,0 +1,293 @@
+"""Shared session wiring for harness CLI, RPC server, and hotfix-coder clients."""
+
+import getpass
+import json
+import os
+import sys
+
+from hotfix_harness.llm_factory import build_dm, build_embed, build_llm
+from hotfix_harness.graph.worktree import WorktreeManager
+from hotfix_harness.roles.strategist import StrategistSession
+from hotfix_harness.schedule import ChronService, InboxStore
+from hotfix_harness.sovereignty import (
+    AuditLedger,
+    CapabilityGate,
+    delete_secret,
+    is_repo_trusted,
+    list_secret_names,
+    register_env_secrets,
+    revoke_repo_trust,
+    set_secret,
+    trust_repo,
+)
+
+
+def make_runtime_llm_builder(config):
+    """Return a ``llm_builder(role=...) -> (llm, model_spec)`` closure from ``config``."""
+
+    def _builder(role=None):
+        return build_llm(config, role=role or "strategist")
+
+    return _builder
+
+
+def build_session(
+    cwd,
+    config,
+    session_id="default",
+    emit_event=None,
+    cancel_event=None,
+    stream_events=False,
+    team_config=None,
+    hermetic_team=False,
+):
+    """Wire ``StrategistSession`` with audit, capability, worktree, and optional MCP tools."""
+    register_env_secrets()
+    ledger = AuditLedger()
+    cap_gate = CapabilityGate(ledger=ledger)
+    wt_mgr = WorktreeManager(cwd=cwd)
+    trusted = is_repo_trusted(cwd)
+
+    resolved_team = team_config
+    if resolved_team is not None:
+        from hotfix_harness.team import apply_team_to_runtime_config
+
+        config = apply_team_to_runtime_config(config, resolved_team)
+
+    llm_builder = make_runtime_llm_builder(config)
+    dm_client = None
+    if config.get("decision_provider"):
+        root_llm, _ = llm_builder(role="strategist")
+        dm_client = build_dm(root_llm, config=config)
+    embed_client = build_embed(config)
+
+    from hotfix_harness.ext.tools_loader import load_all_mcp_specs
+
+    bare = bool(config.get("bare"))
+    mcp_servers = list(config.get("mcp_servers") or [])
+    if not bare and not hermetic_team:
+        mcp_servers.extend(load_all_mcp_specs(cwd=cwd, trusted=trusted, bare=False))
+
+    return StrategistSession(
+        cwd=cwd,
+        llm_builder=llm_builder,
+        config=config,
+        session_id=session_id,
+        dm=dm_client,
+        embed_model=embed_client,
+        mcp_servers=mcp_servers,
+        capability_gate=cap_gate,
+        worktree_manager=wt_mgr,
+        trusted=trusted,
+        emit_event=emit_event,
+        cancel_event=cancel_event,
+        stream_events=stream_events,
+        team_config=resolved_team,
+        hermetic_team=bool(hermetic_team),
+    )
+
+
+def switch_argv(pending, cwd):
+    """Return argv to continue the conversation in another installed Hotfix build."""
+    argv = [pending["bin"], "--cwd", cwd, "--session-mode", pending["mode"]]
+    if pending.get("session_id"):
+        argv.extend(["--resume", pending["session_id"]])
+    return argv
+
+
+def resolve_resume_target(engine, resume):
+    """Return the session id ``--resume`` refers to (``latest`` = newest saved), or ``""``."""
+    if resume and resume != "latest":
+        return str(resume)
+    rows = engine.list_sessions()
+    if rows:
+        return rows[0]["session_id"]
+    return ""
+
+
+def handle_management_subcommand(argv, cwd, config):
+    """Execute secrets, trust, inbox, chron, ledger, migrate-tfc, and related commands."""
+    sub = argv[0]
+    rest = argv[1:]
+
+    if sub == "secrets":
+        action = rest[0] if rest else "list"
+        if action == "list":
+            for name in list_secret_names():
+                print(name)
+            return 0
+        if action == "set" and len(rest) >= 2:
+            val = rest[2] if len(rest) >= 3 else getpass.getpass("Secret value for %s: " % rest[1])
+            set_secret(rest[1], val)
+            print("Saved secret %s (mode 0600)." % rest[1])
+            return 0
+        if action == "delete" and len(rest) >= 2:
+            removed = delete_secret(rest[1])
+            print("Deleted %s." % rest[1] if removed else "Not found: %s" % rest[1])
+            return 0
+        sys.stderr.write("Usage: hotfix-harness secrets [list | set <NAME> [VALUE] | delete <NAME>]\n")
+        return 2
+
+    if sub == "migrate-tfc":
+        from hotfix_harness.sovereignty.migrate import migrate_from_tfc
+
+        report = migrate_from_tfc()
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0 if report.get("ok") else 1
+
+    if sub == "trust":
+        action = rest[0] if rest else "status"
+        ledger = AuditLedger()
+        if action == "status":
+            print(json.dumps({"cwd": cwd, "trusted": is_repo_trusted(cwd)}))
+            return 0
+        if action == "grant":
+            real = trust_repo(cwd, ledger=ledger)
+            print("Trusted repository: %s" % real)
+            return 0
+        if action == "revoke":
+            revoke_repo_trust(cwd, ledger=ledger)
+            print("Revoked trust for: %s" % cwd)
+            return 0
+        sys.stderr.write("Usage: hotfix-harness trust [status | grant | revoke]\n")
+        return 2
+
+    if sub == "inbox":
+        inbox = InboxStore()
+        action = rest[0] if rest else "list"
+        if action == "list":
+            print(json.dumps(inbox.list_items(), indent=2, sort_keys=True))
+            return 0
+        if action == "reply" and len(rest) >= 3:
+            item_id = rest[1]
+            answer = " ".join(rest[2:])
+
+            def _resume_runner(mem, decision):
+                item = inbox.get_item(item_id)
+                sess = build_session(item["cwd"], config, session_id=item["session_id"])
+                sess.memory = mem
+                out = sess.run_turn("User answered suspended question: %s" % decision)
+                return {"memory": sess.memory, "turn": out}
+
+            res = inbox.resolve_item(item_id, answer, _resume_runner)
+            print(json.dumps({"resolved": res["item"]["item_id"], "status": res["item"]["status"]}, indent=2))
+            return 0
+        sys.stderr.write("Usage: hotfix-harness inbox [list | reply <ITEM_ID> <ANSWER>]\n")
+        return 2
+
+    if sub == "chron":
+        svc = ChronService(cwd=cwd, llm_builder=make_runtime_llm_builder(config), config=config)
+        action = rest[0] if rest else "list"
+        if action == "list":
+            print(json.dumps(svc.list_jobs(), indent=2, sort_keys=True))
+            return 0
+        if action == "add" and len(rest) >= 3:
+            rec = svc.add_durable_job(name=rest[1], prompt=rest[2], every=int(rest[3]) if len(rest) >= 4 else 3600)
+            print(json.dumps(rec, indent=2, sort_keys=True))
+            return 0
+        if action == "run" and len(rest) >= 2:
+            out = svc.fire_now(rest[1])
+            print(json.dumps(out.get("chron_result"), indent=2, sort_keys=True))
+            return 0
+        sys.stderr.write("Usage: hotfix-harness chron [list | add <NAME> <PROMPT> [EVERY_SEC] | run <NAME>]\n")
+        return 2
+
+    if sub == "ledger":
+        verdict = AuditLedger().verify_chain()
+        print(json.dumps(verdict, indent=2, sort_keys=True))
+        return 0 if verdict["valid"] else 1
+
+    if sub == "import":
+        from hotfix_harness.ext.importer import apply_import, diff_imports, scan_external_configs
+
+        action = rest[0] if rest else "scan"
+        scope = "both"
+        force = False
+        idx = 1
+        while idx < len(rest):
+            tok = rest[idx]
+            if tok == "--scope" and idx + 1 < len(rest):
+                scope = rest[idx + 1]
+                idx += 2
+            elif tok == "--force":
+                force = True
+                idx += 1
+            else:
+                idx += 1
+        if action == "scan":
+            print(json.dumps(scan_external_configs(cwd=cwd, scope=scope), indent=2, sort_keys=True))
+            return 0
+        if action == "apply":
+            print(json.dumps(apply_import(cwd=cwd, scope=scope, force=force), indent=2, sort_keys=True))
+            return 0
+        if action == "diff":
+            print(json.dumps(diff_imports(cwd=cwd, scope=scope), indent=2, sort_keys=True))
+            return 0
+        sys.stderr.write("Usage: hotfix import [scan | apply | diff] [--scope user|project|both] [--force]\n")
+        return 2
+
+    if sub == "evolve":
+        from hotfix_harness.ext.evolution import evolution_status, rollback_last_evolution
+
+        engine_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        action = rest[0] if rest else "status"
+        if action == "status":
+            print(json.dumps(evolution_status(engine_root), indent=2, sort_keys=True))
+            return 0
+        if action == "rollback":
+            res = rollback_last_evolution(engine_root)
+            print(json.dumps(res, indent=2, sort_keys=True))
+            return 0 if res.get("ok") else 1
+        sys.stderr.write("Usage: hotfix evolve [status | rollback]\n")
+        return 2
+
+    if sub == "team":
+        from hotfix_harness.team import (
+            diff_team_configs,
+            export_team_config,
+            resolve_team_config,
+            validate_team_config,
+        )
+
+        action = rest[0] if rest else "show"
+        trusted = is_repo_trusted(cwd)
+        if action == "show":
+            print(json.dumps(resolve_team_config(cwd=cwd, trusted=trusted), indent=2, sort_keys=True))
+            return 0
+        if action == "export":
+            delta = "--delta" in rest[1:]
+            out_path = None
+            idx = 1
+            while idx < len(rest):
+                if rest[idx] in ("-o", "--output") and idx + 1 < len(rest):
+                    out_path = rest[idx + 1]
+                    idx += 2
+                else:
+                    idx += 1
+            exported = export_team_config(cwd=cwd, trusted=trusted, delta=delta)
+            payload = json.dumps(exported, indent=2, sort_keys=True) + "\n"
+            if out_path:
+                with open(out_path, "w", encoding="utf-8") as handle:
+                    handle.write(payload)
+                print("Exported portable team config to %s" % out_path)
+            else:
+                sys.stdout.write(payload)
+            return 0
+        if action == "validate" and len(rest) >= 2:
+            try:
+                resolved = resolve_team_config(team_path=rest[1], cwd=cwd, trusted=trusted)
+                verdict = validate_team_config(resolved)
+                print(json.dumps(verdict, indent=2, sort_keys=True))
+                return 0 if verdict["ok"] else 1
+            except Exception as exc:
+                print(json.dumps({"ok": False, "errors": [str(exc)], "warnings": []}, indent=2, sort_keys=True))
+                return 1
+        if action == "diff" and len(rest) >= 3:
+            ta = resolve_team_config(team_path=rest[1], cwd=cwd, trusted=trusted)
+            tb = resolve_team_config(team_path=rest[2], cwd=cwd, trusted=trusted)
+            print(json.dumps(diff_team_configs(ta, tb), indent=2, sort_keys=True))
+            return 0
+        sys.stderr.write("Usage: hotfix team [show | export [--delta] [--output PATH] | validate PATH | diff A B]\n")
+        return 2
+
+    return None
