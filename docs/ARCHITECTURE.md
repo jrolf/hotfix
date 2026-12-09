@@ -1,6 +1,6 @@
 # Hotfix V4a Design
 
-This document records what V4a changes relative to `tf-coder-v3c` (commit `6d408c2`), why each change exists, and how to switch each one off for an ablation. The evidence behind every decision lives in the strategy report: [`HARNESS/docs/research/tfc-v4a-strategy-report.md`](/Users/alice). Read its sections 3 (failure anatomy) and 6 (architecture) first.
+This document records what V4a changes relative to `tf-coder-v3c` (commit `6d408c2`), why each change exists, and how to switch each one off for an ablation. For the next-generation V5 synthesis built on top of V4a-V4c, see [`HOTFIX_V5_MASTER_PLAN.md`](HOTFIX_V5_MASTER_PLAN.md).
 
 ## Problem in One Paragraph
 
