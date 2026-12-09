@@ -12,6 +12,7 @@ from hotfix_harness.tools.common import (
     check_abort,
     check_path_lease,
     finalize_tool_output,
+    is_scratch_rel_label,
     resolve_workspace_path,
 )
 
@@ -48,7 +49,13 @@ def make_write_tool(runtime_ctx):
             check_abort(runtime_ctx)
             if not isinstance(content, str):
                 raise ToolError("content must be a string.")
-            abs_path, rel_path = resolve_workspace_path(runtime_ctx["cwd"], path)
+            abs_path, rel_path = resolve_workspace_path(
+                runtime_ctx["cwd"],
+                path,
+                allow_scratch=True,
+                scratch_root=runtime_ctx.get("scratch_root"),
+                config=runtime_ctx.get("config"),
+            )
             check_path_lease(
                 rel_path,
                 runtime_ctx.get("allowed_paths"),
@@ -56,14 +63,16 @@ def make_write_tool(runtime_ctx):
                 config=runtime_ctx.get("config"),
             )
 
-            snapshots = runtime_ctx.get("file_snapshots")
-            if isinstance(snapshots, dict):
-                remember_file(snapshots, runtime_ctx.get("run_id") or "default", abs_path)
+            if not is_scratch_rel_label(rel_path):
+                snapshots = runtime_ctx.get("file_snapshots")
+                if isinstance(snapshots, dict):
+                    remember_file(snapshots, runtime_ctx.get("run_id") or "default", abs_path)
 
             _atomic_write(abs_path, content)
-            mut_list = runtime_ctx.get("mutated_paths")
-            if isinstance(mut_list, list) and rel_path not in mut_list:
-                mut_list.append(rel_path)
+            if not is_scratch_rel_label(rel_path):
+                mut_list = runtime_ctx.get("mutated_paths")
+                if isinstance(mut_list, list) and rel_path not in mut_list:
+                    mut_list.append(rel_path)
 
             line_count = len(content.splitlines())
             msg = "Wrote %s (%d lines, %d bytes)." % (rel_path, line_count, len(content.encode("utf-8")))

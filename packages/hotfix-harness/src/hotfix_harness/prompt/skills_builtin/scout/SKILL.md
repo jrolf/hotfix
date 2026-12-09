@@ -1,6 +1,8 @@
+---
 name: repo-recon
-roles: scout
+roles: [scout]
 trigger: Fast symbol-first repository discovery and caller tracing
+---
 
 - Run `repo_map` with a concise concept query first to identify high-centrality modules before opening files.
 - Prefer `grep` for exact symbol definitions and import sites over sequential full-file reads.

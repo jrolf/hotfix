@@ -1,6 +1,6 @@
 # Hotfix V5c (`hfx-v5c`) Master Plan
 
-Status: execution active (decisions settled in section 10; Slice 0 V5b baseline repair and full 50-task readout completed Dec 9 2026). Base build: V5b (`0.7.0`). Predecessor plan: [HOTFIX_V5_MASTER_PLAN.md](HOTFIX_V5_MASTER_PLAN.md). Physics reference: [SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md](SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md). Recon standard: [FILESYSTEM_RECONNAISSANCE_PLAYBOOK.md](FILESYSTEM_RECONNAISSANCE_PLAYBOOK.md).
+Status: engineering complete through Slice 6; Slice 7 certification in progress (decisions settled in section 10; Slice 0 V5b baseline repair and full 50-task readout completed Dec 9 2026). Base build: V5b (`0.7.0`). Active build: V5c (`0.8.0`, branch `v5c`). Predecessor plan: [HOTFIX_V5_MASTER_PLAN.md](HOTFIX_V5_MASTER_PLAN.md). Physics reference: [SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md](SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md). Recon standard: [FILESYSTEM_RECONNAISSANCE_PLAYBOOK.md](FILESYSTEM_RECONNAISSANCE_PLAYBOOK.md).
 
 ## 1. Bottom line
 
@@ -293,10 +293,23 @@ All cells follow the SAGE protocol: `SAGE-50-V1` only, `qwen/qwen4-35b-a3b` pinn
 | 3. Shell and turn economy (W3, W4) | Governor normalization, `cd` strip, grep rewrite, in-place edit redirect, read dedup, batching reminder. | `tools/bash_scoped.py`, `tools/read_slice.py`, `roles/mmu_agent.py`, `prompt/roles/builder.md` | Replay of the V5a command corpus: the governor classifies the 305 previously missed search commands, and no executable command is misclassified. |
 | 4. Routing and scout contract (W1, W2, W6) | Lanes, route events, structured scout map, narrowed lease with one widening, builder delegation rule, role skill bullets in bare mode, delegation caps. | `roles/strategist.py`, `roles/gateway.py`, `roles/contracts.py`, `prompt/roles/*.md`, `prompt/skills.py` | Scripted-model tests for each lane and for lease denial. Docker-tier run meets the first four gates. |
 | 5. Independent verification (W5, second half) | Reproduce-first on Lane B, acceptance author behind a flag, failure-typed repair, repair rollback. | `roles/strategist.py`, `prompt/agents_builtin/`, `config.py` | A/B on the 24 local tasks, flag on and off, two runs each. Keep the author only if strict passes or target-test totals improve beyond the spread and median tokens rise by less than 25%. |
-| 6. Task-shape work (W7) | Probe memory watchdog, SciCode checkpoint experiment. | `tools/bash_scoped.py`, `mmu/epoch.py` | Zero external memory kills. The SciCode checkpoint is kept only if cap-bound SciCode trials fall without losing `sage_scicode_007`. |
+| 6. Task-shape work (W7) | Probe memory watchdog, SciCode checkpoint experiment. | `tools/bash_scoped.py`, `mmu/epoch.py`, `roles/mmu_agent.py` | Zero external memory kills. The SciCode checkpoint is kept only if cap-bound SciCode trials fall without losing `sage_scicode_007`. |
 | 7. Certification | Full `hfx-v5c` cell twice, then the five-model cells. | `sage-bench` adapter registration | Section 8 table filled in. |
 
-Slices 1 to 3 do not depend on the V5b readout and can start now. Slice 4 should wait for it, because the readout decides whether the scout needs a wave and how tight the lease can be.
+### Implementation status (Dec 9 2026)
+
+| Slice | Status | Notes |
+|---|---|---|
+| 0 | Done | V5b cell repaired and readout written into sections 3 and 8. |
+| 1 | Done | Branch `v5c`, version `0.8.0`, frozen-build forge + resume source-hash guard, per-trial scratch root, Darwin loopback-only isolation in `sage-bench`, full tool-arg / `result_prefix` / `error_code` telemetry. |
+| 2 | Done | Critic workspace/`$TMPDIR` injection, scratch writes in `run_checks`, guaranteed JSON verdict (`inconclusive` fallback), report length-bucket fix. Spot-check: `0` location/temp failures and `0` lost verdicts on `v5c_slice2_local24`. |
+| 3 | Done | Recon governor normalization, no-op `cd` strip, unscoped recursive shell `grep` rewrite, in-place `sed`/`perl` redirect to `edit`, `read_slice` dedup, one-time batching reminder, tighter Lane B draft gate. |
+| 4 | Done | Lanes A/B/C/T with route/readiness events, structured Scout map + JSON synthesis turn, narrowed package leases with one widening, builder Delegation Rule 12, bare-mode skill bullets, per-builder delegation caps. Spot-check on `v5c_slice4_docker26`: `19/20` (`95%`) Lane B narrowed leases; Docker pre-edit token share `17.8%`. |
+| 5 | Done | Lane B reproduce-first, dormant acceptance author behind `enable_acceptance_author=False`, failure-typed repair (warm builder vs fresh debugger), repair rollback on lowered passes. Debugger also receives `write` so full-file repairs are possible. |
+| 6 | Done | Child process-group memory watchdog (`shell_memory_watchdog_mb=2800`, `Error [MEMORY_WATCHDOG]`, exit `137`). SciCode verified-substep epoch checkpoint behind `enable_scicode_substep_checkpoint=False` (opt-in A/B; default preserves prefix cache). Per-session `TokenCalibrator` so interactive Zone 1 freeze is not poisoned by concurrent eval EMA updates. |
+| 7 | In progress | Adapter already registered (`hfx-v5c`). Remaining: freeze clean build, 1-task preflight, two full `SAGE-50-V1` cells, fill section 8, then five-model cells after explicit approval. |
+
+Slices 1 to 6 are complete in code and unit tests. Slice 7 is the only remaining work.
 
 Each slice adds a test file in the pattern of `tests/test_v5b_forensic_fixes.py` and keeps the package rules: `hotfix_harness` imports only the standard library, `thoughtflow`, and `numpy`, and no tracked file carries machine paths, hostnames, or personal backend bans.
 

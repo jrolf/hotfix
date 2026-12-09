@@ -47,19 +47,111 @@ def check_abort(runtime_ctx):
         raise ToolError("Operation aborted.")
 
 
-def resolve_workspace_path(cwd, path_arg, allow_self_read=False, home_dir=None, engine_root=None):
-    """Resolve ``path_arg`` inside ``cwd`` (or read-only ``@self/`` / ``~/.hotfix/`` when allowed).
+def resolve_scratch_root(config=None, env=None):
+    """Return the active per-trial private scratch directory when configured, else ``None``.
 
+    Reads ``config['scratch_root']`` or ``HOTFIX_SCRATCH_DIR`` so ``/tmp`` writes and scratch
+    probes stay isolated per trial and never enter workspace ``git diff`` or shared host ``/tmp``.
+    Never consults ``eval_enforcement`` directly on generic system ``TMPDIR``, keeping
+    interactive conversation wire prompts 100% invariant and preserving ``_verifier_scratch_dir``
+    fallback when ``HOTFIX_SCRATCH_DIR`` is unset.
+    """
+    cfg = config if isinstance(config, dict) else {}
+    cfg_scratch = str(cfg.get("scratch_root") or "").strip()
+    if cfg_scratch:
+        return os.path.realpath(os.path.abspath(cfg_scratch))
+    env_map = env if isinstance(env, dict) else os.environ
+    explicit = str(env_map.get("HOTFIX_SCRATCH_DIR") or "").strip()
+    if explicit:
+        return os.path.realpath(os.path.abspath(explicit))
+    return None
+
+
+def is_scratch_rel_label(rel_path):
+    """Return True when ``rel_path`` is a ``@scratch/...`` label inside the trial scratch root."""
+    s = str(rel_path or "").strip()
+    return s == "@scratch" or s.startswith("@scratch/")
+
+
+def rewrite_shell_tmp_to_scratch(command, scratch_root):
+    """Rewrite host ``/tmp`` and ``/private/tmp`` tokens in ``command`` to ``scratch_root``.
+
+    Leaves container wrapper commands (``./tb_exec`` / ``docker exec``) untouched because
+    ``/tmp`` inside a container refers to the container's own filesystem.
+    """
+    cmd_str = str(command or "")
+    if not cmd_str or not scratch_root:
+        return cmd_str
+    if "tb_exec" in cmd_str or "docker exec" in cmd_str or "docker compose" in cmd_str:
+        return cmd_str
+    s_real = os.path.abspath(scratch_root).rstrip("/")
+    if s_real in ("/tmp", "/private/tmp"):
+        return cmd_str
+    import re as _re
+
+    def _sub_tmp(match):
+        prefix = match.group(1)
+        tail = match.group(2)
+        return "%s%s%s" % (prefix, s_real, tail)
+
+    # Match `/private/tmp` or `/tmp` preceded by start-of-string, whitespace, quotes, `=`, `>`, `<`, `(`, `:`.
+    # Replace only the `/private/tmp` or `/tmp` prefix; the lookahead keeps any `/subpath` intact in place.
+    return _re.sub(
+        r"""(^|[\s'"=><(:])(?:/private/tmp|/tmp)(?=$|/|\s|['";&|><)])""",
+        lambda m: "%s%s" % (m.group(1), s_real),
+        cmd_str,
+    )
+
+
+def resolve_workspace_path(
+    cwd,
+    path_arg,
+    allow_self_read=False,
+    allow_scratch=False,
+    scratch_root=None,
+    config=None,
+    home_dir=None,
+    engine_root=None,
+):
+    """Resolve ``path_arg`` inside ``cwd`` (or ``@scratch/`` / ``/tmp`` / ``@self/`` when allowed).
+
+    When ``allow_scratch=True`` and a per-trial ``scratch_root`` is active:
+      - ``@scratch/<subpath>``, ``/tmp/<subpath>``, ``/private/tmp/<subpath>``, or paths directly
+        inside ``scratch_root`` resolve safely inside ``scratch_root`` and return a ``@scratch/...``
+        label so ``write``, ``edit``, and ``read_slice`` work seamlessly without touching ``cwd``.
     When ``allow_self_read=True``:
       - ``@self``, ``@self/<subpath>``, or ``@self/hotfix_harness/<subpath>`` resolves inside
         ``harness_package_root()`` regardless of ``cwd``.
       - Paths inside ``hotfix_home()`` (except ``secrets.json``, ``.env``, and private keys) may be read.
-    When ``allow_self_read=False`` (all write/edit tools), any ``@self`` or out-of-workspace path is
-    strictly rejected.
     """
     if not path_arg or not str(path_arg).strip():
         raise ToolError("path must be a non-empty string.")
     raw = str(path_arg).strip()
+
+    eff_scratch = scratch_root or (resolve_scratch_root(config=config) if allow_scratch else None)
+    if allow_scratch and eff_scratch:
+        os.makedirs(eff_scratch, exist_ok=True)
+        scratch_real = os.path.realpath(os.path.abspath(eff_scratch))
+        mapped_sub = None
+        if raw == "@scratch" or raw.startswith("@scratch/"):
+            mapped_sub = raw[len("@scratch"):].lstrip("/")
+        elif raw == "/tmp" or raw.startswith("/tmp/"):
+            mapped_sub = raw[len("/tmp"):].lstrip("/")
+        elif raw == "/private/tmp" or raw.startswith("/private/tmp/"):
+            mapped_sub = raw[len("/private/tmp"):].lstrip("/")
+
+        if mapped_sub is not None:
+            joined_s = os.path.join(scratch_real, mapped_sub) if mapped_sub else scratch_real
+            parent_s = os.path.realpath(os.path.dirname(joined_s))
+            target_s = (
+                os.path.realpath(joined_s)
+                if os.path.exists(joined_s)
+                else os.path.join(parent_s, os.path.basename(joined_s))
+            )
+            if target_s != scratch_real and not target_s.startswith(scratch_real + os.sep):
+                raise ToolError("Scratch path %r escapes private trial scratch root." % path_arg)
+            rel_s = os.path.relpath(target_s, scratch_real).replace(os.sep, "/")
+            return target_s, ("@scratch" if rel_s == "." else ("@scratch/" + rel_s))
 
     if raw == "@self" or raw.startswith("@self/"):
         if not allow_self_read:
@@ -94,6 +186,12 @@ def resolve_workspace_path(cwd, path_arg, allow_self_read=False, home_dir=None, 
             raise ToolError("Access denied: %r is a protected credential store." % os.path.basename(target_real))
         rel_path = os.path.relpath(target_real, root_real).replace(os.sep, "/")
         return target_real, rel_path
+
+    if allow_scratch and eff_scratch:
+        scratch_real = os.path.realpath(os.path.abspath(eff_scratch))
+        if target_real == scratch_real or target_real.startswith(scratch_real + os.sep):
+            rel_s = os.path.relpath(target_real, scratch_real).replace(os.sep, "/")
+            return target_real, ("@scratch" if rel_s == "." else ("@scratch/" + rel_s))
 
     if allow_self_read:
         self_root = os.path.realpath(os.path.abspath(engine_root)) if engine_root else harness_package_root()
@@ -153,6 +251,8 @@ def _strip_dot_slash(path_str):
 
 def check_path_lease(rel_path, allowed_paths, cwd=None, config=None):
     """Verify ``rel_path`` matches ``allowed_paths`` and does not touch ``.hotfix/``, ``.tfc/``, ``@self/``, or baseline tests."""
+    if is_scratch_rel_label(rel_path):
+        return
     normalized = _strip_dot_slash(rel_path)
     if normalized in (".tfc", ".hotfix") or normalized.startswith((".tfc/", ".hotfix/")):
         raise ToolError("Direct mutation of .hotfix/ or .tfc/ internal harness state is not permitted.")
@@ -189,7 +289,9 @@ def check_path_lease(rel_path, allowed_paths, cwd=None, config=None):
             return
 
     raise ToolError(
-        "Write denied: %r is outside this specialist's allowed_paths lease (%s)."
+        "Error [LEASE_DENIED]: Write denied because %r is outside this specialist's allowed_paths lease (%s). "
+        "Delegate at most one scout(objective=...) if you need to localize an out-of-lease caller, or finish and "
+        "list the exact required path in uncertainties so the Strategist can widen the lease."
         % (normalized, ", ".join(patterns))
     )
 

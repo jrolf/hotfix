@@ -15,6 +15,7 @@ cloning, isolated verification, and atomic session handoff:
 """
 
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -22,6 +23,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 
 from hotfix_harness import __version__
 from hotfix_harness.config import hotfix_home, project_root, save_user_settings
@@ -29,6 +31,112 @@ from hotfix_harness.ext.evolution import CONSTITUTIONAL_FROZEN_PATHS, check_cons
 from hotfix_harness.tools.common import harness_package_root
 
 _VERSION_SLUG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,48}$")
+_HASHABLE_EXTS = (".py", ".md", ".json")
+
+
+def compute_source_tree_hash(pkg_root=None):
+    """Compute a deterministic SHA-256 digest across ``hotfix_harness`` source and prompt assets.
+
+    Walks ``pkg_root`` (defaults to ``harness_package_root()``) in sorted relative path
+    order over ``.py``, ``.md``, and ``.json`` files, hashing both relative path and
+    normalized file bytes so any source, prompt, or model-catalog edit alters the digest.
+    """
+    root = os.path.abspath(pkg_root or harness_package_root())
+    if not os.path.isdir(root):
+        return ""
+    hasher = hashlib.sha256()
+    rel_files = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in ("__pycache__", ".git", ".hotfix", ".tfc", ".venv", "venv", "build", "dist", ".pytest_cache")
+            and not d.endswith(".egg-info")
+        )
+        for fname in sorted(filenames):
+            if not fname.endswith(_HASHABLE_EXTS):
+                continue
+            full = os.path.join(dirpath, fname)
+            rel = os.path.relpath(full, root).replace("\\", "/")
+            rel_files.append((rel, full))
+    rel_files.sort(key=lambda item: item[0])
+    for rel, full in rel_files:
+        hasher.update(rel.encode("utf-8"))
+        hasher.update(b"\x00")
+        try:
+            with open(full, "rb") as handle:
+                hasher.update(handle.read())
+        except OSError:
+            continue
+        hasher.update(b"\x00")
+    return hasher.hexdigest()
+
+
+def inspect_build_identity(pkg_root=None):
+    """Return version, deterministic ``source_hash``, git commit, dirty state, and forged flag.
+
+    Used by ``hotfix-harness --mode json`` and ``--self-check`` so evaluation runners
+    can record the exact build identity in ``run_manifest.json`` and refuse ``--resume``
+    when the source tree changed mid-run.
+    """
+    root = os.path.abspath(pkg_root or harness_package_root())
+    src_hash = compute_source_tree_hash(root)
+    parent_src = os.path.dirname(root)
+    forge_root = os.path.dirname(parent_src)
+    manifest_candidate = os.path.join(forge_root, "manifest.json")
+    forged = False
+    forged_id = ""
+    if os.path.basename(parent_src) == "src" and os.path.isfile(manifest_candidate):
+        try:
+            with open(manifest_candidate, "r", encoding="utf-8") as handle:
+                m_doc = json.load(handle)
+            if isinstance(m_doc, dict) and str(m_doc.get("id") or "").startswith("hotfix-"):
+                forged = True
+                forged_id = str(m_doc.get("id") or "")
+        except (OSError, ValueError):
+            pass
+
+    git_commit = ""
+    dirty = False
+    try:
+        top_proc = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if top_proc.returncode == 0:
+            git_top = (top_proc.stdout or "").strip()
+            rev_proc = subprocess.run(
+                ["git", "rev-parse", "--short=12", "HEAD"],
+                cwd=git_top,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if rev_proc.returncode == 0:
+                git_commit = (rev_proc.stdout or "").strip()
+            st_proc = subprocess.run(
+                ["git", "status", "--porcelain", "--", root],
+                cwd=git_top,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if st_proc.returncode == 0:
+                dirty = bool((st_proc.stdout or "").strip())
+    except Exception:
+        pass
+
+    return {
+        "version": __version__,
+        "source_hash": src_hash,
+        "git_commit": git_commit,
+        "dirty": bool(dirty),
+        "forged": bool(forged),
+        "forged_id": forged_id,
+        "package_root": root,
+    }
 
 
 def _utc_iso():
@@ -65,8 +173,9 @@ def _append_forge_ledger(home_dir, record):
 
 
 def _write_launcher_script(bin_path, python_exe, pythonpath_dir):
-    """Write an executable ``bin/hotfix`` wrapper targeting ``pythonpath_dir``."""
-    os.makedirs(os.path.dirname(bin_path), exist_ok=True)
+    """Write an executable ``bin/hotfix`` and ``bin/hotfix-harness`` wrapper targeting ``pythonpath_dir``."""
+    bin_dir = os.path.dirname(bin_path)
+    os.makedirs(bin_dir, exist_ok=True)
     script = (
         "#!/bin/sh\n"
         "export PYTHONPATH=\"%s${PYTHONPATH:+:$PYTHONPATH}\"\n"
@@ -80,6 +189,20 @@ def _write_launcher_script(bin_path, python_exe, pythonpath_dir):
     with open(bin_path, "w", encoding="utf-8") as handle:
         handle.write(script)
     os.chmod(bin_path, os.stat(bin_path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    harness_bin_path = os.path.join(bin_dir, "hotfix-harness")
+    harness_script = (
+        "#!/bin/sh\n"
+        "export PYTHONPATH=\"%s${PYTHONPATH:+:$PYTHONPATH}\"\n"
+        "exec \"%s\" -m hotfix_harness \"$@\"\n"
+        % (pythonpath_dir, python_exe)
+    )
+    with open(harness_bin_path, "w", encoding="utf-8") as handle:
+        handle.write(harness_script)
+    os.chmod(
+        harness_bin_path,
+        os.stat(harness_bin_path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH,
+    )
 
 
 def _ignore_copy_junk(_dir, names):
@@ -106,17 +229,16 @@ def fork_harness_version(
     chosen_version = new_version if new_version is not None else version
     slug = _normalize_version_slug(chosen_version)
     harness_id = "hotfix-%s" % slug
-    dest_dir = os.path.join(versions_root(home_dir=home_dir), harness_id)
+    roots = versions_root(home_dir=home_dir)
+    dest_dir = os.path.join(roots, harness_id)
 
-    if os.path.exists(dest_dir):
-        if not overwrite:
-            return {
-                "ok": False,
-                "error": "Forged version %r already exists at %s." % (harness_id, dest_dir),
-                "id": harness_id,
-                "path": dest_dir,
-            }
-        shutil.rmtree(dest_dir, ignore_errors=True)
+    if os.path.exists(dest_dir) and not overwrite:
+        return {
+            "ok": False,
+            "error": "Forged version %r already exists at %s." % (harness_id, dest_dir),
+            "id": harness_id,
+            "path": dest_dir,
+        }
 
     resolved_src = source_root
     if resolved_src is None and base_version and str(base_version).strip().lower() not in ("", "self", "active"):
@@ -130,48 +252,74 @@ def fork_harness_version(
     if not os.path.isdir(pkg_src):
         return {"ok": False, "error": "Source package directory not found: %s" % pkg_src}
 
-    dest_src_root = os.path.join(dest_dir, "src")
-    dest_pkg_dir = os.path.join(dest_src_root, "hotfix_harness")
-    os.makedirs(dest_src_root, exist_ok=True)
-    shutil.copytree(pkg_src, dest_pkg_dir, ignore=_ignore_copy_junk)
+    os.makedirs(roots, exist_ok=True)
+    stage_dir = tempfile.mkdtemp(prefix=".forge_%s_" % harness_id, dir=roots)
+    try:
+        stage_src_root = os.path.join(stage_dir, "src")
+        stage_pkg_dir = os.path.join(stage_src_root, "hotfix_harness")
+        os.makedirs(stage_src_root, exist_ok=True)
+        shutil.copytree(pkg_src, stage_pkg_dir, ignore=_ignore_copy_junk)
 
-    # Also copy sibling hotfix_coder source if running from editable monorepo checkout,
-    # and copy unit tests when available so `test_harness_version` can run full regression checks.
-    proj_root = project_root()
-    tests_src = os.path.join(proj_root, "tests")
-    if os.path.isdir(tests_src):
-        shutil.copytree(tests_src, os.path.join(dest_dir, "tests"), ignore=_ignore_copy_junk)
+        # Also copy sibling hotfix_coder source if running from editable monorepo checkout,
+        # and copy unit tests when available so `test_harness_version` can run full regression checks.
+        proj_root = project_root()
+        tests_src = os.path.join(proj_root, "tests")
+        if os.path.isdir(tests_src):
+            shutil.copytree(tests_src, os.path.join(stage_dir, "tests"), ignore=_ignore_copy_junk)
 
-    monorepo_pkgs = os.path.dirname(proj_root)
-    coder_pkg_src = os.path.join(monorepo_pkgs, "hotfix-coder", "src", "hotfix_coder")
-    if os.path.isdir(coder_pkg_src):
-        shutil.copytree(coder_pkg_src, os.path.join(dest_src_root, "hotfix_coder"), ignore=_ignore_copy_junk)
+        monorepo_pkgs = os.path.dirname(proj_root)
+        coder_pkg_src = os.path.join(monorepo_pkgs, "hotfix-coder", "src", "hotfix_coder")
+        if os.path.isdir(coder_pkg_src):
+            shutil.copytree(coder_pkg_src, os.path.join(stage_src_root, "hotfix_coder"), ignore=_ignore_copy_junk)
 
-    bin_path = os.path.join(dest_dir, "bin", "hotfix")
-    _write_launcher_script(bin_path, sys.executable, dest_src_root)
+        dest_src_root = os.path.join(dest_dir, "src")
+        bin_path = os.path.join(dest_dir, "bin", "hotfix")
+        harness_bin_path = os.path.join(dest_dir, "bin", "hotfix-harness")
+        stage_bin_path = os.path.join(stage_dir, "bin", "hotfix")
+        _write_launcher_script(stage_bin_path, sys.executable, dest_src_root)
 
-    manifest = {
-        "id": harness_id,
-        "version": slug,
-        "parent_version": __version__,
-        "summary": str(summary or "Forged from hotfix_harness %s" % __version__).strip(),
-        "created_at": _utc_iso(),
-        "path": dest_dir,
-        "pythonpath": dest_src_root,
-        "bin": bin_path,
-        "verified": False,
-        "last_test": None,
-    }
-    manifest_path = os.path.join(dest_dir, "manifest.json")
-    with open(manifest_path, "w", encoding="utf-8") as handle:
-        json.dump(manifest, handle, indent=2, sort_keys=True)
+        src_identity = inspect_build_identity(pkg_src)
+        forged_hash = compute_source_tree_hash(stage_pkg_dir)
+        manifest = {
+            "id": harness_id,
+            "version": slug,
+            "parent_version": __version__,
+            "source_hash": forged_hash,
+            "parent_git_commit": src_identity.get("git_commit") or "",
+            "parent_dirty": bool(src_identity.get("dirty")),
+            "summary": str(summary or "Forged from hotfix_harness %s" % __version__).strip(),
+            "created_at": _utc_iso(),
+            "path": dest_dir,
+            "pythonpath": dest_src_root,
+            "bin": bin_path,
+            "harness_bin": harness_bin_path,
+            "verified": False,
+            "last_test": None,
+        }
+        stage_manifest_path = os.path.join(stage_dir, "manifest.json")
+        with open(stage_manifest_path, "w", encoding="utf-8") as handle:
+            json.dump(manifest, handle, indent=2, sort_keys=True)
 
-    # Initialize isolated baseline git repository so constitutional guard & diffs work cleanly.
-    subprocess.run(["git", "init", "-q"], cwd=dest_dir, capture_output=True)
-    subprocess.run(["git", "config", "user.email", "forge@hotfix.local"], cwd=dest_dir, capture_output=True)
-    subprocess.run(["git", "config", "user.name", "Hotfix Version Forge"], cwd=dest_dir, capture_output=True)
-    subprocess.run(["git", "add", "-A"], cwd=dest_dir, capture_output=True)
-    subprocess.run(["git", "commit", "-qm", "Fork baseline %s" % harness_id], cwd=dest_dir, capture_output=True)
+        # Initialize isolated baseline git repository so constitutional guard & diffs work cleanly.
+        subprocess.run(["git", "init", "-q"], cwd=stage_dir, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "forge@hotfix.local"], cwd=stage_dir, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "Hotfix Version Forge"], cwd=stage_dir, capture_output=True)
+        subprocess.run(["git", "add", "-A"], cwd=stage_dir, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "Fork baseline %s" % harness_id], cwd=stage_dir, capture_output=True)
+
+        if os.path.exists(dest_dir):
+            trash_dir = tempfile.mkdtemp(prefix=".old_%s_" % harness_id, dir=roots)
+            shutil.rmtree(trash_dir, ignore_errors=True)
+            try:
+                os.replace(dest_dir, trash_dir)
+            except OSError:
+                shutil.rmtree(dest_dir, ignore_errors=True)
+            shutil.rmtree(trash_dir, ignore_errors=True)
+        os.replace(stage_dir, dest_dir)
+        stage_dir = None
+    finally:
+        if stage_dir and os.path.exists(stage_dir):
+            shutil.rmtree(stage_dir, ignore_errors=True)
 
     _append_forge_ledger(home_dir, {"action": "fork", "id": harness_id, "version": slug, "path": dest_dir, "summary": manifest["summary"]})
     return {"ok": True, "manifest": manifest}
@@ -306,14 +454,17 @@ def list_forged_versions(home_dir=None, active_root=None):
             continue
         src_pkg = os.path.join(m.get("pythonpath") or os.path.join(folder, "src"), "hotfix_harness")
         bin_p = m.get("bin") or os.path.join(folder, "bin", "hotfix")
+        h_bin_p = m.get("harness_bin") or os.path.join(folder, "bin", "hotfix-harness")
         if not os.path.isdir(src_pkg):
             continue
         rows.append({
             "id": m.get("id") or entry,
             "version": m.get("version") or entry[len("hotfix-"):],
+            "source_hash": m.get("source_hash") or compute_source_tree_hash(src_pkg),
             "path": folder,
             "pythonpath": m.get("pythonpath") or os.path.join(folder, "src"),
             "bin": bin_p,
+            "harness_bin": h_bin_p,
             "verified": bool(m.get("verified")),
             "summary": m.get("summary") or "",
             "created_at": m.get("created_at") or "",
@@ -321,6 +472,41 @@ def list_forged_versions(home_dir=None, active_root=None):
             "forged": True,
         })
     return rows
+
+
+def ensure_forged_harness(version, forge_home=None, source_root=None, refresh=False):
+    """Ensure an immutable forged copy of ``hotfix-<version>`` exists and return its manifest.
+
+    Used by evaluation runners so a scored cell always executes from a frozen forged snapshot
+    rather than an editable working tree. When ``refresh=False`` and a forged build already
+    exists under ``forge_home``, returns the existing snapshot without overwriting it.
+    """
+    slug = _normalize_version_slug(version)
+    harness_id = "hotfix-%s" % slug
+    dest_dir = os.path.join(versions_root(home_dir=forge_home), harness_id)
+    manifest_path = os.path.join(dest_dir, "manifest.json")
+    if os.path.isfile(manifest_path) and not refresh:
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as handle:
+                manifest = json.load(handle)
+            src_pkg = os.path.join(manifest.get("pythonpath") or os.path.join(dest_dir, "src"), "hotfix_harness")
+            if os.path.isdir(src_pkg):
+                manifest["source_hash"] = compute_source_tree_hash(src_pkg)
+                return {"ok": True, "manifest": manifest, "reused": True}
+        except (OSError, ValueError):
+            pass
+
+    res = fork_harness_version(
+        new_version=slug,
+        summary="Frozen evaluation build %s" % harness_id,
+        home_dir=forge_home,
+        source_root=source_root,
+        overwrite=True,
+    )
+    if not res.get("ok"):
+        return res
+    res["reused"] = False
+    return res
 
 
 def activate_harness_version(version, engine=None, home_dir=None, require_verified=True):

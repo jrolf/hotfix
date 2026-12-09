@@ -17,6 +17,18 @@ On a fresh installation without API keys or a running local endpoint, `hotfix-co
 - **OpenRouter (Cloud API)**: Enter `OPENROUTER_API_KEY` through a masked input field, verify the key live against OpenRouter, choose a default model, and persist credentials to `~/.hotfix/secrets.json` (`0600`).
 - **Local Model Server**: Passively detect live OpenAI-compatible local servers (MLX, vLLM, SGLang, llama.cpp, Ollama, or a custom `http://host:port/v1` endpoint) within user policy (`disallowed_local_backends` and `allowed_local_ports` in `~/.hotfix/settings.json`), verify `/v1/models`, and save custom local endpoints to `~/.hotfix/models.json`.
 
-Modules: `cli`, `onboarding`, `interface`, `workbench`, `repl`, `rich_repl`, `state`, `themes` (Textual CSS variables `$hotfix-*` and legacy `$tfc-*`).
+Modules: `cli`, `onboarding`, `interface`, `workbench`, `repl`, `rich_repl`, `state`, `themes` (Textual CSS variables `$hotfix-*` and legacy `$tfc-*`), `playtest`.
+
+## Playtests
+
+Playtests drive the real TUI and write a debrief, not a score. Each debrief answers how the session could have gone better, felt better, gone faster, and been more intuitive. Raw records stay in the cache. Debriefs stay in the vault.
+
+```bash
+python -m hotfix_coder.playtest run playtests/scenarios/question_card.json
+python -m hotfix_coder.playtest batch playtests/batches/span.json
+python -m hotfix_coder.playtest image
+```
+
+See [playtests/README.md](playtests/README.md).
 
 See the monorepo [README](../../README.md).

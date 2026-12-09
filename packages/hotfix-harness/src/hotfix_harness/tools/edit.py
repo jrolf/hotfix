@@ -25,6 +25,7 @@ from hotfix_harness.tools.common import (
     check_abort,
     check_path_lease,
     finalize_tool_output,
+    is_scratch_rel_label,
     resolve_workspace_path,
 )
 
@@ -328,9 +329,26 @@ def _coerce_and_validate_edits(edits, old_text_legacy=None, new_text_legacy=None
     return cleaned
 
 
-def apply_edits_to_file(cwd, path, edits, allowed_paths=None, file_snapshots=None, run_key="default", oldText=None, newText=None, config=None):
-    """Apply validated 4-rung edits to ``path`` inside ``cwd`` and return ``(summary, diff_text)``."""
-    abs_path, rel_path = resolve_workspace_path(cwd, path)
+def apply_edits_to_file(
+    cwd,
+    path,
+    edits,
+    allowed_paths=None,
+    file_snapshots=None,
+    run_key="default",
+    oldText=None,
+    newText=None,
+    config=None,
+    scratch_root=None,
+):
+    """Apply validated 4-rung edits to ``path`` inside ``cwd`` (or scratch root) and return ``(summary, diff_text)``."""
+    abs_path, rel_path = resolve_workspace_path(
+        cwd,
+        path,
+        allow_scratch=True,
+        scratch_root=scratch_root,
+        config=config,
+    )
     check_path_lease(
         rel_path,
         allowed_paths,
@@ -387,7 +405,7 @@ def apply_edits_to_file(cwd, path, edits, allowed_paths=None, file_snapshots=Non
     if updated == content:
         raise ToolError("No changes made.")
 
-    if isinstance(file_snapshots, dict):
+    if isinstance(file_snapshots, dict) and not is_scratch_rel_label(rel_path):
         remember_file(file_snapshots, run_key, abs_path)
 
     final_text = bom + _restore_line_endings(updated, ending)
@@ -429,11 +447,18 @@ def make_edit_tool(runtime_ctx):
                 oldText=oldText,
                 newText=newText,
                 config=runtime_ctx.get("config"),
+                scratch_root=runtime_ctx.get("scratch_root"),
             )
             mut_list = runtime_ctx.get("mutated_paths")
             if isinstance(mut_list, list):
-                _, rel = resolve_workspace_path(runtime_ctx["cwd"], path)
-                if rel not in mut_list:
+                _, rel = resolve_workspace_path(
+                    runtime_ctx["cwd"],
+                    path,
+                    allow_scratch=True,
+                    scratch_root=runtime_ctx.get("scratch_root"),
+                    config=runtime_ctx.get("config"),
+                )
+                if not is_scratch_rel_label(rel) and rel not in mut_list:
                     mut_list.append(rel)
             combined = "%s\n%s" % (summary, diff_text)
             return finalize_tool_output("edit", combined, runtime_ctx, hint_path=path)

@@ -537,10 +537,11 @@ class TestV5bForensicFixes(unittest.TestCase):
                     "require_green_closure": False,
                 },
             )
+            shared_llm = _ExecCriticLLM()
             sess = StrategistSession(
                 cwd=tmp,
                 config=cfg,
-                llm_builder=lambda role=None: (_ExecCriticLLM(), {"model": "stub/v5b-exec-critic", "cost": {}}),
+                llm_builder=lambda role=None: (shared_llm, {"model": "stub/v5b-exec-critic", "cost": {}}),
             )
             res = sess.run_turn("Update nonneg(x) in clamp.py so negative inputs return 0 and non-negative inputs return x.")
             self.assertEqual(res["verifier_tier"], "tier2_after_repair")

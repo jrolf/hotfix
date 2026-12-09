@@ -1,11 +1,12 @@
 """Unified single-numbered slice reader and Plane B context unpacker for workspace files and artifacts."""
 
+import hashlib
 import json
 import os
 
 from thoughtflow import TOOL
 
-from hotfix_harness.config import DEFAULT_CONFIG, scaled_budgets
+from hotfix_harness.config import DEFAULT_CONFIG, eval_enforced, scaled_budgets
 from hotfix_harness.index.symbols import SOURCE_EXTENSIONS, extract_code_outline, format_symbol_outline
 from hotfix_harness.mmu.tokens import default_calibrator
 from hotfix_harness.sovereignty.redact import redact_text
@@ -188,6 +189,9 @@ def make_read_slice_tool(runtime_ctx):
                 runtime_ctx["cwd"],
                 path,
                 allow_self_read=True,
+                allow_scratch=True,
+                scratch_root=runtime_ctx.get("scratch_root"),
+                config=runtime_ctx.get("config"),
                 home_dir=runtime_ctx.get("home_dir"),
             )
             if not os.path.exists(abs_path):
@@ -219,6 +223,29 @@ def make_read_slice_tool(runtime_ctx):
             total = len(all_lines)
             start_idx = min(total, clamped_start - 1)
             end_idx = min(total, start_idx + clamped_limit)
+            eff_start_line = start_idx + 1 if total else 0
+
+            cfg = runtime_ctx.get("config") or DEFAULT_CONFIG
+            if isinstance(runtime_ctx, dict) and (eval_enforced(cfg) or bool(cfg.get("enable_read_dedup", False))):
+                file_sha = hashlib.sha256(raw_file_text.encode("utf-8", errors="replace")).hexdigest()[:16]
+                seen_reads = runtime_ctx.setdefault("_seen_reads", {})
+                prev_spans = seen_reads.setdefault(rel_path, [])
+                for prev in prev_spans:
+                    if (
+                        prev.get("sha") == file_sha
+                        and prev.get("start") <= eff_start_line
+                        and prev.get("end") >= end_idx
+                    ):
+                        return (
+                            "[Duplicate read_slice skipped: %s lines %d-%d are unchanged since earlier read "
+                            "(lines %d-%d already in context). Refer to the earlier slice above, pass a new "
+                            "start_line/end_line window, or apply your edit.]"
+                            % (rel_path, eff_start_line, end_idx, prev["start"], prev["end"])
+                        )
+                # Drop stale spans if file content hash changed after an edit.
+                prev_spans[:] = [p for p in prev_spans if p.get("sha") == file_sha]
+                prev_spans.append({"sha": file_sha, "start": eff_start_line, "end": end_idx})
+
             numbered = [
                 "%6d|%s" % (idx + 1, all_lines[idx])
                 for idx in range(start_idx, end_idx)
@@ -247,7 +274,6 @@ def make_read_slice_tool(runtime_ctx):
                     extra_rules_block = "\n\n<scoped_rules path=\"%s\">\n%s\n</scoped_rules>" % (rel_path, extra_rules)
 
             full_inline = redact_text(body + extra_rules_block)
-            cfg = runtime_ctx.get("config") or DEFAULT_CONFIG
             slice_cap = scaled_budgets(cfg)["read_slice_inline_cap"]
             cal = runtime_ctx.get("calibrator") or default_calibrator()
             est_tokens = cal.estimate_text(full_inline, model_id=runtime_ctx.get("model_id"))

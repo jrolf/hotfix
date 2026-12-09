@@ -1,6 +1,8 @@
+---
 name: adversarial-verification
-roles: verifier
+roles: [verifier]
 trigger: Independent diff audit, sibling-module invariant checks, and regression probing
+---
 
 - Run `git_diff` first to inspect every added, removed, and modified line against the task objective and locked contracts.
 - Search callers and sibling modules via `grep` and `read_slice` to verify no implicit contract or edge case was broken by the patch.

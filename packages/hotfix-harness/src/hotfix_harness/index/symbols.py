@@ -17,7 +17,12 @@ import re
 
 SKIP_DIRS = frozenset({
     ".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__",
-    ".pytest_cache", ".mypy_cache", ".ruff_cache", "dist", "build", ".tfc",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache", "dist", "build", ".tfc", ".hotfix",
+})
+
+HIDDEN_HARNESS_META_FILES = frozenset({
+    "secrets.json",
+    ".sage_baseline_tests.json",
 })
 
 SOURCE_EXTENSIONS = frozenset({".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs"})
@@ -166,6 +171,8 @@ def build_repo_map(root_dir, max_files=1500):
     for current_root, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
         for fname in sorted(files):
+            if fname in HIDDEN_HARNESS_META_FILES:
+                continue
             _, ext = os.path.splitext(fname.lower())
             if ext not in SOURCE_EXTENSIONS:
                 continue

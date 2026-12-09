@@ -204,9 +204,13 @@ class WorkGraph:
                 task["status"] = "awaiting_verification"
             elif role == "verifier":
                 v_status = str(verdict.get("status") or "failed")
-                task["verifier_status"] = "passed" if v_status == "passed" else "failed"
-                task["verifier_run_id"] = run_record.get("run_id")
-                task["status"] = "completed" if v_status == "passed" else "verification_failed"
+                if v_status == "inconclusive":
+                    if task.get("verifier_status") not in ("passed", "failed"):
+                        task["verifier_status"] = "inconclusive"
+                else:
+                    task["verifier_status"] = "passed" if v_status == "passed" else "failed"
+                    task["verifier_run_id"] = run_record.get("run_id")
+                    task["status"] = "completed" if v_status == "passed" else "verification_failed"
                 # When a fresh workspace verifier passes (for example on a downstream 'T3-verify'
                 # node), satisfy upstream tasks currently awaiting verification on this tree.
                 if v_status == "passed":

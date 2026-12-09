@@ -8,3 +8,4 @@ TUI, REPL, CLI, and onboarding tests for `hotfix-coder`. Shared conversation fix
 - [`test_v4b_interface.py`](test_v4b_interface.py): Full-screen Textual interface tests covering modes, model/theme/key pickers, specialist trees, diff cards, selection/clipboard ergonomics, and session replay.
 - [`test_v4b_repl_and_rich.py`](test_v4b_repl_and_rich.py): Scrolling `--plain` and Rich `--repl` terminal parity tests.
 - [`test_cli_studio_dispatch.py`](test_cli_studio_dispatch.py): Entry-point discovery and fallback guidance for `hotfix studio`.
+- [`test_playtest.py`](test_playtest.py): Closed worlds, the scripted and persona policies, the fact sheet, the debrief (including a rejected score), and one Textual pilot run of the question-card scenario. Docker is skipped when the daemon is down.

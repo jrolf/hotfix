@@ -25,7 +25,7 @@ from hotfix_harness.prompt import (
 from hotfix_harness.roles.contracts import UPWARD_VERDICT_SCHEMA, validate_and_cap_verdict
 from hotfix_harness.roles.mmu_agent import MMUAgent
 from hotfix_harness.sovereignty.redact import redact_text
-from hotfix_harness.tools import build_specialist_tools
+from hotfix_harness.tools import SPECIALIST_ROLES, build_specialist_tools
 
 
 _POINTER_SPAN_RE = re.compile(r"^([^:\s]+?)(?::(\d+)(?:-(\d+))?)?$")
@@ -274,7 +274,7 @@ def probe_workspace_environment(cwd):
     return info
 
 
-def format_environment_fact_block(env_info):
+def format_environment_fact_block(env_info, eval_mode=False):
     """Render a compact Zone 2 execution fact block from ``probe_workspace_environment``."""
     if not isinstance(env_info, dict):
         return ""
@@ -282,6 +282,10 @@ def format_environment_fact_block(env_info):
     file_count = int(env_info.get("tracked_file_count") or 0)
     if file_count > 0:
         lines.append("- Workspace tracked files: ~%d" % file_count)
+    if eval_mode:
+        lines.append(
+            "- Workspace boundary: internal harness metadata is not part of the task; inspect only project source and test files."
+        )
     if env_info.get("has_tb_exec"):
         lines.append(
             "- Container wrapper `./tb_exec` is PRESENT: execute all build, test, and runtime "
@@ -475,8 +479,18 @@ def _build_zone2_specialist_brief(
         from hotfix_harness.tools.toolchain import format_recon_toolchain_header
         sections.append(format_recon_toolchain_header(home_dir=home_dir))
 
-    if cwd and role in ("builder", "debugger"):
-        env_facts = format_environment_fact_block(probe_workspace_environment(cwd))
+    if cwd and role in ("scout", "builder", "debugger"):
+        from hotfix_harness.config import eval_enforced
+        from hotfix_harness.tools.common import resolve_scratch_root
+
+        is_eval = eval_enforced(config)
+        env_facts = format_environment_fact_block(probe_workspace_environment(cwd), eval_mode=is_eval)
+        s_root = resolve_scratch_root(config=config)
+        if s_root and role in ("builder", "debugger"):
+            env_facts = (env_facts + "\n" if env_facts else "") + (
+                "- Scratch root: write temporary scripts or probes under `/tmp/` (privately isolated at `%s`), never as untracked files inside `%s`."
+                % (s_root, cwd)
+            )
         if env_facts:
             sections.append("## Workspace Execution Environment\n" + env_facts)
 
@@ -815,7 +829,11 @@ def execute_specialist_loop(
     team_seed = (agent_spec.get("seed_skill") or "") if isinstance(agent_spec, dict) else ""
     custom_body = (
         agent_spec.get("body")
-        if (agent_spec and agent_spec.get("scope") not in ("builtin", "team") and agent_spec.get("body"))
+        if (
+            agent_spec
+            and agent_spec.get("body")
+            and (agent_spec.get("scope") not in ("builtin", "team") or role not in SPECIALIST_ROLES)
+        )
         else ""
     )
     disposition = team_prompt or custom_body or load_role_disposition(role, cwd=cwd, home_dir=home_dir, zone1_frozen=True)
@@ -863,9 +881,12 @@ def execute_specialist_loop(
             "Batch parallel `grep`, `ast_search`, `find`, and `read_slice` calls per turn to localize "
             "all primary edit files AND paired cross-file callers/exports/configs/tests quickly.\n"
             "State your localization map clearly first, then end your final message with a single "
-            "compact JSON object:\n"
+            "compact JSON object (up to 8 spans tagged target, caller, export, config, or test):\n"
             '{"status": "completed", "summary": "concise multi-file localization map + paired callers", '
-            '"evidence": ["rel/path.py:10-80", "rel/caller.py:20-60"], "artifacts_written": [], "uncertainties": []}'
+            '"spans": [{"path": "rel/path.py", "lines": "10-80", "tag": "target", "reason": "function to edit"}], '
+            '"evidence": ["rel/path.py:10-80", "rel/caller.py:20-60"], '
+            '"test_command": "pytest path/to/test_file.py -k test_name", '
+            '"artifacts_written": [], "uncertainties": []}'
         ) % (contract["task_id"], role, contract["objective"], acceptance_text)
     else:
         task_prompt = (
@@ -910,6 +931,53 @@ def execute_specialist_loop(
 
     last_raw = ephemeral_memory.last_asst_msg()
     raw_final_text = str(last_raw.get("content") or "") if isinstance(last_raw, dict) else str(last_raw or "")
+    scout_cut_off_on_tools = bool(
+        getattr(agent, "last_had_tool_calls", False)
+        or getattr(agent, "last_finish_reason", "") == "length"
+        or not raw_final_text.strip()
+    )
+    if (
+        role == "scout"
+        and scout_cut_off_on_tools
+        and _try_parse_inline_verdict(raw_final_text) is None
+        and callable(getattr(agent.llm, "chat", None))
+    ):
+        # V5c: when Scout stops at max_iterations or stage budget on a tool turn without emitting
+        # its structured JSON map, execute one bounded tool-free synthesis turn on the warm
+        # compiled frame so its localization discoveries are never discarded as empty evidence.
+        synth_params = {"max_tokens": 2048}
+        spec_d = model_spec or {}
+        if spec_d.get("reasoning"):
+            compat = spec_d.get("compat") or {}
+            if spec_d.get("provider") == "openrouter" or "openrouter.ai" in str(spec_d.get("base_url") or ""):
+                synth_params["reasoning"] = {"effort": "low"}
+            elif compat.get("thinkingFormat") == "qwen-chat-template":
+                synth_params["chat_template_kwargs"] = {"enable_thinking": False}
+        ephemeral_memory.add_msg(
+            "user",
+            (
+                "Stop calling tools and output ONLY your structured JSON localization map now "
+                "(no markdown fences, up to 8 spans tagged target, caller, export, config, or test):\n"
+                '{"status": "completed", "summary": "...", '
+                '"spans": [{"path": "rel/path.py", "lines": "10-80", "tag": "target", "reason": "..."}], '
+                '"evidence": ["rel/path.py:10-80"], "test_command": "...", '
+                '"artifacts_written": [], "uncertainties": []}'
+            ),
+        )
+        try:
+            synth_wire = agent._build_messages(ephemeral_memory)
+            synth_resp = agent.llm.chat(synth_wire, tools=None, params=synth_params)
+            synth_txt = (
+                str((synth_resp or {}).get("content") or "").strip()
+                if isinstance(synth_resp, dict)
+                else str(synth_resp or "").strip()
+            )
+            if synth_txt:
+                ephemeral_memory.add_msg("assistant", synth_txt)
+                raw_final_text = synth_txt
+        except Exception:
+            pass
+
     prose_reply = strip_trailing_verdict_json(raw_final_text)
 
     verdict, thought_usage = _extract_specialist_verdict(
@@ -957,6 +1025,8 @@ def execute_specialist_loop(
         "stats": combined_stats,
         "telemetry_history": list(agent.telemetry_history),
         "tool_names": [t.name for t in tools],
+        "lease_denied_paths": list(getattr(agent, "lease_denied_paths", None) or []),
+        "runtime_ctx": runtime_ctx,
     }
 
 

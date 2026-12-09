@@ -1,6 +1,8 @@
+---
 name: lean-implementation
-roles: builder
+roles: [builder]
 trigger: Surgical, contract-literal code implementation within allowed_paths
+---
 
 - Read target lines with `read_slice` immediately before calling `edit` so `oldText` matches uniquely on the first attempt.
 - Merge nearby edits in the same function into a single replacement block; never emit overlapping `edits` entries.

@@ -132,6 +132,7 @@ class AdmissionGateway:
         self._lock = threading.Lock()
         self._run_seq = 0
         self.completed_runs = []
+        self._parent_child_counts = {}
 
     def _next_run_id(self, role, hop):
         """Allocate a monotonic run identifier such as ``r003_h1_scout``."""
@@ -282,6 +283,23 @@ class AdmissionGateway:
                 % (parent_role, role, ", ".join(allowed_for_parent) or "none"),
             )
 
+        if parent_hop > 0 and parent_role == "builder" and parent_run_id:
+            role_cap = int(
+                self.config.get("builder_max_scout_delegations", 2)
+                if role == "scout"
+                else (self.config.get("builder_max_debugger_delegations", 1) if role == "debugger" else 0)
+            )
+            with self._lock:
+                per_parent = self._parent_child_counts.setdefault(parent_run_id, {})
+                used_cnt = int(per_parent.get(role, 0))
+                if used_cnt >= role_cap:
+                    return self._rejected_envelope(
+                        contract,
+                        child_hop,
+                        "Per-builder delegation cap reached for %r (%d/%d)." % (role, used_cnt, role_cap),
+                    )
+                per_parent[role] = used_cnt + 1
+
         # Structural Invariant 1 (V5 orthogonal authority): spawning a mutating child requires
         # delegation_authority == "tactical_mutating" (even when parent direct_mutation is False, e.g. architect).
         parent_authority = self.agent_registry.delegation_authority(parent_role)
@@ -398,6 +416,7 @@ class AdmissionGateway:
                 "agent": exec_out.get("agent"),
                 "memory": exec_out.get("memory"),
                 "contract": contract,
+                "runtime_ctx": exec_out.get("runtime_ctx"),
                 "mutated_paths": exec_out["mutated_paths"],
                 "contracts_written": exec_out["contracts_written"],
                 "llm": llm,
@@ -437,6 +456,7 @@ class AdmissionGateway:
             "trace_path": trace_path,
             "stats": exec_out["stats"],
             "tool_names": exec_out["tool_names"],
+            "lease_denied_paths": exec_out.get("lease_denied_paths") or [],
         }
         if warm_handle is not None:
             run_record["_warm_handle"] = warm_handle

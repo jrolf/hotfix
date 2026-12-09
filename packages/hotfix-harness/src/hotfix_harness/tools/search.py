@@ -9,7 +9,7 @@ import time
 
 from thoughtflow import TOOL
 
-from hotfix_harness.index.symbols import SKIP_DIRS, build_repo_map, format_repo_map
+from hotfix_harness.index.symbols import HIDDEN_HARNESS_META_FILES, SKIP_DIRS, build_repo_map, format_repo_map
 from hotfix_harness.tools.common import ToolError, check_abort, finalize_tool_output, resolve_workspace_path
 
 
@@ -116,6 +116,7 @@ def make_grep_tool(runtime_ctx):
                     "--glob", "!.tfc/**",
                     "--glob", "!.hotfix/**",
                     "--glob", "!secrets.json",
+                    "--glob", "!.sage_baseline_tests.json",
                 ]
                 if norm_mode == "files_only":
                     cmd.append("-l")
@@ -165,7 +166,7 @@ def make_grep_tool(runtime_ctx):
                     gcmd.append("-F")
                 if case_insensitive:
                     gcmd.append("-i")
-                gcmd.extend(["-e", str(pattern), "--", abs_target, ":!.tfc", ":!.hotfix"])
+                gcmd.extend(["-e", str(pattern), "--", abs_target, ":!.tfc", ":!.hotfix", ":!.sage_baseline_tests.json"])
                 if file_glob:
                     gcmd.append(str(file_glob))
                 stdout = _run_polled(gcmd, base_root, runtime_ctx)
@@ -189,7 +190,7 @@ def make_grep_tool(runtime_ctx):
                     check_abort(runtime_ctx)
                     dirs[:] = sorted(d for d in dirs if d not in skip and not d.startswith("."))
                     for fname in sorted(files):
-                        if fname == "secrets.json":
+                        if fname in HIDDEN_HARNESS_META_FILES:
                             continue
                         if file_glob and not fnmatch.fnmatch(fname, file_glob):
                             continue
@@ -287,7 +288,7 @@ def make_find_tool(runtime_ctx):
                 check_abort(runtime_ctx)
                 dirs[:] = sorted(d for d in dirs if d not in skip and not d.startswith("."))
                 for fname in sorted(files):
-                    if fname == "secrets.json":
+                    if fname in HIDDEN_HARNESS_META_FILES:
                         continue
                     rel_sub = os.path.relpath(os.path.join(cur_root, fname), root_real).replace(os.sep, "/")
                     rel = ("%s/%s" % (rel_root.rstrip("/"), rel_sub)) if is_self else rel_sub
@@ -340,7 +341,7 @@ def make_ls_tool(runtime_ctx):
 
             items = []
             for entry in sorted(os.listdir(abs_target)):
-                if entry in (".tfc", ".hotfix", ".git", "secrets.json"):
+                if entry in (".tfc", ".hotfix", ".git") or entry in HIDDEN_HARNESS_META_FILES:
                     continue
                 full = os.path.join(abs_target, entry)
                 suffix = "/" if os.path.isdir(full) else ""
@@ -443,7 +444,7 @@ def make_repo_outline_tool(runtime_ctx):
             except OSError:
                 top_entries = []
             for entry in top_entries[:40]:
-                if entry in _SKIP or entry.endswith(".pyc"):
+                if entry in _SKIP or entry in HIDDEN_HARNESS_META_FILES or entry.endswith(".pyc"):
                     continue
                 full = os.path.join(abs_dir, entry)
                 if os.path.isdir(full):
@@ -493,7 +494,10 @@ def make_repo_outline_tool(runtime_ctx):
 
             git_proc = _sp.run(["git", "status", "--short"], cwd=runtime_ctx["cwd"], capture_output=True, text=True)
             if git_proc.returncode == 0:
-                status_lines = [ln for ln in git_proc.stdout.splitlines() if ".hotfix/" not in ln and ".tfc/" not in ln][:15]
+                status_lines = [
+                    ln for ln in git_proc.stdout.splitlines()
+                    if ".hotfix/" not in ln and ".tfc/" not in ln and ".sage_baseline_tests.json" not in ln
+                ][:15]
                 lines.append("Git Status: " + (", ".join(s.strip() for s in status_lines) if status_lines else "clean"))
 
             combined = "\n\n".join(lines)

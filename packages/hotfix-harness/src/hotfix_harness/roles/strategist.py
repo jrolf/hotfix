@@ -7,6 +7,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 
 from thoughtflow import DECIDE, MEMORY, TOOL
@@ -45,7 +46,7 @@ from hotfix_harness.graph.work_graph import WorkGraph
 from hotfix_harness.graph.worktree import WorktreeManager
 from hotfix_harness.index.symbols import extract_code_outline
 from hotfix_harness.index.vectors import VectorIndex
-from hotfix_harness.mmu.tokens import default_calibrator
+from hotfix_harness.mmu.tokens import TokenCalibrator, default_calibrator
 from hotfix_harness.prompt import (
     format_progressive_skill_catalog,
     load_always_rules,
@@ -136,10 +137,26 @@ _READONLY_ONLY_RE = re.compile(
 )
 
 
-def classify_turn_routing(prompt, dm=None, llm=None, config=None):
-    """Classify turn complexity using ``thoughtflow.DECIDE`` (via ``DM`` when configured) or fast rules."""
+def select_workspace_lane(env_info, is_mutating, config=None):
+    """Choose execution lane (``A``, ``B``, ``T``, or ``readonly``) strictly from workspace shape."""
+    if not is_mutating:
+        return "readonly", "readonly_request"
+    info = env_info or {}
+    cfg = config or DEFAULT_CONFIG
+    if bool(info.get("has_tb_exec")):
+        return "T", "container_tb_exec_present"
+    min_files = int(cfg.get("scout_preloc_min_files", 25))
+    tracked = int(info.get("tracked_file_count") or 0)
+    if tracked > min_files and bool(cfg.get("enable_scout_prelocalization", True)):
+        return "B", "large_workspace_scout_then_builder"
+    return "A", "small_workspace_direct_builder"
+
+
+def classify_turn_routing(prompt, dm=None, llm=None, config=None, env_info=None, cwd=None):
+    """Classify turn routing from workspace shape when ``env_info``/``cwd`` is given, or conversational fallback."""
     text = str(prompt or "").strip()
-    single_prefix = bool((config or DEFAULT_CONFIG).get("single_prefix_default", True))
+    cfg = config or DEFAULT_CONFIG
+    single_prefix = bool(cfg.get("single_prefix_default", True))
     if dm is not None:
         mem = MEMORY()
         mem.add_msg("user", text)
@@ -167,6 +184,15 @@ def classify_turn_routing(prompt, dm=None, llm=None, config=None):
         kw in lower for kw in ("file", ".py", ".js", ".ts", "fix", "edit", "bug", "test", "repo", "code", "implement")
     ):
         return "direct_answer"
+
+    resolved_env = env_info
+    if resolved_env is None and cwd:
+        resolved_env = probe_workspace_environment(cwd)
+    if isinstance(resolved_env, dict):
+        # V5c shape-based routing: workspace shape (Lanes A / B / T, escalating to C from Scout's
+        # structured map) decides execution rather than keyword phrase matching on task prose.
+        return "single_specialist"
+
     phrases = _PLANNED_DAG_PHRASES_STRICT if single_prefix else _PLANNED_DAG_PHRASES
     if any(phrase in lower for phrase in phrases):
         return "planned_dag"
@@ -408,10 +434,19 @@ def run_tier1_deterministic_checks(
                 defects.append("Invalid JSON in %s: %s" % (rel, exc))
 
     if defects:
-        return {"eligible": True, "passed": False, "defects": defects, "evidence": evidence}
+        return {
+            "eligible": True,
+            "passed": False,
+            "defects": defects,
+            "evidence": evidence,
+            "passing_checks": 0,
+            "total_checks": 0,
+        }
 
     env_info = probe_workspace_environment(cwd)
     ran_unittest = False
+    exec_checks_run = 0
+    exec_checks_passed = 0
     for raw_chk in (contract or {}).get("acceptance_checks") or []:
         chk = str(raw_chk or "").strip()
         lower_chk = chk.lower()
@@ -421,6 +456,7 @@ def run_tier1_deterministic_checks(
             continue
         if "unittest" in lower_chk or "pytest" in lower_chk:
             ran_unittest = True
+        exec_checks_run += 1
         try:
             argv = shlex.split(chk)
             if argv and argv[0] in ("python", "python3"):
@@ -430,8 +466,18 @@ def run_tier1_deterministic_checks(
             rc, out = _run_readonly_check_cmd(cwd, chk, use_shell=True, timeout_s=timeout_s)
         if rc != 0:
             defects.append("Acceptance check %r failed (exit %d): %s" % (chk, rc, out[-320:]))
-            return {"eligible": True, "passed": False, "defects": defects, "evidence": evidence}
+            continue
+        exec_checks_passed += 1
         evidence.append("%s -> exit 0" % chk[:80])
+    if defects:
+        return {
+            "eligible": True,
+            "passed": False,
+            "defects": defects,
+            "evidence": evidence,
+            "passing_checks": exec_checks_passed,
+            "total_checks": exec_checks_run,
+        }
 
     # Auto-run compact repository unittest suite only when host Python can execute it cleanly
     # and the repository is small enough not to time out on multi-thousand-test suites.
@@ -451,12 +497,22 @@ def run_tier1_deterministic_checks(
                 disc_argv = [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
                 if os.path.isfile(os.path.join(tests_dir, "__init__.py")):
                     disc_argv.extend(["-t", "."])
+                exec_checks_run += 1
                 rc, out = _run_readonly_check_cmd(cwd, disc_argv, use_shell=False, timeout_s=timeout_s)
                 if rc != 0:
                     defects.append("Project unittest suite failed (exit %d): %s" % (rc, out[-360:]))
-                    return {"eligible": True, "passed": False, "defects": defects, "evidence": evidence}
+                    return {
+                        "eligible": True,
+                        "passed": False,
+                        "defects": defects,
+                        "evidence": evidence,
+                        "passing_checks": exec_checks_passed,
+                        "total_checks": exec_checks_run,
+                    }
+                exec_checks_passed += 1
                 evidence.append("unittest discover -s tests -> exit 0")
         elif root_test_files and len(root_test_files) <= 15:
+            exec_checks_run += 1
             rc, out = _run_readonly_check_cmd(
                 cwd,
                 [sys.executable, "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py"],
@@ -465,12 +521,34 @@ def run_tier1_deterministic_checks(
             )
             if rc != 0:
                 defects.append("Root unittest suite failed (exit %d): %s" % (rc, out[-360:]))
-                return {"eligible": True, "passed": False, "defects": defects, "evidence": evidence}
+                return {
+                    "eligible": True,
+                    "passed": False,
+                    "defects": defects,
+                    "evidence": evidence,
+                    "passing_checks": exec_checks_passed,
+                    "total_checks": exec_checks_run,
+                }
+            exec_checks_passed += 1
             evidence.append("unittest discover root -> exit 0")
 
     if len(paths) > int(max_files):
-        return {"eligible": False, "passed": True, "defects": [], "evidence": evidence}
-    return {"eligible": True, "passed": True, "defects": [], "evidence": evidence}
+        return {
+            "eligible": False,
+            "passed": True,
+            "defects": [],
+            "evidence": evidence,
+            "passing_checks": exec_checks_passed,
+            "total_checks": exec_checks_run,
+        }
+    return {
+        "eligible": True,
+        "passed": True,
+        "defects": [],
+        "evidence": evidence,
+        "passing_checks": exec_checks_passed,
+        "total_checks": exec_checks_run,
+    }
 
 
 def _make_clean_room_verifier_contract(build_contract, mutated_paths=None, verifier_role="verifier"):
@@ -572,7 +650,7 @@ def _record_tier1_gate(gateway, task_id, t1, label):
 
 
 COMPLETION_CRITIC_SYSTEM_PROMPT = (
-    "You are Specialist **verifier** (Hop 1 Fresh-Context Completion Critic) for Hotfix V5b. "
+    "You are Specialist **verifier** (Hop 1 Fresh-Context Completion Critic) for Hotfix V5c. "
     "Audit the candidate git diff strictly against the verbatim user task and deterministic check "
     "output. Do NOT request features, normalization, or input validation that the task text did "
     "not ask for. Check specifically for:\n"
@@ -583,18 +661,52 @@ COMPLETION_CRITIC_SYSTEM_PROMPT = (
     "3. Leftover temporary probe or scratch files inside the repository workspace (never flag "
     "files under `/tmp` or `$TMPDIR`).\n"
     "4. If the `run_checks` tool is provided AND no clear defect is already obvious from the diff, "
-    "execute AT MOST ONE inline `python3 -c \"...\"` adversarial probe (without writing files) "
-    "testing boundary/empty inputs, trailing URL/string punctuation, realistic `unittest.mock` "
-    "response objects (`.text` vs `.content`, `raise_for_status`), exact return types/shapes, or "
-    "numerical conservation/orthogonality identities across all substeps. If the probe reveals a "
-    "concrete crash or wrong output on a realistic test input, report it in `spec_deviations`, "
-    "then emit your final JSON verdict on the next turn.\n\n"
+    "execute AT MOST ONE bounded adversarial check in the current working directory (you are ALREADY "
+    "inside the workspace root - never guess `/home/...` or `/workspace` paths; temporary probe files "
+    "may be written under `/tmp` or `$TMPDIR` without polluting the workspace) testing boundary/empty "
+    "inputs, trailing URL/string punctuation, realistic `unittest.mock` response objects (`.text` vs "
+    "`.content`, `raise_for_status`), exact return types/shapes, or numerical conservation/orthogonality "
+    "identities across all substeps. If the probe reveals a concrete crash or wrong output on a realistic "
+    "test input, report it in `spec_deviations`, then emit your final JSON verdict on the next turn.\n\n"
     "Respond ONLY with a single valid JSON object matching:\n"
     '{"passed": true or false, "status": "passed" | "partial" | "failed", '
     '"missing_callers": [], "spec_deviations": [], "scratch_files": [], '
     '"reason": "concise factual verdict citing exact file:line or probe stdout", '
     '"next_action": "if not passed: exact surgical fix instructions for the warm builder; else empty"}'
 )
+
+
+def _critic_synthesis_params(model_spec, max_tokens=2048):
+    """Build low-reasoning JSON synthesis call params so the final critic turn never exhausts output tokens."""
+    params = {"max_tokens": int(max_tokens)}
+    spec = model_spec or {}
+    if spec.get("reasoning"):
+        compat = spec.get("compat") or {}
+        if spec.get("provider") == "openrouter" or "openrouter.ai" in str(spec.get("base_url") or ""):
+            params["reasoning"] = {"effort": "low"}
+        elif compat.get("thinkingFormat") == "qwen-chat-template":
+            params["chat_template_kwargs"] = {"enable_thinking": False}
+    return params
+
+
+def _extract_critic_json(raw_reply):
+    """Parse a structured critic JSON verdict dict from ``raw_reply`` (or ``None`` if absent)."""
+    from thoughtflow._util import extract_balanced_json
+
+    text = str(raw_reply or "").strip()
+    if not text:
+        return None
+    json_blob = extract_balanced_json(text[text.rfind("{"):]) if "{" in text else None
+    if not json_blob and "{" in text:
+        json_blob = extract_balanced_json(text)
+    if json_blob:
+        try:
+            cand = json.loads(json_blob)
+            if isinstance(cand, dict) and any(k in cand for k in ("passed", "status", "reason", "spec_deviations")):
+                return cand
+        except ValueError:
+            pass
+    return _try_parse_inline_verdict(text)
 
 
 def run_completion_critic(
@@ -607,6 +719,7 @@ def run_completion_critic(
     verifier_role="verifier",
     deadline_monotonic=None,
     token_limit=None,
+    acceptance_probe=None,
 ):
     """Execute the V5b bounded 2-Turn Executable Completion Critic (with static 1-call fallback).
 
@@ -617,8 +730,8 @@ def run_completion_critic(
     Turn 2. Falls back seamlessly to a 0-tool 1-call static diff critic when budget is tight or
     host dependencies are unavailable.
     """
-    from thoughtflow._util import extract_balanced_json
     from hotfix_harness.tools.bash_scoped import make_run_checks_tool
+    from hotfix_harness.tools.common import resolve_scratch_root
 
     cfg = gateway.config or {}
     task_id = build_contract["task_id"]
@@ -627,6 +740,7 @@ def run_completion_critic(
     if len(diff_text) > 24000:
         diff_text = diff_text[:24000].rstrip() + "\n... [diff truncated at 24000 chars]"
     t1_summary = "; ".join((t1_result or {}).get("evidence") or ["Tier-1 checks passed."])
+    trial_scratch = resolve_scratch_root(config=cfg)
 
     env_info = probe_workspace_environment(gateway.cwd) if gateway.cwd else {}
     env_runnable = bool(env_info.get("has_tb_exec")) or (
@@ -650,6 +764,8 @@ def run_completion_critic(
     if can_exec_probe:
         critic_ctx = {
             "cwd": gateway.cwd,
+            "scratch_root": trial_scratch,
+            "home_dir": getattr(gateway, "home_dir", None),
             "config": cfg,
             "cancel": getattr(gateway, "cancel_event", None),
         }
@@ -672,18 +788,38 @@ def run_completion_critic(
         stage_deadline_monotonic=deadline_monotonic,
         stage_token_limit=token_limit,
     )
-    env_note = format_environment_fact_block(env_info) if env_info else ""
+    env_note = format_environment_fact_block(env_info, eval_mode=eval_enforced(gateway.config)) if env_info else ""
+    cwd_header = (
+        "## Active Workspace & Scratch Paths\n"
+        "- Workspace Root (`cwd` for `run_checks`): `%s` (commands already execute in this directory; use relative paths like `python3 ...` or `pytest -q ...`).\n"
+        "- Private Scratch Directory (`$TMPDIR` / `/tmp`): `%s` (temporary probe files written to `/tmp/...` stay isolated here).\n\n"
+        % (gateway.cwd or ".", trial_scratch or "/tmp")
+    )
+    probe_section = ""
+    if isinstance(acceptance_probe, dict) and acceptance_probe.get("ran"):
+        probe_section = (
+            "## Blind Acceptance Author Probe (`%s`, exit=%s)\n```\n%s\n```\n\n"
+            % (
+                acceptance_probe.get("probe_path") or "/tmp/acceptance_probe.py",
+                acceptance_probe.get("exit_code"),
+                str(acceptance_probe.get("output") or "")[:1200],
+            )
+        )
     user_msg = (
+        "%s"
         "## Verbatim Task Specification\n%s\n\n"
         "## Mutated Files (%d)\n%s\n\n"
         "## Tier-1 Deterministic Check Output\n%s\n\n"
         "%s"
+        "%s"
         "## Candidate Git Diff\n```diff\n%s\n```"
         % (
+            cwd_header,
             task_text,
             len(mutated_paths or []),
             ", ".join(mutated_paths or []) or "(none)",
             t1_summary,
+            probe_section,
             ("## Workspace Execution Environment\n%s\n\n" % env_note) if env_note else "",
             diff_text or "(empty diff)",
         )
@@ -719,7 +855,8 @@ def run_completion_critic(
     raw_reply = ""
     inconclusive = False
     probe_evidence = []
-    critic_max_tokens = max(int((model_spec or {}).get("max_tokens") or 6144), 6144)
+    parsed = None
+    synth_params = _critic_synthesis_params(model_spec, max_tokens=2048)
     try:
         if can_exec_probe:
             critic_mem = MEMORY()
@@ -727,49 +864,46 @@ def run_completion_critic(
             critic_mem = critic_agent(critic_mem)
             for msg_item in critic_mem.get_msgs():
                 if msg_item.get("role") == "tool":
-                    probe_evidence.append(str(msg_item.get("content") or "")[:360])
+                    probe_evidence.append(str(msg_item.get("content") or "")[:600])
             last_asst = critic_mem.last_asst_msg()
             if isinstance(last_asst, dict):
                 raw_reply = str(last_asst.get("content") or "").strip()
             else:
                 raw_reply = str(last_asst or "").strip()
-            if not raw_reply or "{" not in raw_reply:
-                summary_msgs = list(messages)
-                if probe_evidence:
-                    summary_msgs.append({
-                        "role": "user",
-                        "content": "## Adversarial Probe Output\n%s\n\nEmit ONLY the final JSON verdict object now."
-                        % ("\n---\n".join(probe_evidence[-2:])),
-                    })
-                resp = critic_agent.llm.chat(summary_msgs, tools=None, params={"max_tokens": critic_max_tokens})
-                raw_reply = str((resp or {}).get("content") or "").strip() if isinstance(resp, dict) else str(resp or "").strip()
+            parsed = _extract_critic_json(raw_reply)
         else:
-            resp = critic_agent.llm.chat(messages, tools=None, params={"max_tokens": critic_max_tokens})
+            resp = critic_agent.llm.chat(messages, tools=None, params=synth_params)
             raw_reply = str((resp or {}).get("content") or "").strip() if isinstance(resp, dict) else str(resp or "").strip()
+            parsed = _extract_critic_json(raw_reply)
+
+        if parsed is None:
+            summary_msgs = list(messages)
+            if probe_evidence:
+                summary_msgs.append({
+                    "role": "user",
+                    "content": (
+                        "## Adversarial Probe Output\n%s\n\n"
+                        "Stop reasoning and output ONLY the final JSON verdict object now (no prose, no markdown fences)."
+                        % ("\n---\n".join(probe_evidence[-2:]))
+                    ),
+                })
+            else:
+                summary_msgs.append({
+                    "role": "user",
+                    "content": "Output ONLY the final JSON verdict object now (no prose, no markdown fences).",
+                })
+            resp = critic_agent.llm.chat(summary_msgs, tools=None, params=synth_params)
+            raw_reply = str((resp or {}).get("content") or "").strip() if isinstance(resp, dict) else str(resp or "").strip()
+            parsed = _extract_critic_json(raw_reply)
     except Exception:
         inconclusive = True
 
-    parsed = None
-    if raw_reply and not inconclusive:
-        json_blob = extract_balanced_json(raw_reply[raw_reply.rfind("{"):]) if "{" in raw_reply else None
-        if not json_blob and "{" in raw_reply:
-            json_blob = extract_balanced_json(raw_reply)
-        if json_blob:
-            try:
-                cand = json.loads(json_blob)
-                if isinstance(cand, dict):
-                    parsed = cand
-            except ValueError:
-                parsed = None
-        if parsed is None:
-            parsed = _try_parse_inline_verdict(raw_reply)
-
-    if not isinstance(parsed, dict):
+    if not isinstance(parsed, dict) or inconclusive:
         verdict = {
-            "status": "partial",
+            "status": "inconclusive",
             "summary": raw_reply[:500] or "Completion critic produced no structured JSON verdict.",
             "artifacts_written": [],
-            "evidence": [],
+            "evidence": list(probe_evidence),
             "locked_micro_decisions": [],
             "uncertainties": [],
             "recommended_next": "",
@@ -822,6 +956,8 @@ def run_completion_critic(
             "reason": verdict["summary"],
             "next_action": verdict["recommended_next"],
             "inconclusive": False,
+            "has_behavioral_gap": bool(spec_devs),
+            "has_missing_callers": bool(missing_callers),
         }
 
     run_record = {
@@ -868,6 +1004,7 @@ def run_completion_critic(
         "status": verdict["status"],
         "summary": verdict["summary"],
     })
+    critic_defects = verdict.get("uncertainties") or []
     gateway._emit({
         "type": "hotfix_verifier_gate",
         "tier": "completion_critic",
@@ -875,10 +1012,121 @@ def run_completion_critic(
         "verifier_run_id": critic_agent.agent_id,
         "status": verdict["status"],
         "passed": outcome["passed"],
-        "defects": verdict.get("uncertainties") or [],
+        "defect_count": len(critic_defects),
+        "defects": critic_defects,
         "evidence": verdict.get("evidence") or [],
     })
     return {"outcome": outcome, "run_record": run_record}
+
+
+def _run_blind_acceptance_author_probe(gateway, task_id, task_text, deadline_monotonic=None, token_limit=None):
+    """Run the flag-gated blind ``acceptance_author`` specialist and execute its scratch probe."""
+    from hotfix_harness.tools.common import resolve_scratch_root
+
+    cfg = gateway.config or {}
+    if not bool(cfg.get("enable_acceptance_author", False)):
+        return None
+    if not gateway.agent_registry.has("acceptance_author"):
+        return None
+    env_info = probe_workspace_environment(gateway.cwd) if gateway.cwd else {}
+    env_runnable = bool(env_info.get("has_tb_exec")) or (
+        not env_info.get("has_unbuilt_native_ext")
+        and not env_info.get("host_import_error")
+        and not env_info.get("requires_external_services")
+    )
+    if not env_runnable:
+        gateway._emit({
+            "type": "hotfix_acceptance_probe",
+            "task_id": task_id,
+            "ran": False,
+            "reason": "host_environment_not_runnable",
+        })
+        return None
+
+    scratch_dir = resolve_scratch_root(config=cfg)
+    if not scratch_dir:
+        scratch_dir = os.path.join(tempfile.gettempdir(), "hotfix_accept_%s" % task_id)
+    os.makedirs(scratch_dir, exist_ok=True)
+    probe_file = os.path.join(scratch_dir, "acceptance_probe.py")
+    if os.path.exists(probe_file):
+        try:
+            os.remove(probe_file)
+        except OSError:
+            pass
+
+    author_cfg = dict(cfg, scratch_root=scratch_dir)
+    old_cfg = gateway.config
+    gateway.config = author_cfg
+    try:
+        author_out = gateway.run_ephemeral_specialist(
+            {
+                "task_id": "%s_accept" % task_id,
+                "role": "acceptance_author",
+                "objective": (
+                    "## Verbatim Task Specification\n%s\n\n"
+                    "Inspect read-only workspace module/function signatures as needed, then write ONE "
+                    "self-contained Python verification probe to `/tmp/acceptance_probe.py`."
+                    % str(task_text or "").strip()
+                ),
+                "allowed_paths": ["@scratch/**"],
+                "acceptance_checks": ["Write /tmp/acceptance_probe.py matching the task specification."],
+            },
+            parent_hop=0,
+            parent_role="strategist",
+            parent_task_id=task_id,
+            deadline_monotonic=deadline_monotonic,
+            token_limit=token_limit,
+            stage="acceptance_author",
+            max_iterations_override=4,
+        )
+    finally:
+        gateway.config = old_cfg
+
+    if not os.path.isfile(probe_file):
+        gateway._emit({
+            "type": "hotfix_acceptance_probe",
+            "task_id": task_id,
+            "ran": False,
+            "reason": "probe_file_not_written",
+        })
+        return {"ran": False, "run_record": author_out}
+
+    rc, out = _run_readonly_check_cmd(
+        gateway.cwd,
+        [sys.executable, probe_file],
+        use_shell=False,
+        timeout_s=20,
+    )
+    res = {
+        "ran": True,
+        "passed": rc == 0,
+        "exit_code": rc,
+        "probe_path": "/tmp/acceptance_probe.py",
+        "output": str(out or "").strip()[:1200],
+        "run_record": author_out,
+    }
+    gateway._emit({
+        "type": "hotfix_acceptance_probe",
+        "task_id": task_id,
+        "ran": True,
+        "passed": rc == 0,
+        "exit_code": rc,
+        "output_prefix": res["output"][:240],
+    })
+    return res
+
+
+def _is_behavioral_verification_failure(check_tier, outcome, warm_repairs_used, acceptance_probe=None):
+    """Return True when failure is behavioral/spec-level and should dispatch a fresh ``debugger``."""
+    if check_tier == "tier1":
+        return False
+    if isinstance(acceptance_probe, dict) and acceptance_probe.get("ran") and not acceptance_probe.get("passed"):
+        return True
+    if warm_repairs_used >= 1 and bool((outcome or {}).get("has_behavioral_gap")):
+        return True
+    if bool((outcome or {}).get("has_behavioral_gap")) and not bool((outcome or {}).get("has_missing_callers")):
+        return True
+    return False
 
 
 def run_verify_repair_rounds(
@@ -917,6 +1165,8 @@ def run_verify_repair_rounds(
     passed = False
     tier = "unverified"
     rounds = 0
+    warm_repairs_used = 0
+    acceptance_probe_cache = None
 
     def _tokens_left():
         return remaining_tokens_after(plan, trial_tokens_used(cfg))
@@ -951,6 +1201,8 @@ def run_verify_repair_rounds(
                 "next_action": "Fix these deterministic check failures, then re-run the check:\n%s"
                 % "\n".join("- %s" % d for d in t1["defects"]),
                 "inconclusive": False,
+                "has_behavioral_gap": False,
+                "has_missing_callers": False,
             }
             check_tier = "tier1"
         else:
@@ -964,6 +1216,33 @@ def run_verify_repair_rounds(
                 tier = "tier1" if t1["eligible"] else "none_unconfigured"
                 passed = bool(t1["eligible"] and t1["passed"])
                 break
+
+            if rounds == 1 and bool(cfg.get("enable_acceptance_author", False)):
+                acceptance_probe_cache = _run_blind_acceptance_author_probe(
+                    gateway=gateway,
+                    task_id=task_id,
+                    task_text=task_text,
+                    deadline_monotonic=stage_deadline(plan, "verify"),
+                    token_limit=verify_tok_cap,
+                )
+                if isinstance(acceptance_probe_cache, dict) and acceptance_probe_cache.get("run_record"):
+                    runs.append(acceptance_probe_cache["run_record"])
+            elif isinstance(acceptance_probe_cache, dict) and acceptance_probe_cache.get("ran"):
+                from hotfix_harness.tools.common import resolve_scratch_root
+
+                scr_dir = resolve_scratch_root(config=cfg)
+                probe_fp = os.path.join(scr_dir, "acceptance_probe.py") if scr_dir else ""
+                if probe_fp and os.path.isfile(probe_fp):
+                    rc_p, out_p = _run_readonly_check_cmd(
+                        gateway.cwd,
+                        [sys.executable, probe_fp],
+                        use_shell=False,
+                        timeout_s=20,
+                    )
+                    acceptance_probe_cache["passed"] = rc_p == 0
+                    acceptance_probe_cache["exit_code"] = rc_p
+                    acceptance_probe_cache["output"] = str(out_p or "").strip()[:1200]
+
             if use_critic:
                 critic_res = run_completion_critic(
                     gateway=gateway,
@@ -975,6 +1254,7 @@ def run_verify_repair_rounds(
                     verifier_role=verifier_role,
                     deadline_monotonic=stage_deadline(plan, "verify"),
                     token_limit=verify_tok_cap,
+                    acceptance_probe=acceptance_probe_cache,
                 )
                 runs.append(critic_res["run_record"])
                 outcome = critic_res["outcome"]
@@ -1027,8 +1307,24 @@ def run_verify_repair_rounds(
 
         reason = outcome["reason"] or "verification failed"
         next_action = outcome["next_action"] or "Re-read the task and fix the behavior the check exposed."
+
+        pre_repair_tree = snapshot_tree(gateway.cwd) if gateway.cwd else None
+        pre_passing_checks = int(t1.get("passing_checks") or 0)
+        pre_t1_passed = bool(t1.get("passed"))
+
+        prefer_fresh_debugger = (
+            _is_behavioral_verification_failure(
+                check_tier,
+                outcome,
+                warm_repairs_used,
+                acceptance_probe=acceptance_probe_cache,
+            )
+            and bool(repair_role and role_ok(repair_role))
+        )
+
         warm_out = None
-        if warm_handle is not None:
+        repair_mode = "none"
+        if warm_handle is not None and not prefer_fresh_debugger:
             warm_prompt = (
                 "Verification failed: %s\nNext action: %s\n"
                 "Make that fix, run a check that shows it works, then give your final summary."
@@ -1047,9 +1343,11 @@ def run_verify_repair_rounds(
                 **cw_kwargs,
             )
             if warm_out is not None:
+                warm_repairs_used += 1
+                repair_mode = "warm_builder"
                 _merge(warm_out)
 
-        needs_debugger = warm_out is None
+        needs_debugger = prefer_fresh_debugger or (warm_out is None)
         if not needs_debugger:
             t1_after = _tier1()
             needs_debugger = bool(not t1_after["passed"])
@@ -1082,7 +1380,38 @@ def run_verify_repair_rounds(
                 }
                 if verify_tok_cap is not None:
                     dbg_kwargs["token_limit"] = verify_tok_cap
+                repair_mode = "fresh_debugger"
                 _merge(gateway.run_ephemeral_specialist(dbg_contract, **dbg_kwargs))
+
+        # Repair rollback guard: never keep a repair that lowers passing acceptance checks
+        # or introduces a Tier-1 failure on top of a previously passing Tier-1 snapshot.
+        if repair_mode != "none" and pre_repair_tree:
+            t1_post = _tier1()
+            post_passing_checks = int(t1_post.get("passing_checks") or 0)
+            lowered_passes = bool(
+                post_passing_checks < pre_passing_checks
+                or (pre_t1_passed and not bool(t1_post.get("passed")))
+            )
+            rolled_back = False
+            if lowered_passes and gateway.cwd:
+                restore_tree(gateway.cwd, pre_repair_tree)
+                clean_untracked_scratch_files(gateway.cwd, user_prompt=task_text, base_tree=pre_repair_tree)
+                mutated = _collect_mutated_paths(gateway.cwd, [], base_tree)
+                rolled_back = True
+            gateway._emit({
+                "type": "hotfix_repair_outcome",
+                "task_id": task_id,
+                "round": rounds,
+                "repair_mode": repair_mode,
+                "pre_passing_checks": pre_passing_checks,
+                "post_passing_checks": post_passing_checks,
+                "lowered_passes": lowered_passes,
+                "rolled_back": rolled_back,
+            })
+            if rolled_back:
+                tier = "repaired_rolled_back"
+                passed = bool(pre_t1_passed and t1.get("eligible"))
+                break
 
         if not room_to_reverify:
             t1_final = _tier1()
@@ -1258,55 +1587,284 @@ _SCOUT_SPAN_TOKEN_RE = re.compile(r"([A-Za-z0-9_./-]+?\.[A-Za-z0-9_]+)(?::(\d+)(
 
 
 def _should_run_scout_prelocalization(env_info, is_mutating, config):
-    """Return True when a mutating fast-path task targets a multi-file repository (>25 files)."""
+    """Return True when a mutating task targets a multi-file repository (>25 files)."""
     if not is_mutating:
         return False
     cfg = config or {}
     if not bool(cfg.get("enable_scout_prelocalization", True)):
-        return False
-    if not (eval_enforced(cfg) or bool(cfg.get("force_scout_prelocalization", False))):
         return False
     min_files = int(cfg.get("scout_preloc_min_files", 25))
     tracked = int((env_info or {}).get("tracked_file_count") or 0)
     return tracked > min_files
 
 
-def _extract_evidence_pointers_from_scout(scout_out, cwd, max_pointers=8):
-    """Extract up to ``max_pointers`` verified ``rel/path[:start-end]`` spans from a Scout run."""
+def _probe_container_readiness(cwd, timeout_s=15):
+    """Run one bounded ``./tb_exec`` container readiness check before dispatching on Lane T."""
+    tb_path = os.path.join(cwd, "tb_exec") if cwd else ""
+    if not tb_path or not os.path.isfile(tb_path):
+        return {"ok": False, "output": "tb_exec not found"}
+    rc, output = _run_readonly_check_cmd(
+        cwd,
+        [tb_path, "pwd && ls -la"],
+        use_shell=False,
+        timeout_s=int(timeout_s or 15),
+    )
+    return {
+        "ok": rc == 0,
+        "exit_code": rc,
+        "output": str(output or "").strip()[:1200],
+    }
+
+
+def _extract_structured_scout_map(scout_out, cwd, max_pointers=8):
+    """Extract verified structured spans, ``path[:start-end]`` pointers, and test command from Scout."""
     if not isinstance(scout_out, dict) or not cwd:
-        return []
+        return {"spans": [], "pointers": [], "test_command": ""}
     root_real = os.path.realpath(os.path.abspath(cwd))
     verdict = scout_out.get("verdict") or {}
+
+    def _valid_rel_file(raw_rel):
+        rel = str(raw_rel or "").strip().lstrip("./").replace("\\", "/")
+        if not rel or rel.startswith((".hotfix", ".tfc", ".git", "tmp/", "/tmp/")):
+            return ""
+        cand_real = os.path.realpath(os.path.join(root_real, rel))
+        if cand_real.startswith(root_real + os.sep) and os.path.isfile(cand_real):
+            return rel
+        return ""
+
+    spans = []
+    pointers = []
+    seen_ptrs = set()
+
+    for sp in verdict.get("spans") or []:
+        if not isinstance(sp, dict):
+            continue
+        rel = _valid_rel_file(sp.get("path"))
+        if not rel:
+            continue
+        raw_lines = str(sp.get("lines") or sp.get("span") or "").strip()
+        m_ln = re.match(r"^(\d+)(?:-(\d+))?$", raw_lines)
+        formatted = rel
+        norm_lines = ""
+        if m_ln:
+            norm_lines = ("%s-%s" % (m_ln.group(1), m_ln.group(2))) if m_ln.group(2) else m_ln.group(1)
+            formatted = "%s:%s" % (rel, norm_lines)
+        tag = str(sp.get("tag") or "target").strip().lower()
+        if tag not in ("target", "caller", "export", "config", "test"):
+            tag = "target"
+        spans.append({
+            "path": rel,
+            "lines": norm_lines,
+            "tag": tag,
+            "reason": str(sp.get("reason") or "").strip()[:240],
+        })
+        if formatted not in seen_ptrs and len(pointers) < int(max_pointers):
+            seen_ptrs.add(formatted)
+            pointers.append(formatted)
+        if len(spans) >= int(max_pointers):
+            break
+
     raw_sources = list(verdict.get("evidence") or [])
     if verdict.get("summary"):
         raw_sources.append(str(verdict["summary"]))
     if scout_out.get("prose_reply"):
         raw_sources.append(str(scout_out["prose_reply"]))
 
-    pointers = []
-    seen_paths = set()
     for chunk in raw_sources:
         for match in _SCOUT_SPAN_TOKEN_RE.finditer(str(chunk or "")):
-            rel = match.group(1).lstrip("./")
-            if not rel or rel.startswith((".hotfix", ".tfc", ".git", "tmp/", "/tmp/")):
-                continue
-            cand_real = os.path.realpath(os.path.join(root_real, rel))
-            if not (cand_real.startswith(root_real + os.sep) and os.path.isfile(cand_real)):
+            rel = _valid_rel_file(match.group(1))
+            if not rel:
                 continue
             start_s, end_s = match.group(2), match.group(3)
             formatted = rel
+            norm_lines = ""
             if start_s and end_s:
-                formatted = "%s:%s-%s" % (rel, start_s, end_s)
+                norm_lines = "%s-%s" % (start_s, end_s)
+                formatted = "%s:%s" % (rel, norm_lines)
             elif start_s:
-                formatted = "%s:%s" % (rel, start_s)
+                norm_lines = start_s
+                formatted = "%s:%s" % (rel, norm_lines)
             key = formatted if start_s else rel
-            if key in seen_paths:
-                continue
-            seen_paths.add(key)
-            pointers.append(formatted)
-            if len(pointers) >= int(max_pointers):
-                return pointers
-    return pointers
+            if key not in seen_ptrs and len(pointers) < int(max_pointers):
+                seen_ptrs.add(key)
+                pointers.append(formatted)
+            if not any(s["path"] == rel for s in spans) and len(spans) < int(max_pointers):
+                inferred_tag = "test" if ("test" in os.path.basename(rel).lower() or "/tests/" in ("/" + rel)) else "target"
+                spans.append({
+                    "path": rel,
+                    "lines": norm_lines,
+                    "tag": inferred_tag,
+                    "reason": "",
+                })
+            if len(pointers) >= int(max_pointers) and len(spans) >= int(max_pointers):
+                break
+
+    test_cmd = str(verdict.get("test_command") or "").strip()
+    if not test_cmd:
+        for sp in spans:
+            if sp.get("tag") == "test" and sp["path"].endswith(".py"):
+                test_cmd = "pytest %s" % sp["path"]
+                break
+
+    return {
+        "spans": spans[: int(max_pointers)],
+        "pointers": pointers[: int(max_pointers)],
+        "test_command": test_cmd,
+    }
+
+
+def _extract_evidence_pointers_from_scout(scout_out, cwd, max_pointers=8):
+    """Extract up to ``max_pointers`` verified ``rel/path[:start-end]`` spans from a Scout run."""
+    return _extract_structured_scout_map(scout_out, cwd, max_pointers=max_pointers)["pointers"]
+
+
+def _lease_pattern_for_workspace_path(rel_path):
+    """Convert a workspace relative file/dir path into a narrow package lease glob."""
+    clean = str(rel_path or "").strip().lstrip("./").replace("\\", "/").rstrip("/")
+    if not clean or clean in ("*", "**", "**/*"):
+        return ""
+    parts = [p for p in clean.split("/") if p]
+    if len(parts) <= 1:
+        return clean
+    if parts[0] in ("src", "lib", "packages", "apps", "services") and len(parts) >= 3:
+        return "%s/%s/**" % (parts[0], parts[1])
+    if len(parts) >= 3:
+        return "%s/%s/**" % (parts[0], parts[1])
+    return "%s/**" % parts[0]
+
+
+def _derive_builder_lease_from_scout_map(scout_map, cwd):
+    """Derive narrowed ``allowed_paths``, ``acceptance_checks``, and ``non_goals`` from Scout's map."""
+    spans = list((scout_map or {}).get("spans") or [])
+    pointers = list((scout_map or {}).get("pointers") or [])
+    test_cmd = str((scout_map or {}).get("test_command") or "").strip()
+
+    edit_spans = [s for s in spans if s.get("tag") in ("target", "caller", "export", "config")]
+    source_paths = [s["path"] for s in edit_spans]
+    if not source_paths:
+        for p in pointers:
+            rel_only = p.split(":", 1)[0]
+            base_low = os.path.basename(rel_only).lower()
+            if not base_low.startswith("test_") and not base_low.endswith("_test.py") and "/tests/" not in ("/" + rel_only):
+                source_paths.append(rel_only)
+
+    allowed = []
+    for rel_p in source_paths:
+        pat = _lease_pattern_for_workspace_path(rel_p)
+        if pat and pat not in allowed:
+            allowed.append(pat)
+        parent_dir = os.path.dirname(rel_p)
+        if parent_dir:
+            init_rel = os.path.join(parent_dir, "__init__.py").replace("\\", "/")
+            if cwd and os.path.isfile(os.path.join(cwd, init_rel)):
+                init_pat = _lease_pattern_for_workspace_path(init_rel)
+                if init_pat and init_pat not in allowed:
+                    allowed.append(init_pat)
+
+    checks = []
+    if test_cmd:
+        low_tc = test_cmd.lower()
+        if any(low_tc.startswith(pfx) for pfx in _EXECUTABLE_CHECK_PREFIXES) and not any(
+            tok in low_tc for tok in ("rm ", "git ", "pip ", "npm install")
+        ):
+            checks.append(test_cmd)
+        else:
+            checks.append("Run targeted reproduction/verification check: `%s`." % test_cmd)
+    checks.append("Verify all user requirements and paired callers before finishing.")
+
+    if not allowed:
+        return {
+            "allowed_paths": ["**"],
+            "narrowed": False,
+            "acceptance_checks": checks,
+            "non_goals": [],
+        }
+
+    non_goals = [
+        "Stay within `allowed_paths` (%s); if an out-of-lease file requires editing, report its exact path in `uncertainties` (or delegate one `scout` to confirm) so the Strategist can widen the lease."
+        % ", ".join(allowed)
+    ]
+    return {
+        "allowed_paths": allowed,
+        "narrowed": True,
+        "acceptance_checks": checks,
+        "non_goals": non_goals,
+    }
+
+
+def _detect_disjoint_lane_c_clusters(scout_map, config=None):
+    """Return >=2 strictly disjoint cluster specs when Scout identifies independent top-level subsystems."""
+    if not bool((config or {}).get("enable_lane_c_multi_contract", True)):
+        return []
+    spans = list((scout_map or {}).get("spans") or [])
+    if len(spans) < 2:
+        return []
+    # Coupled caller/export maps belong in a single coherent Builder lease (Lane B), not split contracts.
+    if any(s.get("tag") in ("caller", "export") for s in spans):
+        return []
+    target_spans = [s for s in spans if s.get("tag") == "target" and "/" in s.get("path", "")]
+    if len(target_spans) < 2:
+        return []
+    clusters = {}
+    for sp in target_spans:
+        pat = _lease_pattern_for_workspace_path(sp["path"])
+        if not pat or "/" not in pat:
+            return []
+        bucket = clusters.setdefault(pat, {"allowed_paths": [pat], "pointers": [], "reasons": []})
+        ptr = ("%s:%s" % (sp["path"], sp["lines"])) if sp.get("lines") else sp["path"]
+        if ptr not in bucket["pointers"]:
+            bucket["pointers"].append(ptr)
+        if sp.get("reason") and sp["reason"] not in bucket["reasons"]:
+            bucket["reasons"].append(sp["reason"])
+    if len(clusters) < 2 or len(clusters) > 3:
+        return []
+    from hotfix_harness.graph.worktree import paths_are_strictly_disjoint
+
+    disjoint_ok, _ = paths_are_strictly_disjoint([c["allowed_paths"] for c in clusters.values()])
+    if not disjoint_ok:
+        return []
+    return list(clusters.values())
+
+
+def _extract_lease_widening_candidates(run_out, current_allowed_paths, cwd):
+    """Identify justified out-of-lease workspace paths from ``LEASE_DENIED`` or ``uncertainties``."""
+    if not isinstance(run_out, dict) or not cwd:
+        return []
+    allowed = list(current_allowed_paths or [])
+    if not allowed or "*" in allowed or "**" in allowed or "**/*" in allowed:
+        return []
+
+    root_real = os.path.realpath(os.path.abspath(cwd))
+    raw_candidates = list(run_out.get("lease_denied_paths") or [])
+    verdict = run_out.get("verdict") or {}
+    if verdict.get("status") in ("blocked", "partial") or verdict.get("uncertainties"):
+        scan_blobs = list(verdict.get("uncertainties") or [])
+        if verdict.get("recommended_next"):
+            scan_blobs.append(str(verdict["recommended_next"]))
+        if verdict.get("status") in ("blocked", "partial") and verdict.get("summary"):
+            scan_blobs.append(str(verdict["summary"]))
+        for blob in scan_blobs:
+            for match in _SCOUT_SPAN_TOKEN_RE.finditer(str(blob or "")):
+                raw_candidates.append(match.group(1))
+
+    extra_patterns = []
+    for cand in raw_candidates:
+        rel = str(cand or "").strip().lstrip("./").replace("\\", "/")
+        if not rel or rel.startswith((".hotfix", ".tfc", ".git", "tmp/", "/tmp/")):
+            continue
+        abs_real = os.path.realpath(os.path.join(root_real, rel))
+        if not (abs_real.startswith(root_real + os.sep) and os.path.exists(abs_real)):
+            continue
+        try:
+            check_path_lease(rel, allowed, cwd=cwd, config={})
+            # Already inside lease.
+            continue
+        except ToolError:
+            pass
+        pat = _lease_pattern_for_workspace_path(rel)
+        if pat and pat not in allowed and pat not in extra_patterns:
+            extra_patterns.append(pat)
+    return extra_patterns
 
 
 class StrategistSession:
@@ -1385,7 +1943,7 @@ class StrategistSession:
 
         tfc_dir = project_tfc_dir(self.cwd)
         os.makedirs(tfc_dir, exist_ok=True)
-        self.calibrator = default_calibrator()
+        self.calibrator = TokenCalibrator()
         # Debounce index.json writes during specialist loops; flushed at specialist and turn boundaries.
         self.artifact_store = ArtifactStore(tfc_dir, auto_flush=False)
         self.vector_index = VectorIndex(
@@ -2086,13 +2644,72 @@ class StrategistSession:
             start_monotonic=getattr(self, "_turn_start_monotonic", None),
         )
 
-        # V5b Bounded Hop-1 Scout Pre-Localization on multi-file repositories (>25 tracked files):
-        # runs <= 5 parallel recon turns to identify primary edit targets + paired cross-file
-        # callers/exports/configs/tests and pre-hydrates exact slices directly into builder Zone 2.
+        # V5c Shape-Based Lane Selection (A: small direct builder, B: large scout->builder,
+        # C: scout->multi-contract on strictly disjoint clusters, T: container readiness->scout/builder).
         scout_pointers = []
         scout_brief = ""
+        scout_map = {"spans": [], "pointers": [], "test_command": ""}
+        container_note = ""
         env_info = probe_workspace_environment(self.cwd) if self.cwd else {}
-        if _should_run_scout_prelocalization(env_info, is_mut, self.config) and self.agent_registry.has("scout"):
+        tracked_count = int(env_info.get("tracked_file_count") or 0)
+        lane, lane_reason = select_workspace_lane(env_info, is_mut, self.config)
+
+        if lane == "T":
+            ready = _probe_container_readiness(self.cwd, timeout_s=15)
+            self.gateway._emit({
+                "type": "hotfix_container_readiness",
+                "ok": bool(ready.get("ok")),
+                "exit_code": ready.get("exit_code"),
+                "output_prefix": str(ready.get("output") or "")[:240],
+            })
+            if ready.get("ok"):
+                container_note = (
+                    "## Container Readiness Check (`./tb_exec 'pwd && ls -la'` -> exit 0)\n```\n%s\n```"
+                    % str(ready.get("output") or "")[:900]
+                )
+            else:
+                container_note = (
+                    "## Container Readiness Warning (`./tb_exec` exited %s)\n"
+                    "`./tb_exec` failed on host (`%s`). Do NOT loop on `open -a Docker`, `sleep`, or repeated `./tb_exec` calls; "
+                    "edit `./container_workdir/` directly on the host (its changes sync into the grading container automatically)."
+                    % (ready.get("exit_code"), str(ready.get("output") or "")[:280])
+                )
+
+        run_scout = bool(
+            is_mut
+            and self.agent_registry.has("scout")
+            and bool(self.config.get("enable_scout_prelocalization", True))
+            and (
+                lane == "B"
+                or (lane == "T" and tracked_count > int(self.config.get("scout_preloc_min_files", 25)))
+            )
+        )
+        self.gateway._emit({
+            "type": "hotfix_route_decision",
+            "lane": lane,
+            "tracked_file_count": tracked_count,
+            "has_tb_exec": bool(env_info.get("has_tb_exec")),
+            "reason": lane_reason,
+            "will_run_scout": run_scout,
+        })
+        if is_mut and not run_scout:
+            skip_reason = (
+                "container_small_workspace"
+                if lane == "T"
+                else (
+                    "scout_disabled_by_config"
+                    if not bool(self.config.get("enable_scout_prelocalization", True))
+                    else "tracked_files_at_or_below_threshold"
+                )
+            )
+            self.gateway._emit({
+                "type": "hotfix_scout_skipped",
+                "lane": lane,
+                "tracked_file_count": tracked_count,
+                "reason": skip_reason,
+            })
+
+        if run_scout:
             now_m = time.monotonic()
             build_dl = stage_deadline(plan, "build")
             avail_wall_s = max(20.0, (build_dl - now_m) if build_dl is not None else 120.0)
@@ -2115,13 +2732,13 @@ class StrategistSession:
                 scout_tok_cap = min(build_tok_cap, used_now + scout_allowance)
 
             scout_objective = (
-                "Rapidly pre-localize ALL workspace files needed for this task in <= 4 tool turns.\n"
+                "Rapidly pre-localize ALL workspace files needed for this task in <= 5 tool turns.\n"
                 "Batch parallel `grep`, `ast_search`, `find`, and `read_slice` calls in every turn.\n"
                 "Identify:\n"
-                "1. Primary target file(s) and exact line ranges (`path:start-end`) to modify.\n"
-                "2. ALL paired cross-file callers, `__init__.py` exports, sibling modules, registration "
-                "tables, or config/schema files that must be updated together.\n"
-                "3. Relevant existing unit test file(s) (`path:start-end`) illustrating expected behavior.\n\n"
+                "1. Primary target file(s) and exact line ranges (`path:start-end`) to modify (`tag='target'`).\n"
+                "2. ALL paired cross-file callers (`tag='caller'`), `__init__.py` exports (`tag='export'`), "
+                "or config/schema files (`tag='config'`) that must be updated together.\n"
+                "3. Relevant existing unit test file(s) (`tag='test'`) and exact `test_command`.\n\n"
                 "%s" % objective_text
             )
             scout_contract = validate_task_contract(
@@ -2131,7 +2748,7 @@ class StrategistSession:
                     "objective": scout_objective,
                     "allowed_paths": [],
                     "acceptance_checks": [
-                        "List exact path:start-end spans for all target files, paired callers, and relevant tests."
+                        "Return structured JSON with up to 8 tagged spans (target, caller, export, config, test) and test_command."
                     ],
                 },
                 allowed_roles=all_roles,
@@ -2145,30 +2762,149 @@ class StrategistSession:
                 deadline_monotonic=scout_deadline,
                 token_limit=scout_tok_cap,
                 stage="scout",
-                max_iterations_override=int(self.config.get("scout_preloc_max_iters", 5)),
+                max_iterations_override=int(self.config.get("scout_preloc_max_iters", 6)),
             )
-            scout_pointers = _extract_evidence_pointers_from_scout(scout_out, self.cwd, max_pointers=8)
+            scout_map = _extract_structured_scout_map(scout_out, self.cwd, max_pointers=8)
+            scout_pointers = scout_map["pointers"]
             raw_scout_summary = str(
                 (scout_out.get("verdict") or {}).get("summary") or scout_out.get("prose_reply") or ""
             ).strip()
             if raw_scout_summary:
                 scout_brief = raw_scout_summary[:1800]
 
+            # Lane C escalation: if Scout's map identifies >=2 strictly disjoint target packages
+            # with zero caller/export coupling, dispatch via run_verified_multi_contract_workflow.
+            disjoint_clusters = _detect_disjoint_lane_c_clusters(scout_map, config=self.config) if lane == "B" else []
+            if len(disjoint_clusters) >= 2:
+                self.gateway._emit({
+                    "type": "hotfix_route_decision",
+                    "lane": "C",
+                    "tracked_file_count": tracked_count,
+                    "cluster_count": len(disjoint_clusters),
+                    "reason": "scout_identified_disjoint_package_clusters",
+                })
+                multi_contracts = []
+                for idx_c, clust in enumerate(disjoint_clusters, start=1):
+                    c_obj = objective_text
+                    if scout_brief:
+                        c_obj = "%s\n\n## Scout Pre-Localization Map\n%s" % (objective_text, scout_brief)
+                    multi_contracts.append({
+                        "task_id": "%s_c%d" % (task_id, idx_c),
+                        "role": role,
+                        "objective": c_obj,
+                        "evidence_pointers": clust["pointers"],
+                        "allowed_paths": clust["allowed_paths"],
+                        "acceptance_checks": ["Verify cluster changes and run relevant checks."],
+                    })
+                wave_runs = run_verified_multi_contract_workflow(
+                    self.gateway,
+                    multi_contracts,
+                    concurrency="sequential",
+                    user_task=user_prompt,
+                    turn_start_monotonic=getattr(self, "_turn_start_monotonic", None),
+                    verifier_role=self.routing.get("verifier_role"),
+                    repair_role=self.routing.get("repair_role"),
+                )
+                last_prose = ""
+                for wr in reversed(wave_runs):
+                    cand_p = str(wr.get("prose_reply") or (wr.get("verdict") or {}).get("summary") or "").strip()
+                    if cand_p:
+                        last_prose = cand_p
+                        break
+                any_t2 = any(wr.get("role") == "verifier" for wr in wave_runs)
+                return {
+                    "handled": True,
+                    "reply": last_prose or scout_brief or "Completed multi-contract workflow.",
+                    "verifier_tier": "tier2" if any_t2 else "tier1",
+                }
+
+        repro_note = ""
+        if is_mut and run_scout and lane == "B" and bool(self.config.get("enable_reproduce_first", True)):
+            test_cmd = str(scout_map.get("test_command") or "").strip()
+            host_runnable = not (
+                env_info.get("has_unbuilt_native_ext")
+                or env_info.get("host_import_error")
+                or env_info.get("requires_external_services")
+            )
+            if not host_runnable:
+                self.gateway._emit({
+                    "type": "hotfix_reproduce_skipped",
+                    "lane": lane,
+                    "reason": "host_environment_not_runnable",
+                })
+            elif not test_cmd:
+                self.gateway._emit({
+                    "type": "hotfix_reproduce_skipped",
+                    "lane": lane,
+                    "reason": "no_scout_test_command",
+                })
+            else:
+                low_tcmd = test_cmd.lower()
+                safe_tcmd = any(low_tcmd.startswith(pfx) for pfx in _EXECUTABLE_CHECK_PREFIXES) and not any(
+                    tok in low_tcmd for tok in ("rm ", "git ", "pip ", "npm install")
+                )
+                if not safe_tcmd:
+                    self.gateway._emit({
+                        "type": "hotfix_reproduce_skipped",
+                        "lane": lane,
+                        "reason": "unsafe_or_non_executable_test_command",
+                    })
+                else:
+                    try:
+                        t_argv = shlex.split(test_cmd)
+                        if t_argv and t_argv[0] in ("python", "python3"):
+                            t_argv[0] = sys.executable
+                        r_rc, r_out = _run_readonly_check_cmd(self.cwd, t_argv, use_shell=False, timeout_s=20)
+                    except ValueError:
+                        r_rc, r_out = _run_readonly_check_cmd(self.cwd, test_cmd, use_shell=True, timeout_s=20)
+                    self.gateway._emit({
+                        "type": "hotfix_reproduce_check",
+                        "lane": lane,
+                        "test_command": test_cmd,
+                        "exit_code": r_rc,
+                        "reproduced_failure": r_rc != 0,
+                        "output_prefix": str(r_out or "")[:240],
+                    })
+                    repro_note = (
+                        "## Pre-Edit Reproduction Check (`%s` -> exit %d)\n```\n%s\n```"
+                        % (test_cmd, r_rc, str(r_out or "")[:700])
+                    )
+
         builder_objective = objective_text
+        if container_note:
+            builder_objective = "%s\n\n%s" % (builder_objective, container_note)
+        if repro_note:
+            builder_objective = "%s\n\n%s" % (builder_objective, repro_note)
         if scout_brief:
             builder_objective = (
                 "%s\n\n## Scout Pre-Localization Map (Verify & Update All Paired Callers)\n%s"
-                % (objective_text, scout_brief)
+                % (builder_objective, scout_brief)
             )
+
+        builder_allowed = ["**"] if is_mut else []
+        builder_checks = ["Verify all user requirements and run relevant checks."]
+        builder_non_goals = []
+        if is_mut and run_scout and lane == "B":
+            derived = _derive_builder_lease_from_scout_map(scout_map, self.cwd)
+            builder_allowed = derived["allowed_paths"]
+            builder_checks = derived["acceptance_checks"]
+            builder_non_goals = derived["non_goals"]
+            if not derived["narrowed"]:
+                self.gateway._emit({
+                    "type": "hotfix_scout_fallback",
+                    "lane": lane,
+                    "reason": "no_usable_spans_from_scout",
+                })
 
         contract = validate_task_contract(
             {
                 "task_id": task_id,
                 "role": role,
                 "objective": builder_objective,
+                "non_goals": builder_non_goals,
                 "evidence_pointers": scout_pointers,
-                "allowed_paths": ["**"] if is_mut else [],
-                "acceptance_checks": ["Verify all user requirements and run relevant checks."],
+                "allowed_paths": builder_allowed,
+                "acceptance_checks": builder_checks,
             },
             allowed_roles=all_roles,
             mutating_roles=mut_roles,
@@ -2188,6 +2924,50 @@ class StrategistSession:
         verdict = run_out["verdict"]
         prose_reply = run_out.get("prose_reply") or verdict.get("summary") or ""
         mutated = _collect_mutated_paths(self.cwd, run_out["mutated_paths"], turn_start_tree)
+
+        # Single justified lease widening: if Builder hit LEASE_DENIED or named an out-of-lease
+        # workspace path in uncertainties/blocked status, widen allowed_paths once and continue warm.
+        if is_mut and warm_handle is not None:
+            widen_additions = _extract_lease_widening_candidates(
+                run_out,
+                contract.get("allowed_paths"),
+                self.cwd,
+            )
+            if widen_additions:
+                widened_paths = list(contract.get("allowed_paths") or []) + widen_additions
+                contract["allowed_paths"] = widened_paths
+                warm_handle["contract"] = contract
+                rctx = warm_handle.get("runtime_ctx")
+                if isinstance(rctx, dict):
+                    rctx["allowed_paths"] = widened_paths
+                self.gateway._emit({
+                    "type": "hotfix_lease_widened",
+                    "task_id": task_id,
+                    "added_paths": widen_additions,
+                    "allowed_paths": widened_paths,
+                })
+                widen_prompt = (
+                    "Strategist widened your `allowed_paths` lease once to `%s` so you can complete "
+                    "the required cross-package edit cleanly. Apply the remaining fix and run a "
+                    "verification check before finishing."
+                    % ", ".join(widened_paths)
+                )
+                widen_out = self.gateway.continue_warm_specialist(
+                    warm_handle,
+                    widen_prompt,
+                    max_extra_iters=6,
+                    deadline_monotonic=stage_deadline(plan, "build"),
+                    token_limit=stage_token_cap(plan, "build"),
+                    stage="build_widened",
+                )
+                if isinstance(widen_out, dict):
+                    verdict = widen_out["verdict"]
+                    prose_reply = widen_out.get("prose_reply") or verdict.get("summary") or prose_reply
+                    mutated = _collect_mutated_paths(
+                        self.cwd,
+                        list(run_out.get("mutated_paths") or []) + list(widen_out.get("mutated_paths") or []),
+                        turn_start_tree,
+                    )
 
         if not is_mut:
             if verdict["status"] == "completed" and not verdict.get("uncertainties") and not mutated:
@@ -2701,7 +3481,14 @@ class StrategistSession:
         # V4a Slice B: the routing call is one bounded call (pre-draft ceiling, trial deadline).
         if callable(getattr(type(llm), "bind_stage", None)):
             llm.bind_stage(deadline_monotonic=None, has_draft_fn=None, ceiling_policy=ceiling_policy_from_config(self.config))
-        route_hint = classify_turn_routing(user_prompt, dm=self.dm, llm=llm, config=self.config)
+        env_for_route = probe_workspace_environment(self.cwd) if self.cwd else None
+        route_hint = classify_turn_routing(
+            user_prompt,
+            dm=self.dm,
+            llm=llm,
+            config=self.config,
+            env_info=env_for_route,
+        )
         turn_start_tree = snapshot_tree(self.cwd)
         tools = self.build_strategist_tools()
 

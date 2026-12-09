@@ -98,7 +98,9 @@ def validate_task_contract(raw, default_task_id="T1", allowed_roles=None, mutati
 
     task_id = str(raw.get("task_id") or default_task_id).strip() or default_task_id
     allowed_paths = _to_str_list(raw.get("allowed_paths"))
-    if role not in mut_set:
+    if role == "acceptance_author":
+        allowed_paths = ["@scratch/**"]
+    elif role not in mut_set:
         # Non-source-mutating roles never carry source write globs.
         allowed_paths = []
     elif not allowed_paths:
@@ -167,6 +169,34 @@ def _verify_claimed_artifacts(claimed_list, cwd, artifact_store):
     return verified, missing
 
 
+def _normalize_scout_spans(raw_spans):
+    """Normalize optional Scout ``spans`` records into up to 8 plain dicts."""
+    if not isinstance(raw_spans, list):
+        return []
+    allowed_tags = {"target", "caller", "export", "config", "test"}
+    cleaned = []
+    for item in raw_spans:
+        if not isinstance(item, dict):
+            continue
+        path = str(item.get("path") or "").strip().lstrip("./")
+        if not path:
+            continue
+        lines = str(item.get("lines") or item.get("span") or "").strip()
+        tag = str(item.get("tag") or "target").strip().lower()
+        if tag not in allowed_tags:
+            tag = "target"
+        reason = str(item.get("reason") or "").strip()[:240]
+        cleaned.append({
+            "path": path,
+            "lines": lines,
+            "tag": tag,
+            "reason": reason,
+        })
+        if len(cleaned) >= 8:
+            break
+    return cleaned
+
+
 def validate_and_cap_verdict(
     raw,
     artifact_store=None,
@@ -192,15 +222,27 @@ def validate_and_cap_verdict(
             "Unverified artifact claims not found on disk: %s" % ", ".join(missing_arts)
         )
 
+    spans = _normalize_scout_spans(data.get("spans"))
+    evidence = _to_str_list(data.get("evidence"))
+    for sp in spans:
+        ptr = ("%s:%s" % (sp["path"], sp["lines"])) if sp["lines"] else sp["path"]
+        if ptr not in evidence and len(evidence) < 8:
+            evidence.append(ptr)
+
     verdict = {
         "status": status,
         "summary": str(data.get("summary") or "").strip() or "Specialist finished without summary.",
         "artifacts_written": verified_arts,
-        "evidence": _to_str_list(data.get("evidence")),
+        "evidence": evidence,
         "locked_micro_decisions": _to_str_list(data.get("locked_micro_decisions")),
         "uncertainties": uncertainties,
         "recommended_next": str(data.get("recommended_next") or "").strip(),
     }
+    if spans:
+        verdict["spans"] = spans
+    test_cmd = str(data.get("test_command") or "").strip()
+    if test_cmd:
+        verdict["test_command"] = test_cmd[:240]
     verdict = redact_object(verdict)
 
     cal = calibrator or default_calibrator()

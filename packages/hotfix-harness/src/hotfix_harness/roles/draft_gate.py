@@ -33,6 +33,11 @@ PACING_REMINDER_NOTICE = (
     "write your concrete implementation with edit or write, and verify it."
 )
 
+BATCHING_REMINDER_NOTICE = (
+    "Batching Tip: emit independent read_slice, grep, find, and ast_search calls together in a "
+    "single turn (up to 8 run concurrently) to save turns and prompt tokens."
+)
+
 NO_DRAFT_REENTRY_NOTICE = (
     "Completion Check: you stopped without modifying any workspace file. If the task requires "
     "a code or file change, apply your concrete implementation now with edit or write and run "
@@ -91,12 +96,16 @@ def check_executor_draft_gate(
     stage_token_limit,
     tool_name,
     is_mutating_shell=False,
+    has_evidence_pointers=False,
 ):
     """Return a ``DRAFT_GATE_LOCKED`` error string when pre-draft read exploration exceeds cap, else ``''``.
 
     Crucially, Zone 1 tool schemas remain 100% byte-frozen so upstream KV caches are never
     invalidated. Interception occurs strictly inside ``MMUAgent._prepare_tool_execution`` and
     automatically unlocks all read and verification tools the instant ``has_draft`` becomes True.
+    When ``has_evidence_pointers`` is True (Lane B builder preceded by a completed Scout map),
+    tighter pre-draft limits apply (`hard_draft_lane_b_max_turns`, default 8, and
+    `hard_draft_lane_b_token_ratio`, default 0.18).
     """
     if has_draft or role_name not in PACED_ROLES:
         return ""
@@ -116,9 +125,14 @@ def check_executor_draft_gate(
 
     steps = int(consecutive_readonly_steps or 0)
     tokens = int(own_tokens or 0)
-    max_steps = int(cfg.get("hard_draft_max_turns", 14))
-    abs_tok_cap = int(cfg.get("hard_draft_max_tokens", 240000))
-    ratio_cap = float(cfg.get("hard_draft_token_ratio", 0.28))
+    if has_evidence_pointers:
+        max_steps = int(cfg.get("hard_draft_lane_b_max_turns", 8))
+        abs_tok_cap = int(cfg.get("hard_draft_lane_b_max_tokens", 160000))
+        ratio_cap = float(cfg.get("hard_draft_lane_b_token_ratio", 0.18))
+    else:
+        max_steps = int(cfg.get("hard_draft_max_turns", 14))
+        abs_tok_cap = int(cfg.get("hard_draft_max_tokens", 240000))
+        ratio_cap = float(cfg.get("hard_draft_token_ratio", 0.28))
 
     eff_tok_cap = abs_tok_cap
     if stage_token_limit is not None and int(stage_token_limit) > 0:

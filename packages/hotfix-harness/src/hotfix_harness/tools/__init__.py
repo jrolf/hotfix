@@ -154,6 +154,7 @@ def build_specialist_tools(role, runtime_ctx, delegate_tool=None, mcp_servers=No
         tools = [
             make_read_slice_tool(runtime_ctx),
             make_edit_tool(runtime_ctx),
+            make_write_tool(runtime_ctx),
             make_bash_scoped_tool(runtime_ctx),
             make_grep_tool(runtime_ctx),
             make_find_tool(runtime_ctx),

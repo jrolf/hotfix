@@ -1,6 +1,8 @@
+---
 name: contract-design
-roles: architect
+roles: [architect]
 trigger: Plain-data interface contracts and cross-module boundary invariants
+---
 
 - Map coupled callers and callees with `repo_map` and `grep` before locking any interface shape.
 - Define plain-dict and plain-list data contracts with explicit string keys, defaults, and error semantics; avoid speculative wrapper classes.

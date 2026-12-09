@@ -8,7 +8,7 @@ import subprocess
 
 from thoughtflow import TOOL
 
-from hotfix_harness.index.symbols import SKIP_DIRS, SOURCE_EXTENSIONS, extract_code_outline
+from hotfix_harness.index.symbols import HIDDEN_HARNESS_META_FILES, SKIP_DIRS, SOURCE_EXTENSIONS, extract_code_outline
 from hotfix_harness.tools.common import ToolError, check_abort, finalize_tool_output, resolve_workspace_path
 from hotfix_harness.tools.toolchain import ensure_recon_toolchain
 
@@ -80,6 +80,8 @@ def _python_ast_search(abs_target, root_real, pattern, kind="any", max_hits=60, 
                 if d not in SKIP_DIRS and d not in (".hotfix", ".tfc") and not d.startswith(".")
             )
             for fname in sorted(files):
+                if fname in HIDDEN_HARNESS_META_FILES:
+                    continue
                 if fname.endswith(".py"):
                     py_files.append(os.path.join(cur_root, fname))
 
@@ -156,6 +158,8 @@ def _outline_symbol_fallback(abs_target, root_real, pattern, max_hits=60, runtim
                 if d not in SKIP_DIRS and d not in (".hotfix", ".tfc") and not d.startswith(".")
             )
             for fname in sorted(files):
+                if fname in HIDDEN_HARNESS_META_FILES:
+                    continue
                 _, ext = os.path.splitext(fname.lower())
                 if ext in SOURCE_EXTENSIONS and ext != ".py":
                     targets.append(os.path.join(cur_root, fname))
@@ -251,7 +255,7 @@ def make_ast_search_tool(runtime_ctx):
                         f_raw = str(rec.get("file") or "")
                         f_abs = f_raw if os.path.isabs(f_raw) else os.path.join(runtime_ctx["cwd"], f_raw)
                         rel = os.path.relpath(os.path.realpath(f_abs), root_real).replace(os.sep, "/")
-                        if rel.startswith((".hotfix/", ".tfc/")):
+                        if rel.startswith((".hotfix/", ".tfc/")) or os.path.basename(rel) in HIDDEN_HARNESS_META_FILES:
                             continue
                         rng = rec.get("range") or {}
                         s_line = int(((rng.get("start") or {}).get("line") or 0)) + 1

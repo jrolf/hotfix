@@ -21,7 +21,7 @@ import time
 
 from thoughtflow import AGENT
 
-from hotfix_harness.config import eval_enforced, token_budget_exhausted, trial_tokens_used
+from hotfix_harness.config import eval_enforced, scaled_budgets, token_budget_exhausted, trial_tokens_used
 from hotfix_harness.llm_factory import (
     CallCeilingExceeded,
     StageDeadlineReached,
@@ -30,8 +30,10 @@ from hotfix_harness.llm_factory import (
     reduced_thinking_params,
 )
 from hotfix_harness.mmu.compiler import compile_four_zone_frame, prepare_wire_messages
+from hotfix_harness.mmu.epoch import run_epoch_rollover
 from hotfix_harness.mmu.tokens import default_calibrator
 from hotfix_harness.roles.draft_gate import (
+    BATCHING_REMINDER_NOTICE,
     NO_DRAFT_REENTRY_NOTICE,
     PACING_REMINDER_NOTICE,
     check_executor_draft_gate,
@@ -122,7 +124,137 @@ _CODE_RUNNER_PREFIXES = (
 )
 
 _EXIT_CODE_RE = re.compile(r"\[exit_code=(-?\d+)\]")
+_ERROR_CODE_TAG_RE = re.compile(r"\[([A-Z][A-Z0-9_]{3,36})\]")
+_EXTERNAL_URL_RE = re.compile(
+    r"https?://(?!(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]|main:|api:|event-feed:|customer:|postgres|mysql|redis|example\.com|www\.example\.com|httpbin\.org))([A-Za-z0-9._-]+)",
+    re.IGNORECASE,
+)
+_NETWORK_CMD_VERB_RE = re.compile(
+    r"\b(?:curl|wget|urllib\.request|requests\.(?:get|post|head)|httpx|git\s+(?:clone|fetch|pull|ls-remote)|pip3?\s+(?:install|download)|npm\s+install|cargo\s+(?:add|fetch))\b",
+    re.IGNORECASE,
+)
+_LEADING_CD_RE = re.compile(r"^\s*cd\s+(?:\"([^\"]+)\"|'([^']+)'|([^\s;&|]+))\s*(?:&&|;)\s*(.+)$", re.DOTALL)
 _SCRATCH_BASENAME_PREFIXES = ("_scratch", "scratch_", "repro_", "tmp_")
+
+
+def strip_noop_leading_cd(command_text, cwd=None):
+    """Strip a redundant leading ``cd <cwd> &&`` or ``cd . &&`` prefix from ``command_text``."""
+    raw = str(command_text or "")
+    match = _LEADING_CD_RE.match(raw)
+    if not match:
+        return raw
+    target = match.group(1) or match.group(2) or match.group(3) or ""
+    rest = match.group(4) or ""
+    if not target or not rest.strip():
+        return raw
+    if target in (".", "./"):
+        return rest
+    if cwd:
+        try:
+            cwd_real = os.path.realpath(os.path.abspath(cwd))
+            cand_real = os.path.realpath(
+                os.path.abspath(os.path.expanduser(target))
+                if os.path.isabs(os.path.expanduser(target))
+                else os.path.join(cwd_real, target)
+            )
+            if cand_real == cwd_real:
+                return rest
+        except OSError:
+            pass
+    return raw
+
+
+def extract_tool_error_code(result_text):
+    """Extract a canonical harness error code (e.g. ``RECON_REDIRECT``) from ``result_text``."""
+    head = str(result_text or "")[:320]
+    match = _ERROR_CODE_TAG_RE.search(head)
+    if match:
+        code = match.group(1)
+        if code in (
+            "RECON_REDIRECT",
+            "DRAFT_GATE_LOCKED",
+            "LEASE_DENIED",
+            "CALIBRATION_REFUSED",
+            "MEMORY_WATCHDOG",
+            "PROTECTED_TEST_DENIED",
+            "POLICY_DENIED",
+            "HOOK_DENIED",
+        ):
+            return code
+    if "outside this specialist's allowed_paths lease" in head:
+        return "LEASE_DENIED"
+    if "protected baseline test file" in head:
+        return "PROTECTED_TEST_DENIED"
+    return ""
+
+
+def detect_network_attempt(tool_name, active_args):
+    """Return True when a tool call attempts to fetch from an external network host."""
+    tname = str(tool_name or "").lower()
+    if tname in ("web_fetch", "web_search"):
+        return True
+    if tname in ("bash_scoped", "run_checks") and isinstance(active_args, dict):
+        cmd = str(active_args.get("command") or "")
+        if _EXTERNAL_URL_RE.search(cmd) and _NETWORK_CMD_VERB_RE.search(cmd):
+            return True
+    return False
+
+
+def summarize_tool_args_for_trace(tool_name, active_args, cwd=None):
+    """Return behavior-determining tool arguments in a compact plain dict without file content blobs."""
+    if not isinstance(active_args, dict):
+        return {}
+    tname = str(tool_name or "")
+    if tname in ("bash_scoped", "run_checks"):
+        cmd_clean = strip_noop_leading_cd(active_args.get("command") or "", cwd=cwd)
+        out = {"command": cmd_clean[:400]}
+        if active_args.get("timeout") is not None:
+            out["timeout"] = active_args.get("timeout")
+        return out
+    if tname == "grep":
+        out = {
+            "pattern": str(active_args.get("pattern") or "")[:180],
+            "path": str(active_args.get("path") or ".")[:180],
+            "mode": str(active_args.get("mode") or "content"),
+        }
+        for opt_k in ("file_glob", "exclude_glob", "fixed_strings", "case_insensitive", "max_hits"):
+            if active_args.get(opt_k) is not None:
+                out[opt_k] = active_args.get(opt_k)
+        return out
+    if tname == "ast_search":
+        return {
+            "pattern": str(active_args.get("pattern") or "")[:180],
+            "path": str(active_args.get("path") or ".")[:180],
+            "kind": str(active_args.get("kind") or "any"),
+            "lang": str(active_args.get("lang") or ""),
+        }
+    if tname in ("read_slice", "unpack_context"):
+        out = {}
+        for k in ("path", "artifact_id", "id", "start_line", "end_line", "limit"):
+            if active_args.get(k) is not None:
+                out[k] = active_args.get(k)
+        return out
+    if tname in ("find", "ls", "repo_map", "repo_outline"):
+        return {k: active_args[k] for k in ("pattern", "path", "query", "top_k", "max_results") if k in active_args}
+    if tname in ("write", "edit"):
+        p = str(active_args.get("path") or active_args.get("file_path") or "")[:200]
+        if tname == "write":
+            return {"path": p, "bytes": len(str(active_args.get("content") or "").encode("utf-8"))}
+        edits_val = active_args.get("edits")
+        return {"path": p, "edit_count": len(edits_val) if isinstance(edits_val, list) else 1}
+    if tname == "delegate_task":
+        return {
+            "role": str(active_args.get("role") or ""),
+            "objective": str(active_args.get("objective") or "")[:200],
+            "allowed_paths": list(active_args.get("allowed_paths") or [])[:12],
+        }
+    out = {}
+    for k, v in list(active_args.items())[:8]:
+        if isinstance(v, (int, float, bool)) or v is None:
+            out[k] = v
+        else:
+            out[k] = str(v)[:180]
+    return out
 
 
 def _is_scratch_draft_target(path_text):
@@ -481,8 +613,10 @@ class MMUAgent(AGENT):
         self.mutated_files = set()
         self.container_mutations = 0
         self.consecutive_readonly_steps = 0
+        self.consecutive_single_readonly_turns = 0
         self._counted_readonly_this_turn = False
         self._emitted_pacing_reminder = False
+        self._emitted_batching_reminder = False
         self._emitted_draft_gate_event = False
         self.last_edit_step = 0
         self.last_test_exec_step = 0
@@ -502,6 +636,13 @@ class MMUAgent(AGENT):
         self.no_draft_reentries = 0
         self.offered_draft_mode = ""
         self.forced_drafts = 0
+        self.tool_turns = 0
+        self.multi_call_turns = 0
+        self.tokens_at_first_edit = None
+        self.lease_denied_paths = []
+        self.substep_checkpoints = 0
+        self._pending_substep_checkpoint = False
+        self._last_substep_checkpoint_edit = 0
         self.last_frame_telemetry = {}
         self.telemetry_history = []
         self.stats = {
@@ -651,8 +792,63 @@ class MMUAgent(AGENT):
             )
             self._pending_cot_notice = ""
 
+        # One-time Zone 4 batching reminder after two consecutive single-call read-only turns.
+        if (
+            not self._emitted_batching_reminder
+            and (eval_enforced(self.config) or bool(self.config.get("enable_batching_reminder", False)))
+            and self.role_name in ("builder", "scout", "debugger")
+            and self.consecutive_single_readonly_turns >= 2
+        ):
+            self._emitted_batching_reminder = True
+            existing_gate = str(tail.get("gate_notice") or "").strip()
+            tail["gate_notice"] = (
+                (existing_gate + "\n" + BATCHING_REMINDER_NOTICE).strip()
+                if existing_gate
+                else BATCHING_REMINDER_NOTICE
+            )
+            if callable(self.emit_event):
+                self.emit_event({
+                    "type": "hotfix_batching_reminder",
+                    "agent_id": self.agent_id,
+                    "role": self.role_name,
+                    "hop": self.hop,
+                    "single_readonly_turns": self.consecutive_single_readonly_turns,
+                })
+
         tool_schemas = list(self._frozen_tool_schemas)
         raw_llm = getattr(self.llm, "_base", self.llm)
+        if self._pending_substep_checkpoint:
+            self._pending_substep_checkpoint = False
+            soft_wm = int(scaled_budgets(self.config).get("soft_watermark") or 40000)
+            active_start = int(memory.get_var("_mmu_zone3_start_idx") or 0)
+            active_msgs = list(memory.get_llm_msgs(format="openai"))[active_start:]
+            est_active = self.calibrator.estimate_messages(active_msgs, model_id=self.model_id)
+            if est_active >= int(soft_wm * 0.45):
+                prev_epoch = int(memory.get_var("_mmu_epoch") or 1)
+                sub_cfg = dict(self.config)
+                sub_cfg["epoch_keep_recent_turns"] = int(self.config.get("substep_keep_recent_turns") or 2)
+                run_epoch_rollover(
+                    memory,
+                    config=sub_cfg,
+                    llm=raw_llm,
+                    epochs_dir=self.epochs_dir,
+                    vector_index=self.vector_index,
+                    agent_id=self.agent_id,
+                    model_id=self.model_id,
+                    calibrator=self.calibrator,
+                )
+                new_epoch = int(memory.get_var("_mmu_epoch") or 1)
+                if new_epoch > prev_epoch:
+                    self.substep_checkpoints += 1
+                    self._last_substep_checkpoint_edit = self.last_edit_step
+                    if callable(self.emit_event):
+                        self.emit_event({
+                            "type": "hotfix_substep_checkpoint",
+                            "agent_id": self.agent_id,
+                            "role": self.role_name,
+                            "epoch": new_epoch,
+                            "active_tokens_before": est_active,
+                        })
         compiled, _, telemetry = compile_four_zone_frame(
             memory=memory,
             role_spec=self.role_spec,
@@ -759,6 +955,25 @@ class MMUAgent(AGENT):
 
     def _process_calls(self, memory, calls, decision, state):
         """Answer pending tool calls with intra-turn parallel batching and multi-call delegation coalescing."""
+        call_batch_size = len(calls or [])
+        if call_batch_size > 0:
+            self.tool_turns += 1
+            if call_batch_size > 1:
+                self.multi_call_turns += 1
+                self.consecutive_single_readonly_turns = 0
+            else:
+                _, single_name, single_args, _ = _normalize_raw_call(calls[0])
+                single_tool_obj = self._tool_map.get(single_name)
+                is_ro = is_tool_concurrent_safe(single_tool_obj, single_name)
+                if not is_ro and single_name == "bash_scoped" and isinstance(single_args, dict):
+                    from hotfix_harness.tools.bash_scoped import is_pure_recon_shell_command
+
+                    is_ro = is_pure_recon_shell_command(str(single_args.get("command") or ""))
+                if is_ro:
+                    self.consecutive_single_readonly_turns += 1
+                else:
+                    self.consecutive_single_readonly_turns = 0
+        self._active_turn_batch_size = call_batch_size
         pending_batch = []
         pending_kind = ""  # "read" or "delegate"
 
@@ -900,15 +1115,27 @@ class MMUAgent(AGENT):
             if isinstance(pre.get("args"), dict):
                 active_args = pre["args"]
 
+        trace_args = summarize_tool_args_for_trace(
+            tool_name,
+            active_args,
+            cwd=self.config.get("cwd"),
+        )
+        net_attempt = detect_network_attempt(tool_name, active_args)
+        turn_idx = int(self.stats.get("calls") or 0)
+        batch_sz = int(getattr(self, "_active_turn_batch_size", 1) or 1)
         if callable(self.emit_event):
             self.emit_event(redact_object({
                 "type": "tool_execution_start",
                 "agent_id": self.agent_id,
                 "role": self.role_name,
                 "hop": self.hop,
+                "turn": turn_idx,
+                "batch_size": batch_sz,
                 "toolCallId": call_id,
                 "toolName": tool_name,
                 "args": active_args,
+                "trace_args": trace_args,
+                "network_attempt": net_attempt,
             }))
 
         # V5b Executor-Level Draft Gate: intercept pre-draft read spirals at execution time
@@ -920,6 +1147,10 @@ class MMUAgent(AGENT):
         with self._tool_lock:
             ro_steps = self.consecutive_readonly_steps
             has_draft_now = self.has_draft()
+        has_ptrs = bool(
+            isinstance(self.contract_or_rules, dict)
+            and (self.contract_or_rules.get("evidence_pointers") or [])
+        ) or ("evidence_pointers" in str(self.contract_or_rules or "") and ":" in str(self.contract_or_rules or ""))
         gate_err = check_executor_draft_gate(
             config=self.config,
             role_name=self.role_name,
@@ -929,6 +1160,7 @@ class MMUAgent(AGENT):
             stage_token_limit=self.stage_token_limit,
             tool_name=tool_name,
             is_mutating_shell=is_mutating_shell,
+            has_evidence_pointers=has_ptrs,
         )
         if gate_err:
             with self._tool_lock:
@@ -956,6 +1188,8 @@ class MMUAgent(AGENT):
                     "toolCallId": call_id,
                     "toolName": tool_name,
                     "isError": True,
+                    "error_code": "DRAFT_GATE_LOCKED",
+                    "result_prefix": gate_err[:200],
                     "result": gate_err[:600],
                 }))
             return {"blocked": True, "error": gate_err, "active_args": active_args}
@@ -980,25 +1214,43 @@ class MMUAgent(AGENT):
 
         exit_code = _tool_exit_code(result) if tool_name in ("bash_scoped", "run_checks") else None
         is_err = isinstance(result, str) and (
-            result.startswith(("Error:", "Error executing tool"))
+            result.startswith(("Error:", "Error ", "Error executing tool"))
             or (exit_code is not None and exit_code != 0)
         )
+        err_code = extract_tool_error_code(result) if is_err else ""
+        res_prefix = str(result or "")[:200]
 
         with self._tool_lock:
+            if err_code == "LEASE_DENIED" and isinstance(active_args, dict):
+                denied_p = str(active_args.get("path") or active_args.get("file_path") or "").strip().lstrip("./")
+                if denied_p and denied_p not in self.lease_denied_paths:
+                    self.lease_denied_paths.append(denied_p)
             mutated_this_call = False
             if not is_err and tool_name in ("edit", "write") and isinstance(active_args, dict):
                 target_p = str(active_args.get("path") or active_args.get("file_path") or "").strip()
-                if target_p and not _is_scratch_draft_target(target_p):
+                if target_p and not _is_scratch_draft_target(target_p) and not target_p.startswith(("/tmp/", "/private/tmp/", "@scratch")):
                     self.mutated_files.add(target_p)
                     self.last_edit_step = max(self.last_edit_step, int(self.stats.get("calls") or 0) + 1)
                     mutated_this_call = True
+                    if self.tokens_at_first_edit is None:
+                        own_t = int(self.stats["prompt_tokens"]) + int(self.stats["completion_tokens"])
+                        self.tokens_at_first_edit = trial_tokens_used(self.config, own_t)
             elif not is_err and tool_name in ("bash_scoped", "run_checks") and isinstance(active_args, dict):
                 cmd_txt = str(active_args.get("command") or "")
                 if _is_mutating_tb_exec(cmd_txt):
                     self.container_mutations += 1
                     mutated_this_call = True
+                    if self.tokens_at_first_edit is None:
+                        own_t = int(self.stats["prompt_tokens"]) + int(self.stats["completion_tokens"])
+                        self.tokens_at_first_edit = trial_tokens_used(self.config, own_t)
                 if tool_name == "run_checks" or _is_executable_check(cmd_txt):
                     self.last_test_exec_step = max(self.last_test_exec_step, int(self.stats.get("calls") or 0) + 1)
+                    if (
+                        bool(self.config.get("enable_scicode_substep_checkpoint", False))
+                        and self.role_name == "builder"
+                        and self.last_edit_step > self._last_substep_checkpoint_edit
+                    ):
+                        self._pending_substep_checkpoint = True
 
             if mutated_this_call:
                 self.consecutive_readonly_steps = 0
@@ -1019,6 +1271,9 @@ class MMUAgent(AGENT):
                 "toolCallId": call_id,
                 "toolName": tool_name,
                 "isError": bool(is_err),
+                "exit_code": exit_code,
+                "error_code": err_code,
+                "result_prefix": res_prefix,
                 "result": str(result)[:600],
             }))
         return result

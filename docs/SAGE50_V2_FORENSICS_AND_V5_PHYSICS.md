@@ -107,3 +107,46 @@ Define "run_hotfix_v5_trial", given [workspace, task_prompt, wall_limit, token_l
 | **Single `0.96` token margin (`960k` vs `828k`) + `12%` reserved token/wall repair slice** | `65` premature `828k` stops + `112/187` (`59.9%`) `0.0 s` dead repairs | **`+1.5` to `+2.5` AP** | Recovers `qwen4` `800k-860k` cutoffs (`sage_swev_001`, `009`, `010`, `011`, `swep_007`) | Converts dead verifier cycles into real warm repairs |
 | **`150 s` stall guard + Turn-1 bounded step sizing + no math reasoning downgrade** | `378` aborted `45 s` calls (`108` trials) + `scicode` derivation losses | **`+1.0` to `+2.0` AP** | Eliminates `39` aborted calls on `qwen4` (`1,426 s` saved) and `183` on `qwen3.8` | Completion tokens `51.5k -> ~18k`; wall `310 s -> ~180 s`; spend `-40%` |
 | **Env-aware deterministic gate + 1-call Completion Critic + spec-literal rules** | `bigcodebench_hard` (`44% -> ~55%`), `livecodebench` TLEs, `56%` false-green verifier, `partial` bug, `400 s` `build_ext` loops | **`+1.5` to `+2.5` AP** | Lifts `qwen4` judge quality (`41.9 -> ~49+`) and catches `sage_lcb_008` / `bcb` edge misses | Saves `~90 s` per trial of cold LLM verifier overhead |
+
+---
+
+## 6. Hotfix V5b (`v0.7.0`) Forensic Refinements and Certified `SAGE-50-V1` Results
+
+Post-V5a (`hfx-v5a`) trace audits uncovered five subtle execution-physics leaks that `Hotfix V5b` (`v0.7.0`, `hfx-v5b`) resolves directly inside `packages/hotfix-harness/`:
+
+1. **Byte-Immutable Zone 1 + Zone 3 Prefix Compilation & Sticky Replica Affinity (`mmu/compiler.py`, `mmu/epoch.py`, `llm_factory.py`)**: Online `TokenCalibrator.observe()` EMA updates after each response previously shifted `_truncate_to_token_cap` on `messages[0]` (`_build_zone1_system`) by 5-40 characters per turn on 11-tool `Builder` runs, invalidating provider KV caches right after tool schemas (`~2,176` tokens), while `_project_zone3_messages` retroactively toggled assistant `reasoning` fields whenever a mid-run user nudge entered `MEMORY`. `V5b` freezes `_mmu_zone1_frozen` on Turn 1, strips historical `reasoning` uniformly across Zone 3, keeps `_mmu_zone2_frozen` pinned across epoch rollovers, and binds a sticky `user` replica-routing key (`hfx-<sha12>:<agent_id>`) with automatic HTTP-400 strip fallback.
+2. **Streaming Generator Supervision Inside `ResilientTimeoutLLM` (`llm_factory.py`, `roles/mmu_agent.py`)**: Drains `--mode json` streaming generators inside `_run_with_deadline` via `on_stream_event` so streaming model calls enforce asymmetric `75 s` pre-draft / `150 s` post-draft ceilings and 7-attempt exponential backoff on upstream `429`/`502`/`503` burst limits.
+3. **Non-Mutating Executor Draft Gate & Shell Recon / Host-Pip Guards (`roles/draft_gate.py`, `tools/bash_scoped.py`)**: Intercepts pre-draft read spirals at `>= 14` read-only turns or `>= min(240k, 0.28 * stage_token_limit)` tokens via `DRAFT_GATE_LOCKED` (keeping `self._frozen_tool_schemas` 100% byte-frozen, ignoring scratch filenames in `has_draft()`, and unlocking immediately upon the first real edit), redirects 3+ consecutive `sed`/`grep` shell recon pipelines to parallel structured tools, and blocks host `pip install` / `.hotfix/` metadata probes in benchmark workspaces.
+4. **Bounded Hop-1 `Scout` Pre-Localization & PLY Artifact Sweep (`roles/strategist.py`, `roles/specialists.py`)**: Dispatches a `<= 5`-turn (`<= 60 s`, `<= 80k` token) `Scout` pre-localization pass on mutating tasks in `> 25`-file repositories to hydrate `file:start-end` pointers into `Builder`'s Zone 2, detects missing host imports/services in `probe_workspace_environment`, and sweeps unreferenced PLY `parser.out` / `parsetab.py` / `lextab.py` artifacts.
+5. **2-Turn Executable Completion Critic & `14%` Eval Verify Share (`roles/strategist.py`, `config.py`)**: Equips `run_completion_critic` (`max_iterations = 2`) with a single inline `run_checks` probe in `$TMPDIR` when budget (`>= 75 s`, `>= 70k` tokens) and host imports permit, reserves `14%` of trial tokens (`+18k` critic reserve) for verification and warm repair, and enforces incremental substep persistence in `builder` prompts.
+
+```python
+# HOTFIX V5B IMMUTABLE FOUR-ZONE COMPILATION AND SCOUT-HYDRATED BUILD
+
+Define "run_hotfix_v5b_build", given [workspace, task_contract, remaining_wall, remaining_tokens]:
+    Where workspace is the isolated repository directory for the current task.
+    Where task_contract is the validated seven-part task specification.
+
+    # Localize cross-file edit targets once in large repositories before starting the builder prefix.
+    Probe the workspace file count, host import health, and external service requirements.
+    If the repository tracks more than twenty-five files and budget headroom permits:
+        Run a bounded five-turn scout pass using parallel structured search tools.
+        Hydrate the scout's file-and-line pointers into the builder's Zone 2 contract.
+
+    # Keep Zone 1, Zone 2, and historical Zone 3 wire bytes strictly invariant across every turn.
+    Freeze the Zone 1 system prompt and sorted tool schemas on turn one regardless of later token-calibrator updates.
+    Bind a deterministic sticky user routing key to the model client for replica KV-cache affinity.
+    While the builder stage clock has wall and token headroom:
+        Stream the next model turn inside the deadline supervisor with seventy-five-second pre-draft and one-hundred-fifty-second post-draft ceilings.
+        If the builder exceeds fourteen pre-draft read turns or two-hundred-forty-thousand tokens without a real edit:
+            Block further read-only tool executions at the executor boundary until the first real edit lands.
+        Execute tool calls and append results without mutating any prior Zone 3 message fields.
+
+    # Run Tier 1 checks plus the bounded two-turn executable completion critic and sweep build artifacts.
+    Sweep any untracked scratch or parser-table artifacts from the workspace tree.
+    Run Tier 1 syntax checks followed by the two-turn executable completion critic with reserved repair tokens.
+    Stop with a verified-complete or budget-bounded best-artifact terminal reason.
+```
+
+On the certified 50-task `SAGE-50-V1` suite (`qwen/qwen4-35b-a3b` pinned to `primeintellect/fp8`, judged `50/50` by `anthropic/claude-sonnet-5.5`), `hfx-v5b` (`v0.7.0`) lifted prompt KV-cache hit rate from **`63.5%` (`15` cliff tasks `<50%`) to `81.8%` (`3` cliff tasks)**, cut billed candidate spend by **`-24.3%` (`$0.9063 -> $0.6863`)**, reduced empty-diff (`no-artifact`) stalls by **`-80%` (`5/50 -> 1/50`, `49/50 = 98%` artifact delivery - #1 of all 9 harnesses)**, raised **Mean Deterministic Score `52.16 -> 56.45` (`+4.29`, `docker_45` `+8.17`)**, raised **Static Craft `76.62 -> 81.36` (`+4.74`, #1 overall)**, raised **Mean Excellence `37.61 -> 39.67` (`+2.06`, `swe_bench_pro` `32.89 -> 42.85`)**, raised **Mean Economy `29.64 -> 30.65` (`+1.01`)**, and climbed from **`#5` (`44.1` Judge AP) to `#3` (`44.9` Judge AP)** across all 9 `qwen/qwen4-35b-a3b` harnesses while flipping `sage_swev_007`, `sage_swev_009`, `sage_swep_005`, and `sage_scicode_006` from `FAIL` to `PASS`.
+

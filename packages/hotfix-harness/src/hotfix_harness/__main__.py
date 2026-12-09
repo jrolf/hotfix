@@ -57,7 +57,16 @@ def run_self_check(cwd, config):
     except Exception as exc:
         _rec("session_wiring", False, str(exc))
 
-    return {"ok": ok, "version": __version__, "cwd": cwd, "checks": checks}
+    from hotfix_harness.ext.version_forge import inspect_build_identity
+
+    identity = inspect_build_identity()
+    return {
+        "ok": ok,
+        "version": __version__,
+        "build_identity": identity,
+        "cwd": cwd,
+        "checks": checks,
+    }
 
 
 def build_arg_parser():
@@ -163,12 +172,15 @@ def main(argv=None):
         pass
     emitter = None
     if args.mode == "json":
+        from hotfix_harness.ext.version_forge import inspect_build_identity
 
         def _json_emit(ev):
             sys.stdout.write(json.dumps(ev, sort_keys=True) + "\n")
             sys.stdout.flush()
 
         emitter = _json_emit
+        identity = inspect_build_identity()
+        _json_emit({"type": "hotfix_build_identity", **identity})
 
     session = build_session(
         cwd=cwd,
