@@ -49,25 +49,25 @@ class V3aGovernorAndCotTests(unittest.TestCase):
         )
         self.assertIsNone(res0["cue"])
 
-        # Turn 6 with 0 edits -> COMMIT_DRAFT fires once.
+        # Turn 11 with 0 edits -> COMMIT_DRAFT fires once under V5b pacing thresholds (10..13).
         res1 = evaluate_phase_governor(
-            {"turn": 6, "elapsed_s": 80.0, "total_tokens": 80000, "mutated_files": 0, "emitted_cues": emitted},
+            {"turn": 11, "elapsed_s": 80.0, "total_tokens": 80000, "mutated_files": 0, "emitted_cues": emitted},
             cfg,
         )
         self.assertEqual(res1["cue"], "COMMIT_DRAFT")
         self.assertIn("COMMIT_DRAFT", res1["notice"])
         emitted.add(res1["cue"])
 
-        # Turn 7 still 0 edits -> does NOT nag again!
+        # Turn 12 still 0 edits (< hard_draft_max_turns=14) -> does NOT nag again!
         res2 = evaluate_phase_governor(
-            {"turn": 7, "elapsed_s": 130.0, "total_tokens": 110000, "mutated_files": 0, "emitted_cues": emitted},
+            {"turn": 12, "elapsed_s": 130.0, "total_tokens": 110000, "mutated_files": 0, "emitted_cues": emitted},
             cfg,
         )
         self.assertIsNone(res2["cue"])
 
         # 75% wall budget -> STABILIZE_VERIFY fires once.
         res3 = evaluate_phase_governor(
-            {"turn": 10, "elapsed_s": 250.0, "total_tokens": 200000, "mutated_files": 1, "emitted_cues": emitted},
+            {"turn": 16, "elapsed_s": 250.0, "total_tokens": 200000, "mutated_files": 1, "emitted_cues": emitted},
             cfg,
         )
         self.assertEqual(res3["cue"], "STABILIZE_VERIFY")
@@ -75,15 +75,15 @@ class V3aGovernorAndCotTests(unittest.TestCase):
 
         # 90% token budget -> HARD_WRAP_UP fires once.
         res4 = evaluate_phase_governor(
-            {"turn": 12, "elapsed_s": 260.0, "total_tokens": 410000, "mutated_files": 1, "emitted_cues": emitted},
+            {"turn": 18, "elapsed_s": 260.0, "total_tokens": 410000, "mutated_files": 1, "emitted_cues": emitted},
             cfg,
         )
         self.assertEqual(res4["cue"], "HARD_WRAP_UP")
 
     def test_runaway_cot_guard_and_builder_output_ceiling(self):
-        """Builder max_tokens is 16384; >9k completion turn with zero edits arms one-shot notice."""
+        """Builder max_tokens is 10240 (proactive V5 step sizing); >9k completion turn arms notice."""
         builder_spec = resolve_model_spec(DEFAULT_CONFIG, role="builder", provider="openrouter", model="qwen/qwen3.8-27b")
-        self.assertEqual(builder_spec["max_tokens"], 16384)
+        self.assertEqual(builder_spec["max_tokens"], 10240)
 
         agent = MMUAgent(
             llm=_StubLLM(),

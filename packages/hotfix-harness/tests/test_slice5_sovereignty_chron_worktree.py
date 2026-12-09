@@ -249,11 +249,18 @@ class Slice5SovereigntyChronWorktreeTests(unittest.TestCase):
             )
             wt_mgr = WorktreeManager(cwd=tmp)
 
-            # Missing locked_contracts -> rejected!
+            # Overlapping allowed_paths -> rejected!
+            bad_overlap = wt_mgr.run_parallel_builders(gw, [
+                {"task_id": "A", "role": "builder", "objective": "Edit mod_a/a.py", "allowed_paths": ["mod_a/**"]},
+                {"task_id": "B", "role": "builder", "objective": "Edit mod_a/a.py", "allowed_paths": ["mod_a/a.py"]},
+            ])
+            self.assertFalse(bad_overlap[0]["ok"])
+
+            # Optional require_locked_contracts=True still enforces locked_contracts when requested.
             no_lock = wt_mgr.run_parallel_builders(gw, [
                 {"task_id": "A", "role": "builder", "objective": "Edit mod_a/a.py", "allowed_paths": ["mod_a/**"]},
                 {"task_id": "B", "role": "builder", "objective": "Edit mod_b/b.py", "allowed_paths": ["mod_b/**"]},
-            ])
+            ], require_locked_contracts=True)
             self.assertFalse(no_lock[0]["ok"])
 
             # Contract-locked + disjoint -> runs in isolated git worktrees, merges both, and passes fresh verifier!

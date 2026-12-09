@@ -1,10 +1,10 @@
 ---
 name: scout
 description: Read-only repository exploration, symbol tracing, and exact file:line evidence gathering.
-tools: [read_slice, grep, find, ls, repo_map]
+tools: [read_slice, grep, find, ls, repo_map, ast_search]
 mutating: false
 allowed_subdelegations: []
-max_output_tokens: 1536
+max_output_tokens: 3072
 reasoning_effort: low
 dormant: false
 ---

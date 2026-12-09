@@ -16,6 +16,7 @@ emits events; the TUI folds those events with ``apply_workbench_event`` and rend
 
 import threading
 
+from hotfix_coder.onboarding import classify_turn_failure, format_plain_failure
 from hotfix_coder.state import apply_workbench_event, make_initial_workbench_state
 
 
@@ -106,7 +107,19 @@ def launch_tui(engine):
                 log.write("[bold #8b9cf7]Plan[/bold #8b9cf7] [dim]%s[/dim]" % ev.get("path", ""))
                 log.write(Markdown(ev.get("markdown") or ""))
             if etype in ("hotfix_turn_result", "tfc_turn_result"):
-                if ev.get("error"):
+                failure = None
+                if not ev.get("aborted"):
+                    failure = classify_turn_failure(
+                        reply=ev.get("reply") or "",
+                        error=ev.get("error") or "",
+                        config=session.config,
+                        cwd=session.cwd,
+                    )
+                if failure is not None:
+                    self.query_one("#chat_log", RichLog).write(
+                        "[bold red]%s[/bold red]" % format_plain_failure(failure)
+                    )
+                elif ev.get("error"):
                     self.query_one("#chat_log", RichLog).write("[bold red]Error:[/bold red] %s" % ev["error"])
                 else:
                     self._write_message("assistant", ev.get("reply") or "")

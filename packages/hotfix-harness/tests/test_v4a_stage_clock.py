@@ -91,10 +91,14 @@ class V4aStageClockTests(unittest.TestCase):
         self.assertEqual(plan["stages"][1]["seconds"], 40.0)
 
     def test_plan_turn_stages_config_and_registry_override(self):
-        """Default verifier share comes from config; registry frontmatter wins when present."""
-        cfg = merge_config(DEFAULT_CONFIG, {"trial_wall_budget_seconds": 570})
+        """Default verifier share comes from config (0.12 = 68.4s on 570s); registry frontmatter wins when present."""
+        cfg = merge_config(DEFAULT_CONFIG, {"trial_wall_budget_seconds": 570, "trial_token_budget": 1000000})
         from_config = plan_turn_stages(cfg, start_monotonic=0.0)
-        self.assertEqual(from_config["stages"][1]["seconds"], 114.0)
+        self.assertEqual(from_config["stages"][1]["seconds"], 68.4)
+        self.assertEqual(from_config["stages"][0]["seconds"], 501.6)
+        self.assertEqual(from_config["token_end"], 960000)
+        self.assertEqual(from_config["stages"][0]["tokens"], 844800)
+        self.assertEqual(from_config["stages"][1]["tokens"], 115200)
 
         from_registry = plan_turn_stages(
             cfg,

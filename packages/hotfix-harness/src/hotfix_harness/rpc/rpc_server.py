@@ -335,6 +335,24 @@ class StudioRPCServer:
             self.respond(command, {"graph": self.session.work_graph.snapshot()})
             return
 
+        if kind == "list_harnesses":
+            from hotfix_harness.config import list_tfc_harnesses
+
+            self.respond(
+                command,
+                {"harnesses": list_tfc_harnesses(home_dir=getattr(self.session, "home_dir", None))},
+            )
+            return
+
+        if kind == "switch_harness":
+            target_id = str(command.get("target") or command.get("version") or "").strip()
+            try:
+                res = self.engine.switch_harness(target_id)
+                self.respond(command, res)
+            except (ValueError, RuntimeError) as exc:
+                self.respond(command, success=False, error=str(exc))
+            return
+
         if kind == "get_specialist_trace":
             run_id = str(command.get("run_id") or "").strip()
             matched = [r for r in self.session.gateway.completed_runs if r.get("run_id") == run_id]

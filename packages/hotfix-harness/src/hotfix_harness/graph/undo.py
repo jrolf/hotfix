@@ -55,11 +55,16 @@ def snapshot_tree(cwd):
             os.remove(temp_index)
 
         env = {"GIT_INDEX_FILE": temp_index}
-        # Exclude internal .tfc/ runtime directory and transient Python bytecode caches from
-        # workspace code snapshots so undo and completion gates never treat .pyc files as edits.
+        # Exclude internal .hotfix/ and .tfc/ runtime directories and transient Python bytecode caches
+        # from workspace code snapshots so undo and completion gates never treat traces or .pyc files as edits.
         code, _ = _git(
             root,
-            ["add", "-A", "--", ".", ":!.tfc", ":!**/.tfc/**", ":!**/__pycache__/**", ":!**/*.pyc"],
+            [
+                "add", "-A", "--", ".",
+                ":!.hotfix", ":!**/.hotfix/**",
+                ":!.tfc", ":!**/.tfc/**",
+                ":!**/__pycache__/**", ":!**/*.pyc",
+            ],
             env,
         )
         if code != 0:
@@ -88,7 +93,7 @@ def _parse_raw_diff(out_bytes):
         rel_path = fields[idx + 1].decode("utf-8", errors="replace")
         if (
             len(header_parts) >= 5
-            and not (rel_path == ".tfc" or rel_path.startswith(".tfc/"))
+            and not (rel_path in (".tfc", ".hotfix") or rel_path.startswith((".tfc/", ".hotfix/")))
             and "__pycache__/" not in rel_path
             and not rel_path.endswith(".pyc")
         ):
@@ -114,7 +119,7 @@ def diff_unified_since_tree(cwd, base_tree=None, paths=None):
     ref = base_tree or "HEAD"
     if current is None:
         return ""
-    cmd = ["diff", ref, current, "--", ".", ":!.tfc"]
+    cmd = ["diff", ref, current, "--", ".", ":!.tfc", ":!.hotfix"]
     if paths:
         cmd = ["diff", ref, current, "--"] + list(paths)
     code, out = _git(root, cmd)

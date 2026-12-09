@@ -22,6 +22,14 @@ import json
 import os
 import sys
 
+from hotfix_coder import __version__
+from hotfix_coder.onboarding import (
+    check_model_readiness,
+    classify_turn_failure,
+    format_plain_failure,
+    run_cli_setup_wizard,
+    uses_runtime_llm_builder,
+)
 from hotfix_harness.config import hotfix_home
 
 DIM = "\033[2m"
@@ -132,7 +140,17 @@ def make_renderer(out, color=False, engine=None):
             return
 
         if etype == "tfc_turn_result":
-            if event.get("error"):
+            failure = None
+            if not event.get("aborted"):
+                failure = classify_turn_failure(
+                    reply=event.get("reply") or "",
+                    error=event.get("error") or "",
+                    config=(engine.session.config if engine is not None else None),
+                    cwd=(engine.session.cwd if engine is not None else None),
+                )
+            if failure is not None:
+                write("\n" + format_plain_failure(failure) + "\n")
+            elif event.get("error"):
                 write("\nError: %s\n" % event["error"])
             elif not view["streamed"]:
                 write("\n" + str(event.get("reply") or "") + "\n")
@@ -158,10 +176,13 @@ def make_renderer(out, color=False, engine=None):
 
     def header():
         state = engine.state()
-        write("tfc-v4b  session %s  mode %s  (/help for commands, end a line with \\ to continue it)\n" % (state["sessionId"], state["mode"]))
+        write(
+            "hotfix %s  session %s  mode %s  (/setup for model setup, /help for commands, end a line with \\ to continue it)\n"
+            % (__version__, state["sessionId"], state["mode"])
+        )
 
     def prompt():
-        return "\ntfc[%s]> " % engine.session.mode
+        return "\nhotfix[%s]> " % engine.session.mode
 
     def notice(text):
         write(str(text) + "\n")
@@ -208,7 +229,7 @@ def enable_line_editing(history_path=None):
         import readline
     except ImportError:
         return None
-    path = history_path or os.path.join(tfc_home(), "repl_history")
+    path = history_path or os.path.join(hotfix_home(), "repl_history")
     try:
         readline.read_history_file(path)
     except OSError:
@@ -230,7 +251,7 @@ def save_line_history(path):
         pass
 
 
-def run_repl(engine, input_fn=input, out=None, color=None, rich_ui=None):
+def run_repl(engine, input_fn=input, out=None, color=None, rich_ui=None, enforce_readiness=None, getpass_fn=None):
     """Run the interactive loop until ``/quit``, EOF, or Ctrl-C at the prompt; return 0.
 
     ``rich_ui`` picks the renderer: ``None`` (default) uses the rich client when ``out``
@@ -244,6 +265,10 @@ def run_repl(engine, input_fn=input, out=None, color=None, rich_ui=None):
         color = is_tty
     if rich_ui is None:
         rich_ui = is_tty and rich_available()
+    if enforce_readiness is None:
+        enforce_readiness = uses_runtime_llm_builder(engine)
+    else:
+        enforce_readiness = bool(enforce_readiness)
     if rich_ui:
         from hotfix_coder.rich_repl import make_rich_renderer
 
@@ -259,6 +284,19 @@ def run_repl(engine, input_fn=input, out=None, color=None, rich_ui=None):
     # Everything the REPL prints goes through the view, so the rich client can keep its
     # live status bar intact (writing around it would corrupt the redraw).
     view["header"]()
+    verified_target = None
+    if enforce_readiness:
+        initial_ready = check_model_readiness(engine, probe_local=True)
+        if initial_ready.get("ready", True):
+            verified_target = (
+                str(initial_ready.get("provider") or "openrouter"),
+                str(initial_ready.get("model") or ""),
+            )
+        else:
+            view["notice"](
+                "Step 0 - %s\nType /setup to connect OpenRouter or a local model server, or send a message to configure now."
+                % initial_ready.get("headline", "Connect an AI model.")
+            )
     # After ``--resume`` the conversation so far is shown, as the harness remembers it.
     view["show_transcript"]()
     try:
@@ -269,6 +307,13 @@ def run_repl(engine, input_fn=input, out=None, color=None, rich_ui=None):
                 view["notice"]("")
                 return 0
             if not line:
+                continue
+
+            if line.strip().lower() in ("/setup", "/connect", "/onboard"):
+                wizard_kwargs = {"engine": engine, "input_fn": input_fn, "out": out}
+                if getpass_fn is not None:
+                    wizard_kwargs["getpass_fn"] = getpass_fn
+                run_cli_setup_wizard(**wizard_kwargs)
                 continue
 
             slash = engine.handle_slash(line)
@@ -282,6 +327,27 @@ def run_repl(engine, input_fn=input, out=None, color=None, rich_ui=None):
             options = view["options"]
             if options and line.isdigit() and 1 <= int(line) <= len(options):
                 line = options[int(line) - 1]
+
+            if enforce_readiness:
+                cur_target = (
+                    str(engine.session.config.get("default_provider") or "openrouter"),
+                    str(engine.session.config.get("default_model") or ""),
+                )
+                need_probe = verified_target != cur_target
+                readiness = check_model_readiness(engine, probe_local=need_probe)
+                if not readiness.get("ready", True):
+                    wizard_kwargs = {"engine": engine, "input_fn": input_fn, "out": out}
+                    if getpass_fn is not None:
+                        wizard_kwargs["getpass_fn"] = getpass_fn
+                    setup_res = run_cli_setup_wizard(**wizard_kwargs)
+                    if not setup_res.get("configured"):
+                        continue
+                    verified_target = (
+                        str(engine.session.config.get("default_provider") or "openrouter"),
+                        str(engine.session.config.get("default_model") or ""),
+                    )
+                else:
+                    verified_target = cur_target
 
             engine.submit(line)
             _wait_for_turn(engine, view["notice"])

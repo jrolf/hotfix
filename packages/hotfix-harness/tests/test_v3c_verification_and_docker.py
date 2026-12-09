@@ -69,16 +69,16 @@ class V3cVerificationAndDockerTests(unittest.TestCase):
         self.assertNotIn("COMMIT_DRAFT_HARD", agent._emitted_phase_cues)
 
     def test_commit_draft_hard_escalates_on_extended_zero_edit_exploration(self):
-        """COMMIT_DRAFT_HARD fires once at turn >= 10 or wall >= 55% when zero edits exist."""
+        """COMMIT_DRAFT_HARD fires once at turn >= 14 or wall >= 60% when zero edits exist."""
         cfg = merge_config(DEFAULT_CONFIG, {"trial_wall_budget_seconds": 300})
         first = evaluate_phase_governor(
-            {"turn": 6, "elapsed_s": 50.0, "total_tokens": 10000, "mutated_files": 0, "emitted_cues": set()},
+            {"turn": 11, "elapsed_s": 50.0, "total_tokens": 10000, "mutated_files": 0, "emitted_cues": set()},
             cfg,
         )
         self.assertEqual(first["cue"], "COMMIT_DRAFT")
 
         second = evaluate_phase_governor(
-            {"turn": 10, "elapsed_s": 170.0, "total_tokens": 20000, "mutated_files": 0, "emitted_cues": {"COMMIT_DRAFT"}},
+            {"turn": 14, "elapsed_s": 185.0, "total_tokens": 20000, "mutated_files": 0, "emitted_cues": {"COMMIT_DRAFT"}},
             cfg,
         )
         self.assertEqual(second["cue"], "COMMIT_DRAFT_HARD")

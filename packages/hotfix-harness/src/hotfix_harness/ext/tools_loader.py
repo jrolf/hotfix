@@ -26,7 +26,7 @@ BANNED_CALL_NAMES = frozenset({"eval", "exec", "__import__", "compile"})
 BANNED_IMPORT_ROOTS = frozenset({"ctypes", "marshal", "pickle", "shelve"})
 
 
-def validate_python_tool_source(source_text, filename="<tool>"):
+def validate_python_tool_source(source_text, filename="<tool>", config=None):
     """Statically verify Python tool source via ``ast.parse`` before loading or saving.
 
     Returns ``{"ok": True, "errors": []}`` when safe, or ``{"ok": False, "errors": [...]}``.
@@ -34,8 +34,9 @@ def validate_python_tool_source(source_text, filename="<tool>"):
     errors = []
     text = str(source_text or "")
     low = text.lower()
-    for banned in BANNED_PROVIDER_WORDS:
-        if banned in low:
+    disallowed = (config or {}).get("disallowed_local_backends") if isinstance(config, dict) and "disallowed_local_backends" in config else BANNED_PROVIDER_WORDS
+    for banned in disallowed or ():
+        if str(banned).lower() in low:
             errors.append("References banned local backend keyword: %r" % banned)
     if "localhost:11434" in low or "localhost:8081" in low:
         errors.append("References banned local model port (11434 or 8081).")

@@ -1,5 +1,6 @@
 """Unified single-numbered slice reader and Plane B context unpacker for workspace files and artifacts."""
 
+import json
 import os
 
 from thoughtflow import TOOL
@@ -92,11 +93,79 @@ def _format_oversized_file_snip(rel_path, all_lines, start_idx, end_idx, artifac
     return "\n".join(part for part in sections if part)
 
 
+LARGE_STRUCTURED_FILE_BYTES = 50 * 1024
+
+
+def _render_large_json_preview(abs_path, rel_path, byte_size):
+    """Render a compact <800-token structural schema header + head sample for >50KB JSON/JSONL files."""
+    lower = rel_path.lower()
+    header_lines = [
+        "[Large Structured Data File %s | %d bytes (~%d KB)]" % (rel_path, byte_size, byte_size // 1024),
+    ]
+    sample_lines = []
+    if lower.endswith(".jsonl"):
+        line_count = 0
+        first_keys = []
+        with open(abs_path, "r", encoding="utf-8", errors="replace") as handle:
+            for raw_ln in handle:
+                line_count += 1
+                if len(sample_lines) < 12:
+                    clipped = raw_ln.rstrip()
+                    sample_lines.append("%6d|%s" % (line_count, (clipped[:200] + "..." if len(clipped) > 200 else clipped)))
+                if not first_keys and raw_ln.strip():
+                    try:
+                        rec = json.loads(raw_ln)
+                        if isinstance(rec, dict):
+                            first_keys = ["%s (%s)" % (k, type(v).__name__) for k, v in list(rec.items())[:25]]
+                    except ValueError:
+                        pass
+        header_lines.append("Format: JSON Lines (%d records)" % line_count)
+        if first_keys:
+            header_lines.append("Record Schema (sample keys): " + ", ".join(first_keys))
+    else:
+        try:
+            if byte_size <= 8 * 1024 * 1024:
+                with open(abs_path, "r", encoding="utf-8", errors="replace") as handle:
+                    parsed = json.load(handle)
+                if isinstance(parsed, dict):
+                    key_desc = []
+                    for k in list(parsed.keys())[:25]:
+                        val = parsed[k]
+                        vtype = type(val).__name__
+                        if isinstance(val, (list, dict)):
+                            key_desc.append("%s (%s, len=%d)" % (k, vtype, len(val)))
+                        else:
+                            key_desc.append("%s (%s)" % (k, vtype))
+                    header_lines.append("Top-Level JSON Object (%d keys): %s" % (len(parsed), ", ".join(key_desc)))
+                elif isinstance(parsed, list):
+                    elem_info = ""
+                    if parsed and isinstance(parsed[0], dict):
+                        elem_info = " | element keys: " + ", ".join(list(parsed[0].keys())[:20])
+                    header_lines.append("Top-Level JSON Array (len=%d)%s" % (len(parsed), elem_info))
+        except Exception:
+            header_lines.append("Schema Note: JSON exceeds quick parse or is malformed; showing head lines.")
+
+        with open(abs_path, "r", encoding="utf-8", errors="replace") as handle:
+            for idx in range(18):
+                raw_ln = handle.readline()
+                if not raw_ln:
+                    break
+                clipped = raw_ln.rstrip()
+                sample_lines.append("%6d|%s" % (idx + 1, (clipped[:200] + "..." if len(clipped) > 200 else clipped)))
+
+    hint = (
+        "\n... [Schema preview shown for >50 KB structured data file. "
+        "Pass explicit start_line/end_line to read_slice(path=%r, start_line=1, end_line=120) "
+        "for exact line ranges, or query structurally with `jq` in bash_scoped.]" % rel_path
+    )
+    return redact_text("\n".join(header_lines) + "\nSample Head:\n" + "\n".join(sample_lines) + hint)
+
+
 def make_read_slice_tool(runtime_ctx):
     """Build the ``read_slice`` ``thoughtflow.TOOL`` bound to ``runtime_ctx``."""
 
     def _run_read_slice(path=None, artifact_id=None, id=None, start_line=1, end_line=None, limit=DEFAULT_SLICE_LIMIT):
-        """Read a single-numbered window from workspace ``path`` or Plane B ``artifact_id``."""
+        """Read a single-numbered window from workspace ``path`` (or ``@self/...``) or Plane B ``artifact_id``."""
         try:
             check_abort(runtime_ctx)
             target_art = artifact_id or id
@@ -109,14 +178,32 @@ def make_read_slice_tool(runtime_ctx):
                     end_line=end_line,
                 )
 
+            if isinstance(runtime_ctx, dict):
+                runtime_ctx["_consecutive_bash_recon"] = 0
+
             if not path:
                 return "Error: provide either 'path' (workspace file) or 'artifact_id' (Plane B artifact)."
 
-            abs_path, rel_path = resolve_workspace_path(runtime_ctx["cwd"], path)
+            abs_path, rel_path = resolve_workspace_path(
+                runtime_ctx["cwd"],
+                path,
+                allow_self_read=True,
+                home_dir=runtime_ctx.get("home_dir"),
+            )
             if not os.path.exists(abs_path):
                 return "Error: file not found: %s" % rel_path
             if os.path.isdir(abs_path):
                 return "Error: %s is a directory; use ls instead." % rel_path
+
+            # Schema-first preview for >50KB .json / .jsonl files when no explicit range was requested.
+            byte_size = os.path.getsize(abs_path)
+            if (
+                byte_size > LARGE_STRUCTURED_FILE_BYTES
+                and rel_path.lower().endswith((".json", ".jsonl"))
+                and int(start_line or 1) == 1
+                and end_line is None
+            ):
+                return _render_large_json_preview(abs_path, rel_path, byte_size)
 
             with open(abs_path, "r", encoding="utf-8", errors="replace") as handle:
                 raw_file_text = handle.read()
@@ -205,7 +292,7 @@ def make_read_slice_tool(runtime_ctx):
         except ToolError as exc:
             return "Error: %s" % exc
 
-    return TOOL(
+    tool = TOOL(
         name="read_slice",
         description=(
             "Read a single-numbered line window from a workspace file (via path) or unpack an "
@@ -224,6 +311,8 @@ def make_read_slice_tool(runtime_ctx):
         },
         fn=_run_read_slice,
     )
+    tool.concurrent_safe = True
+    return tool
 
 
 def make_unpack_context_tool(runtime_ctx):
@@ -244,7 +333,7 @@ def make_unpack_context_tool(runtime_ctx):
         except ToolError as exc:
             return "Error: %s" % exc
 
-    return TOOL(
+    tool = TOOL(
         name="unpack_context",
         description=(
             "Unpack exact line ranges from a middle-out snipped observation (obs_<sha12>) "
@@ -261,3 +350,5 @@ def make_unpack_context_tool(runtime_ctx):
         },
         fn=_run_unpack_context,
     )
+    tool.concurrent_safe = True
+    return tool

@@ -115,7 +115,19 @@ def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bar
     if bare:
         return []
 
+    _ROLE_STARTER_NAMES = frozenset({"scout", "researcher", "architect", "builder", "debugger", "verifier"})
     by_name = {}
+    if not hermetic and os.path.isdir(BUILTIN_SKILLS_DIR):
+        for entry in sorted(os.listdir(BUILTIN_SKILLS_DIR)):
+            if entry.startswith(".") or entry in _ROLE_STARTER_NAMES:
+                continue
+            skill_md = os.path.join(BUILTIN_SKILLS_DIR, entry, "SKILL.md")
+            if os.path.isfile(skill_md):
+                parsed = _parse_skill_file(skill_md, is_command=False)
+                if parsed:
+                    parsed["path"] = "@self/prompt/skills_builtin/%s/SKILL.md" % entry
+                    by_name[parsed["name"]] = parsed
+
     for idx, raw in enumerate(inline_skills or []):
         parsed = _normalize_inline_skill(raw, idx)
         if parsed:

@@ -25,6 +25,7 @@ import tempfile
 
 CONSTITUTIONAL_FROZEN_PATHS = (
     "hotfix_harness/ext/evolution.py",
+    "hotfix_harness/ext/version_forge.py",
     "hotfix_harness/ext/capabilities.py",
     "hotfix_harness/ext/policy.py",
     "hotfix_harness/ext/hooks.py",
@@ -148,9 +149,18 @@ def verify_shadow_worktree(worktree_dir, engine_root, run_tests=True):
     env = dict(os.environ)
     env["PYTHONPATH"] = wt
 
-    # 1. Zero-LLM structural self-check
+    # 1. Zero-LLM structural self-check (supports both hotfix_harness src layout and legacy tfc layout)
+    mod_name = "hotfix_harness"
+    src_sub = os.path.join(wt, "src")
+    if os.path.isdir(os.path.join(src_sub, "hotfix_harness")):
+        env["PYTHONPATH"] = src_sub
+    elif os.path.isdir(os.path.join(wt, "hotfix_harness")):
+        env["PYTHONPATH"] = wt
+    elif os.path.isdir(os.path.join(wt, "tfc")):
+        mod_name = "tfc"
+        env["PYTHONPATH"] = wt
     sc_proc = subprocess.run(
-        [py_bin, "-m", "tfc", "--self-check", "--bare"],
+        [py_bin, "-m", mod_name, "--self-check", "--bare"],
         cwd=wt,
         env=env,
         capture_output=True,

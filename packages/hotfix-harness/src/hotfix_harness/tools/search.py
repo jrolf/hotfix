@@ -54,87 +54,214 @@ def _run_polled(cmd, cwd, runtime_ctx, wall_seconds=GREP_WALL_SECONDS):
 
 
 def make_grep_tool(runtime_ctx):
-    """Build ``grep`` backed by ``rg`` when available, with pure-Python regex fallback."""
+    """Build ``grep`` with ``files_only|count|content`` modes and ``rg -> git grep -> python`` fallback."""
+    from hotfix_harness.tools.toolchain import ensure_recon_toolchain
 
-    def _run_grep(pattern, path=".", file_glob=None, max_hits=80):
-        """Search workspace files for regex ``pattern`` and return ``file:line: match`` lines."""
+    def _format_rel(raw_line, base_prefix, rel_prefix):
+        if base_prefix and raw_line.startswith(base_prefix):
+            tail = raw_line[len(base_prefix):]
+            return ("%s/%s" % (rel_prefix.rstrip("/"), tail)) if rel_prefix and rel_prefix != "." else tail
+        return raw_line
+
+    def _run_grep(
+        pattern,
+        path=".",
+        mode="content",
+        fixed_strings=False,
+        case_insensitive=False,
+        context_lines=0,
+        file_glob=None,
+        exclude_glob=None,
+        max_hits=80,
+    ):
+        """Search files for ``pattern`` with progressive discovery modes and 240-column guards."""
         try:
             check_abort(runtime_ctx)
             if not pattern:
                 return "Error: pattern must be non-empty."
-            abs_target, _ = resolve_workspace_path(runtime_ctx["cwd"], path or ".")
-            cap = max(1, min(300, int(max_hits or 80)))
+            abs_target, rel_label = resolve_workspace_path(
+                runtime_ctx["cwd"],
+                path or ".",
+                allow_self_read=True,
+                home_dir=runtime_ctx.get("home_dir"),
+            )
+            if not os.path.exists(abs_target):
+                return "Error: path not found: %s" % rel_label
 
-            rg_bin = shutil.which("rg")
-            if rg_bin and os.path.exists(abs_target):
-                cmd = [rg_bin, "-n", "--no-heading", "--color", "never", "-m", str(cap), "--glob", "!.tfc/**"]
+            norm_mode = str(mode or "content").strip().lower()
+            if norm_mode not in ("content", "files_only", "count"):
+                norm_mode = "content"
+            cap = max(1, min(300, int(max_hits or 80)))
+            ctx_n = max(0, min(5, int(context_lines or 0)))
+
+            is_self = str(rel_label).startswith(("@self", "~/.hotfix"))
+            if is_self:
+                base_root = abs_target if os.path.isdir(abs_target) else os.path.dirname(abs_target)
+                rel_prefix = rel_label if os.path.isdir(abs_target) else os.path.dirname(rel_label)
+            else:
+                base_root = os.path.realpath(runtime_ctx["cwd"])
+                rel_prefix = "."
+            root_prefix = base_root.rstrip(os.sep) + os.sep
+
+            tc = ensure_recon_toolchain(home_dir=runtime_ctx.get("home_dir"))
+            rg_info = (tc.get("tools") or {}).get("rg") or {}
+            rg_bin = (rg_info.get("path") if rg_info.get("available") else None) or shutil.which("rg")
+
+            # Tier 1: ripgrep (rg) with minified-line column cap and metadata exclusions.
+            if rg_bin:
+                cmd = [
+                    rg_bin,
+                    "--color", "never",
+                    "--no-heading",
+                    "--glob", "!.tfc/**",
+                    "--glob", "!.hotfix/**",
+                    "--glob", "!secrets.json",
+                ]
+                if norm_mode == "files_only":
+                    cmd.append("-l")
+                elif norm_mode == "count":
+                    cmd.append("-c")
+                else:
+                    cmd.extend(["-n", "--max-columns", "240", "--max-columns-preview", "-m", str(cap)])
+                    if ctx_n > 0:
+                        cmd.extend(["-C", str(ctx_n)])
+                if fixed_strings:
+                    cmd.append("-F")
+                if case_insensitive:
+                    cmd.append("-i")
                 if os.path.realpath(abs_target) == os.path.realpath(os.path.expanduser("~")):
                     for trap in sorted(HOME_TRAPS):
                         cmd.extend(["--glob", "!%s/**" % trap])
                 if file_glob:
                     cmd.extend(["--glob", str(file_glob)])
+                if exclude_glob:
+                    raw_ex = str(exclude_glob).strip()
+                    cmd.extend(["--glob", raw_ex if raw_ex.startswith("!") else ("!" + raw_ex)])
                 cmd.extend(["-e", str(pattern), abs_target])
                 stdout = _run_polled(cmd, runtime_ctx["cwd"], runtime_ctx)
-                lines = []
-                root_prefix = os.path.realpath(runtime_ctx["cwd"]) + os.sep
+                out_lines = []
                 for raw in stdout.splitlines()[:cap]:
-                    cleaned = raw[len(root_prefix):] if raw.startswith(root_prefix) else raw
-                    lines.append(cleaned)
-                if not lines:
+                    cleaned = _format_rel(raw, root_prefix, rel_prefix)
+                    if len(cleaned) > 280:
+                        cleaned = cleaned[:280] + " ... [truncated >240 cols]"
+                    out_lines.append(cleaned)
+                if not out_lines:
                     return "(no matches for %r)" % pattern
-                return finalize_tool_output("grep", "\n".join(lines), runtime_ctx)
+                return finalize_tool_output("grep", "\n".join(out_lines), runtime_ctx)
 
-            # Pure-Python fallback when ripgrep is absent.
-            compiled = re.compile(str(pattern))
+            # Tier 2: git grep -nI fallback when inside a git repo and rg is unavailable.
+            git_bin = shutil.which("git")
+            if git_bin and not is_self and os.path.isdir(os.path.join(base_root, ".git")):
+                gcmd = [git_bin, "grep", "-I", "--no-color"]
+                if norm_mode == "files_only":
+                    gcmd.append("-l")
+                elif norm_mode == "count":
+                    gcmd.append("-c")
+                else:
+                    gcmd.append("-n")
+                    if ctx_n > 0:
+                        gcmd.extend(["-C", str(ctx_n)])
+                if fixed_strings:
+                    gcmd.append("-F")
+                if case_insensitive:
+                    gcmd.append("-i")
+                gcmd.extend(["-e", str(pattern), "--", abs_target, ":!.tfc", ":!.hotfix"])
+                if file_glob:
+                    gcmd.append(str(file_glob))
+                stdout = _run_polled(gcmd, base_root, runtime_ctx)
+                if stdout.strip():
+                    out_lines = [
+                        (ln[:260] + " ... [truncated]" if len(ln) > 260 else ln)
+                        for ln in stdout.splitlines()[:cap]
+                    ]
+                    return finalize_tool_output("grep", "\n".join(out_lines), runtime_ctx)
+
+            # Tier 3: Pure-Python fallback supporting all modes, flags, and 240-column guards.
+            flags = re.IGNORECASE if case_insensitive else 0
+            compiled = re.compile(re.escape(str(pattern)) if fixed_strings else str(pattern), flags)
             hits = []
             targets = []
             if os.path.isfile(abs_target):
                 targets.append(abs_target)
             else:
-                skip = _skip_dirs_for(os.path.realpath(abs_target))
+                skip = _skip_dirs_for(os.path.realpath(abs_target)) | {".hotfix", ".tfc"}
                 for cur_root, dirs, files in os.walk(abs_target):
                     check_abort(runtime_ctx)
                     dirs[:] = sorted(d for d in dirs if d not in skip and not d.startswith("."))
                     for fname in sorted(files):
+                        if fname == "secrets.json":
+                            continue
                         if file_glob and not fnmatch.fnmatch(fname, file_glob):
+                            continue
+                        if exclude_glob and fnmatch.fnmatch(fname, str(exclude_glob).lstrip("!")):
                             continue
                         targets.append(os.path.join(cur_root, fname))
 
             for fpath in targets:
                 try:
                     with open(fpath, "r", encoding="utf-8", errors="replace") as handle:
-                        for lineno, line in enumerate(handle, start=1):
-                            if compiled.search(line):
-                                rel = os.path.relpath(fpath, os.path.realpath(runtime_ctx["cwd"]))
-                                hits.append("%s:%d:%s" % (rel, lineno, line.rstrip()[:180]))
-                                if len(hits) >= cap:
-                                    break
+                        file_lines = handle.readlines()
                 except OSError:
                     continue
+                rel = _format_rel(fpath, root_prefix, rel_prefix).replace(os.sep, "/")
+                if norm_mode == "files_only":
+                    if any(compiled.search(ln) for ln in file_lines):
+                        hits.append(rel)
+                elif norm_mode == "count":
+                    cnt = sum(1 for ln in file_lines if compiled.search(ln))
+                    if cnt > 0:
+                        hits.append("%s:%d" % (rel, cnt))
+                else:
+                    for idx, line in enumerate(file_lines):
+                        if compiled.search(line):
+                            lo = max(0, idx - ctx_n)
+                            hi = min(len(file_lines), idx + ctx_n + 1)
+                            for c_idx in range(lo, hi):
+                                sep = ":" if c_idx == idx else "-"
+                                snippet = file_lines[c_idx].rstrip()
+                                if len(snippet) > 240:
+                                    snippet = snippet[:240] + " ... [truncated >240 cols]"
+                                hits.append("%s%s%d%s%s" % (rel, sep, c_idx + 1, sep, snippet))
+                            if len(hits) >= cap:
+                                break
                 if len(hits) >= cap:
                     break
 
             if not hits:
                 return "(no matches for %r)" % pattern
-            return finalize_tool_output("grep", "\n".join(hits), runtime_ctx)
+            return finalize_tool_output("grep", "\n".join(hits[:cap]), runtime_ctx)
         except (ToolError, re.error) as exc:
             return "Error: %s" % exc
 
-    return TOOL(
+    tool = TOOL(
         name="grep",
-        description="Search workspace files for a regular expression and return file:line matches.",
+        description=(
+            "Search files for a regex or literal string. Prefer mode='files_only' or mode='count' first "
+            "for wide discovery before reading full content; enforces a 240-column minified-line guard."
+        ),
         parameters={
             "type": "object",
             "properties": {
-                "pattern": {"type": "string", "description": "Regular expression pattern."},
-                "path": {"type": "string", "description": "Subdirectory or file to search (default '.')."},
-                "file_glob": {"type": "string", "description": "Optional filename glob such as '*.py'."},
+                "pattern": {"type": "string", "description": "Regular expression or literal string (with fixed_strings=true)."},
+                "path": {"type": "string", "description": "Subdirectory, file, or '@self/...' path (default '.')."},
+                "mode": {
+                    "type": "string",
+                    "enum": ["content", "files_only", "count"],
+                    "description": "Output mode: 'files_only' (paths), 'count' (per-file counts), or 'content' (default).",
+                },
+                "fixed_strings": {"type": "boolean", "description": "Match pattern literally (-F) instead of regex."},
+                "case_insensitive": {"type": "boolean", "description": "Case-insensitive matching (-i)."},
+                "context_lines": {"type": "integer", "description": "Surrounding context lines (0-5) in 'content' mode."},
+                "file_glob": {"type": "string", "description": "Optional filename include glob such as '*.py'."},
+                "exclude_glob": {"type": "string", "description": "Optional filename/path exclude glob such as '*.min.js'."},
                 "max_hits": {"type": "integer", "description": "Maximum matches to return (default 80)."},
             },
             "required": ["pattern"],
         },
         fn=_run_grep,
     )
+    tool.concurrent_safe = True
+    return tool
 
 
 def make_find_tool(runtime_ctx):
@@ -144,18 +271,27 @@ def make_find_tool(runtime_ctx):
         """Find workspace files matching ``pattern`` under ``path``."""
         try:
             check_abort(runtime_ctx)
-            abs_target, _ = resolve_workspace_path(runtime_ctx["cwd"], path or ".")
+            abs_target, rel_root = resolve_workspace_path(
+                runtime_ctx["cwd"],
+                path or ".",
+                allow_self_read=True,
+                home_dir=runtime_ctx.get("home_dir"),
+            )
             cap = max(1, min(500, int(max_results or 120)))
             results = []
-            root_real = os.path.realpath(runtime_ctx["cwd"])
+            is_self = str(rel_root).startswith(("@self", "~/.hotfix"))
+            root_real = abs_target if is_self else os.path.realpath(runtime_ctx["cwd"])
 
-            skip = _skip_dirs_for(os.path.realpath(abs_target))
+            skip = _skip_dirs_for(os.path.realpath(abs_target)) | {".hotfix", ".tfc"}
             for cur_root, dirs, files in os.walk(abs_target):
                 check_abort(runtime_ctx)
                 dirs[:] = sorted(d for d in dirs if d not in skip and not d.startswith("."))
                 for fname in sorted(files):
-                    rel = os.path.relpath(os.path.join(cur_root, fname), root_real).replace(os.sep, "/")
-                    if fnmatch.fnmatch(fname, pattern) or fnmatch.fnmatch(rel, pattern):
+                    if fname == "secrets.json":
+                        continue
+                    rel_sub = os.path.relpath(os.path.join(cur_root, fname), root_real).replace(os.sep, "/")
+                    rel = ("%s/%s" % (rel_root.rstrip("/"), rel_sub)) if is_self else rel_sub
+                    if fnmatch.fnmatch(fname, pattern) or fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(rel_sub, pattern):
                         results.append(rel)
                         if len(results) >= cap:
                             break
@@ -167,7 +303,7 @@ def make_find_tool(runtime_ctx):
         except ToolError as exc:
             return "Error: %s" % exc
 
-    return TOOL(
+    tool = TOOL(
         name="find",
         description="Find files in the workspace matching a filename or path glob.",
         parameters={
@@ -180,6 +316,8 @@ def make_find_tool(runtime_ctx):
         },
         fn=_run_find,
     )
+    tool.concurrent_safe = True
+    return tool
 
 
 def make_ls_tool(runtime_ctx):
@@ -189,7 +327,12 @@ def make_ls_tool(runtime_ctx):
         """List files and subdirectories inside ``path``."""
         try:
             check_abort(runtime_ctx)
-            abs_target, rel_path = resolve_workspace_path(runtime_ctx["cwd"], path or ".")
+            abs_target, rel_path = resolve_workspace_path(
+                runtime_ctx["cwd"],
+                path or ".",
+                allow_self_read=True,
+                home_dir=runtime_ctx.get("home_dir"),
+            )
             if not os.path.exists(abs_target):
                 return "Error: path not found: %s" % rel_path
             if not os.path.isdir(abs_target):
@@ -197,7 +340,7 @@ def make_ls_tool(runtime_ctx):
 
             items = []
             for entry in sorted(os.listdir(abs_target)):
-                if entry == ".tfc" or entry == ".git":
+                if entry in (".tfc", ".hotfix", ".git", "secrets.json"):
                     continue
                 full = os.path.join(abs_target, entry)
                 suffix = "/" if os.path.isdir(full) else ""
@@ -206,7 +349,7 @@ def make_ls_tool(runtime_ctx):
         except ToolError as exc:
             return "Error: %s" % exc
 
-    return TOOL(
+    tool = TOOL(
         name="ls",
         description="List immediate entries in a workspace directory (with trailing '/' on folders).",
         parameters={
@@ -217,6 +360,8 @@ def make_ls_tool(runtime_ctx):
         },
         fn=_run_ls,
     )
+    tool.concurrent_safe = True
+    return tool
 
 
 def make_repo_map_tool(runtime_ctx):
@@ -254,7 +399,7 @@ def make_repo_map_tool(runtime_ctx):
         except ToolError as exc:
             return "Error: %s" % exc
 
-    return TOOL(
+    tool = TOOL(
         name="repo_map",
         description=(
             "Return top-ranked repository files with class/function signatures and line spans, "
@@ -270,6 +415,112 @@ def make_repo_map_tool(runtime_ctx):
         },
         fn=_run_repo_map,
     )
+    tool.concurrent_safe = True
+    return tool
+
+
+def make_repo_outline_tool(runtime_ctx):
+    """Build ``repo_outline`` (<1,500 tokens) for Depth 0 Strategist orientation without raw file dumps."""
+    import ast as _ast
+    import subprocess as _sp
+
+    _SKIP = {".git", ".hotfix", ".tfc", "__pycache__", "node_modules", ".venv", "venv", "dist", "build"}
+
+    def _run_repo_outline(path=".", query=""):
+        """Return bounded directory tree, top-level entrypoints/constants, and git status (<1,500 tokens)."""
+        try:
+            check_abort(runtime_ctx)
+            abs_target, rel_root = resolve_workspace_path(runtime_ctx["cwd"], path or ".")
+            if not os.path.exists(abs_target):
+                return "Error: path not found: %s" % rel_root
+
+            lines = ["[Repository Outline: %s]" % (rel_root or ".")]
+            abs_dir = os.path.dirname(abs_target) if os.path.isfile(abs_target) else abs_target
+
+            tree_lines = []
+            try:
+                top_entries = sorted(os.listdir(abs_dir))
+            except OSError:
+                top_entries = []
+            for entry in top_entries[:40]:
+                if entry in _SKIP or entry.endswith(".pyc"):
+                    continue
+                full = os.path.join(abs_dir, entry)
+                if os.path.isdir(full):
+                    tree_lines.append("  %s/" % entry)
+                    try:
+                        sub_entries = [s for s in sorted(os.listdir(full)) if s not in _SKIP and not s.endswith(".pyc")]
+                    except OSError:
+                        sub_entries = []
+                    for sub in sub_entries[:12]:
+                        sub_full = os.path.join(full, sub)
+                        tree_lines.append("    %s%s" % (sub, "/" if os.path.isdir(sub_full) else ""))
+                    if len(sub_entries) > 12:
+                        tree_lines.append("    ... (+%d more)" % (len(sub_entries) - 12))
+                else:
+                    tree_lines.append("  %s" % entry)
+            if tree_lines:
+                lines.append("Layout:\n" + "\n".join(tree_lines[:60]))
+
+            entries = build_repo_map(abs_dir)
+            rendered_map = format_repo_map(entries, vector_index=runtime_ctx.get("vector_index"), query=str(query or ""), top_k=10)
+            if rendered_map:
+                lines.append("Key Modules & Symbols:\n" + rendered_map[:2200])
+
+            const_summaries = []
+            for entry in entries[:8]:
+                rel_p = entry["path"]
+                if not rel_p.endswith(".py"):
+                    continue
+                full_p = os.path.join(abs_dir, rel_p)
+                try:
+                    with open(full_p, "r", encoding="utf-8", errors="replace") as handle:
+                        src = handle.read(16384)
+                    mod = _ast.parse(src)
+                    assigns = []
+                    for node in mod.body:
+                        if isinstance(node, _ast.Assign):
+                            for tgt in node.targets:
+                                if isinstance(tgt, _ast.Name) and tgt.id.isupper():
+                                    val_repr = _ast.unparse(node.value) if hasattr(_ast, "unparse") else ""
+                                    assigns.append("%s = %s" % (tgt.id, val_repr[:40]) if val_repr else tgt.id)
+                    if assigns:
+                        const_summaries.append("  %s constants: %s" % (rel_p, ", ".join(assigns[:8])))
+                except Exception:
+                    continue
+            if const_summaries:
+                lines.append("Module Constants:\n" + "\n".join(const_summaries))
+
+            git_proc = _sp.run(["git", "status", "--short"], cwd=runtime_ctx["cwd"], capture_output=True, text=True)
+            if git_proc.returncode == 0:
+                status_lines = [ln for ln in git_proc.stdout.splitlines() if ".hotfix/" not in ln and ".tfc/" not in ln][:15]
+                lines.append("Git Status: " + (", ".join(s.strip() for s in status_lines) if status_lines else "clean"))
+
+            combined = "\n\n".join(lines)
+            if len(combined) > 4600:
+                combined = combined[:4600].rstrip() + "\n... [outline capped at <1,500 tokens; delegate to scout for deep file inspection]"
+            return combined
+        except ToolError as exc:
+            return "Error: %s" % exc
+
+    tool = TOOL(
+        name="repo_outline",
+        description=(
+            "Return a compact <1,500-token architectural outline of the workspace (2-level directory tree, "
+            "top-level entrypoints/symbols, and git status). Delegate to 'scout' via delegate_task whenever "
+            "you need to read raw source code or grep across files."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Optional relative directory path (default '.')."},
+                "query": {"type": "string", "description": "Optional focus query to rank relevant modules."},
+            },
+        },
+        fn=_run_repo_outline,
+    )
+    tool.concurrent_safe = True
+    return tool
 
 
 def make_search_artifact_tool(runtime_ctx):
@@ -314,7 +565,7 @@ def make_search_artifact_tool(runtime_ctx):
             )
         return finalize_tool_output("search_artifact", "\n\n".join(blocks), runtime_ctx)
 
-    return TOOL(
+    tool = TOOL(
         name="search_artifact",
         description=(
             "Semantic and lexical search over offloaded Plane B artifacts and archived epochs. "
@@ -331,3 +582,5 @@ def make_search_artifact_tool(runtime_ctx):
         },
         fn=_run_search_artifact,
     )
+    tool.concurrent_safe = True
+    return tool

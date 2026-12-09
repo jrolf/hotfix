@@ -10,8 +10,10 @@ import time
 from thoughtflow import DELEGATE, TOOL
 
 from hotfix_harness.config import project_tfc_dir
-from hotfix_harness.graph.undo import snapshot_tree
+from hotfix_harness.graph.undo import git_root, snapshot_tree
+from hotfix_harness.graph.worktree import WorktreeManager, paths_are_strictly_disjoint
 from hotfix_harness.roles.contracts import (
+    build_contract_item_schema,
     intersect_allowed_paths,
     validate_task_contract,
     wrap_quarantined_verdict,
@@ -26,7 +28,7 @@ ROLE_ALLOWED_SUBDELEGATIONS = {
     "strategist": SPECIALIST_ROLES,
     "scout": (),
     "researcher": (),
-    "architect": ("scout", "researcher"),
+    "architect": ("scout", "researcher", "builder", "debugger"),
     "builder": ("scout", "debugger"),
     "debugger": ("scout", "researcher"),
     "verifier": (),
@@ -89,6 +91,8 @@ class AdmissionGateway:
         hook_bus=None,
         team_config=None,
         hermetic_team=False,
+        worktree_manager=None,
+        mcp_manager=None,
     ):
         self.cwd = os.path.abspath(cwd)
         self.config = dict(config)
@@ -116,6 +120,8 @@ class AdmissionGateway:
         )
         self.policy_engine = policy_engine
         self.hook_bus = hook_bus
+        self.worktree_manager = worktree_manager or WorktreeManager(cwd=self.cwd)
+        self.mcp_manager = mcp_manager
 
         tfc_dir = project_tfc_dir(self.cwd)
         self.traces_dir = os.path.join(tfc_dir, "traces", self.session_id)
@@ -133,14 +139,20 @@ class AdmissionGateway:
             self._run_seq += 1
             return "r%03d_h%d_%s" % (self._run_seq, hop, role)
 
+    def _effective_max_depth(self):
+        """Return maximum specialist depth (default 2: Depth 0 Strategist -> Depth 1 -> Depth 2 leaf)."""
+        if "max_delegation_hops" in self.config and self.config.get("max_delegation_hops") is not None:
+            return int(self.config["max_delegation_hops"])
+        return int(self.config.get("max_delegation_depth") or 2)
+
     def make_subdelegate_tool(self, current_hop, current_role, current_task_id, current_allowed_paths, current_run_id, active_keys):
-        """Return a scoped ``delegate_task`` ``TOOL`` for ``current_hop``, or ``None`` at leaf hops."""
-        max_hops = int(self.config.get("max_delegation_hops") or 3)
+        """Return a typed ``delegate_task`` ``TOOL`` for ``current_hop``, or ``None`` at leaf depth."""
+        max_hops = self._effective_max_depth()
         allowed_children = list(self.agent_registry.allowed_subdelegations(current_role))
         if current_hop >= max_hops or not allowed_children:
             return None
-        if current_hop + 1 == max_hops and current_role != "strategist":
-            # Hop 3 leaf helpers are restricted to read-only leaf scouts per doc 03 section 3.3.
+        # When max_hops >= 3 (legacy override), restrict Hop 3+ leaf helpers to scout.
+        if max_hops >= 3 and current_hop + 1 == max_hops and current_role != "strategist":
             allowed_children = [r for r in allowed_children if r == "scout"]
             if not allowed_children:
                 return None
@@ -159,10 +171,39 @@ class AdmissionGateway:
             )
             return "\n\n".join(o["quarantined_text"] for o in outcomes)
 
-        return TOOL(
+        def _coalesce_sub_delegate(batch_items):
+            merged_contracts = []
+            slices = []
+            chosen_concurrency = "auto"
+            for entry in batch_items:
+                args_d = entry.get("args") if isinstance(entry.get("args"), dict) else {}
+                raw_assign = args_d.get("assignments")
+                sub_items = raw_assign if isinstance(raw_assign, list) else ([raw_assign] if raw_assign else [])
+                if args_d.get("concurrency") in ("parallel", "worktree_parallel"):
+                    chosen_concurrency = args_d["concurrency"]
+                start_i = len(merged_contracts)
+                merged_contracts.extend(sub_items)
+                slices.append((start_i, len(merged_contracts)))
+            outcomes = self.dispatch_contracts(
+                raw_contracts=merged_contracts,
+                parent_hop=current_hop,
+                parent_role=current_role,
+                parent_task_id=current_task_id,
+                parent_allowed_paths=current_allowed_paths,
+                parent_run_id=current_run_id,
+                concurrency=chosen_concurrency,
+                ancestor_keys=active_keys,
+            )
+            return [
+                "\n\n".join(o["quarantined_text"] for o in outcomes[s:e])
+                for s, e in slices
+            ]
+
+        tool = TOOL(
             name="delegate_task",
             description=(
-                "Sub-delegate bounded helper contracts to permitted child specialists (%s) at Hop %d."
+                "Sub-delegate bounded 7-part task contracts to permitted child specialists (%s) at Depth %d. "
+                "Use concurrency='parallel' for read-only scouts or concurrency='worktree_parallel' for builders with strictly disjoint allowed_paths."
                 % (", ".join(allowed_children), current_hop + 1)
             ),
             parameters={
@@ -170,18 +211,20 @@ class AdmissionGateway:
                 "properties": {
                     "assignments": {
                         "type": "array",
-                        "description": "List of 7-part task contracts for child specialists.",
-                        "items": {"type": "object"},
+                        "description": "List of typed 7-part task contracts for child specialists.",
+                        "items": build_contract_item_schema(allowed_children),
                     },
                     "concurrency": {
                         "type": "string",
-                        "enum": ["auto", "sequential", "parallel"],
+                        "enum": ["auto", "sequential", "parallel", "worktree_parallel"],
                     },
                 },
                 "required": ["assignments"],
             },
             fn=_sub_delegate,
         )
+        tool.coalesce_batch = _coalesce_sub_delegate
+        return tool
 
     def run_ephemeral_specialist(
         self,
@@ -195,7 +238,9 @@ class AdmissionGateway:
         cwd_override=None,
         retain_warm_handle=False,
         deadline_monotonic=None,
+        token_limit=None,
         stage=None,
+        max_iterations_override=None,
     ):
         """Admit, execute in a fresh ``MEMORY()``, trace-persist, and garbage-collect one Specialist.
 
@@ -205,13 +250,13 @@ class AdmissionGateway:
           - ``stage``: stage name (``"build"``, ``"verify"``, ``"repair"``...). When given, the
             gateway emits ``tfc_stage_start`` / ``tfc_stage_end`` around the run.
         """
-        max_hops = int(self.config.get("max_delegation_hops") or 3)
+        max_hops = self._effective_max_depth()
         child_hop = int(parent_hop) + 1
         if child_hop > max_hops:
             return self._rejected_envelope(
                 raw_contract,
                 child_hop,
-                "Max delegation hops exceeded (%d > %d)." % (child_hop, max_hops),
+                "Max delegation depth exceeded (%d > %d)." % (child_hop, max_hops),
             )
 
         all_roles = self.agent_registry.list_names(include_dormant=True)
@@ -228,7 +273,6 @@ class AdmissionGateway:
         role = contract["role"]
         agent_spec = self.agent_registry.get(role)
         allowed_for_parent = self.agent_registry.allowed_subdelegations(parent_role)
-        # Allow dormant specialists (e.g. evolver) only when strategist explicitly invokes them.
         is_dormant_explicit = bool(agent_spec and agent_spec.get("dormant") and parent_role == "strategist")
         if role not in allowed_for_parent and not is_dormant_explicit:
             return self._rejected_envelope(
@@ -238,15 +282,16 @@ class AdmissionGateway:
                 % (parent_role, role, ", ".join(allowed_for_parent) or "none"),
             )
 
-        # Structural Invariant 1: No mutating escalation downward from a read-only parent.
-        parent_mutating = parent_role in mut_roles
+        # Structural Invariant 1 (V5 orthogonal authority): spawning a mutating child requires
+        # delegation_authority == "tactical_mutating" (even when parent direct_mutation is False, e.g. architect).
+        parent_authority = self.agent_registry.delegation_authority(parent_role)
         child_mutating = role in mut_roles
-        if parent_hop > 0 and not parent_mutating and child_mutating:
+        if parent_hop > 0 and child_mutating and parent_authority != "tactical_mutating":
             return self._rejected_envelope(
                 contract,
                 child_hop,
-                "Privilege escalation denied: read-only parent %r cannot spawn mutating %r."
-                % (parent_role, role),
+                "Privilege escalation denied: parent %r (delegation_authority=%s) cannot spawn mutating %r."
+                % (parent_role, parent_authority, role),
             )
 
         if child_mutating and parent_allowed_paths is not None:
@@ -301,6 +346,16 @@ class AdmissionGateway:
             "contract": contract,
         })
 
+        wants_mcp = role in ("researcher", "scout", "builder") or bool(
+            agent_spec and "mcp" in [str(t).strip().lower() for t in (agent_spec.get("tools") or ())]
+        )
+        resolved_mcp = None
+        if wants_mcp:
+            if self.mcp_manager is not None:
+                resolved_mcp = self.mcp_manager.ensure_connected()
+            else:
+                resolved_mcp = self.mcp_servers
+
         stage_t0 = self._stage_start(stage, role, run_id, deadline_monotonic)
         exec_out = execute_specialist_loop(
             contract=contract,
@@ -313,7 +368,7 @@ class AdmissionGateway:
             artifact_store=self.artifact_store,
             vector_index=self.vector_index,
             delegate_tool=delegate_tool,
-            mcp_servers=self.mcp_servers if role == "researcher" else None,
+            mcp_servers=resolved_mcp,
             base_tree_hash=pre_tree_hash,
             epochs_dir=self.epochs_dir,
             home_dir=self.home_dir,
@@ -328,6 +383,8 @@ class AdmissionGateway:
             team_config=self.team_config,
             hermetic_team=self.hermetic_team,
             stage_deadline_monotonic=deadline_monotonic,
+            stage_token_limit=token_limit,
+            max_iterations_override=max_iterations_override,
         )
         self._stage_end(stage, role, run_id, deadline_monotonic, stage_t0, exec_out)
 
@@ -422,14 +479,8 @@ class AdmissionGateway:
             })
         return run_record
 
-    def continue_warm_specialist(self, warm_handle, repair_prompt, max_extra_iters=6, deadline_monotonic=None, stage=None):
-        """Continue a retained warm specialist in-place inside its KV-cached prefix.
-
-        Used by ``StrategistSession`` to repair Tier-1 deterministic check failures (and, in
-        V4a, failed verifier verdicts) inside the builder's existing ``MEMORY`` before ever
-        escalating to a cold debugger. ``deadline_monotonic`` and ``stage`` behave as in
-        ``run_ephemeral_specialist``.
-        """
+    def continue_warm_specialist(self, warm_handle, repair_prompt, max_extra_iters=6, deadline_monotonic=None, token_limit=None, stage=None):
+        """Continue a retained warm specialist in-place inside its KV-cached prefix."""
         if not isinstance(warm_handle, dict) or warm_handle.get("agent") is None or warm_handle.get("memory") is None:
             return None
 
@@ -458,6 +509,7 @@ class AdmissionGateway:
             max_extra_iters=max_extra_iters,
             calibrator=self.calibrator,
             stage_deadline_monotonic=deadline_monotonic,
+            stage_token_limit=token_limit,
         )
         self._stage_end(stage, role, run_id, deadline_monotonic, stage_t0, exec_out)
 
@@ -535,8 +587,51 @@ class AdmissionGateway:
         if not deduped:
             return [outcomes_by_idx[i] for i in range(len(contracts))]
 
+        all_builders = all(
+            str((item or {}).get("role") or "").lower() == "builder"
+            for _, item in deduped
+        )
+        if len(deduped) > 1 and all_builders and self.worktree_manager is not None:
+            explicit_wt = concurrency == "worktree_parallel"
+            auto_wt = (
+                concurrency in ("auto", "parallel")
+                and bool(self.config.get("parallel_write_worktrees", True))
+                and git_root(self.cwd) is not None
+                and paths_are_strictly_disjoint([(item or {}).get("allowed_paths") for _, item in deduped])[0]
+            )
+            if explicit_wt or auto_wt:
+                wt_outcomes = self.worktree_manager.run_parallel_builders(
+                    gateway=self,
+                    raw_contracts=[item for _, item in deduped],
+                    run_post_merge_verifier=False if parent_hop > 0 else (concurrency == "worktree_parallel"),
+                    parent_hop=parent_hop,
+                    parent_role=parent_role,
+                    parent_task_id=parent_task_id,
+                    parent_allowed_paths=parent_allowed_paths,
+                    parent_run_id=parent_run_id,
+                    ancestor_keys=ancestor_keys,
+                )
+                if len(wt_outcomes) < len(deduped):
+                    # Rejection envelope applies across the batch.
+                    rej = wt_outcomes[0] if wt_outcomes else self._rejected_envelope(deduped[0][1], parent_hop + 1, "Worktree dispatch failed.")
+                    for idx, _ in deduped:
+                        outcomes_by_idx[idx] = rej
+                else:
+                    for pos, (idx, _) in enumerate(deduped):
+                        outcomes_by_idx[idx] = wt_outcomes[pos]
+                    extra = wt_outcomes[len(deduped):]
+                    if extra:
+                        last_idx = deduped[-1][0]
+                        combined = dict(outcomes_by_idx[last_idx])
+                        combined["quarantined_text"] = "\n\n".join(
+                            [combined["quarantined_text"]] + [e["quarantined_text"] for e in extra]
+                        )
+                        outcomes_by_idx[last_idx] = combined
+                return [outcomes_by_idx[i] for i in range(len(contracts))]
+
         all_readonly = all(
-            str((item or {}).get("role") or "").lower() not in MUTATING_ROLES
+            not self.agent_registry.is_mutating(str((item or {}).get("role") or "").lower())
+            and self.agent_registry.delegation_authority(str((item or {}).get("role") or "").lower()) != "tactical_mutating"
             for _, item in deduped
         )
         run_parallel = (

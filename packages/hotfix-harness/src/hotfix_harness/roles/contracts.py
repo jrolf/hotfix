@@ -22,29 +22,27 @@ def strip_internal_verdict_markers(text):
 VERDICT_STATUSES = ("completed", "passed", "failed", "blocked", "partial")
 
 
-TASK_CONTRACT_SCHEMA = {
-    "type": "object",
-    "required": [
-        "task_id",
-        "role",
-        "objective",
-        "non_goals",
-        "locked_contracts",
-        "evidence_pointers",
-        "allowed_paths",
-        "acceptance_checks",
-    ],
-    "properties": {
-        "task_id": {"type": "string"},
-        "role": {"type": "string", "enum": list(SPECIALIST_ROLES)},
-        "objective": {"type": "string"},
-        "non_goals": {"type": "array", "items": {"type": "string"}},
-        "locked_contracts": {"type": "array", "items": {"type": "string"}},
-        "evidence_pointers": {"type": "array", "items": {"type": "string"}},
-        "allowed_paths": {"type": "array", "items": {"type": "string"}},
-        "acceptance_checks": {"type": "array", "items": {"type": "string"}},
-    },
-}
+def build_contract_item_schema(allowed_roles=None):
+    """Build the canonical 7-Part Task Contract JSON schema shared across Depth 0 and Depth 1."""
+    roles_enum = list(allowed_roles) if allowed_roles is not None else list(SPECIALIST_ROLES)
+    role_prop = {"type": "string", "enum": roles_enum} if roles_enum else {"type": "string"}
+    return {
+        "type": "object",
+        "properties": {
+            "task_id": {"type": "string", "description": "Short unique identifier such as 'S1' or 'B_api'."},
+            "role": role_prop,
+            "objective": {"type": "string", "description": "Self-contained objective with exact requirements."},
+            "non_goals": {"type": "array", "items": {"type": "string"}},
+            "locked_contracts": {"type": "array", "items": {"type": "string"}},
+            "evidence_pointers": {"type": "array", "items": {"type": "string"}},
+            "allowed_paths": {"type": "array", "items": {"type": "string"}},
+            "acceptance_checks": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["task_id", "role", "objective"],
+    }
+
+
+TASK_CONTRACT_SCHEMA = build_contract_item_schema(SPECIALIST_ROLES)
 
 
 UPWARD_VERDICT_SCHEMA = {

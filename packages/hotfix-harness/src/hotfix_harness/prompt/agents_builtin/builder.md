@@ -1,10 +1,10 @@
 ---
 name: builder
 description: Focused code authoring, exploration, and verification within leased allowed_paths.
-tools: [read_slice, edit, write, bash_scoped, grep, find, ls, git_diff]
+tools: [read_slice, edit, write, bash_scoped, grep, find, ls, repo_map, ast_search, git_diff]
 mutating: true
 allowed_subdelegations: [scout, debugger]
-max_output_tokens: 16384
+max_output_tokens: 10240
 reasoning_effort: low
 dormant: false
 ---

@@ -17,12 +17,18 @@ import os
 import re
 import secrets
 
-from hotfix_harness.config import BANNED_PROVIDER_WORDS, project_hotfix_dir, project_legacy_tfc_dir, hotfix_home
+from hotfix_harness.config import (
+    hotfix_home,
+    load_config,
+    project_hotfix_dir,
+    project_legacy_tfc_dir,
+)
 from hotfix_harness.ext.tools_loader import validate_python_tool_source
 from hotfix_harness.prompt.frontmatter import parse_frontmatter
 
 
-CAPABILITY_KINDS = ("rule", "skill", "agent", "tool")
+SUPPORTED_HOOK_EVENTS = ("session_start", "before_tool", "after_tool", "before_stop")
+CAPABILITY_KINDS = ("rule", "skill", "agent", "tool", "hook", "policy")
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _HUMAN_APPROVAL_RE = re.compile(
     r"\b(approve\s+(this|the|that|proposal|install|installation|it)|yes,?\s*(install|apply|commit|proceed|go ahead|approve)|confirm\s+(proposal|install|installation)|install\s+it|go\s+ahead\s+and\s+(install|apply|commit))\b",
@@ -45,7 +51,16 @@ def is_human_approval_message(user_text):
     return bool(_HUMAN_APPROVAL_RE.search(str(user_text or "").strip()))
 
 
-def validate_capability_payload(kind, name, content):
+def _configured_disallowed_backends(config=None):
+    """Return lowercase disallowed local backend keywords from runtime config or user settings."""
+    if isinstance(config, dict) and "disallowed_local_backends" in config:
+        raw = config.get("disallowed_local_backends") or []
+    else:
+        raw = load_config().get("disallowed_local_backends") or []
+    return [str(item).strip().lower() for item in raw if str(item).strip()]
+
+
+def validate_capability_payload(kind, name, content, config=None):
     """Validate capability ``(kind, name, content)`` before staging or installation."""
     errors = []
     k = str(kind or "").strip().lower()
@@ -60,12 +75,12 @@ def validate_capability_payload(kind, name, content):
         errors.append("Capability content must be non-empty.")
 
     low = body.lower()
-    for word in BANNED_PROVIDER_WORDS:
+    for word in _configured_disallowed_backends(config=config):
         if word in low:
-            errors.append("Capability content references banned backend %r." % word)
+            errors.append("Capability content references disallowed local backend %r." % word)
 
     if k == "tool":
-        ast_res = validate_python_tool_source(body, filename="%s.py" % slug)
+        ast_res = validate_python_tool_source(body, filename="%s.py" % slug, config=config)
         if not ast_res["ok"]:
             errors.extend(ast_res["errors"])
     elif k in ("rule", "skill", "agent"):
@@ -74,12 +89,33 @@ def validate_capability_payload(kind, name, content):
             errors.append("Markdown capability %r has an empty body." % slug)
         if k == "agent" and meta.get("name") and str(meta["name"]).strip().lower() != slug:
             errors.append("Agent frontmatter name %r must match slug %r." % (meta["name"], slug))
+    elif k == "hook":
+        try:
+            parsed = json.loads(body)
+            if not isinstance(parsed, dict):
+                errors.append("Hook capability must be a JSON object mapping lifecycle events to hook arrays.")
+            else:
+                bad_events = [ev for ev in parsed.keys() if ev not in SUPPORTED_HOOK_EVENTS and ev != "hooks"]
+                if bad_events:
+                    errors.append(
+                        "Unsupported hook event(s) %s; expected %s."
+                        % (", ".join(bad_events), ", ".join(SUPPORTED_HOOK_EVENTS))
+                    )
+        except ValueError as exc:
+            errors.append("Invalid hook JSON: %s" % exc)
+    elif k == "policy":
+        try:
+            parsed = json.loads(body)
+            if not isinstance(parsed, dict) or not any(key in parsed for key in ("deny", "ask", "allow")):
+                errors.append("Policy capability must be a JSON object with at least one of 'deny', 'ask', or 'allow'.")
+        except ValueError as exc:
+            errors.append("Invalid policy JSON: %s" % exc)
 
     return {"ok": len(errors) == 0, "errors": errors, "kind": k, "name": slug}
 
 
 def resolve_capability_path(kind, name, scope="project", cwd=None, home_dir=None):
-    """Map ``(kind, name, scope)`` to its isolated ``.tfc/`` target path."""
+    """Map ``(kind, name, scope)`` to its isolated ``.hotfix/`` or ``~/.hotfix/`` target path."""
     base = (
         os.path.join(home_dir or hotfix_home())
         if scope == "user"
@@ -93,6 +129,10 @@ def resolve_capability_path(kind, name, scope="project", cwd=None, home_dir=None
         return os.path.join(base, "agents", "%s.md" % name), base
     if kind == "tool":
         return os.path.join(base, "tools", "%s.py" % name), base
+    if kind == "hook":
+        return os.path.join(base, "hooks.json"), base
+    if kind == "policy":
+        return os.path.join(base, "policy.json"), base
     raise ValueError("Unsupported capability kind: %r" % kind)
 
 
@@ -150,10 +190,11 @@ def read_capabilities_ledger(base_tfc_dir, limit=25):
 class CapabilityManager:
     """Manages Ring 1 staged capability proposals, human-turn approval tokens, and ledger commits."""
 
-    def __init__(self, cwd=None, home_dir=None, trusted=False):
+    def __init__(self, cwd=None, home_dir=None, trusted=False, config=None):
         self.cwd = os.path.abspath(cwd or os.getcwd())
         self.home_dir = home_dir
         self.trusted = bool(trusted)
+        self.config = config
         self._pending = {}
         self._active_human_token = None
 
@@ -175,7 +216,7 @@ class CapabilityManager:
 
     def stage_proposal(self, kind, name, content, scope="project", rationale=""):
         """Validate and stage a Ring 1 capability proposal without writing to disk yet."""
-        check = validate_capability_payload(kind, name, content)
+        check = validate_capability_payload(kind, name, content, config=self.config)
         if not check["ok"]:
             return {"ok": False, "errors": check["errors"]}
 
@@ -249,13 +290,34 @@ class CapabilityManager:
                 }
 
         # Re-validate right before writing.
-        check = validate_capability_payload(prop["kind"], prop["name"], prop["content"])
+        check = validate_capability_payload(prop["kind"], prop["name"], prop["content"], config=self.config)
         if not check["ok"]:
             return {"ok": False, "error": "; ".join(check["errors"])}
 
         os.makedirs(os.path.dirname(prop["target_path"]), exist_ok=True)
-        with open(prop["target_path"], "w", encoding="utf-8") as handle:
-            handle.write(prop["content"])
+        if prop["kind"] in ("hook", "policy") and os.path.isfile(prop["target_path"]):
+            try:
+                with open(prop["target_path"], "r", encoding="utf-8") as handle:
+                    existing = json.load(handle)
+            except (OSError, ValueError):
+                existing = {}
+            incoming = json.loads(prop["content"])
+            if isinstance(existing, dict) and isinstance(incoming, dict):
+                merged = dict(existing)
+                for k, v in incoming.items():
+                    if isinstance(v, list) and isinstance(merged.get(k), list):
+                        merged[k] = list(merged[k]) + [item for item in v if item not in merged[k]]
+                    else:
+                        merged[k] = v
+                with open(prop["target_path"], "w", encoding="utf-8") as handle:
+                    json.dump(merged, handle, indent=2, sort_keys=True)
+                    handle.write("\n")
+            else:
+                with open(prop["target_path"], "w", encoding="utf-8") as handle:
+                    handle.write(prop["content"])
+        else:
+            with open(prop["target_path"], "w", encoding="utf-8") as handle:
+                handle.write(prop["content"])
 
         ledger_entry = {
             "proposal_id": pid,

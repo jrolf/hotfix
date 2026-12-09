@@ -47,6 +47,8 @@ from rich.spinner import Spinner
 from rich.text import Text
 from rich.theme import Theme
 
+from hotfix_coder import __version__
+from hotfix_coder.onboarding import classify_turn_failure
 from hotfix_coder.repl import short_args
 from hotfix_coder.themes import build_palette
 
@@ -505,19 +507,43 @@ def make_rich_renderer(engine, out=None, console=None):
     def end_turn(event):
         commit_segment()
         stop_live()
-        if event.get("error"):
+        failure = None
+        if not event.get("aborted"):
+            failure = classify_turn_failure(
+                reply=event.get("reply") or "",
+                error=event.get("error") or "",
+                config=engine.session.config,
+                cwd=engine.session.cwd,
+            )
+        if failure is not None:
+            rows = [Text(str(failure["summary"]), style="bold")]
+            for step in failure.get("steps") or []:
+                rows.append(Text("  %s %s" % (GLYPHS["dot"], step), style="tfc.muted"))
+            if failure.get("technical"):
+                rows.append(Text("  %s" % failure["technical"], style="tfc.faint"))
+            console.print(
+                framed(
+                    Group(*rows),
+                    Text(str(failure.get("title") or "Model Connection Needed"), style="tfc.err"),
+                    "tfc.err",
+                    padding=(0, 2),
+                )
+            )
+        elif event.get("error"):
             console.print(framed(Text(str(event["error"])), Text("Error", style="tfc.err"), "tfc.err"))
         elif not view["streamed"] and event.get("reply"):
             console.print(Markdown(str(event["reply"]), code_theme=CODE_THEME))
 
         mark, mark_style = GLYPHS["ok"], "tfc.ok"
-        if event.get("error"):
+        if failure is not None or event.get("error"):
             mark, mark_style = GLYPHS["fail"], "tfc.err"
         elif event.get("aborted"):
             mark, mark_style = GLYPHS["stopped"], "tfc.warn"
         parts = ["%ds" % int(time.monotonic() - turn["started"])]
         if event.get("aborted"):
             parts.insert(0, "stopped")
+        elif failure is not None:
+            parts.insert(0, "connection needed")
         turn_cost = float(event.get("turn_cost_usd") or 0.0)
         session_cost = float(engine.session.aggregate_metrics().get("total_cost_usd") or 0.0)
         parts.append("$%.4f turn" % turn_cost)
@@ -573,7 +599,7 @@ def make_rich_renderer(engine, out=None, console=None):
         config = engine.session.config
         top = Text("")
         top.append(GLYPHS["brand"] + " Hotfix", style="tfc.brand")
-        top.append(" v4b", style="tfc.muted")
+        top.append(" %s" % __version__, style="tfc.muted")
         info = Text("")
         details = [
             os.path.basename(str(engine.session.cwd).rstrip(os.sep)) or str(engine.session.cwd),
@@ -583,7 +609,7 @@ def make_rich_renderer(engine, out=None, console=None):
         info.append(("  %s  " % GLYPHS["dot"]).join(details), style="tfc.muted")
         info.append("  ")
         info.append_text(mode_badge(state["mode"]))
-        hints = Text("/plan  /agent  /auto  /ask  /sessions  /help   end a line with \\ to continue", style="tfc.faint")
+        hints = Text("/setup  /plan  /agent  /auto  /ask  /sessions  /help   end a line with \\ to continue", style="tfc.faint")
         with lock:
             console.print(framed(Group(top, info, hints), None, "tfc.faint", padding=(0, 1)))
 

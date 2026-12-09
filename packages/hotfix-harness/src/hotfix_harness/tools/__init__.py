@@ -1,5 +1,6 @@
 """Role-scoped ``thoughtflow.TOOL`` toolkit builders for the 6 Specialists and control baselines."""
 
+from hotfix_harness.tools.ast_search import make_ast_search_tool
 from hotfix_harness.tools.bash_scoped import make_bash_scoped_tool, make_git_diff_tool, make_run_checks_tool
 from hotfix_harness.tools.common import ToolError, check_path_lease, finalize_tool_output, resolve_workspace_path
 from hotfix_harness.tools.edit import apply_edits_to_file, make_edit_tool
@@ -10,7 +11,13 @@ from hotfix_harness.tools.search import (
     make_grep_tool,
     make_ls_tool,
     make_repo_map_tool,
+    make_repo_outline_tool,
     make_search_artifact_tool,
+)
+from hotfix_harness.tools.toolchain import (
+    ensure_recon_toolchain,
+    format_recon_toolchain_header,
+    prepend_toolchain_path,
 )
 from hotfix_harness.tools.web import make_web_fetch_tool, make_web_search_tool
 from hotfix_harness.tools.write import make_write_contract_tool, make_write_tool
@@ -27,6 +34,8 @@ def _build_named_tool_map(runtime_ctx, mcp_servers=None):
         "find": lambda: [make_find_tool(runtime_ctx)],
         "ls": lambda: [make_ls_tool(runtime_ctx)],
         "repo_map": lambda: [make_repo_map_tool(runtime_ctx)],
+        "repo_outline": lambda: [make_repo_outline_tool(runtime_ctx)],
+        "ast_search": lambda: [make_ast_search_tool(runtime_ctx)],
         "search_artifact": lambda: [make_search_artifact_tool(runtime_ctx)],
         "edit": lambda: [make_edit_tool(runtime_ctx)],
         "write": lambda: [make_write_tool(runtime_ctx)],
@@ -69,7 +78,17 @@ def build_specialist_tools(role, runtime_ctx, delegate_tool=None, mcp_servers=No
             make_find_tool(runtime_ctx),
             make_ls_tool(runtime_ctx),
             make_repo_map_tool(runtime_ctx),
+            make_ast_search_tool(runtime_ctx),
         ]
+        if mcp_servers:
+            mcp_ctx = dict(runtime_ctx, mcp_gateway_only=True)
+            tools.extend(
+                build_mcp_tools(
+                    mcp_servers,
+                    mcp_ctx,
+                    budget_tokens=int((runtime_ctx.get("config") or {}).get("mcp_direct_budget_tokens", 4000)),
+                )
+            )
         if delegate_tool is not None:
             tools.append(delegate_tool)
         return tools
@@ -95,7 +114,10 @@ def build_specialist_tools(role, runtime_ctx, delegate_tool=None, mcp_servers=No
         tools = [
             make_read_slice_tool(runtime_ctx),
             make_grep_tool(runtime_ctx),
+            make_find_tool(runtime_ctx),
+            make_ls_tool(runtime_ctx),
             make_repo_map_tool(runtime_ctx),
+            make_ast_search_tool(runtime_ctx),
             make_write_contract_tool(runtime_ctx),
         ]
         if delegate_tool is not None:
@@ -109,7 +131,21 @@ def build_specialist_tools(role, runtime_ctx, delegate_tool=None, mcp_servers=No
             make_write_tool(runtime_ctx),
             make_bash_scoped_tool(runtime_ctx),
             make_grep_tool(runtime_ctx),
+            make_find_tool(runtime_ctx),
+            make_ls_tool(runtime_ctx),
+            make_repo_map_tool(runtime_ctx),
+            make_ast_search_tool(runtime_ctx),
+            make_git_diff_tool(runtime_ctx),
         ]
+        if mcp_servers:
+            mcp_ctx = dict(runtime_ctx, mcp_gateway_only=True)
+            tools.extend(
+                build_mcp_tools(
+                    mcp_servers,
+                    mcp_ctx,
+                    budget_tokens=int((runtime_ctx.get("config") or {}).get("mcp_direct_budget_tokens", 4000)),
+                )
+            )
         if delegate_tool is not None:
             tools.append(delegate_tool)
         return tools
@@ -120,6 +156,10 @@ def build_specialist_tools(role, runtime_ctx, delegate_tool=None, mcp_servers=No
             make_edit_tool(runtime_ctx),
             make_bash_scoped_tool(runtime_ctx),
             make_grep_tool(runtime_ctx),
+            make_find_tool(runtime_ctx),
+            make_ls_tool(runtime_ctx),
+            make_repo_map_tool(runtime_ctx),
+            make_ast_search_tool(runtime_ctx),
             make_search_artifact_tool(runtime_ctx),
         ]
         if delegate_tool is not None:
@@ -132,6 +172,7 @@ def build_specialist_tools(role, runtime_ctx, delegate_tool=None, mcp_servers=No
             make_git_diff_tool(runtime_ctx),
             make_run_checks_tool(runtime_ctx),
             make_grep_tool(runtime_ctx),
+            make_ast_search_tool(runtime_ctx),
             make_search_artifact_tool(runtime_ctx),
         ]
 
@@ -152,6 +193,7 @@ def build_monolithic_workspace_tools(runtime_ctx, mcp_servers=None):
         make_find_tool(ctx_copy),
         make_ls_tool(ctx_copy),
         make_repo_map_tool(ctx_copy),
+        make_ast_search_tool(ctx_copy),
         make_search_artifact_tool(ctx_copy),
         make_git_diff_tool(ctx_copy),
         make_run_checks_tool(ctx_copy),
@@ -171,8 +213,13 @@ __all__ = [
     "build_specialist_tools",
     "check_path_lease",
     "connect_mcp_server",
+    "ensure_recon_toolchain",
     "finalize_tool_output",
+    "format_recon_toolchain_header",
     "load_mcp_specs",
+    "make_ast_search_tool",
+    "make_repo_outline_tool",
     "make_unpack_context_tool",
+    "prepend_toolchain_path",
     "resolve_workspace_path",
 ]

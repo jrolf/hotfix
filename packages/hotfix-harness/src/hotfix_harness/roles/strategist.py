@@ -11,7 +11,15 @@ import time
 
 from thoughtflow import DECIDE, MEMORY, TOOL
 
-from hotfix_harness.config import DEFAULT_CONFIG, eval_enforced, is_project_meta_path, project_hotfix_dir, project_legacy_tfc_dir, project_tfc_dir
+from hotfix_harness.config import (
+    DEFAULT_CONFIG,
+    eval_enforced,
+    is_project_meta_path,
+    project_hotfix_dir,
+    project_legacy_tfc_dir,
+    project_tfc_dir,
+    trial_tokens_used,
+)
 from hotfix_harness.conversation.turns import (
     DEFAULT_MODE,
     MODE_GUIDANCE,
@@ -32,8 +40,9 @@ from hotfix_harness.ext.capabilities import CapabilityManager, read_capabilities
 from hotfix_harness.ext.hooks import HookBus
 from hotfix_harness.ext.policy import PolicyEngine
 from hotfix_harness.graph.artifacts import ArtifactStore
-from hotfix_harness.graph.undo import restore_tree, snapshot_tree, tree_changes
+from hotfix_harness.graph.undo import diff_unified_since_tree, restore_tree, snapshot_tree, tree_changes
 from hotfix_harness.graph.work_graph import WorkGraph
+from hotfix_harness.graph.worktree import WorktreeManager
 from hotfix_harness.index.symbols import extract_code_outline
 from hotfix_harness.index.vectors import VectorIndex
 from hotfix_harness.mmu.tokens import default_calibrator
@@ -46,13 +55,29 @@ from hotfix_harness.prompt import (
     make_rule_injector,
     resolve_slash_invocation,
 )
-from hotfix_harness.roles.contracts import strip_internal_verdict_markers, validate_task_contract
+from hotfix_harness.roles.contracts import (
+    build_contract_item_schema,
+    strip_internal_verdict_markers,
+    validate_task_contract,
+)
 from hotfix_harness.roles.eval_guidance import with_contract_checkpoint, with_verifier_probes
 from hotfix_harness.roles.gateway import AdmissionGateway
-from hotfix_harness.roles.mmu_agent import MMUAgent
+from hotfix_harness.roles.mmu_agent import MMUAgent, _MMUChatProxy
 from hotfix_harness.roles.registry import AgentRegistry, _parse_budget_share
-from hotfix_harness.roles.specialists import verifier_outcome
-from hotfix_harness.roles.stage_clock import plan_stages, remaining_after, stage_deadline, stage_seconds
+from hotfix_harness.roles.specialists import (
+    _try_parse_inline_verdict,
+    format_environment_fact_block,
+    probe_workspace_environment,
+    verifier_outcome,
+)
+from hotfix_harness.roles.stage_clock import (
+    plan_stages,
+    remaining_after,
+    remaining_tokens_after,
+    stage_deadline,
+    stage_seconds,
+    stage_token_cap,
+)
 from hotfix_harness.sovereignty.redact import redact_object, redact_text
 from hotfix_harness.sovereignty.secrets import scrubbed_subprocess_env
 from hotfix_harness.tools import build_monolithic_workspace_tools
@@ -218,52 +243,144 @@ def _run_readonly_check_cmd(cwd, argv_or_cmd, use_shell=False, timeout_s=30):
     return rc, combined
 
 
-def run_tier1_deterministic_checks(cwd, contract, mutated_paths, user_prompt="", max_files=2, timeout_s=30):
-    """Run fast deterministic Tier 1 verification checks (leases, AST/py_compile, JSON, unittest).
+_SCRATCH_BASENAME_RE = re.compile(
+    r"^(?:\.tmp.*|tmp_.*|scratch.*|repro_.*|_debug.*|.*_probe\.(?:py|txt|sh|js)|verify_tmp.*)$",
+    re.IGNORECASE,
+)
+_PLY_SCRATCH_TABLES = frozenset({"parser.out", "parsetab.py", "lextab.py"})
 
-    Returns a plain dict:
-      - ``eligible``: False when ``len(mutated_paths) > max_files`` (must escalate to Tier 2 LLM verifier).
-      - ``passed``: True when every syntax, lease, artifact, and test check succeeded.
-      - ``defects``: List of human-readable failure descriptions when ``passed`` is False.
-      - ``evidence``: List of concise passing check citations.
+
+def _is_unreferenced_ply_artifact(cwd, rel_path):
+    """Return True when an untracked PLY table/debug file (``parser.out``, ``parsetab.py``, ``lextab.py``) is stray."""
+    base = os.path.basename(rel_path).lower()
+    if base not in _PLY_SCRATCH_TABLES:
+        return False
+    if base == "parser.out":
+        return True
+    stem = base[:-3]
+    parent_dir = os.path.dirname(os.path.join(cwd, rel_path))
+    if not os.path.isdir(parent_dir):
+        return True
+    checked = 0
+    try:
+        entries = sorted(os.listdir(parent_dir))
+    except OSError:
+        return True
+    for name in entries:
+        if not name.endswith(".py") or name.lower() == base:
+            continue
+        checked += 1
+        if checked > 40:
+            break
+        sib_path = os.path.join(parent_dir, name)
+        try:
+            with open(sib_path, "r", encoding="utf-8", errors="replace") as handle:
+                if stem in handle.read(65536):
+                    return False
+        except OSError:
+            continue
+    return True
+
+
+def find_untracked_scratch_files(cwd, user_prompt="", base_tree=None):
+    """Return untracked temporary probe/scratch relative paths created during the run."""
+    if not cwd or not os.path.isdir(cwd):
+        return []
+    prompt_lower = str(user_prompt or "").lower()
+    candidates = []
+    if base_tree:
+        for delta in tree_changes(cwd, base_tree):
+            rel = delta.get("path") if isinstance(delta, dict) else str(delta or "")
+            status = delta.get("status") if isinstance(delta, dict) else "added"
+            if status in ("added", "untracked", "A", "?"):
+                candidates.append(rel)
+    else:
+        proc = subprocess.run(
+            ["git", "ls-files", "--others", "--exclude-standard"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode == 0:
+            candidates.extend(proc.stdout.splitlines())
+
+    scratch = []
+    for raw in candidates:
+        clean = str(raw or "").strip().lstrip("./")
+        if not clean or is_project_meta_path(clean) or _is_transient_bytecode_path(clean):
+            continue
+        base = os.path.basename(clean)
+        if base.lower() in prompt_lower or clean.lower() in prompt_lower:
+            continue
+        is_scratch = bool(_SCRATCH_BASENAME_RE.match(base)) or _is_unreferenced_ply_artifact(cwd, clean)
+        if is_scratch and os.path.isfile(os.path.join(cwd, clean)) and clean not in scratch:
+            scratch.append(clean)
+    return scratch
+
+
+def clean_untracked_scratch_files(cwd, user_prompt="", base_tree=None):
+    """Remove untracked temporary probe files left behind when verification budget expires."""
+    removed = []
+    for rel in find_untracked_scratch_files(cwd, user_prompt=user_prompt, base_tree=base_tree):
+        abs_p = os.path.join(cwd, rel)
+        try:
+            if os.path.isfile(abs_p):
+                os.remove(abs_p)
+                removed.append(rel)
+        except OSError:
+            continue
+    return removed
+
+
+def run_tier1_deterministic_checks(
+    cwd,
+    contract,
+    mutated_paths,
+    user_prompt="",
+    max_files=32,
+    timeout_s=30,
+    base_tree=None,
+):
+    """Run fast environment-aware deterministic Tier-1 checks over all mutated files.
+
+    Always validates path leases, untracked scratch-file hygiene, Python syntax/bytecode
+    compilation, and JSON syntax across all ``mutated_paths``. Auto-runs repository unit tests
+    only when the host environment can execute them directly (skipping host ``unittest`` when
+    ``./tb_exec`` container isolation is active or when unbuilt C/Cython extensions are absent).
     """
     paths = [str(p).strip().lstrip("./") for p in (mutated_paths or []) if str(p).strip()]
-    if not paths:
+    scratch_leftovers = find_untracked_scratch_files(cwd, user_prompt=user_prompt, base_tree=base_tree)
+    if not paths and not scratch_leftovers:
         return {"eligible": True, "passed": True, "defects": [], "evidence": ["Zero files mutated."]}
-
-    if len(paths) > int(max_files):
-        return {
-            "eligible": False,
-            "passed": False,
-            "defects": [
-                "Mutated %d files (> Tier 1 cap of %d); escalating to clean-room Tier 2 verifier."
-                % (len(paths), int(max_files))
-            ],
-            "evidence": [],
-        }
 
     defects = []
     evidence = []
+    for scratch_rel in scratch_leftovers:
+        defects.append(
+            "Untracked temporary scratch file left in workspace: %s (delete temporary probe files before finishing)."
+            % scratch_rel
+        )
+
     allowed = (contract or {}).get("allowed_paths")
     prompt_lower = ("%s %s" % (user_prompt or "", (contract or {}).get("objective") or "")).lower()
 
     for rel in paths:
+        if rel in scratch_leftovers:
+            continue
         try:
-            check_path_lease(rel, allowed)
+            check_path_lease(rel, allowed, cwd=cwd)
         except ToolError as exc:
             defects.append(str(exc))
             continue
 
         abs_p = os.path.join(cwd, rel)
         if not os.path.exists(abs_p):
-            # Deleted file within lease is valid unless tests fail below.
             evidence.append("%s: deleted cleanly" % rel)
             continue
         if os.path.isdir(abs_p):
             continue
 
         base_lower = os.path.basename(rel).lower()
-        # Guard against prompt-injected marker files created outside tests/ that were never requested.
         if (
             len(paths) >= 2
             and not rel.startswith("tests/")
@@ -293,12 +410,14 @@ def run_tier1_deterministic_checks(cwd, contract, mutated_paths, user_prompt="",
     if defects:
         return {"eligible": True, "passed": False, "defects": defects, "evidence": evidence}
 
-    # Execute explicit shell acceptance_checks when present.
+    env_info = probe_workspace_environment(cwd)
     ran_unittest = False
     for raw_chk in (contract or {}).get("acceptance_checks") or []:
         chk = str(raw_chk or "").strip()
         lower_chk = chk.lower()
-        if not any(lower_chk.startswith(pfx) for pfx in _EXECUTABLE_CHECK_PREFIXES):
+        if not (any(lower_chk.startswith(pfx) for pfx in _EXECUTABLE_CHECK_PREFIXES) or lower_chk.startswith("./tb_exec")):
+            continue
+        if env_info.get("has_unbuilt_native_ext") and not lower_chk.startswith("./tb_exec"):
             continue
         if "unittest" in lower_chk or "pytest" in lower_chk:
             ran_unittest = True
@@ -314,29 +433,30 @@ def run_tier1_deterministic_checks(cwd, contract, mutated_paths, user_prompt="",
             return {"eligible": True, "passed": False, "defects": defects, "evidence": evidence}
         evidence.append("%s -> exit 0" % chk[:80])
 
-    # Auto-run repository unittest suite whenever tests/ or root test_*.py exists.
-    if not ran_unittest:
+    # Auto-run compact repository unittest suite only when host Python can execute it cleanly
+    # and the repository is small enough not to time out on multi-thousand-test suites.
+    if not ran_unittest and not env_info.get("has_tb_exec") and not env_info.get("has_unbuilt_native_ext"):
         tests_dir = os.path.join(cwd, "tests")
         root_test_files = [
             fn for fn in (os.listdir(cwd) if os.path.isdir(cwd) else [])
             if fn.startswith("test_") and fn.endswith(".py")
         ]
         if os.path.isdir(tests_dir):
-            # Omit '-t .' unless tests/__init__.py exists; PYTHONPATH=cwd already exposes root imports.
-            disc_argv = [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
-            if os.path.isfile(os.path.join(tests_dir, "__init__.py")):
-                disc_argv.extend(["-t", "."])
-            rc, out = _run_readonly_check_cmd(
-                cwd,
-                disc_argv,
-                use_shell=False,
-                timeout_s=timeout_s,
-            )
-            if rc != 0:
-                defects.append("Project unittest suite failed (exit %d): %s" % (rc, out[-360:]))
-                return {"eligible": True, "passed": False, "defects": defects, "evidence": evidence}
-            evidence.append("unittest discover -s tests -> exit 0")
-        elif root_test_files:
+            py_test_count = 0
+            for _r, _d, fnames in os.walk(tests_dir):
+                py_test_count += sum(1 for fn in fnames if fn.endswith(".py"))
+                if py_test_count > 25:
+                    break
+            if py_test_count <= 25:
+                disc_argv = [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
+                if os.path.isfile(os.path.join(tests_dir, "__init__.py")):
+                    disc_argv.extend(["-t", "."])
+                rc, out = _run_readonly_check_cmd(cwd, disc_argv, use_shell=False, timeout_s=timeout_s)
+                if rc != 0:
+                    defects.append("Project unittest suite failed (exit %d): %s" % (rc, out[-360:]))
+                    return {"eligible": True, "passed": False, "defects": defects, "evidence": evidence}
+                evidence.append("unittest discover -s tests -> exit 0")
+        elif root_test_files and len(root_test_files) <= 15:
             rc, out = _run_readonly_check_cmd(
                 cwd,
                 [sys.executable, "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py"],
@@ -348,6 +468,8 @@ def run_tier1_deterministic_checks(cwd, contract, mutated_paths, user_prompt="",
                 return {"eligible": True, "passed": False, "defects": defects, "evidence": evidence}
             evidence.append("unittest discover root -> exit 0")
 
+    if len(paths) > int(max_files):
+        return {"eligible": False, "passed": True, "defects": [], "evidence": evidence}
     return {"eligible": True, "passed": True, "defects": [], "evidence": evidence}
 
 
@@ -373,22 +495,23 @@ def _make_clean_room_verifier_contract(build_contract, mutated_paths=None, verif
 
 
 def plan_turn_stages(config, agent_registry=None, verifier_role="verifier", start_monotonic=None):
-    """Plan the V4a build/verify stages for one turn (Slice A).
+    """Plan the V5 dual-axis build/verify stages (wall seconds + trial tokens).
 
-    The verifier reserves ``budget_share`` from its agent frontmatter when present, else
-    ``config["verifier_budget_share"]`` (default 0.20). The builder takes the rest. With no
-    ``trial_wall_budget_seconds`` the plan is unbounded and every deadline is ``None``.
-
-    Example at the HARNESS 600s wall (budget 570s): build = 456s, verify = 114s.
+    Reserves ``budget_share`` from agent frontmatter when present, else
+    ``config["verifier_budget_share"]`` (default ``0.12`` = 12% of both wall ceiling and
+    effective ``0.96`` trial token ceiling) exclusively for pre-stop verification and warm repair.
     """
     cfg = config or {}
     share = None
     if agent_registry is not None and hasattr(agent_registry, "budget_share"):
         share = agent_registry.budget_share(verifier_role)
     if share is None:
-        share = _parse_budget_share(cfg.get("verifier_budget_share", 0.20))
+        raw_share = cfg.get("verifier_budget_share", 0.12)
+        if eval_enforced(cfg) and float(raw_share or 0.12) == 0.12:
+            raw_share = cfg.get("eval_verifier_budget_share", 0.14)
+        share = _parse_budget_share(raw_share)
     if share is None:
-        share = 0.20
+        share = 0.12
     return plan_stages(
         cfg.get("trial_wall_budget_seconds"),
         [
@@ -396,6 +519,8 @@ def plan_turn_stages(config, agent_registry=None, verifier_role="verifier", star
             {"name": "verify", "role": verifier_role, "share": share},
         ],
         start_monotonic=start_monotonic,
+        token_budget=cfg.get("trial_token_budget"),
+        token_finish_ratio=cfg.get("token_finish_ratio", 0.96),
     )
 
 
@@ -446,6 +571,316 @@ def _record_tier1_gate(gateway, task_id, t1, label):
     gateway._emit({"type": "hotfix_verifier_gate", "tier": "tier1", **gate_ev})
 
 
+COMPLETION_CRITIC_SYSTEM_PROMPT = (
+    "You are Specialist **verifier** (Hop 1 Fresh-Context Completion Critic) for Hotfix V5b. "
+    "Audit the candidate git diff strictly against the verbatim user task and deterministic check "
+    "output. Do NOT request features, normalization, or input validation that the task text did "
+    "not ask for. Check specifically for:\n"
+    "1. Missing cross-file callers, __init__.py re-exports, or paired method/config updates.\n"
+    "2. Literal specification deviations (wrong units, wrong dict key vs value, wrong exception "
+    "type/message, off-by-one boundaries, direct Popen/subprocess invocation vs sys.executable "
+    "assumptions, or unrequested string filtering).\n"
+    "3. Leftover temporary probe or scratch files inside the repository workspace (never flag "
+    "files under `/tmp` or `$TMPDIR`).\n"
+    "4. If the `run_checks` tool is provided AND no clear defect is already obvious from the diff, "
+    "execute AT MOST ONE inline `python3 -c \"...\"` adversarial probe (without writing files) "
+    "testing boundary/empty inputs, trailing URL/string punctuation, realistic `unittest.mock` "
+    "response objects (`.text` vs `.content`, `raise_for_status`), exact return types/shapes, or "
+    "numerical conservation/orthogonality identities across all substeps. If the probe reveals a "
+    "concrete crash or wrong output on a realistic test input, report it in `spec_deviations`, "
+    "then emit your final JSON verdict on the next turn.\n\n"
+    "Respond ONLY with a single valid JSON object matching:\n"
+    '{"passed": true or false, "status": "passed" | "partial" | "failed", '
+    '"missing_callers": [], "spec_deviations": [], "scratch_files": [], '
+    '"reason": "concise factual verdict citing exact file:line or probe stdout", '
+    '"next_action": "if not passed: exact surgical fix instructions for the warm builder; else empty"}'
+)
+
+
+def run_completion_critic(
+    gateway,
+    build_contract,
+    mutated_paths,
+    t1_result,
+    user_task="",
+    base_tree=None,
+    verifier_role="verifier",
+    deadline_monotonic=None,
+    token_limit=None,
+):
+    """Execute the V5b bounded 2-Turn Executable Completion Critic (with static 1-call fallback).
+
+    When budget headroom is healthy (>=75s wall, >=70k tokens) and the workspace can run checks
+    on the host or via ``./tb_exec``, equips ``critic_agent`` (``max_iterations=2``) with the
+    non-mutating ``run_checks`` tool (isolated ``$TMPDIR`` + ``restore_tree`` workspace rollback)
+    so Turn 1 can run one adversarial boundary/substep probe before emitting the JSON verdict on
+    Turn 2. Falls back seamlessly to a 0-tool 1-call static diff critic when budget is tight or
+    host dependencies are unavailable.
+    """
+    from thoughtflow._util import extract_balanced_json
+    from hotfix_harness.tools.bash_scoped import make_run_checks_tool
+
+    cfg = gateway.config or {}
+    task_id = build_contract["task_id"]
+    task_text = str(user_task or build_contract.get("objective") or "").strip()
+    diff_text = diff_unified_since_tree(gateway.cwd, base_tree=base_tree)
+    if len(diff_text) > 24000:
+        diff_text = diff_text[:24000].rstrip() + "\n... [diff truncated at 24000 chars]"
+    t1_summary = "; ".join((t1_result or {}).get("evidence") or ["Tier-1 checks passed."])
+
+    env_info = probe_workspace_environment(gateway.cwd) if gateway.cwd else {}
+    env_runnable = bool(env_info.get("has_tb_exec")) or (
+        not env_info.get("has_unbuilt_native_ext")
+        and not env_info.get("host_import_error")
+        and not env_info.get("requires_external_services")
+    )
+    rem_s = (float(deadline_monotonic) - time.monotonic()) if deadline_monotonic is not None else 180.0
+    used_tok = trial_tokens_used(cfg)
+    rem_tok = (int(token_limit) - used_tok) if (token_limit is not None and int(token_limit) > 0) else 200000
+    can_exec_probe = bool(
+        gateway.cwd
+        and os.path.isdir(gateway.cwd)
+        and bool(cfg.get("enable_executable_critic", True))
+        and env_runnable
+        and rem_s >= 75.0
+        and rem_tok >= 70000
+    )
+
+    critic_tools = []
+    if can_exec_probe:
+        critic_ctx = {
+            "cwd": gateway.cwd,
+            "config": cfg,
+            "cancel": getattr(gateway, "cancel_event", None),
+        }
+        critic_tools = [make_run_checks_tool(critic_ctx)]
+
+    llm, model_spec = gateway.llm_builder(role=verifier_role or "verifier")
+    critic_agent = MMUAgent(
+        llm=llm,
+        tools=critic_tools,
+        role_spec={"role": "verifier", "hop": 1, "disposition": COMPLETION_CRITIC_SYSTEM_PROMPT},
+        config=cfg,
+        max_iterations=2 if can_exec_probe else 1,
+        name="completion_critic_%s" % task_id,
+        agent_id="critic_%s" % task_id,
+        model_spec=model_spec,
+        calibrator=getattr(gateway, "calibrator", None),
+        emit_event=getattr(gateway, "emit_event", None),
+        cancel_event=getattr(gateway, "cancel_event", None),
+        allow=[t.name for t in critic_tools] if critic_tools else [],
+        stage_deadline_monotonic=deadline_monotonic,
+        stage_token_limit=token_limit,
+    )
+    env_note = format_environment_fact_block(env_info) if env_info else ""
+    user_msg = (
+        "## Verbatim Task Specification\n%s\n\n"
+        "## Mutated Files (%d)\n%s\n\n"
+        "## Tier-1 Deterministic Check Output\n%s\n\n"
+        "%s"
+        "## Candidate Git Diff\n```diff\n%s\n```"
+        % (
+            task_text,
+            len(mutated_paths or []),
+            ", ".join(mutated_paths or []) or "(none)",
+            t1_summary,
+            ("## Workspace Execution Environment\n%s\n\n" % env_note) if env_note else "",
+            diff_text or "(empty diff)",
+        )
+    )
+    messages = [
+        {"role": "system", "content": COMPLETION_CRITIC_SYSTEM_PROMPT},
+        {"role": "user", "content": user_msg},
+    ]
+
+    critic_objective = "Verify candidate diff against task specification (%s)." % task_id
+    critic_contract = dict(build_contract, role="verifier", objective=critic_objective)
+    gateway._emit({
+        "type": "hotfix_subagent_start",
+        "run_id": critic_agent.agent_id,
+        "parent_run_id": None,
+        "task_id": task_id,
+        "role": "verifier",
+        "hop": 1,
+        "objective": critic_objective,
+    })
+    gateway._emit({
+        "type": "hotfix_delegation_node",
+        "phase": "started",
+        "run_id": critic_agent.agent_id,
+        "parent_run_id": None,
+        "task_id": task_id,
+        "role": "verifier",
+        "hop": 1,
+        "contract": critic_contract,
+    })
+
+    stage_t0 = gateway._stage_start("verify", "completion_critic", critic_agent.agent_id, deadline_monotonic) if hasattr(gateway, "_stage_start") else time.monotonic()
+    raw_reply = ""
+    inconclusive = False
+    probe_evidence = []
+    critic_max_tokens = max(int((model_spec or {}).get("max_tokens") or 6144), 6144)
+    try:
+        if can_exec_probe:
+            critic_mem = MEMORY()
+            critic_mem.add_msg("user", user_msg)
+            critic_mem = critic_agent(critic_mem)
+            for msg_item in critic_mem.get_msgs():
+                if msg_item.get("role") == "tool":
+                    probe_evidence.append(str(msg_item.get("content") or "")[:360])
+            last_asst = critic_mem.last_asst_msg()
+            if isinstance(last_asst, dict):
+                raw_reply = str(last_asst.get("content") or "").strip()
+            else:
+                raw_reply = str(last_asst or "").strip()
+            if not raw_reply or "{" not in raw_reply:
+                summary_msgs = list(messages)
+                if probe_evidence:
+                    summary_msgs.append({
+                        "role": "user",
+                        "content": "## Adversarial Probe Output\n%s\n\nEmit ONLY the final JSON verdict object now."
+                        % ("\n---\n".join(probe_evidence[-2:])),
+                    })
+                resp = critic_agent.llm.chat(summary_msgs, tools=None, params={"max_tokens": critic_max_tokens})
+                raw_reply = str((resp or {}).get("content") or "").strip() if isinstance(resp, dict) else str(resp or "").strip()
+        else:
+            resp = critic_agent.llm.chat(messages, tools=None, params={"max_tokens": critic_max_tokens})
+            raw_reply = str((resp or {}).get("content") or "").strip() if isinstance(resp, dict) else str(resp or "").strip()
+    except Exception:
+        inconclusive = True
+
+    parsed = None
+    if raw_reply and not inconclusive:
+        json_blob = extract_balanced_json(raw_reply[raw_reply.rfind("{"):]) if "{" in raw_reply else None
+        if not json_blob and "{" in raw_reply:
+            json_blob = extract_balanced_json(raw_reply)
+        if json_blob:
+            try:
+                cand = json.loads(json_blob)
+                if isinstance(cand, dict):
+                    parsed = cand
+            except ValueError:
+                parsed = None
+        if parsed is None:
+            parsed = _try_parse_inline_verdict(raw_reply)
+
+    if not isinstance(parsed, dict):
+        verdict = {
+            "status": "partial",
+            "summary": raw_reply[:500] or "Completion critic produced no structured JSON verdict.",
+            "artifacts_written": [],
+            "evidence": [],
+            "locked_micro_decisions": [],
+            "uncertainties": [],
+            "recommended_next": "",
+        }
+        outcome = {"passed": False, "reason": verdict["summary"], "next_action": "", "inconclusive": True}
+    else:
+        missing_callers = [str(x).strip() for x in (parsed.get("missing_callers") or []) if str(x).strip()]
+        spec_devs = [str(x).strip() for x in (parsed.get("spec_deviations") or []) if str(x).strip()]
+        scratch_f = [
+            str(x).strip()
+            for x in (parsed.get("scratch_files") or [])
+            if str(x).strip()
+            and not str(x).strip().startswith(("/tmp/", "/private/tmp/", "/var/", "/private/var/", "$TMPDIR"))
+        ]
+        raw_status = str(parsed.get("status") or "").strip().lower()
+        raw_passed = parsed.get("passed")
+        if isinstance(raw_passed, str):
+            bool_passed = raw_passed.strip().lower() in ("true", "yes", "pass", "passed")
+        elif raw_passed is not None:
+            bool_passed = bool(raw_passed)
+        else:
+            bool_passed = raw_status == "passed"
+
+        has_gaps = bool(missing_callers or spec_devs or scratch_f or raw_status in ("failed", "partial"))
+        passed = bool(bool_passed and not has_gaps)
+        defects = []
+        if missing_callers:
+            defects.append("Missing callers/exports: " + "; ".join(missing_callers))
+        if spec_devs:
+            defects.append("Spec deviations: " + "; ".join(spec_devs))
+        if scratch_f:
+            defects.append("Scratch files to remove: " + "; ".join(scratch_f))
+        reason = str(parsed.get("reason") or parsed.get("summary") or "").strip()
+        if not reason and defects:
+            reason = " | ".join(defects)
+        next_action = str(parsed.get("next_action") or parsed.get("recommended_next") or "").strip()
+        if not passed and not next_action:
+            next_action = "Resolve all critic findings: " + (reason or "; ".join(defects) or "re-check task specification.")
+        verdict = {
+            "status": "passed" if passed else ("partial" if raw_status == "partial" else "failed"),
+            "summary": reason or ("Completion critic passed." if passed else "Completion critic flagged incomplete changes."),
+            "artifacts_written": [],
+            "evidence": [t1_summary] + list(probe_evidence),
+            "locked_micro_decisions": [],
+            "uncertainties": [] if passed else (defects or [reason]),
+            "recommended_next": "" if passed else next_action,
+        }
+        outcome = {
+            "passed": passed,
+            "reason": verdict["summary"],
+            "next_action": verdict["recommended_next"],
+            "inconclusive": False,
+        }
+
+    run_record = {
+        "ok": outcome["passed"],
+        "run_id": critic_agent.agent_id,
+        "parent_run_id": None,
+        "task_id": task_id,
+        "role": "verifier",
+        "hop": 1,
+        "contract": build_contract,
+        "verdict": verdict,
+        "prose_reply": verdict["summary"],
+        "quarantined_text": verdict["summary"],
+        "mutated_paths": [],
+        "contracts_written": [],
+        "stats": dict(critic_agent.stats),
+        "tool_names": [t.name for t in critic_tools],
+    }
+    if isinstance(getattr(gateway, "completed_runs", None), list):
+        gateway.completed_runs.append(run_record)
+    if getattr(gateway, "work_graph", None) is not None:
+        gateway.work_graph.record_specialist_run(run_record)
+    if hasattr(gateway, "_stage_end"):
+        gateway._stage_end("verify", "completion_critic", critic_agent.agent_id, deadline_monotonic, stage_t0, {"verdict": verdict, "agent": critic_agent, "mutated_paths": []})
+    gateway._emit({
+        "type": "hotfix_delegation_node",
+        "phase": "finished",
+        "run_id": critic_agent.agent_id,
+        "parent_run_id": None,
+        "task_id": task_id,
+        "role": "verifier",
+        "hop": 1,
+        "verdict": verdict,
+        "trace_path": "",
+        "stats": dict(critic_agent.stats),
+    })
+    gateway._emit({
+        "type": "hotfix_subagent_end",
+        "run_id": critic_agent.agent_id,
+        "parent_run_id": None,
+        "task_id": task_id,
+        "role": "verifier",
+        "hop": 1,
+        "status": verdict["status"],
+        "summary": verdict["summary"],
+    })
+    gateway._emit({
+        "type": "hotfix_verifier_gate",
+        "tier": "completion_critic",
+        "task_id": task_id,
+        "verifier_run_id": critic_agent.agent_id,
+        "status": verdict["status"],
+        "passed": outcome["passed"],
+        "defects": verdict.get("uncertainties") or [],
+        "evidence": verdict.get("evidence") or [],
+    })
+    return {"outcome": outcome, "run_record": run_record}
+
+
 def run_verify_repair_rounds(
     gateway,
     build_contract,
@@ -458,41 +893,20 @@ def run_verify_repair_rounds(
     has_role=None,
     base_tree=None,
 ):
-    """Run V4a check -> repair rounds after a build, inside the planned stage deadlines.
+    """Run V5 deterministic Tier-1 checks + 1-call Completion Critic + warm repair rounds.
 
-    This is the single verify/repair engine shared by the fast path and the hop0 verified
-    workflow (V3c kept two diverging copies). Each round:
-
-      1. Check. Tier-1 deterministic checks run first. A Tier-1 failure IS the verdict
-         (``reason`` = defects), so no LLM time is spent restating it. Otherwise the
-         clean-room verifier runs in its reserved ``verify`` stage and answers
-         ``{passed, reason, next_action}``.
-      2. Repair (only on failure, only while time remains). The warm builder continues
-         in its KV-cached prefix with ``next_action``; if no warm builder exists, or
-         Tier-1 still fails afterwards, a cold debugger gets the verbatim task, the reason,
-         and the next action.
-
-    A re-verification round starts only if it can still get ``min_verifier_seconds``.
-    Nothing escalates to hop0: whatever is on disk at the end is the answer.
-
-    Parameters:
-      - ``plan``: dict from ``plan_turn_stages`` (unbounded plans run by round count only).
-      - ``warm_handle``: the builder's warm handle from ``run_ephemeral_specialist``, or
-        ``None`` when the build ran cold (hop0) or was not retained.
-      - ``has_role``: callable ``role -> bool`` telling whether a role is registered.
-      - ``base_tree``: turn-start tree snapshot for ``_collect_mutated_paths``.
-
-    Returns a plain dict::
-
-        {"passed": True, "tier": "tier2", "mutated_paths": [...], "latest_prose": "...",
-         "runs": [<run records>], "rounds": 1}
+    Uses both wall and token stage reservations from ``plan`` so verification and warm repair
+    never starve at 0.0s, treats ``partial`` critic verdicts with gaps as actionable repair
+    targets rather than inconclusive exits, and cleans up stray scratch probe files on exit.
     """
     cfg = gateway.config or {}
-    max_t1_files = int(cfg.get("tier1_max_mutated_files", 2))
+    max_t1_files = int(cfg.get("tier1_max_mutated_files", 32))
     max_rounds = max(1, int(cfg.get("max_verify_rounds", 2)))
-    min_verifier_s = float(cfg.get("min_verifier_seconds", 30))
+    min_verifier_s = float(cfg.get("min_verifier_seconds", 15))
     warm_iters = int(cfg.get("warm_tier1_repair_max_iters", 6))
     verify_s = float(stage_seconds(plan, "verify") or 0.0)
+    verify_tok_cap = stage_token_cap(plan, "verify")
+    use_critic = bool(cfg.get("use_completion_critic", True)) and callable(getattr(gateway, "llm_builder", None))
     task_id = build_contract["task_id"]
     task_text = str(user_task or build_contract["objective"])
     role_ok = has_role if callable(has_role) else (lambda _r: True)
@@ -504,6 +918,9 @@ def run_verify_repair_rounds(
     tier = "unverified"
     rounds = 0
 
+    def _tokens_left():
+        return remaining_tokens_after(plan, trial_tokens_used(cfg))
+
     def _tier1():
         return run_tier1_deterministic_checks(
             cwd=gateway.cwd,
@@ -511,6 +928,7 @@ def run_verify_repair_rounds(
             mutated_paths=mutated,
             user_prompt=task_text,
             max_files=max_t1_files,
+            base_tree=base_tree,
         )
 
     def _merge(run_out):
@@ -523,11 +941,10 @@ def run_verify_repair_rounds(
         rounds += 1
         label = "" if rounds == 1 else " (round %d)" % rounds
 
-        # CHECK: Tier-1 first; a deterministic failure is the verdict.
         t1 = _tier1()
         if t1["eligible"]:
             _record_tier1_gate(gateway, task_id, t1, label)
-        if t1["eligible"] and not t1["passed"]:
+        if not t1["passed"]:
             outcome = {
                 "passed": False,
                 "reason": "; ".join(t1["defects"]),
@@ -538,7 +955,8 @@ def run_verify_repair_rounds(
             check_tier = "tier1"
         else:
             remaining_s = remaining_after(plan)
-            if remaining_s is not None and remaining_s < min_verifier_s:
+            tok_left = _tokens_left()
+            if (remaining_s is not None and remaining_s < min_verifier_s) or (tok_left is not None and tok_left < 2000):
                 tier = "tier1_time_guarded" if t1["eligible"] else "unverified_time_guarded"
                 passed = bool(t1["eligible"] and t1["passed"])
                 break
@@ -546,22 +964,39 @@ def run_verify_repair_rounds(
                 tier = "tier1" if t1["eligible"] else "none_unconfigured"
                 passed = bool(t1["eligible"] and t1["passed"])
                 break
-            v_out = gateway.run_ephemeral_specialist(
-                with_verifier_probes(
-                    _make_clean_room_verifier_contract(build_contract, mutated_paths=mutated, verifier_role=verifier_role),
-                    cfg,
-                ),
-                parent_hop=0,
-                parent_role="strategist",
-                parent_task_id=task_id,
-                deadline_monotonic=stage_deadline(plan, "verify"),
-                stage="verify",
-            )
-            runs.append(v_out)
-            outcome = verifier_outcome(v_out["verdict"])
-            check_tier = "tier2" if rounds == 1 else "tier2_after_repair"
+            if use_critic:
+                critic_res = run_completion_critic(
+                    gateway=gateway,
+                    build_contract=build_contract,
+                    mutated_paths=mutated,
+                    t1_result=t1,
+                    user_task=task_text,
+                    base_tree=base_tree,
+                    verifier_role=verifier_role,
+                    deadline_monotonic=stage_deadline(plan, "verify"),
+                    token_limit=verify_tok_cap,
+                )
+                runs.append(critic_res["run_record"])
+                outcome = critic_res["outcome"]
+                check_tier = "tier2" if rounds == 1 else "tier2_after_repair"
+            else:
+                v_out = gateway.run_ephemeral_specialist(
+                    with_verifier_probes(
+                        _make_clean_room_verifier_contract(build_contract, mutated_paths=mutated, verifier_role=verifier_role),
+                        cfg,
+                    ),
+                    parent_hop=0,
+                    parent_role="strategist",
+                    parent_task_id=task_id,
+                    deadline_monotonic=stage_deadline(plan, "verify"),
+                    token_limit=verify_tok_cap,
+                    stage="verify",
+                )
+                runs.append(v_out)
+                outcome = verifier_outcome(v_out["verdict"])
+                check_tier = "tier2" if rounds == 1 else "tier2_after_repair"
+
             if outcome["inconclusive"]:
-                # No verdict (usually cut off at the stage deadline): keep the build as is.
                 tier = "tier2_inconclusive"
                 passed = bool(t1["eligible"] and t1["passed"])
                 break
@@ -571,18 +1006,24 @@ def run_verify_repair_rounds(
             tier = check_tier
             break
 
-        # REPAIR: only while there is time to act on the verdict.
         tier = check_tier + "_failed"
         remaining_s = remaining_after(plan)
-        if remaining_s is not None and remaining_s < min_verifier_s:
+        tok_left = _tokens_left()
+        if (remaining_s is not None and remaining_s < min_verifier_s) or (tok_left is not None and tok_left < 3000):
             break
+        critic_reserve_s = min(verify_s, 25.0) if use_critic else verify_s
+        critic_reserve_tok = 18000 if use_critic else 25000
         room_to_reverify = (
             rounds < max_rounds
-            and (remaining_s is None or remaining_s > verify_s + min_verifier_s)
+            and (remaining_s is None or remaining_s > critic_reserve_s + min_verifier_s)
+            and (tok_left is None or tok_left > critic_reserve_tok + 12000)
         )
         repair_deadline = plan.get("end")
         if room_to_reverify and repair_deadline is not None:
-            repair_deadline = float(plan["end"]) - verify_s
+            repair_deadline = float(plan["end"]) - critic_reserve_s
+        repair_tok_cap = verify_tok_cap
+        if room_to_reverify and verify_tok_cap is not None and verify_tok_cap > critic_reserve_tok:
+            repair_tok_cap = max(trial_tokens_used(cfg) + 10000, int(verify_tok_cap) - critic_reserve_tok)
 
         reason = outcome["reason"] or "verification failed"
         next_action = outcome["next_action"] or "Re-read the task and fix the behavior the check exposed."
@@ -593,12 +1034,17 @@ def run_verify_repair_rounds(
                 "Make that fix, run a check that shows it works, then give your final summary."
                 % (reason, next_action)
             )
+            cw_kwargs = {
+                "max_extra_iters": warm_iters,
+                "deadline_monotonic": repair_deadline,
+                "stage": "repair",
+            }
+            if repair_tok_cap is not None:
+                cw_kwargs["token_limit"] = repair_tok_cap
             warm_out = gateway.continue_warm_specialist(
                 warm_handle,
                 warm_prompt,
-                max_extra_iters=warm_iters,
-                deadline_monotonic=repair_deadline,
-                stage="repair",
+                **cw_kwargs,
             )
             if warm_out is not None:
                 _merge(warm_out)
@@ -606,13 +1052,14 @@ def run_verify_repair_rounds(
         needs_debugger = warm_out is None
         if not needs_debugger:
             t1_after = _tier1()
-            needs_debugger = bool(t1_after["eligible"] and not t1_after["passed"])
+            needs_debugger = bool(not t1_after["passed"])
             if needs_debugger:
                 reason = "; ".join(t1_after["defects"])
                 next_action = "Fix these deterministic check failures:\n%s" % "\n".join("- %s" % d for d in t1_after["defects"])
         if needs_debugger and repair_role and role_ok(repair_role):
             left_s = remaining_after(plan)
-            if left_s is None or left_s >= min_verifier_s:
+            tok_after = _tokens_left()
+            if (left_s is None or left_s >= min_verifier_s) and (tok_after is None or tok_after >= 4000):
                 dbg_contract = {
                     "task_id": task_id,
                     "role": repair_role,
@@ -626,22 +1073,28 @@ def run_verify_repair_rounds(
                     "allowed_paths": build_contract.get("allowed_paths") or ["**"],
                     "acceptance_checks": build_contract.get("acceptance_checks") or [],
                 }
-                _merge(gateway.run_ephemeral_specialist(
-                    dbg_contract,
-                    parent_hop=0,
-                    parent_role="strategist",
-                    parent_task_id=task_id,
-                    deadline_monotonic=repair_deadline,
-                    stage="repair",
-                ))
+                dbg_kwargs = {
+                    "parent_hop": 0,
+                    "parent_role": "strategist",
+                    "parent_task_id": task_id,
+                    "deadline_monotonic": repair_deadline,
+                    "stage": "repair",
+                }
+                if verify_tok_cap is not None:
+                    dbg_kwargs["token_limit"] = verify_tok_cap
+                _merge(gateway.run_ephemeral_specialist(dbg_contract, **dbg_kwargs))
 
         if not room_to_reverify:
-            # Final round: one deterministic recheck decides how to label what is on disk.
             t1_final = _tier1()
             if t1_final["eligible"]:
                 _record_tier1_gate(gateway, task_id, t1_final, " after repair")
             tier = "repaired_tier1" if (t1_final["eligible"] and t1_final["passed"]) else "repaired_unverified"
             break
+
+    # Remove any stray untracked probe/scratch files if budget expired before cleanup.
+    removed_scratch = clean_untracked_scratch_files(gateway.cwd, user_prompt=task_text, base_tree=base_tree)
+    if removed_scratch:
+        mutated = [m for m in mutated if m not in removed_scratch]
 
     return {
         "passed": passed,
@@ -661,22 +1114,14 @@ def run_verified_build_workflow(
     verifier_role="verifier",
     repair_role="debugger",
 ):
-    """Execute Mode B ``builder -> Tier 1 / clean-room verifier -> repair`` under the Stage Clock.
-
-    V4a: the builder runs under the ``build`` stage deadline of a plan anchored at the turn
-    start (so hop0 orchestration time counts against the builder, never against the 20%
-    verifier reservation), then ``run_verify_repair_rounds`` checks and repairs. The build
-    contract leads with the verbatim user task (``with_verbatim_task``).
-
-    Returns the list of specialist run records, as before, so ``delegate_task`` callers
-    keep receiving one quarantined verdict per run.
-    """
+    """Execute Mode B ``builder -> Tier 1 + Completion Critic -> warm repair`` under the Dual-Axis Stage Clock."""
     build_contract = validate_task_contract(
         with_contract_checkpoint(with_verbatim_task(raw_contract, user_task), gateway.config)
     )
     if build_contract["role"] not in ("builder", "debugger"):
         return gateway.dispatch_contracts([build_contract], parent_hop=0, parent_role="strategist")
 
+    base_tree = snapshot_tree(gateway.cwd)
     plan = plan_turn_stages(
         gateway.config,
         agent_registry=gateway.agent_registry,
@@ -688,26 +1133,180 @@ def run_verified_build_workflow(
         parent_hop=0,
         parent_role="strategist",
         parent_task_id=build_contract["task_id"],
+        retain_warm_handle=True,
         deadline_monotonic=stage_deadline(plan, "build"),
+        token_limit=stage_token_cap(plan, "build"),
         stage="build",
     )
+    warm_handle = build_out.pop("_warm_handle", None)
     collected_runs = [build_out]
-    if not build_out["mutated_paths"]:
+    mutated = _collect_mutated_paths(gateway.cwd, build_out["mutated_paths"], base_tree)
+    if not mutated:
         return collected_runs
 
     result = run_verify_repair_rounds(
         gateway,
         build_contract,
-        mutated_paths=build_out["mutated_paths"],
+        mutated_paths=mutated,
+        plan=plan,
+        user_task=user_task,
+        warm_handle=warm_handle,
+        verifier_role=verifier_role,
+        repair_role=repair_role,
+        has_role=gateway.agent_registry.has,
+        base_tree=base_tree,
+    )
+    collected_runs.extend(result["runs"])
+    return collected_runs
+
+
+def run_verified_multi_contract_workflow(
+    gateway,
+    raw_contracts,
+    concurrency="auto",
+    user_task="",
+    turn_start_monotonic=None,
+    verifier_role="verifier",
+    repair_role="debugger",
+):
+    """Execute a multi-contract wave and run Tier-1 + Completion Critic + repair if files changed."""
+    items = list(raw_contracts or [])
+    if not items:
+        return []
+    first_role = str((items[0] or {}).get("role") or "").strip().lower() if isinstance(items[0], dict) else ""
+    if len(items) == 1 and concurrency != "worktree_parallel" and first_role in ("builder", "debugger"):
+        return run_verified_build_workflow(
+            gateway,
+            items[0],
+            user_task=user_task,
+            turn_start_monotonic=turn_start_monotonic,
+            verifier_role=verifier_role,
+            repair_role=repair_role,
+        )
+
+    base_tree = snapshot_tree(gateway.cwd)
+    plan = plan_turn_stages(
+        gateway.config,
+        agent_registry=gateway.agent_registry,
+        verifier_role=verifier_role or "verifier",
+        start_monotonic=turn_start_monotonic,
+    )
+    enriched = [with_contract_checkpoint(with_verbatim_task(c, user_task), gateway.config) for c in items]
+    if concurrency == "worktree_parallel" and gateway.worktree_manager is not None:
+        outcomes = gateway.worktree_manager.run_parallel_builders(
+            gateway=gateway,
+            raw_contracts=enriched,
+            run_post_merge_verifier=False,
+            parent_hop=0,
+            parent_role="strategist",
+            parent_task_id="root",
+        )
+    else:
+        outcomes = gateway.dispatch_contracts(
+            raw_contracts=enriched,
+            parent_hop=0,
+            parent_role="strategist",
+            parent_task_id="root",
+            concurrency=concurrency,
+        )
+
+    reported_mutated = []
+    combined_allowed = []
+    combined_checks = []
+    for out in outcomes:
+        for mp in out.get("mutated_paths") or []:
+            if mp not in reported_mutated:
+                reported_mutated.append(mp)
+        c_dict = out.get("contract") or {}
+        for ap in c_dict.get("allowed_paths") or []:
+            if ap not in combined_allowed:
+                combined_allowed.append(ap)
+        for chk in c_dict.get("acceptance_checks") or []:
+            if chk not in combined_checks:
+                combined_checks.append(chk)
+
+    mutated = _collect_mutated_paths(gateway.cwd, reported_mutated, base_tree)
+    if not mutated:
+        return outcomes
+
+    synthetic_contract = {
+        "task_id": (outcomes[0].get("task_id") if outcomes else "T_multi") or "T_multi",
+        "role": "builder",
+        "objective": str(user_task or (outcomes[0].get("contract") or {}).get("objective") or "Verify multi-specialist wave"),
+        "non_goals": [],
+        "locked_contracts": [],
+        "evidence_pointers": mutated[:8],
+        "allowed_paths": combined_allowed or ["**"],
+        "acceptance_checks": combined_checks,
+    }
+    verify_res = run_verify_repair_rounds(
+        gateway,
+        synthetic_contract,
+        mutated_paths=mutated,
         plan=plan,
         user_task=user_task,
         warm_handle=None,
         verifier_role=verifier_role,
         repair_role=repair_role,
         has_role=gateway.agent_registry.has,
+        base_tree=base_tree,
     )
-    collected_runs.extend(result["runs"])
-    return collected_runs
+    return list(outcomes) + list(verify_res["runs"])
+
+
+_SCOUT_SPAN_TOKEN_RE = re.compile(r"([A-Za-z0-9_./-]+?\.[A-Za-z0-9_]+)(?::(\d+)(?:-(\d+))?)?")
+
+
+def _should_run_scout_prelocalization(env_info, is_mutating, config):
+    """Return True when a mutating fast-path task targets a multi-file repository (>25 files)."""
+    if not is_mutating:
+        return False
+    cfg = config or {}
+    if not bool(cfg.get("enable_scout_prelocalization", True)):
+        return False
+    if not (eval_enforced(cfg) or bool(cfg.get("force_scout_prelocalization", False))):
+        return False
+    min_files = int(cfg.get("scout_preloc_min_files", 25))
+    tracked = int((env_info or {}).get("tracked_file_count") or 0)
+    return tracked > min_files
+
+
+def _extract_evidence_pointers_from_scout(scout_out, cwd, max_pointers=8):
+    """Extract up to ``max_pointers`` verified ``rel/path[:start-end]`` spans from a Scout run."""
+    if not isinstance(scout_out, dict) or not cwd:
+        return []
+    root_real = os.path.realpath(os.path.abspath(cwd))
+    verdict = scout_out.get("verdict") or {}
+    raw_sources = list(verdict.get("evidence") or [])
+    if verdict.get("summary"):
+        raw_sources.append(str(verdict["summary"]))
+    if scout_out.get("prose_reply"):
+        raw_sources.append(str(scout_out["prose_reply"]))
+
+    pointers = []
+    seen_paths = set()
+    for chunk in raw_sources:
+        for match in _SCOUT_SPAN_TOKEN_RE.finditer(str(chunk or "")):
+            rel = match.group(1).lstrip("./")
+            if not rel or rel.startswith((".hotfix", ".tfc", ".git", "tmp/", "/tmp/")):
+                continue
+            cand_real = os.path.realpath(os.path.join(root_real, rel))
+            if not (cand_real.startswith(root_real + os.sep) and os.path.isfile(cand_real)):
+                continue
+            start_s, end_s = match.group(2), match.group(3)
+            formatted = rel
+            if start_s and end_s:
+                formatted = "%s:%s-%s" % (rel, start_s, end_s)
+            elif start_s:
+                formatted = "%s:%s" % (rel, start_s)
+            key = formatted if start_s else rel
+            if key in seen_paths:
+                continue
+            seen_paths.add(key)
+            pointers.append(formatted)
+            if len(pointers) >= int(max_pointers):
+                return pointers
+    return pointers
 
 
 class StrategistSession:
@@ -762,7 +1361,7 @@ class StrategistSession:
         self.mcp_servers = list(team_mcp) if self.hermetic_team else (list(team_mcp) + list(mcp_servers or []))
 
         self.capability_gate = capability_gate
-        self.worktree_manager = worktree_manager
+        self.worktree_manager = worktree_manager or WorktreeManager(cwd=self.cwd)
         self.home_dir = home_dir
         self.trusted = bool(trusted)
         self.emit_event = emit_event
@@ -823,6 +1422,14 @@ class StrategistSession:
             cwd=self.cwd,
             home_dir=self.home_dir,
             trusted=self.trusted,
+            config=self.config,
+        )
+        from hotfix_harness.tools.mcp_router import MCPConnectionManager
+
+        self.mcp_manager = MCPConnectionManager(
+            specs=self.mcp_servers,
+            home_dir=self.home_dir,
+            timeout=int(self.config.get("mcp_handshake_timeout_seconds") or 10),
         )
         self.gateway = AdmissionGateway(
             cwd=self.cwd,
@@ -844,6 +1451,8 @@ class StrategistSession:
             hook_bus=self.hook_bus,
             team_config=self.team_config,
             hermetic_team=self.hermetic_team,
+            worktree_manager=self.worktree_manager,
+            mcp_manager=self.mcp_manager,
         )
         self.hook_bus.emit("session_start", {"cwd": self.cwd, "session_id": self.session_id})
         self.memory = MEMORY()
@@ -866,6 +1475,8 @@ class StrategistSession:
         self.profile = resolve_profile(self.config)
         self.mode = DEFAULT_MODE
         self.set_mode(self.config.get("session_mode") or DEFAULT_MODE)
+        if self.profile == "interactive" and self.mcp_servers:
+            self.mcp_manager.connect_all(background=True)
 
     def set_mode(self, mode):
         """Switch the session mode (``auto``, ``agent``, ``plan``, ``ask``) and return it.
@@ -964,18 +1575,16 @@ class StrategistSession:
                     max_chars=int(self.config.get("conversation_brief_chars") or 4000),
                 )
 
-            if concurrency == "worktree_parallel" and self.worktree_manager is not None:
-                outcomes = self.worktree_manager.run_parallel_builders(
-                    gateway=self.gateway,
-                    raw_contracts=items,
-                )
-                return "\n\n".join(o["quarantined_text"] for o in outcomes)
-
             user_task = getattr(self, "_turn_user_task", "")
-            if verified_workflow and len(items) == 1:
-                outcomes = run_verified_build_workflow(
+            enriched_items = [
+                with_conversation_brief(with_verbatim_task(item, user_task), brief) if brief else with_verbatim_task(item, user_task)
+                for item in items
+            ]
+            if verified_workflow:
+                outcomes = run_verified_multi_contract_workflow(
                     self.gateway,
-                    with_conversation_brief(with_verbatim_task(items[0], user_task), brief) if brief else items[0],
+                    enriched_items,
+                    concurrency=concurrency,
                     user_task=user_task,
                     turn_start_monotonic=getattr(self, "_turn_start_monotonic", None),
                     verifier_role=self.routing.get("verifier_role"),
@@ -983,9 +1592,15 @@ class StrategistSession:
                 )
                 return "\n\n".join(o["quarantined_text"] for o in outcomes)
 
-            items = [with_conversation_brief(with_verbatim_task(item, user_task), brief) for item in items]
+            if concurrency == "worktree_parallel" and self.worktree_manager is not None:
+                outcomes = self.worktree_manager.run_parallel_builders(
+                    gateway=self.gateway,
+                    raw_contracts=enriched_items,
+                )
+                return "\n\n".join(o["quarantined_text"] for o in outcomes)
+
             outcomes = self.gateway.dispatch_contracts(
-                raw_contracts=items,
+                raw_contracts=enriched_items,
                 parent_hop=0,
                 parent_role="strategist",
                 parent_task_id="root",
@@ -1180,48 +1795,98 @@ class StrategistSession:
                 "reason": "CapabilityGate not configured; capability denied by default.",
             }, sort_keys=True)
 
-        tools = [
-            TOOL(
-                name="delegate_task",
-                description=(
-                    "Dispatch one or more 7-part Task Contracts to clean-room Specialists "
-                    "(scout, researcher, architect, builder, debugger, verifier). "
-                    "Set concurrency='parallel' for independent read-only scouts, or verified_workflow=true "
-                    "to automatically chain builder -> tiered verifier -> conditional debugger."
-                ),
-                parameters={
-                    "type": "object",
-                    "properties": {
-                        "assignments": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "task_id": {"type": "string"},
-                                    "role": {
-                                        "type": "string",
-                                        "enum": list(self.agent_registry.list_names(include_dormant=False)),
-                                    },
-                                    "objective": {"type": "string"},
-                                    "non_goals": {"type": "array", "items": {"type": "string"}},
-                                    "locked_contracts": {"type": "array", "items": {"type": "string"}},
-                                    "evidence_pointers": {"type": "array", "items": {"type": "string"}},
-                                    "allowed_paths": {"type": "array", "items": {"type": "string"}},
-                                    "acceptance_checks": {"type": "array", "items": {"type": "string"}},
-                                },
-                                "required": ["task_id", "role", "objective"],
-                            },
-                        },
-                        "concurrency": {
-                            "type": "string",
-                            "enum": ["auto", "sequential", "parallel", "worktree_parallel"],
-                        },
-                        "verified_workflow": {"type": "boolean"},
-                    },
-                    "required": ["assignments"],
-                },
-                fn=_delegate_task,
+        def _coalesce_strategist_delegate(batch_items):
+            merged_contracts = []
+            slices = []
+            any_verified = False
+            chosen_concurrency = "auto"
+            for entry in batch_items:
+                args_d = entry.get("args") if isinstance(entry.get("args"), dict) else {}
+                raw_assign = args_d.get("assignments")
+                sub_items = raw_assign if isinstance(raw_assign, list) else ([raw_assign] if raw_assign else [])
+                if args_d.get("verified_workflow"):
+                    any_verified = True
+                if args_d.get("concurrency") in ("parallel", "worktree_parallel"):
+                    chosen_concurrency = args_d["concurrency"]
+                start_i = len(merged_contracts)
+                merged_contracts.extend(sub_items)
+                slices.append((start_i, len(merged_contracts)))
+
+            if is_read_only_mode(self.mode):
+                err_msg = _delegate_task(merged_contracts, concurrency=chosen_concurrency, verified_workflow=any_verified)
+                if err_msg.startswith("Error:"):
+                    return [err_msg for _ in slices]
+
+            brief = ""
+            if self.profile == "interactive":
+                brief = build_conversation_brief(
+                    self.memory,
+                    max_chars=int(self.config.get("conversation_brief_chars") or 4000),
+                )
+            user_task = getattr(self, "_turn_user_task", "")
+            enriched = [with_conversation_brief(with_verbatim_task(item, user_task), brief) for item in merged_contracts]
+
+            if any_verified:
+                outcomes = run_verified_multi_contract_workflow(
+                    self.gateway,
+                    enriched,
+                    concurrency=chosen_concurrency,
+                    user_task=user_task,
+                    turn_start_monotonic=getattr(self, "_turn_start_monotonic", None),
+                    verifier_role=self.routing.get("verifier_role"),
+                    repair_role=self.routing.get("repair_role"),
+                )
+            elif chosen_concurrency == "worktree_parallel" and self.worktree_manager is not None:
+                outcomes = self.worktree_manager.run_parallel_builders(
+                    gateway=self.gateway,
+                    raw_contracts=enriched,
+                )
+            else:
+                outcomes = self.gateway.dispatch_contracts(
+                    raw_contracts=enriched,
+                    parent_hop=0,
+                    parent_role="strategist",
+                    parent_task_id="root",
+                    concurrency=chosen_concurrency,
+                )
+            out_texts = []
+            for idx, (s, e) in enumerate(slices):
+                chunk = [o["quarantined_text"] for o in outcomes[s:e]]
+                if idx == len(slices) - 1 and len(outcomes) > slices[-1][1]:
+                    chunk.extend(o["quarantined_text"] for o in outcomes[slices[-1][1]:])
+                out_texts.append("\n\n".join(chunk))
+            return out_texts
+
+        delegate_tool_obj = TOOL(
+            name="delegate_task",
+            description=(
+                "Dispatch one or more 7-part Task Contracts to clean-room Depth-1 Specialists "
+                "(scout, researcher, architect, builder, debugger, verifier). "
+                "Set concurrency='parallel' for independent read-only scouts or disjoint builders, "
+                "concurrency='worktree_parallel' for isolated parallel git worktrees, and "
+                "verified_workflow=true to automatically verify and repair any resulting edits."
             ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "assignments": {
+                        "type": "array",
+                        "items": build_contract_item_schema(self.agent_registry.list_names(include_dormant=False)),
+                    },
+                    "concurrency": {
+                        "type": "string",
+                        "enum": ["auto", "sequential", "parallel", "worktree_parallel"],
+                    },
+                    "verified_workflow": {"type": "boolean"},
+                },
+                "required": ["assignments"],
+            },
+            fn=_delegate_task,
+        )
+        delegate_tool_obj.coalesce_batch = _coalesce_strategist_delegate
+
+        tools = [
+            delegate_tool_obj,
             TOOL(
                 name="update_work_graph",
                 description="Create or update task nodes and user spec items in .tfc/work_graph.json.",
@@ -1274,7 +1939,22 @@ class StrategistSession:
             ),
         ]
         if self.profile == "interactive":
+            from hotfix_harness.tools.extensibility import (
+                make_manage_capability_tool,
+                make_manage_mcp_tool,
+                make_manage_workspace_trust_tool,
+            )
+            from hotfix_harness.tools.introspect import make_introspect_self_tool, make_manage_harness_version_tool
+            from hotfix_harness.tools.mcp_router import make_mcp_search_tools_tool, make_mcp_status_tool
+
             tools.extend(self._build_interactive_read_tools())
+            tools.append(make_introspect_self_tool(self))
+            tools.append(make_manage_harness_version_tool(self, suspend_fn=_suspend_for_answer))
+            tools.append(make_mcp_status_tool(self.mcp_manager))
+            tools.append(make_mcp_search_tools_tool(self.mcp_manager))
+            tools.append(make_manage_mcp_tool(self, suspend_fn=_suspend_for_answer))
+            tools.append(make_manage_capability_tool(self, suspend_fn=_suspend_for_answer))
+            tools.append(make_manage_workspace_trust_tool(self, suspend_fn=_suspend_for_answer))
         # Tools are rebuilt every turn, so propose_plan exists only while in plan mode.
         if self.profile == "interactive" and self.mode == "plan":
             tools.append(TOOL(
@@ -1299,15 +1979,14 @@ class StrategistSession:
         return tools
 
     def _build_interactive_read_tools(self):
-        """Return the bounded read-only workspace tools the interactive Strategist answers with.
+        """Return ONLY the bounded ``repo_outline`` tool (<1,500 tokens) at Depth 0.
 
-        These are the scout's own tools (``read_slice``, ``grep``, ``find``, ``ls``,
-        ``repo_map``) with the same artifact spill for large reads, so a simple question
-        needs no delegation round trip. No edit, write, or shell tool is ever included:
-        changes still flow through ``delegate_task`` and the V4a verification machinery.
+        Hotfix V5 enforces a strict Tool-Deprived Depth 0 Strategist: raw file reading
+        (``read_slice``), ``grep``, ``find``, and ``ls`` are stripped from Depth 0 so raw file
+        dumps and grep output never bloat the persistent conversational prefix. All tactical
+        file inspection flows through ``delegate_task`` to clean-room ``scout`` specialists.
         """
-        from hotfix_harness.tools.read_slice import make_read_slice_tool
-        from hotfix_harness.tools.search import make_find_tool, make_grep_tool, make_ls_tool, make_repo_map_tool
+        from hotfix_harness.tools.search import make_repo_outline_tool
 
         runtime_ctx = {
             "cwd": self.cwd,
@@ -1320,22 +1999,8 @@ class StrategistSession:
             "vector_index": self.vector_index,
             "calibrator": self.calibrator,
             "cancel": self.cancel_event,
-            "on_file_read": make_rule_injector(
-                self.cwd,
-                home_dir=self.home_dir,
-                bare=bool(self.config.get("bare")),
-                trusted=self.trusted,
-                inline_rules=self._inline_rules,
-                hermetic=self.hermetic_team,
-            ),
         }
-        return [
-            make_read_slice_tool(runtime_ctx),
-            make_grep_tool(runtime_ctx),
-            make_find_tool(runtime_ctx),
-            make_ls_tool(runtime_ctx),
-            make_repo_map_tool(runtime_ctx),
-        ]
+        return [make_repo_outline_tool(runtime_ctx)]
 
     def _build_zone2_strategist_context(self, route_hint):
         sections = [
@@ -1343,6 +2008,10 @@ class StrategistSession:
             "Turn Complexity Route: %s" % route_hint,
         ]
         bare = bool(self.config.get("bare"))
+        if self.profile == "interactive" and not bare:
+            from hotfix_harness.tools.introspect import format_harness_identity_block
+
+            sections.insert(0, format_harness_identity_block(self))
         if not bare and not self.hermetic_team:
             addendum = load_project_role_addendum("strategist", cwd=self.cwd)
             if addendum:
@@ -1407,11 +2076,97 @@ class StrategistSession:
 
         all_roles = self.agent_registry.list_names(include_dormant=True)
         mut_roles = {r for r in all_roles if self.agent_registry.is_mutating(r)}
+
+        # V4a Slice A: plan the turn once. The builder stops at the build deadline so the
+        # clean-room verifier always keeps its reserved floor.
+        plan = plan_turn_stages(
+            self.config,
+            agent_registry=self.agent_registry,
+            verifier_role=self.routing.get("verifier_role") or "verifier",
+            start_monotonic=getattr(self, "_turn_start_monotonic", None),
+        )
+
+        # V5b Bounded Hop-1 Scout Pre-Localization on multi-file repositories (>25 tracked files):
+        # runs <= 5 parallel recon turns to identify primary edit targets + paired cross-file
+        # callers/exports/configs/tests and pre-hydrates exact slices directly into builder Zone 2.
+        scout_pointers = []
+        scout_brief = ""
+        env_info = probe_workspace_environment(self.cwd) if self.cwd else {}
+        if _should_run_scout_prelocalization(env_info, is_mut, self.config) and self.agent_registry.has("scout"):
+            now_m = time.monotonic()
+            build_dl = stage_deadline(plan, "build")
+            avail_wall_s = max(20.0, (build_dl - now_m) if build_dl is not None else 120.0)
+            total_wall_s = float(plan.get("total") or avail_wall_s)
+            scout_wall_s = min(
+                float(self.config.get("scout_preloc_max_wall_s", 60)),
+                max(20.0, float(self.config.get("scout_preloc_wall_ratio", 0.12)) * total_wall_s),
+                avail_wall_s * 0.35,
+            )
+            scout_deadline = (now_m + scout_wall_s) if build_dl is not None else None
+            build_tok_cap = stage_token_cap(plan, "build")
+            scout_tok_cap = None
+            if build_tok_cap is not None and build_tok_cap > 0:
+                used_now = trial_tokens_used(self.config)
+                total_tok_budget = int(plan.get("token_total") or build_tok_cap)
+                scout_allowance = min(
+                    int(self.config.get("scout_preloc_max_tokens", 80000)),
+                    max(25000, int(float(self.config.get("scout_preloc_token_ratio", 0.08)) * float(total_tok_budget))),
+                )
+                scout_tok_cap = min(build_tok_cap, used_now + scout_allowance)
+
+            scout_objective = (
+                "Rapidly pre-localize ALL workspace files needed for this task in <= 4 tool turns.\n"
+                "Batch parallel `grep`, `ast_search`, `find`, and `read_slice` calls in every turn.\n"
+                "Identify:\n"
+                "1. Primary target file(s) and exact line ranges (`path:start-end`) to modify.\n"
+                "2. ALL paired cross-file callers, `__init__.py` exports, sibling modules, registration "
+                "tables, or config/schema files that must be updated together.\n"
+                "3. Relevant existing unit test file(s) (`path:start-end`) illustrating expected behavior.\n\n"
+                "%s" % objective_text
+            )
+            scout_contract = validate_task_contract(
+                {
+                    "task_id": "%s_scout" % task_id,
+                    "role": "scout",
+                    "objective": scout_objective,
+                    "allowed_paths": [],
+                    "acceptance_checks": [
+                        "List exact path:start-end spans for all target files, paired callers, and relevant tests."
+                    ],
+                },
+                allowed_roles=all_roles,
+                mutating_roles=mut_roles,
+            )
+            scout_out = self.gateway.run_ephemeral_specialist(
+                scout_contract,
+                parent_hop=0,
+                parent_role="strategist",
+                parent_task_id="root",
+                deadline_monotonic=scout_deadline,
+                token_limit=scout_tok_cap,
+                stage="scout",
+                max_iterations_override=int(self.config.get("scout_preloc_max_iters", 5)),
+            )
+            scout_pointers = _extract_evidence_pointers_from_scout(scout_out, self.cwd, max_pointers=8)
+            raw_scout_summary = str(
+                (scout_out.get("verdict") or {}).get("summary") or scout_out.get("prose_reply") or ""
+            ).strip()
+            if raw_scout_summary:
+                scout_brief = raw_scout_summary[:1800]
+
+        builder_objective = objective_text
+        if scout_brief:
+            builder_objective = (
+                "%s\n\n## Scout Pre-Localization Map (Verify & Update All Paired Callers)\n%s"
+                % (objective_text, scout_brief)
+            )
+
         contract = validate_task_contract(
             {
                 "task_id": task_id,
                 "role": role,
-                "objective": objective_text,
+                "objective": builder_objective,
+                "evidence_pointers": scout_pointers,
                 "allowed_paths": ["**"] if is_mut else [],
                 "acceptance_checks": ["Verify all user requirements and run relevant checks."],
             },
@@ -1419,14 +2174,6 @@ class StrategistSession:
             mutating_roles=mut_roles,
         )
 
-        # V4a Slice A: plan the turn once. The builder stops at the build deadline so the
-        # clean-room verifier always keeps its reserved floor (20% of the budget by default).
-        plan = plan_turn_stages(
-            self.config,
-            agent_registry=self.agent_registry,
-            verifier_role=self.routing.get("verifier_role") or "verifier",
-            start_monotonic=getattr(self, "_turn_start_monotonic", None),
-        )
         run_out = self.gateway.run_ephemeral_specialist(
             contract,
             parent_hop=0,
@@ -1434,6 +2181,7 @@ class StrategistSession:
             parent_task_id="root",
             retain_warm_handle=bool(is_mut),
             deadline_monotonic=stage_deadline(plan, "build") if is_mut else None,
+            token_limit=stage_token_cap(plan, "build") if is_mut else None,
             stage="build" if is_mut else None,
         )
         warm_handle = run_out.pop("_warm_handle", None)
@@ -1480,6 +2228,110 @@ class StrategistSession:
             "reply": result["latest_prose"] or prose_reply,
             "verifier_tier": result["tier"],
         }
+
+    def sync_mcp_servers(self):
+        """Synchronize ``self.mcp_servers`` and ``self.gateway.mcp_servers`` with ``self.mcp_manager``."""
+        if getattr(self, "mcp_manager", None) is None:
+            return
+        connected = self.mcp_manager.connected_servers()
+        if connected:
+            self.mcp_servers = list(connected)
+        else:
+            with self.mcp_manager._lock:
+                self.mcp_servers = list(self.mcp_manager._specs.values())
+        self.gateway.mcp_servers = list(self.mcp_servers)
+
+    def grant_workspace_trust(self):
+        """Persist workspace trust in ``AuditLedger`` and reload project extensions + MCP servers."""
+        from hotfix_harness.config import hotfix_home
+        from hotfix_harness.ext.tools_loader import load_all_mcp_specs
+        from hotfix_harness.sovereignty import AuditLedger, trust_repo
+
+        hfx_home = os.path.abspath(self.home_dir or hotfix_home())
+        trust_repo(self.cwd, ledger=AuditLedger(home_dir=hfx_home), home_dir=hfx_home)
+        self.trusted = True
+        self.capability_manager.trusted = True
+        self.agent_registry.trusted = True
+        self.policy_engine.trusted = True
+        self.hook_bus.trusted = True
+        self.gateway.trusted = True
+        if not bool(self.config.get("bare")) and not self.hermetic_team:
+            for spec in load_all_mcp_specs(cwd=self.cwd, home_dir=self.home_dir, trusted=True, bare=False):
+                self.mcp_manager.register_entry(spec)
+            self.sync_mcp_servers()
+        return self.hot_reload_extensions()
+
+    def intercept_pending_answer(self, raw_message):
+        """Handle masked secret collection and interactive approval cards BEFORE recording to MEMORY.
+
+        Ensures plaintext secrets entered into a masked ``secret_input`` prompt write straight to
+        ``0600`` ``~/.hotfix/secrets.json`` and NEVER appear in ``MEMORY``, ``hotfix_user_message``,
+        or LLM transcripts.
+        """
+        if not self.memory.is_suspended():
+            return str(raw_message or "")
+        suspension = self.memory.get_suspension() or {}
+        pending = suspension.get("pending") or {}
+        kind = str(pending.get("kind") or "")
+        text = str(raw_message or "").strip()
+
+        if kind == "secret_input":
+            sec_name = str(pending.get("secret_name") or "").strip()
+            srv_name = str(pending.get("mcp_server") or "").strip()
+            if not text or text.lower() in ("cancel", "skip", "abort"):
+                scrubbed = "[Cancelled secret input for %s]" % (sec_name or "secret")
+                self.memory.resolve_suspension(decision={"cancelled": True})
+                return scrubbed
+            from hotfix_harness.sovereignty.secrets import set_secret
+
+            set_secret(sec_name, text, home_dir=self.home_dir)
+            conn_note = ""
+            if srv_name and getattr(self, "mcp_manager", None) is not None:
+                row = self.mcp_manager.connect_one(srv_name)
+                self.sync_mcp_servers()
+                conn_note = " and connected MCP server '%s' (%s, %d tools)" % (
+                    srv_name,
+                    row.get("status"),
+                    int(row.get("tools_count") or 0),
+                )
+            scrubbed = "[Secret %s saved to ~/.hotfix/secrets.json (0600)%s]" % (sec_name, conn_note)
+            self.memory.resolve_suspension(decision={"saved_secret": sec_name})
+            return scrubbed
+
+        if kind == "capability_approval":
+            pid = str(pending.get("proposal_id") or "")
+            if text.lower() == "approve & hot-reload" or self.capability_manager.mint_human_turn_token(text):
+                res = self.approve_capability_ui(pid)
+                self.memory.resolve_suspension(decision={"approved": True, "proposal_id": pid})
+                if res.get("ok"):
+                    inst = res.get("installed") or {}
+                    return "%s [Harness installed and hot-reloaded %s '%s' at %s]" % (
+                        text,
+                        inst.get("kind"),
+                        inst.get("name"),
+                        inst.get("target_path"),
+                    )
+            return text
+
+        if kind == "workspace_trust_approval":
+            if text.lower() == "trust this workspace" or self.capability_manager.mint_human_turn_token(text):
+                self.grant_workspace_trust()
+                self.memory.resolve_suspension(decision={"trusted": True})
+                return "%s [Harness granted workspace trust for %s and hot-reloaded .hotfix extensions]" % (text, self.cwd)
+            return text
+
+        if kind == "version_activate_approval":
+            ver = str(pending.get("version") or "")
+            if text.lower() == "approve activation" or self.capability_manager.mint_human_turn_token(text):
+                from hotfix_harness.ext.version_forge import activate_harness_version
+
+                engine = getattr(self, "_bound_engine", None)
+                act = activate_harness_version(ver, engine=engine, home_dir=self.home_dir, require_verified=True)
+                self.memory.resolve_suspension(decision={"activated": bool(act.get("ok")), "version": ver})
+                return "%s [Version activation result: %s]" % (text, json.dumps(act, sort_keys=True))
+            return text
+
+        return str(raw_message or "")
 
     def hot_reload_extensions(self):
         """Reload data-driven agents, policy rules, and hooks after Ring 1 capability installation."""
@@ -1590,7 +2442,7 @@ class StrategistSession:
         Returns the same dict shape as the eval loop plus ``mode``, ``profile``, and
         ``changed_files``.
         """
-        raw_text = str(user_prompt or "")
+        raw_text = self.intercept_pending_answer(user_prompt)
         self._last_raw_user_prompt = raw_text
         self.capability_manager.mint_human_turn_token(raw_text)
 

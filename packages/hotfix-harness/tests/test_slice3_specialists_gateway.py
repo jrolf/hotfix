@@ -111,7 +111,7 @@ class Slice3SpecialistsAndGatewayTests(unittest.TestCase):
                 self.assertTrue(out["ok"])
                 self.assertEqual(out["hop"], 1)
                 self.assertTrue(os.path.isfile(out["trace_path"]))
-                self.assertLessEqual(len(out["tool_names"]), 6)
+                self.assertLessEqual(len(out["tool_names"]), 12)
                 self.assertGreaterEqual(len(out["tool_names"]), 4)
                 self.assertIn("<specialist_data", out["quarantined_text"])
 
@@ -141,10 +141,10 @@ class Slice3SpecialistsAndGatewayTests(unittest.TestCase):
             self.assertTrue(any("nonexistent_ghost_file.py" in u for u in giant_verdict["uncertainties"]))
 
     def test_3_hop_chain_strips_delegate_at_hop3_and_blocks_hop4_or_escalation(self):
-        """Verify Hop 1 builder -> Hop 2 debugger -> Hop 3 leaf scout (delegate_task stripped!)."""
+        """Verify V5 3-level hierarchy: Depth 1 builder -> Depth 2 leaf scout (delegate_task stripped at Depth 2, Depth 3 blocked!)."""
         with tempfile.TemporaryDirectory() as tmp:
             store = ArtifactStore(os.path.join(tmp, ".tfc"))
-            hop3_tools_seen = []
+            hop2_tools_seen = []
 
             def builder_step(messages, tools):
                 return {
@@ -152,26 +152,6 @@ class Slice3SpecialistsAndGatewayTests(unittest.TestCase):
                     "content": "",
                     "tool_calls": [{
                         "id": "c_h1",
-                        "name": "delegate_task",
-                        "arguments": {
-                            "assignments": [{
-                                "task_id": "T_dbg",
-                                "role": "debugger",
-                                "objective": "Isolate failing edge case",
-                                "allowed_paths": ["src/allowed.py"],
-                            }]
-                        },
-                    }],
-                    "finish_reason": "tool_calls",
-                    "usage": {"prompt_tokens": 200, "completion_tokens": 30},
-                }
-
-            def debugger_step(messages, tools):
-                return {
-                    "role": "assistant",
-                    "content": "",
-                    "tool_calls": [{
-                        "id": "c_h2",
                         "name": "delegate_task",
                         "arguments": {
                             "assignments": [{
@@ -186,7 +166,7 @@ class Slice3SpecialistsAndGatewayTests(unittest.TestCase):
                 }
 
             def leaf_scout_step(messages, tools):
-                hop3_tools_seen.extend(t["function"]["name"] for t in (tools or []))
+                hop2_tools_seen.extend(t["function"]["name"] for t in (tools or []))
                 return {
                     "role": "assistant",
                     "content": "Found helper at src/allowed.py:10.",
@@ -198,7 +178,6 @@ class Slice3SpecialistsAndGatewayTests(unittest.TestCase):
             llm = ScriptedChatAndThoughtLLM(
                 chat_steps_by_role={
                     "builder": [builder_step],
-                    "debugger": [debugger_step],
                     "scout": [leaf_scout_step],
                 }
             )
@@ -220,17 +199,17 @@ class Slice3SpecialistsAndGatewayTests(unittest.TestCase):
                 parent_role="strategist",
             )
             self.assertTrue(res["ok"])
-            self.assertTrue(hop3_tools_seen)
-            self.assertNotIn("delegate_task", hop3_tools_seen)
+            self.assertTrue(hop2_tools_seen)
+            self.assertNotIn("delegate_task", hop2_tools_seen)
 
-            # Hop 4 directly rejected.
-            rejected_hop4 = gw.run_ephemeral_specialist(
-                {"task_id": "T4", "role": "scout", "objective": "Too deep"},
-                parent_hop=3,
-                parent_role="scout",
+            # Depth 3 (parent_hop=2 -> child_hop=3) directly rejected under V5 3-level cap!
+            rejected_hop3 = gw.run_ephemeral_specialist(
+                {"task_id": "T3", "role": "scout", "objective": "Too deep"},
+                parent_hop=2,
+                parent_role="builder",
             )
-            self.assertFalse(rejected_hop4["ok"])
-            self.assertEqual(rejected_hop4["verdict"]["status"], "blocked")
+            self.assertFalse(rejected_hop3["ok"])
+            self.assertEqual(rejected_hop3["verdict"]["status"], "blocked")
 
             # Read-only parent (scout) attempting to spawn mutating child (builder) is rejected!
             rejected_priv = gw.run_ephemeral_specialist(

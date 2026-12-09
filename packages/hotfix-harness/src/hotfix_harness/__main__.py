@@ -52,6 +52,8 @@ def run_self_check(cwd, config):
     try:
         sess = build_session(cwd=cwd, config=config, session_id="self-check")
         _rec("session_wiring", sess is not None, "bare=%s" % bool(config.get("bare")))
+        if getattr(sess, "mcp_manager", None) is not None:
+            sess.mcp_manager.close_all()
     except Exception as exc:
         _rec("session_wiring", False, str(exc))
 
@@ -153,6 +155,12 @@ def main(argv=None):
         )
 
     cancel_ev = threading.Event()
+    try:
+        import signal
+
+        signal.signal(signal.SIGTERM, lambda *_: cancel_ev.set())
+    except Exception:
+        pass
     emitter = None
     if args.mode == "json":
 
@@ -189,15 +197,19 @@ def main(argv=None):
         parser.print_help()
         return 2
 
-    out = engine.run_turn_sync(prompt_text)
-    if out.get("suspended"):
-        InboxStore().enqueue_suspended(session.memory, cwd=cwd, session_id=session.session_id)
-    if args.mode == "json":
-        sys.stdout.write(json.dumps({"type": "turn_result", **out}, sort_keys=True, default=str) + "\n")
-        sys.stdout.flush()
-    else:
-        print(out.get("reply") or "")
-    return 0
+    try:
+        out = engine.run_turn_sync(prompt_text)
+        if out.get("suspended"):
+            InboxStore().enqueue_suspended(session.memory, cwd=cwd, session_id=session.session_id)
+        if args.mode == "json":
+            sys.stdout.write(json.dumps({"type": "turn_result", **out}, sort_keys=True, default=str) + "\n")
+            sys.stdout.flush()
+        else:
+            print(out.get("reply") or "")
+        return 0
+    finally:
+        if getattr(session, "mcp_manager", None) is not None:
+            session.mcp_manager.close_all()
 
 
 if __name__ == "__main__":

@@ -1,23 +1,27 @@
-"""``MMUAgent``: ``thoughtflow.AGENT`` wired to the 4-Zone 50k Context MMU and Studio telemetry.
+"""``MMUAgent``: ``thoughtflow.AGENT`` wired to the 4-Zone Context MMU, Dual-Axis Stage Clock, and Parallel Tool Execution.
 
-V4a adds three run-time disciplines on top of V3c (see docs/V4A_DESIGN.md):
-
-  - Stage deadline (Slice A): the gateway binds each specialist to its own stage deadline.
-    The chat proxy refuses to start a model call once that deadline has passed, and the
-    deadline is forwarded to ``ResilientTimeoutLLM.bind_stage`` so calls are clipped by it.
-  - Per-call ceiling recovery (Slice B): a call that outlives its ceiling raises
-    ``CallCeilingExceeded``; the AGENT loop breaks, and ``__call__`` re-enters with a
-    write-best-version-now notice while stage time remains.
-  - Green closure (Slice D): a builder or debugger hands off only after a passing
-    executable check that follows its last edit, unless its stage deadline is reached.
+Hotfix V5 unifies interactive and benchmark execution physics:
+  - Byte-frozen Zone 1 tool schemas per specialist (zero mid-run schema mutation or tool hiding).
+  - Intra-turn concurrent execution of ``concurrent_safe`` read-only tool batches and coalesced
+    multi-call ``delegate_task`` waves, committing results to ``MEMORY`` in deterministic call order.
+  - Dual-axis stage budgets (wall deadline + stage token ceiling) reserving 12% of both axes
+    for pre-stop verification and warm repair.
+  - 150s streaming stall watchdog preserving partial streamed text on timeout without
+    downgrading reasoning effort on mathematical or algorithmic tasks.
+  - Non-mutating Zone 4 pacing reminders and Green Closure after the last file edit.
 """
 
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
+import os
 import re
+import threading
 import time
 
 from thoughtflow import AGENT
 
+from hotfix_harness.config import eval_enforced, token_budget_exhausted, trial_tokens_used
 from hotfix_harness.llm_factory import (
     CallCeilingExceeded,
     StageDeadlineReached,
@@ -29,15 +33,33 @@ from hotfix_harness.mmu.compiler import compile_four_zone_frame, prepare_wire_me
 from hotfix_harness.mmu.tokens import default_calibrator
 from hotfix_harness.roles.draft_gate import (
     NO_DRAFT_REENTRY_NOTICE,
-    allowed_tool_names,
-    denial_message,
-    draft_gate_mode,
-    filter_tool_schemas,
-    gate_notice,
+    PACING_REMINDER_NOTICE,
+    check_executor_draft_gate,
+    should_emit_pacing_reminder,
 )
-from hotfix_harness.config import eval_enforced, token_budget_exhausted, trial_tokens_used
 from hotfix_harness.roles.phase_governor import evaluate_phase_governor
+from hotfix_harness.sovereignty.redact import redact_object
 
+
+READONLY_CONCURRENT_TOOLS = frozenset({
+    "read_slice",
+    "unpack_context",
+    "grep",
+    "ast_search",
+    "find",
+    "ls",
+    "repo_map",
+    "repo_outline",
+    "web_fetch",
+    "web_search",
+    "search_artifact",
+    "inspect_artifact",
+    "introspect_self",
+    "git_diff",
+    "mcp_list",
+    "mcp_status",
+    "mcp_search_tools",
+})
 
 _VERIFICATION_MARKERS = (
     "pytest",
@@ -77,7 +99,6 @@ _TB_EXEC_READONLY_CMDS = (
     "id",
 )
 
-
 # Command prefixes that execute code, so a zero exit after the last edit is real evidence.
 # Matched after stripping a leading ``./tb_exec`` so container checks count too.
 _CODE_RUNNER_PREFIXES = (
@@ -101,11 +122,20 @@ _CODE_RUNNER_PREFIXES = (
 )
 
 _EXIT_CODE_RE = re.compile(r"\[exit_code=(-?\d+)\]")
+_SCRATCH_BASENAME_PREFIXES = ("_scratch", "scratch_", "repro_", "tmp_")
+
+
+def _is_scratch_draft_target(path_text):
+    """Return True when ``path_text`` names an obvious throwaway scratch script rather than a real draft."""
+    base = os.path.basename(str(path_text or "").strip().replace("\\", "/")).lower()
+    if not base:
+        return True
+    return base.startswith(_SCRATCH_BASENAME_PREFIXES)
 
 WRITE_NOW_NOTICE_MUTATING = (
-    "Time Check: your previous model call ran past its time ceiling and was abandoned, so "
-    "nothing from it was kept. Do not re-derive the whole solution. Write your best current "
-    "version to disk now with edit or write, then run one small check."
+    "Time Check: your previous model call ran past its time ceiling and was abandoned. "
+    "Do not re-derive the whole solution from scratch. Write your best current version "
+    "to disk now with edit or write, then run one focused verification check."
 )
 
 WRITE_NOW_NOTICE_READONLY = (
@@ -122,6 +152,15 @@ GREEN_CLOSURE_NOTICE_TEMPLATE = (
 )
 
 
+def is_tool_concurrent_safe(tool_obj, tool_name=""):
+    """Return True when ``tool_obj`` is safe to execute concurrently in a read-only worker batch."""
+    explicit = getattr(tool_obj, "concurrent_safe", None) if tool_obj is not None else None
+    if explicit is not None:
+        return bool(explicit)
+    name = str(tool_name or getattr(tool_obj, "name", "") or "").strip()
+    return name in READONLY_CONCURRENT_TOOLS
+
+
 def _is_verification_command(command_text):
     """Return True when a shell command appears to run an actual test or verification check.
 
@@ -135,7 +174,7 @@ def _is_verification_command(command_text):
 
 
 def _is_executable_check(command_text):
-    """Return True when a shell command runs tests or executes code (V4a green closure).
+    """Return True when a shell command runs tests or executes code (Green Closure).
 
     Broader than ``_is_verification_command``: a short ``python3 /tmp/check.py`` or
     ``node -e ...`` that exits 0 after the last edit counts as green. Package installs do
@@ -189,16 +228,54 @@ def _is_mutating_tb_exec(command_text):
     after = cmd[idx + len("tb_exec"):].strip()
     if not after:
         return False
-    # Strip leading quotes if the inner command is passed as a single quoted string.
     first_tok = after.lstrip("'\"").split()[0].lower() if after.lstrip("'\"").split() else ""
     if first_tok in _TB_EXEC_READONLY_CMDS and ">" not in after and "&&" not in after and ";" not in after:
         return False
     return True
-from hotfix_harness.sovereignty.redact import redact_object
+
+
+def _build_sticky_user_id(config, epochs_dir, agent_id):
+    """Build a stable per-session/per-process sticky KV-cache routing identifier.
+
+    Multi-replica OpenRouter and OpenAI-compatible inference clusters (such as
+    ``primeintellect/fp8``) use the ``user`` request field to hash-route turns
+    from the same agent onto the same replica while keeping concurrent worker
+    processes isolated onto distinct routing keys.
+    """
+    cfg = config or {}
+    explicit_session = str(cfg.get("session_id") or "").strip()
+    if explicit_session and explicit_session != "default":
+        seed = explicit_session
+    elif epochs_dir:
+        seed = "%s:%d" % (os.path.abspath(str(epochs_dir)), os.getpid())
+    else:
+        seed = "pid-%d" % os.getpid()
+    tag = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12]
+    return "hfx-%s:%s" % (tag, str(agent_id or "agent"))
+
+
+def _normalize_raw_call(call):
+    """Normalize an assistant tool call dict into ``(call_id, name, arguments, arguments_error)``."""
+    call_id = call.get("id")
+    name = call.get("name", "")
+    arguments = call.get("arguments") or {}
+    arg_err = call.get("arguments_error")
+    if isinstance(call.get("function"), dict):
+        name = call["function"].get("name", "")
+        raw = call["function"].get("arguments", "")
+        if isinstance(raw, str):
+            try:
+                arguments = json.loads(raw) if raw.strip() else {}
+            except ValueError as exc:
+                arguments = {}
+                arg_err = str(exc)
+        else:
+            arguments = raw or {}
+    return call_id, name, arguments, arg_err
 
 
 class _MMUChatProxy:
-    """Thin proxy around a ThoughtFlow ``LLM`` intercepting ``chat()`` for streaming, abort, and telemetry."""
+    """Thin proxy around a ThoughtFlow ``LLM`` intercepting ``chat()`` for streaming, stage clocks, and telemetry."""
 
     def __init__(self, base_llm, mmu_agent):
         self._base = base_llm
@@ -208,7 +285,7 @@ class _MMUChatProxy:
         return getattr(self._base, name)
 
     def chat(self, messages, tools=None, params=None, stream=False, cancel=None):
-        """Execute ``chat()`` (streaming when enabled), calibrate tokens, guard ``length``, and emit telemetry."""
+        """Execute ``chat()`` with byte-frozen ``tools``, dual-axis stage guards, and telemetry."""
         agent = self._agent
         cancel_ev = cancel or agent.cancel_event
         use_stream = bool(stream or (agent.stream_events and hasattr(self._base, "chat")))
@@ -216,34 +293,31 @@ class _MMUChatProxy:
         prompt_chars = len(json.dumps(messages, ensure_ascii=True)) + len(json.dumps(tools or [], ensure_ascii=True))
         final_msg = None
 
-        # V4a Slice A: never start a model call after this agent's stage deadline. Raising
-        # here ends the AGENT loop cleanly; __call__ then sees last_abort == "deadline".
+        # Dual-axis Stage Clock: wall axis.
         stage_left_s = agent.stage_time_left()
         if stage_left_s is not None and stage_left_s <= 0.0:
             agent.last_abort = "deadline"
             raise StageDeadlineReached("Stage deadline reached before the next model call.")
 
-        # V4c Slice D: the token axis of the same clock. When the trial-wide ledger shows the
-        # token budget is spent, end the loop the way a stage deadline does (clean, no reply
-        # lost) rather than let the proxy cut the trial off with HTTP 429.
-        if token_budget_exhausted(agent.config):
+        # Dual-axis Stage Clock: token axis (both per-stage token ceiling and overall 0.96 trial ceiling).
+        stage_tok_left = agent.stage_tokens_left()
+        if stage_tok_left is not None and stage_tok_left <= 0:
+            agent.last_abort = "deadline"
+            raise StageDeadlineReached("Stage token reservation reached before the next model call.")
+
+        if token_budget_exhausted(agent.config, stage_token_limit=agent.stage_token_limit):
             agent.last_abort = "deadline"
             raise StageDeadlineReached("Trial token budget reached before the next model call.")
 
-        # V4c Slice B: a builder that already lost a call to the ceiling and has no draft retries
-        # with less thinking and a capped reply, instead of repeating the call that timed out.
+        # After a stall/ceiling abort before the first draft, bound output tokens while preserving
+        # reasoning effort on mathematical, scientific, and algorithmic tasks.
         if eval_enforced(agent.config) and agent.role_name == "builder" and not agent.has_draft() and agent.consecutive_ceiling_aborts > 0:
             params = dict(params or {})
-            params.update(reduced_thinking_params(agent.model_spec, agent.config))
+            task_hint = str(agent.contract_or_rules or "")
+            params.update(reduced_thinking_params(agent.model_spec, agent.config, task_text=task_hint))
 
-        # V4c Slice A: while a draft gate is active the builder is offered fewer tools. The mode
-        # was decided in ``_native_messages`` for this very call; ``_execute_tool`` reuses it.
-        gate_mode = agent.offered_draft_mode
-        if gate_mode:
-            tools = filter_tool_schemas(tools, allowed_tool_names(agent.config, gate_mode))
-            if gate_mode == "forced":
-                agent.forced_drafts += 1
-
+        # Zone 1 tool schemas remain strictly byte-frozen; never filter or mutate ``tools``.
+        agent.last_partial_stream_text = ""
         call_t0 = time.monotonic()
         try:
             final_msg = self._invoke(messages, tools, params, use_stream, cancel_ev)
@@ -255,40 +329,67 @@ class _MMUChatProxy:
             raise
         agent.last_call_elapsed_s = round(time.monotonic() - call_t0, 2)
         agent.consecutive_ceiling_aborts = 0
+        agent.last_partial_stream_text = ""
         return self._finalize(prompt_chars, final_msg)
 
     def _invoke(self, messages, tools, params, use_stream, cancel_ev):
-        """Run one underlying ``chat()`` (streaming when Studio events are attached)."""
+        """Run one underlying ``chat()`` while buffering streamed chunks for diagnostic recovery."""
         agent = self._agent
         final_msg = None
+        stream_chunks = []
         if use_stream and callable(agent.emit_event):
+            def _handle_stream_ev(ev):
+                nonlocal final_msg
+                if not isinstance(ev, dict):
+                    return
+                kind = ev.get("type")
+                if kind == "text_delta" and ev.get("delta"):
+                    stream_chunks.append(str(ev["delta"]))
+                    agent.last_partial_stream_text = "".join(stream_chunks)[-1600:]
+                    agent.emit_event({
+                        "type": "message_update",
+                        "agent_id": agent.agent_id,
+                        "role": agent.role_name,
+                        "hop": agent.hop,
+                        "delta": ev["delta"],
+                        "channel": "text",
+                    })
+                elif kind == "reasoning_delta" and ev.get("delta"):
+                    stream_chunks.append(str(ev["delta"]))
+                    agent.last_partial_stream_text = "".join(stream_chunks)[-1600:]
+                    agent.emit_event({
+                        "type": "message_update",
+                        "agent_id": agent.agent_id,
+                        "role": agent.role_name,
+                        "hop": agent.hop,
+                        "delta": ev["delta"],
+                        "channel": "thinking",
+                    })
+                elif kind == "done":
+                    final_msg = ev.get("message")
+
             try:
-                gen = self._base.chat(messages, tools=tools, params=params, stream=True, cancel=cancel_ev)
-                if isinstance(gen, dict):
-                    final_msg = gen
+                if hasattr(self._base, "_run_with_deadline"):
+                    gen = self._base.chat(
+                        messages,
+                        tools=tools,
+                        params=params,
+                        stream=True,
+                        cancel=cancel_ev,
+                        on_stream_event=_handle_stream_ev,
+                    )
+                    if isinstance(gen, dict):
+                        final_msg = gen
+                    elif final_msg is None and hasattr(gen, "__iter__"):
+                        for ev in gen:
+                            _handle_stream_ev(ev)
                 else:
-                    for ev in gen:
-                        kind = ev.get("type")
-                        if kind == "text_delta" and ev.get("delta"):
-                            agent.emit_event({
-                                "type": "message_update",
-                                "agent_id": agent.agent_id,
-                                "role": agent.role_name,
-                                "hop": agent.hop,
-                                "delta": ev["delta"],
-                                "channel": "text",
-                            })
-                        elif kind == "reasoning_delta" and ev.get("delta"):
-                            agent.emit_event({
-                                "type": "message_update",
-                                "agent_id": agent.agent_id,
-                                "role": agent.role_name,
-                                "hop": agent.hop,
-                                "delta": ev["delta"],
-                                "channel": "thinking",
-                            })
-                        elif kind == "done":
-                            final_msg = ev.get("message")
+                    gen = self._base.chat(messages, tools=tools, params=params, stream=True, cancel=cancel_ev)
+                    if isinstance(gen, dict):
+                        final_msg = gen
+                    else:
+                        for ev in gen:
+                            _handle_stream_ev(ev)
             except TypeError:
                 final_msg = self._base.chat(messages, tools=tools, params=params)
         else:
@@ -307,8 +408,6 @@ class _MMUChatProxy:
             agent.last_had_tool_calls = False
             return {"role": "assistant", "content": str(final_msg or ""), "tool_calls": [], "finish_reason": "stop", "usage": None}
 
-        # Track finish_reason and tool-call presence on every turn so MMUAgent.__call__
-        # can recover cleanly when a reasoning model hits max_output_tokens mid-<think>.
         agent.last_finish_reason = str(final_msg.get("finish_reason") or "").strip().lower()
         agent.last_had_tool_calls = bool(final_msg.get("tool_calls"))
 
@@ -326,7 +425,7 @@ class _MMUChatProxy:
 
 
 class MMUAgent(AGENT):
-    """``thoughtflow.AGENT`` subclass compiling every turn through TFC V2's 4-Zone 50k Context MMU."""
+    """``thoughtflow.AGENT`` subclass compiling every turn through Hotfix V5's 128k 4-Zone Context MMU."""
 
     def __init__(
         self,
@@ -354,8 +453,11 @@ class MMUAgent(AGENT):
         policy_engine=None,
         hook_bus=None,
         stage_deadline_monotonic=None,
+        stage_token_limit=None,
     ):
         sorted_tools = sorted(list(tools or []), key=lambda t: t.name)
+        self._frozen_tool_schemas = [t.to_schema() for t in sorted_tools]
+        self._tool_lock = threading.Lock()
         self.role_spec = dict(role_spec or {})
         self.role_name = str(self.role_spec.get("role") or name)
         self.hop = int(self.role_spec.get("hop") or 0)
@@ -366,6 +468,7 @@ class MMUAgent(AGENT):
         self.model_spec = dict(model_spec or {})
         self.model_id = self.model_spec.get("model") or getattr(llm, "model", None)
         self.epochs_dir = epochs_dir
+        self.sticky_user_id = _build_sticky_user_id(self.config, self.epochs_dir, self.agent_id)
         self.vector_index = vector_index
         self.artifact_store = artifact_store
         self.calibrator = calibrator or default_calibrator()
@@ -377,6 +480,10 @@ class MMUAgent(AGENT):
         self.session_start_monotonic = time.monotonic()
         self.mutated_files = set()
         self.container_mutations = 0
+        self.consecutive_readonly_steps = 0
+        self._counted_readonly_this_turn = False
+        self._emitted_pacing_reminder = False
+        self._emitted_draft_gate_event = False
         self.last_edit_step = 0
         self.last_test_exec_step = 0
         self.last_finish_reason = ""
@@ -384,23 +491,17 @@ class MMUAgent(AGENT):
         self._emitted_phase_cues = set()
         self._pending_cot_notice = ""
         self.last_call_ts = None
-        # V4a: stage deadline, last abort reason ("" | "ceiling" | "deadline"), call timing.
         self.stage_deadline_monotonic = None
+        self.stage_token_limit = None
         self.last_abort = ""
         self.last_call_elapsed_s = None
+        self.last_partial_stream_text = ""
         self.ceiling_aborts = 0
-        # Consecutive ceiling aborts since this agent's last completed call; escalates the
-        # next call's per-call ceiling (see ``per_call_ceiling``) and resets on success.
         self.consecutive_ceiling_aborts = 0
         self.green_closure_nudges = 0
-        # V4c Slice A draft gate state (see tfc/roles/draft_gate.py). ``_hard_cue_call_mark`` is
-        # the model-call count when COMMIT_DRAFT_HARD fired; ``offered_draft_mode`` is what the
-        # current call is gated by; ``_force_draft_next`` forces a draft after an empty stop.
-        self._hard_cue_call_mark = None
+        self.no_draft_reentries = 0
         self.offered_draft_mode = ""
         self.forced_drafts = 0
-        self.no_draft_reentries = 0
-        self._force_draft_next = False
         self.last_frame_telemetry = {}
         self.telemetry_history = []
         self.stats = {
@@ -426,22 +527,20 @@ class MMUAgent(AGENT):
             protocol="auto",
         )
         self._raw_llm = llm
-        self.set_stage_deadline(stage_deadline_monotonic)
+        if bool(self.config.get("enable_sticky_cache_routing", True)) and self._raw_llm is not None:
+            sticky_binder = getattr(self._raw_llm, "bind_sticky_user", None)
+            if callable(sticky_binder):
+                sticky_binder(self.sticky_user_id)
+        self.set_stage_deadline(stage_deadline_monotonic, token_limit=stage_token_limit)
 
     def has_draft(self):
         """Return True once this agent has written at least one file (host or container)."""
         return bool(self.mutated_files) or self.container_mutations > 0
 
-    def set_stage_deadline(self, deadline_monotonic):
-        """Bind a V4a stage deadline (or ``None``) and forward it to the wrapped LLM.
-
-        Called at construction and again by ``AdmissionGateway.continue_warm_specialist``
-        when a warm builder is reused for repair under a new stage deadline. The LLM side
-        (``ResilientTimeoutLLM.bind_stage``) clips each call by the deadline and applies
-        the Slice B per-call ceiling; LLMs without ``bind_stage`` (test fakes, cassettes)
-        simply skip that part while the proxy still enforces the deadline itself.
-        """
+    def set_stage_deadline(self, deadline_monotonic, token_limit=None):
+        """Bind wall and token stage limits and forward the wall deadline to the wrapped LLM."""
         self.stage_deadline_monotonic = float(deadline_monotonic) if deadline_monotonic is not None else None
+        self.stage_token_limit = int(token_limit) if (token_limit is not None and int(token_limit) > 0) else None
         binder = getattr(self._raw_llm, "bind_stage", None) if self._raw_llm is not None else None
         if callable(binder):
             self._raw_llm.bind_stage(
@@ -457,12 +556,16 @@ class MMUAgent(AGENT):
             return None
         return self.stage_deadline_monotonic - time.monotonic()
 
-    def note_call_abort(self, kind, elapsed_s):
-        """Record an abandoned model call and emit a ``tfc_call_abort`` event.
+    def stage_tokens_left(self):
+        """Return tokens remaining before ``stage_token_limit``, or ``None`` when unbounded."""
+        if self.stage_token_limit is None:
+            return None
+        own_total = int(self.stats["prompt_tokens"]) + int(self.stats["completion_tokens"])
+        used = trial_tokens_used(self.config, own_total)
+        return self.stage_token_limit - used
 
-        ``kind`` is ``"ceiling"`` (Slice B per-call ceiling hit) or ``"deadline"`` (stage
-        deadline reached). The HARNESS analyzer uses these events for the call-ceiling gate.
-        """
+    def note_call_abort(self, kind, elapsed_s):
+        """Record an abandoned model call and emit a ``hotfix_ceiling_abort`` event."""
         self.last_abort = kind
         if kind == "ceiling":
             self.ceiling_aborts += 1
@@ -480,27 +583,9 @@ class MMUAgent(AGENT):
                 "has_draft": self.has_draft(),
             })
 
-    def current_draft_mode(self):
-        """Return the draft-gate mode (``""``, ``"lock"`` or ``"forced"``) for the next model call."""
-        mark = self._hard_cue_call_mark
-        calls_since = None if mark is None else int(self.stats["calls"]) - mark
-        return draft_gate_mode(
-            self.config,
-            self.role_name,
-            self.has_draft(),
-            calls_since,
-            self._current_budget_pressure(),
-            self.forced_drafts,
-            force_next=self._force_draft_next or self._ceiling_aborts_force_draft(),
-        )
-
-    def _ceiling_aborts_force_draft(self):
-        """True when repeated ceiling aborts with no draft should hand off to the forced draft (Slice B)."""
-        threshold = int(self.config.get("ceiling_abort_force_after", 2))
-        return self.consecutive_ceiling_aborts >= threshold
-
     def _native_messages(self, memory):
-        """Compile Zones 1-4 within ``per_agent_context_cap_tokens`` and prepare provider wire format."""
+        """Compile Zones 1-4 within ``per_agent_context_cap_tokens`` with byte-frozen Zone 1 schemas."""
+        self._counted_readonly_this_turn = False
         idle_seconds = 0.0
         if self.last_call_ts is not None:
             idle_seconds = max(0.0, time.monotonic() - self.last_call_ts)
@@ -511,13 +596,11 @@ class MMUAgent(AGENT):
             if isinstance(extra_tail, dict):
                 tail.update(extra_tail)
 
-        # V3a Phase-Budget Governor: emit one-shot phase directives only on transition turns.
+        own_tokens = int(self.stats["prompt_tokens"]) + int(self.stats["completion_tokens"])
         gov_state = {
             "turn": max(1, self.iteration_count),
             "elapsed_s": max(0.0, time.monotonic() - self.session_start_monotonic),
-            "total_tokens": trial_tokens_used(
-                self.config, int(self.stats["prompt_tokens"]) + int(self.stats["completion_tokens"])
-            ),
+            "total_tokens": trial_tokens_used(self.config, own_tokens),
             "mutated_files": len(self.mutated_files) + self.container_mutations,
             "emitted_cues": self._emitted_phase_cues,
         }
@@ -526,26 +609,29 @@ class MMUAgent(AGENT):
             self._emitted_phase_cues.add(gov_decision["cue"])
             tail["phase_notice"] = gov_decision["notice"]
 
-        # V4c Slice A draft gate: remember when the hard cue fired, then decide this call's mode.
-        if "COMMIT_DRAFT_HARD" in self._emitted_phase_cues and self._hard_cue_call_mark is None:
-            self._hard_cue_call_mark = int(self.stats["calls"])
-        draft_mode = self.current_draft_mode()
-        if draft_mode != self.offered_draft_mode and callable(self.emit_event):
-            self.emit_event({
-                "type": "hotfix_draft_gate",
-                "agent_id": self.agent_id,
-                "role": self.role_name,
-                "hop": self.hop,
-                "mode": draft_mode or "off",
-                "calls": int(self.stats["calls"]),
-            })
-        self.offered_draft_mode = draft_mode
-        if draft_mode:
+        # Non-mutating V5 pacing reminder in Zone 4 after >=14 read-only steps and >45% budget.
+        pressure = self._current_budget_pressure()
+        if should_emit_pacing_reminder(
+            self.config,
+            self.role_name,
+            self.has_draft(),
+            self.consecutive_readonly_steps,
+            pressure,
+            already_emitted=self._emitted_pacing_reminder,
+        ):
+            self._emitted_pacing_reminder = True
             existing_gate = str(tail.get("gate_notice") or "").strip()
-            tail["gate_notice"] = (existing_gate + "\n" + gate_notice(draft_mode)).strip()
+            tail["gate_notice"] = (existing_gate + "\n" + PACING_REMINDER_NOTICE).strip()
+            if callable(self.emit_event):
+                self.emit_event({
+                    "type": "hotfix_pacing_reminder",
+                    "agent_id": self.agent_id,
+                    "role": self.role_name,
+                    "hop": self.hop,
+                    "readonly_steps": self.consecutive_readonly_steps,
+                    "pressure": round(pressure, 4),
+                })
 
-        # V3c Hard Early-Stop Token Guard: once HARD_WRAP_UP has fired and >=hard_clamp_budget_ratio
-        # (default 0.95) of trial_token_budget is consumed, clamp remaining iterations cleanly.
         tok_budget = self.config.get("trial_token_budget")
         clamp_ratio = float(self.config.get("hard_clamp_budget_ratio", 0.95))
         if (
@@ -565,7 +651,7 @@ class MMUAgent(AGENT):
             )
             self._pending_cot_notice = ""
 
-        tool_schemas = [t.to_schema() for t in self.tools]
+        tool_schemas = list(self._frozen_tool_schemas)
         raw_llm = getattr(self.llm, "_base", self.llm)
         compiled, _, telemetry = compile_four_zone_frame(
             memory=memory,
@@ -587,41 +673,218 @@ class MMUAgent(AGENT):
         service = getattr(raw_llm, "service", None) or "openai"
         return prepare_wire_messages(compiled, service=service)
 
-    # V4b: when True, a tool that suspends memory (``ask_user``) ends the run as
-    # ``suspended`` instead of letting the loop call the model again. ThoughtFlow's AGENT
-    # only stops for its own approval suspensions. Off by default so the eval profile
-    # keeps V4a behavior; the interactive Strategist turns it on.
     stop_on_suspend = False
 
+    def _format_tool_answer(self, result):
+        """Serialize a raw tool return value into a ``MEMORY`` tool message string."""
+        return result if isinstance(result, str) else json.dumps(result, default=str)
+
+    def _flush_parallel_batch(self, memory, batch, state):
+        """Execute a contiguous batch of concurrent-safe or coalesced ``delegate_task`` calls in parallel.
+
+        Commits every tool result to ``memory`` on the calling thread in exact call-index order
+        so replay logs and upstream KV-cache prefixes stay 100% deterministic.
+        """
+        if not batch:
+            return
+        if len(batch) == 1:
+            item = batch[0]
+            res = self._execute_tool(
+                item["name"],
+                item["arguments"],
+                context={"call_id": item["call_id"], "memory": memory, "agent": self},
+            )
+            state["tool_calls"] += 1
+            memory.add_msg("tool", self._format_tool_answer(res), tool_call_id=item["call_id"], name=item["name"])
+            self._run_checkpoint(memory)
+            return
+
+        # Coalesce multiple delegate_task calls emitted in one assistant turn into one unified wave.
+        all_delegate = all(item["name"] == "delegate_task" for item in batch)
+        delegate_tool = self._tool_map.get("delegate_task") if all_delegate else None
+        coalescer = getattr(delegate_tool, "coalesce_batch", None) if delegate_tool is not None else None
+        if all_delegate and callable(coalescer):
+            prepared = []
+            results = [None] * len(batch)
+            for idx, item in enumerate(batch):
+                prep = self._prepare_tool_execution("delegate_task", item["arguments"], item["call_id"])
+                if prep["blocked"]:
+                    results[idx] = prep["error"]
+                else:
+                    prepared.append((idx, item, prep["active_args"]))
+
+            if len(prepared) == 1:
+                idx, item, active_args = prepared[0]
+                raw = super()._execute_tool(
+                    "delegate_task",
+                    active_args,
+                    context={"call_id": item["call_id"], "memory": memory, "agent": self},
+                )
+                results[idx] = self._finalize_tool_execution("delegate_task", active_args, item["call_id"], raw)
+            elif len(prepared) >= 2:
+                coalesce_inputs = [
+                    {"call_id": item["call_id"], "args": active_args}
+                    for _idx, item, active_args in prepared
+                ]
+                wave_outputs = coalescer(coalesce_inputs)
+                for (idx, item, active_args), raw in zip(prepared, wave_outputs):
+                    results[idx] = self._finalize_tool_execution("delegate_task", active_args, item["call_id"], raw)
+
+            for item, res in zip(batch, results):
+                state["tool_calls"] += 1
+                memory.add_msg("tool", self._format_tool_answer(res), tool_call_id=item["call_id"], name=item["name"])
+                self._run_checkpoint(memory)
+            return
+
+        max_workers = max(1, min(int(self.config.get("parallel_read_max_workers", 8)), 8, len(batch)))
+        results = [None] * len(batch)
+
+        def _run_slot(slot):
+            item = batch[slot]
+            results[slot] = self._execute_tool(
+                item["name"],
+                item["arguments"],
+                context={"call_id": item["call_id"], "memory": memory, "agent": self},
+            )
+
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [pool.submit(_run_slot, idx) for idx in range(len(batch))]
+            for fut in futures:
+                fut.result()
+
+        for item, res in zip(batch, results):
+            state["tool_calls"] += 1
+            memory.add_msg("tool", self._format_tool_answer(res), tool_call_id=item["call_id"], name=item["name"])
+            self._run_checkpoint(memory)
+
     def _process_calls(self, memory, calls, decision, state):
-        """Answer pending tool calls; stop as ``suspended`` when a tool suspended memory."""
-        status = super()._process_calls(memory, calls, decision, state)
-        if status is None and self.stop_on_suspend and memory.is_suspended():
+        """Answer pending tool calls with intra-turn parallel batching and multi-call delegation coalescing."""
+        pending_batch = []
+        pending_kind = ""  # "read" or "delegate"
+
+        def flush():
+            nonlocal pending_batch, pending_kind
+            if pending_batch:
+                batch_to_run = pending_batch
+                pending_batch = []
+                pending_kind = ""
+                self._flush_parallel_batch(memory, batch_to_run, state)
+
+        for idx, raw_call in enumerate(calls):
+            call_id, name, arguments, arg_err = _normalize_raw_call(raw_call)
+
+            def answer_immediate(text):
+                memory.add_msg("tool", text, tool_call_id=call_id, name=name)
+                self._run_checkpoint(memory)
+
+            if arg_err:
+                flush()
+                answer_immediate("Error: invalid arguments for '{}': {}".format(name, arg_err))
+                continue
+
+            is_implicit_unpack = (
+                name == "unpack_context"
+                and name not in self._tool_map
+                and self.artifact_store is not None
+                and (self.allow is None or "read_slice" in self.allow or "unpack_context" in self.allow)
+            )
+            if not is_implicit_unpack and (name not in self._tool_map or (self.allow is not None and name not in self.allow)):
+                flush()
+                answer_immediate("Error: tool '{}' is not available.".format(name))
+                continue
+
+            if self.on_tool_call and self.on_tool_call(name, arguments) is False:
+                flush()
+                state["vetoed"] += 1
+                memory.add_log("Tool call blocked by hook: {}".format(name))
+                answer_immediate("Blocked: '{}' was not permitted by the host.".format(name))
+                continue
+
+            mode, spec = self._policy_for(name, arguments)
+            if mode == "deny":
+                flush()
+                state["vetoed"] += 1
+                answer_immediate("Denied: policy does not allow '{}'.".format(name))
+                if spec.get("halt"):
+                    self._answer_remaining(memory, calls[idx + 1:], "Error: run halted by policy.")
+                    return "vetoed"
+                continue
+
+            if self._needs_approval(mode, spec, arguments):
+                verdict = self._approved(decision, call_id)
+                if verdict is None:
+                    flush()
+                    memory.suspend(
+                        "approval_required",
+                        pending={
+                            "call_id": call_id,
+                            "name": name,
+                            "arguments": arguments,
+                            "remaining": [c.get("id") for c in calls[idx + 1:]],
+                        },
+                    )
+                    return "suspended"
+                if not verdict:
+                    flush()
+                    state["vetoed"] += 1
+                    answer_immediate("Denied: approver rejected '{}'.".format(name))
+                    continue
+
+            if self._over_budget(state, "max_tool_calls", "tool_calls", extra=len(pending_batch)):
+                flush()
+                self._answer_remaining(memory, calls[idx:], "Error: tool budget exhausted.")
+                return "budget_exhausted"
+
+            tool_obj = self._tool_map.get(name)
+            if name == "delegate_task":
+                if pending_kind and pending_kind != "delegate":
+                    flush()
+                pending_kind = "delegate"
+                pending_batch.append({"call_id": call_id, "name": name, "arguments": arguments})
+                continue
+
+            if is_implicit_unpack or is_tool_concurrent_safe(tool_obj, name):
+                if pending_kind and pending_kind != "read":
+                    flush()
+                pending_kind = "read"
+                pending_batch.append({"call_id": call_id, "name": name, "arguments": arguments})
+                continue
+
+            flush()
+            result = self._execute_tool(
+                name,
+                arguments,
+                context={"call_id": call_id, "memory": memory, "agent": self},
+            )
+            state["tool_calls"] += 1
+            answer_immediate(self._format_tool_answer(result))
+            if self.stop_on_suspend and memory.is_suspended():
+                return "suspended"
+
+        flush()
+        if self.stop_on_suspend and memory.is_suspended():
             return "suspended"
-        return status
+        return None
 
-    def _execute_tool(self, tool_name, arguments, context=None):
-        """Enforce PolicyEngine + HookBus and emit Studio events around tool execution."""
-        call_id = (context or {}).get("call_id") or ""
+    def _prepare_tool_execution(self, tool_name, arguments, call_id):
+        """Run PolicyEngine + HookBus ``before_tool`` checks and emit ``tool_execution_start``."""
         active_args = dict(arguments) if isinstance(arguments, dict) else arguments
-
-        # V4c Slice A: a model that ignores the filtered tool list still cannot research.
-        if self.offered_draft_mode and not self.has_draft():
-            allowed = allowed_tool_names(self.config, self.offered_draft_mode)
-            if tool_name not in allowed:
-                return denial_message(tool_name, self.offered_draft_mode)
 
         if self.policy_engine is not None:
             pol = self.policy_engine.evaluate(tool_name, active_args)
             if pol["decision"] == "deny":
-                return "Error: Policy denied tool %r (%s)." % (tool_name, pol["reason"])
-            # V4b: interactive sessions are YOLO (``policy_ask_as_allow``); an ``ask`` rule
-            # proceeds because nobody is prompted mid-tool. The eval profile keeps refusing.
+                return {
+                    "blocked": True,
+                    "error": "Error: Policy denied tool %r (%s)." % (tool_name, pol["reason"]),
+                    "active_args": active_args,
+                }
             if pol["decision"] == "ask" and not self.config.get("policy_ask_as_allow"):
-                return "Error: Policy requires explicit user approval before calling %r (%s)." % (
-                    tool_name,
-                    pol["reason"],
-                )
+                return {
+                    "blocked": True,
+                    "error": "Error: Policy requires explicit user approval before calling %r (%s)."
+                    % (tool_name, pol["reason"]),
+                    "active_args": active_args,
+                }
 
         if self.hook_bus is not None:
             pre = self.hook_bus.emit(
@@ -629,7 +892,11 @@ class MMUAgent(AGENT):
                 {"tool": tool_name, "args": active_args, "role": self.role_name, "hop": self.hop},
             )
             if pre["action"] == "deny":
-                return "Error: Hook denied tool %r (%s)." % (tool_name, pre["reason"])
+                return {
+                    "blocked": True,
+                    "error": "Error: Hook denied tool %r (%s)." % (tool_name, pre["reason"]),
+                    "active_args": active_args,
+                }
             if isinstance(pre.get("args"), dict):
                 active_args = pre["args"]
 
@@ -643,19 +910,60 @@ class MMUAgent(AGENT):
                 "toolName": tool_name,
                 "args": active_args,
             }))
-        if tool_name == "unpack_context" and not any(t.name == "unpack_context" for t in self.tools) and self.artifact_store is not None:
-            from hotfix_harness.tools.read_slice import _unpack_artifact_slice
-            args_dict = active_args if isinstance(active_args, dict) else {}
-            target_id = args_dict.get("id") or args_dict.get("artifact_id") or ""
-            result = _unpack_artifact_slice(
-                {"artifact_store": self.artifact_store},
-                target_id=target_id,
-                start_line=args_dict.get("start_line", 1),
-                end_line=args_dict.get("end_line", 120),
-            )
-        else:
-            result = super()._execute_tool(tool_name, active_args, context=context)
 
+        # V5b Executor-Level Draft Gate: intercept pre-draft read spirals at execution time
+        # while keeping self._frozen_tool_schemas 100% byte-identical in Zone 1.
+        is_mutating_shell = False
+        if tool_name == "bash_scoped" and isinstance(active_args, dict):
+            is_mutating_shell = _is_mutating_tb_exec(str(active_args.get("command") or ""))
+        own_tokens = int(self.stats["prompt_tokens"]) + int(self.stats["completion_tokens"])
+        with self._tool_lock:
+            ro_steps = self.consecutive_readonly_steps
+            has_draft_now = self.has_draft()
+        gate_err = check_executor_draft_gate(
+            config=self.config,
+            role_name=self.role_name,
+            has_draft=has_draft_now,
+            consecutive_readonly_steps=ro_steps,
+            own_tokens=own_tokens,
+            stage_token_limit=self.stage_token_limit,
+            tool_name=tool_name,
+            is_mutating_shell=is_mutating_shell,
+        )
+        if gate_err:
+            with self._tool_lock:
+                self.forced_drafts += 1
+                if not self._counted_readonly_this_turn:
+                    self.consecutive_readonly_steps += 1
+                    self._counted_readonly_this_turn = True
+                should_emit_gate = not self._emitted_draft_gate_event
+                self._emitted_draft_gate_event = True
+            if should_emit_gate and callable(self.emit_event):
+                self.emit_event({
+                    "type": "hotfix_draft_gate_locked",
+                    "agent_id": self.agent_id,
+                    "role": self.role_name,
+                    "hop": self.hop,
+                    "readonly_steps": ro_steps,
+                    "own_tokens": own_tokens,
+                })
+            if callable(self.emit_event):
+                self.emit_event(redact_object({
+                    "type": "tool_execution_end",
+                    "agent_id": self.agent_id,
+                    "role": self.role_name,
+                    "hop": self.hop,
+                    "toolCallId": call_id,
+                    "toolName": tool_name,
+                    "isError": True,
+                    "result": gate_err[:600],
+                }))
+            return {"blocked": True, "error": gate_err, "active_args": active_args}
+
+        return {"blocked": False, "error": "", "active_args": active_args}
+
+    def _finalize_tool_execution(self, tool_name, active_args, call_id, result):
+        """Run HookBus ``after_tool``, update mutation/check counters thread-safely, and emit ``tool_execution_end``."""
         if self.hook_bus is not None:
             post = self.hook_bus.emit(
                 "after_tool",
@@ -669,24 +977,39 @@ class MMUAgent(AGENT):
             )
             if post.get("notes") and isinstance(result, str):
                 result = result + "\n\n[Hook Notes]\n" + "\n".join(post["notes"])
+
         exit_code = _tool_exit_code(result) if tool_name in ("bash_scoped", "run_checks") else None
         is_err = isinstance(result, str) and (
             result.startswith(("Error:", "Error executing tool"))
             or (exit_code is not None and exit_code != 0)
         )
-        if not is_err and tool_name in ("edit", "write") and isinstance(active_args, dict):
-            target_p = str(active_args.get("path") or active_args.get("file_path") or "").strip()
-            if target_p:
-                self.mutated_files.add(target_p)
-                self.last_edit_step = max(self.last_edit_step, int(self.stats.get("calls") or 0) + 1)
-        elif not is_err and tool_name in ("bash_scoped", "run_checks") and isinstance(active_args, dict):
-            cmd_txt = str(active_args.get("command") or "")
-            if _is_mutating_tb_exec(cmd_txt):
-                self.container_mutations += 1
-            # ``last_test_exec_step`` marks the latest PASSING executable check (exit 0); the
-            # green-closure rule compares it against ``last_edit_step``.
-            if tool_name == "run_checks" or _is_executable_check(cmd_txt):
-                self.last_test_exec_step = max(self.last_test_exec_step, int(self.stats.get("calls") or 0) + 1)
+
+        with self._tool_lock:
+            mutated_this_call = False
+            if not is_err and tool_name in ("edit", "write") and isinstance(active_args, dict):
+                target_p = str(active_args.get("path") or active_args.get("file_path") or "").strip()
+                if target_p and not _is_scratch_draft_target(target_p):
+                    self.mutated_files.add(target_p)
+                    self.last_edit_step = max(self.last_edit_step, int(self.stats.get("calls") or 0) + 1)
+                    mutated_this_call = True
+            elif not is_err and tool_name in ("bash_scoped", "run_checks") and isinstance(active_args, dict):
+                cmd_txt = str(active_args.get("command") or "")
+                if _is_mutating_tb_exec(cmd_txt):
+                    self.container_mutations += 1
+                    mutated_this_call = True
+                if tool_name == "run_checks" or _is_executable_check(cmd_txt):
+                    self.last_test_exec_step = max(self.last_test_exec_step, int(self.stats.get("calls") or 0) + 1)
+
+            if mutated_this_call:
+                self.consecutive_readonly_steps = 0
+                self._counted_readonly_this_turn = True
+            elif (
+                is_tool_concurrent_safe(self._tool_map.get(tool_name), tool_name)
+                or tool_name == "bash_scoped"
+            ) and not self._counted_readonly_this_turn:
+                self.consecutive_readonly_steps += 1
+                self._counted_readonly_this_turn = True
+
         if callable(self.emit_event):
             self.emit_event(redact_object({
                 "type": "tool_execution_end",
@@ -700,8 +1023,31 @@ class MMUAgent(AGENT):
             }))
         return result
 
+    def _execute_tool(self, tool_name, arguments, context=None):
+        """Enforce PolicyEngine + HookBus and emit Studio events around tool execution."""
+        call_id = (context or {}).get("call_id") or ""
+        prep = self._prepare_tool_execution(tool_name, arguments, call_id)
+        if prep["blocked"]:
+            return prep["error"]
+        active_args = prep["active_args"]
+
+        if tool_name == "unpack_context" and not any(t.name == "unpack_context" for t in self.tools) and self.artifact_store is not None:
+            from hotfix_harness.tools.read_slice import _unpack_artifact_slice
+            args_dict = active_args if isinstance(active_args, dict) else {}
+            target_id = args_dict.get("id") or args_dict.get("artifact_id") or ""
+            result = _unpack_artifact_slice(
+                {"artifact_store": self.artifact_store},
+                target_id=target_id,
+                start_line=args_dict.get("start_line", 1),
+                end_line=args_dict.get("end_line", 120),
+            )
+        else:
+            result = super()._execute_tool(tool_name, active_args, context=context)
+
+        return self._finalize_tool_execution(tool_name, active_args, call_id, result)
+
     def record_step_telemetry(self, prompt_chars, message):
-        """Update calibrated token ratios, peak token compliance, cost, and emit ``tfc_mmu_telemetry``."""
+        """Update calibrated token ratios, peak token compliance, cost, and emit ``hotfix_mmu_telemetry``."""
         usage = message.get("usage") if isinstance(message, dict) else None
         usage = usage if isinstance(usage, dict) else {}
 
@@ -732,8 +1078,6 @@ class MMUAgent(AGENT):
             6,
         )
 
-        # V3a Runaway-CoT Guard: catch >12k-token turns that emitted zero file-mutating tool calls.
-        # V4a Slice E: off by default; the per-call ceiling bounds long thinking up front.
         cot_limit = int(self.config.get("runaway_cot_threshold_tokens") or 12000)
         if not bool(self.config.get("enable_runaway_cot_guard", False)):
             cot_limit = 0
@@ -754,8 +1098,6 @@ class MMUAgent(AGENT):
                 % comp_toks
             )
 
-        # When provider omits cached_tokens (some local endpoints), report structural prefix ratio
-        # on step >= 2 within the same epoch only as 'estimated_prefix_ratio' while keeping cached_tokens honest.
         hit_ratio = round(float(cached_toks) / float(prompt_toks), 4) if prompt_toks > 0 else 0.0
         event = dict(self.last_frame_telemetry)
         event.update({
@@ -766,7 +1108,6 @@ class MMUAgent(AGENT):
             "cached_tokens": cached_toks,
             "cache_hit_ratio": hit_ratio,
             "cost_usd": self.stats["cost_usd"],
-            # V4a call timing for the Phase 3 gates (big-turn share, ceiling overruns).
             "role": self.role_name,
             "agent_id": self.agent_id,
             "call_elapsed_s": self.last_call_elapsed_s,
@@ -780,23 +1121,29 @@ class MMUAgent(AGENT):
     def _current_budget_pressure(self):
         """Return the higher of elapsed wall-budget and token-budget fractions."""
         elapsed_s = max(0.0, time.monotonic() - self.session_start_monotonic)
-        total_tokens = int(self.stats["prompt_tokens"]) + int(self.stats["completion_tokens"])
+        own_tokens = int(self.stats["prompt_tokens"]) + int(self.stats["completion_tokens"])
+        total_tokens = trial_tokens_used(self.config, own_tokens)
         wall_budget = self.config.get("trial_wall_budget_seconds")
         token_budget = self.config.get("trial_token_budget")
         wall_ratio = (elapsed_s / float(wall_budget)) if (wall_budget and float(wall_budget) > 0) else 0.0
-        tok_ratio = (float(total_tokens) / float(token_budget)) if (token_budget and float(token_budget) > 0) else 0.0
+        if self.stage_token_limit is not None and self.stage_token_limit > 0:
+            tok_ratio = float(total_tokens) / float(self.stage_token_limit)
+        elif token_budget and float(token_budget) > 0:
+            tok_ratio = float(total_tokens) / float(token_budget)
+        else:
+            tok_ratio = 0.0
         return max(wall_ratio, tok_ratio)
 
     def _can_continue(self, min_stage_s=0.0, max_pressure=0.85):
-        """Return True when a bounded re-entry is still worth starting.
-
-        With a V4a stage deadline bound, the deciding signal is stage time left (more than
-        ``min_stage_s``). Without one (interactive sessions), the V3c budget-pressure guard
-        applies. A trial cancel or a stage-deadline abort always stops re-entry.
-        """
+        """Return True when a bounded re-entry has both wall and token stage budget left."""
         if self.cancel_event is not None and self.cancel_event.is_set():
             return False
         if self.last_abort == "deadline":
+            return False
+        stage_tok_left = self.stage_tokens_left()
+        if stage_tok_left is not None and stage_tok_left <= 0:
+            return False
+        if token_budget_exhausted(self.config, stage_token_limit=self.stage_token_limit):
             return False
         stage_left_s = self.stage_time_left()
         if stage_left_s is not None:
@@ -804,11 +1151,7 @@ class MMUAgent(AGENT):
         return self._current_budget_pressure() < float(max_pressure)
 
     def _reenter(self, memory, notice, *args, **kwargs):
-        """Append one ``user`` notice and run a bounded continuation inside the warm prefix.
-
-        V4b: the notice is tagged as an internal control record so session transcripts
-        and conversation briefs skip it; the model-visible text is unchanged.
-        """
+        """Append one ``user`` notice and run a bounded continuation inside the warm prefix."""
         memory.add_msg("user", notice, metadata={"internal": True, "control": "mmu_reenter"})
         remaining_iters = max(4, int(self.max_iterations) - int(self.iteration_count))
         prev_max = self.max_iterations
@@ -820,23 +1163,21 @@ class MMUAgent(AGENT):
         return memory
 
     def _run_with_ceiling_recovery(self, memory, *args, **kwargs):
-        """Run ``AGENT.__call__``; after a per-call ceiling abort, re-enter with a write-now notice.
-
-        A ceiling abort (Slice B) ends the AGENT loop with status ``error`` and leaves no
-        partial reply in memory. While stage time remains (more than the ceiling floor) and
-        the recovery budget lasts, the agent is told to stop re-deriving and act now:
-        mutating roles write their best version, read-only roles take one short step.
-        """
+        """Run ``AGENT.__call__``; after a stall/ceiling abort, preserve partial stream notes and re-enter."""
         self.last_abort = ""
         memory = super().__call__(memory, *args, **kwargs)
         floor_s = float(self.config.get("call_ceiling_floor_s", 15))
-        max_recoveries = int(self.config.get("max_ceiling_recoveries", 3))
+        max_recoveries = int(self.config.get("max_ceiling_recoveries", 2))
         recoveries = 0
         while self.last_abort == "ceiling" and recoveries < max_recoveries and self._can_continue(min_stage_s=floor_s):
             recoveries += 1
             self.last_abort = ""
             mutating_role = self.role_name in ("builder", "debugger")
             notice = WRITE_NOW_NOTICE_MUTATING if mutating_role else WRITE_NOW_NOTICE_READONLY
+            partial = str(self.last_partial_stream_text or "").strip()
+            if partial:
+                notice = "%s\n\nDiagnostic note from interrupted stream:\n%s" % (notice, partial[-1200:])
+                self.last_partial_stream_text = ""
             memory.add_msg("user", notice, metadata={"internal": True, "control": "ceiling_recovery"})
             remaining_iters = max(4, int(self.max_iterations) - int(self.iteration_count))
             prev_max = self.max_iterations
@@ -858,22 +1199,9 @@ class MMUAgent(AGENT):
         return self.last_edit_step > self.last_test_exec_step
 
     def __call__(self, memory, *args, **kwargs):
-        """Execute ``AGENT.__call__`` with V4a ceiling recovery, length recovery, and green closure.
-
-        Order of the bounded re-entries, each only while ``_can_continue`` holds:
-
-          1. Per-call ceiling recovery (inside ``_run_with_ceiling_recovery``).
-          2. V3c warm length-truncation continuation (model hit max_output_tokens mid-think).
-          3. V4a green closure: nudge a builder/debugger that edited after its last passing
-             check to write and run one small check, up to ``max_green_closure_nudges``.
-        """
+        """Execute ``AGENT.__call__`` with stall recovery, length recovery, and green closure."""
         memory = self._run_with_ceiling_recovery(memory, *args, **kwargs)
 
-        # V3c Warm Length-Truncation Continuation Guard:
-        # Reasoning models can hit max_output_tokens mid-<think> before emitting any tool call.
-        # AGENT.__call__ treats empty tool_calls as normal completion, which causes silent
-        # zero-artifact exits. Append a short warm continuation cue inside the same prefix
-        # (bounded to max_length_truncation_retries, default 2) to force a concrete tool call.
         max_len_retries = int(self.config.get("max_length_truncation_retries", 2))
         len_retries = 0
         while (
@@ -892,9 +1220,8 @@ class MMUAgent(AGENT):
                 **kwargs,
             )
 
-        # V4c Slice A: a builder that stopped without writing anything is re-entered with a forced
-        # draft (edit and write only) while stage time remains, instead of handing off nothing.
-        max_no_draft = int(self.config.get("max_no_draft_reentries", 2))
+        # Non-mutating empty-stop re-entry: all tools remain available (zero schema mutation).
+        max_no_draft = int(self.config.get("max_no_draft_reentries", 1))
         while (
             eval_enforced(self.config)
             and self.role_name == "builder"
@@ -903,20 +1230,15 @@ class MMUAgent(AGENT):
             and self._can_continue(min_stage_s=float(self.config.get("call_ceiling_floor_s", 15)))
         ):
             self.no_draft_reentries += 1
-            self._force_draft_next = True
             memory = self._reenter(memory, NO_DRAFT_REENTRY_NOTICE, *args, **kwargs)
-        self._force_draft_next = False
 
-        # V4a Slice D Green Closure: hand off only after a passing check that follows the
-        # last edit. Replaces the V3c one-shot "Verification Check", whose hardening-flavored
-        # wording (exception classes, boundary inputs) pushed builders past the contract.
         max_nudges = int(self.config.get("max_green_closure_nudges", 2))
         while (
             self.needs_green_closure()
             and self.green_closure_nudges < max_nudges
             and self._can_continue(
                 min_stage_s=float(self.config.get("call_ceiling_floor_s", 15)),
-                max_pressure=0.80,
+                max_pressure=0.85,
             )
         ):
             self.green_closure_nudges += 1

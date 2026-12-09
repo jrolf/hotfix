@@ -19,8 +19,12 @@ def _cfg(total, **extra):
 
 class TokenClockTests(unittest.TestCase):
     def test_budget_exhausted_only_past_the_finish_ratio(self):
-        self.assertFalse(token_budget_exhausted(_cfg(800000)))
-        self.assertTrue(token_budget_exhausted(_cfg(830000)))
+        # Default token_finish_ratio in V5 is 0.96 -> 864000 on 900000 trial_token_budget.
+        self.assertFalse(token_budget_exhausted(_cfg(850000)))
+        self.assertTrue(token_budget_exhausted(_cfg(865000)))
+        # Per-stage token limit clips build stage before overall ceiling so verify keeps 12%.
+        self.assertTrue(token_budget_exhausted(_cfg(765000), stage_token_limit=760000))
+        self.assertFalse(token_budget_exhausted(_cfg(750000), stage_token_limit=760000))
 
     def test_ratio_is_configurable(self):
         self.assertTrue(token_budget_exhausted(_cfg(500000, token_finish_ratio=0.5)))

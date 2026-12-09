@@ -89,12 +89,57 @@ def ceiling_policy_from_config(config):
     cfg = config or {}
     if not bool(cfg.get("per_call_ceiling_enabled", True)):
         return None
+    stall_s = float(cfg.get("stall_watchdog_seconds", cfg.get("call_ceiling_draft_s", 150)))
     return {
-        "fraction": float(cfg.get("call_ceiling_fraction", 1.0 / 3.0)),
-        "draft_s": float(cfg.get("call_ceiling_draft_s", 45)),
-        "working_s": float(cfg.get("call_ceiling_working_s", 90)),
+        "fraction": float(cfg.get("call_ceiling_fraction", 0.75)),
+        "draft_s": float(cfg.get("call_ceiling_draft_s", stall_s)),
+        "working_s": float(cfg.get("call_ceiling_working_s", stall_s)),
         "floor_s": float(cfg.get("call_ceiling_floor_s", 15)),
     }
+
+
+_MATH_OR_ALGO_MARKERS = (
+    "scicode",
+    "livecodebench",
+    "hamiltonian",
+    "eigenvalue",
+    "eigenvector",
+    "matrix",
+    "differential equation",
+    "fourier",
+    "crystallograph",
+    "quantum",
+    "dynamic programming",
+    "time complexity",
+    "o(n log n)",
+    "10^9 + 7",
+    "10**9 + 7",
+    "998244353",
+    "integral",
+    "polynomial",
+    "laplacian",
+    "schrodinger",
+    "wavefunction",
+    "thermodynamic",
+    "combinator",
+    "graph shortest",
+    "dijkstra",
+    "segment tree",
+    "fenwick",
+)
+
+
+def is_math_or_algo_task(task_text):
+    """Return True when ``task_text`` describes a mathematical, scientific, or algorithmic problem.
+
+    On scientific and algorithmic derivations (such as ``scicode`` and ``livecodebench``),
+    forcing ``reasoning_effort = 'low'`` after a timeout truncates derivations and causes wrong
+    formulas or TLE algorithms. Hotfix V5 preserves full reasoning effort on these tasks.
+    """
+    lowered = str(task_text or "").lower()
+    if not lowered:
+        return False
+    return any(marker in lowered for marker in _MATH_OR_ALGO_MARKERS)
 
 
 class ResilientTimeoutLLM:
@@ -128,6 +173,17 @@ class ResilientTimeoutLLM:
         self._prior_aborts_fn = None
         self._ceiling_policy = None
         self.last_call_ceiling_s = None
+
+    def bind_sticky_user(self, sticky_user_id):
+        """Attach a sticky replica-routing ``user`` key to ``self._inner.default_params`` when supported."""
+        if not sticky_user_id:
+            return
+        if getattr(self._inner, "_record_memory", None) is not None:
+            return
+        inner_service = getattr(self._inner, "service", None)
+        inner_defaults = getattr(self._inner, "default_params", None)
+        if inner_service in ("openai", "openrouter") and isinstance(inner_defaults, dict):
+            inner_defaults.setdefault("user", str(sticky_user_id))
 
     def bind_stage(self, deadline_monotonic=None, has_draft_fn=None, ceiling_policy=None, prior_aborts_fn=None):
         """Bind a V4a stage deadline, a draft probe, and a ceiling policy for later calls.
@@ -197,19 +253,33 @@ class ResilientTimeoutLLM:
             return cleaned
         return params
 
+    def _strip_user_param(self, params):
+        """Remove ``user`` sticky routing key from ``self._inner.default_params`` and ``params`` on HTTP 400."""
+        inner_defaults = getattr(self._inner, "default_params", None)
+        if isinstance(inner_defaults, dict):
+            inner_defaults.pop("user", None)
+        if isinstance(params, dict) and "user" in params:
+            cleaned = dict(params)
+            cleaned.pop("user", None)
+            return cleaned
+        return params
+
     def _run_with_deadline(self, op_label, invoke_fn, params=None):
         """Execute ``invoke_fn(active_params)`` under a wall-clock timeout and transient retry policy."""
         active_params = params
         last_err = None
         stripped_reasoning = False
+        stripped_user = False
 
         stage_deadline = self._stage_deadline_monotonic
         if stage_deadline is not None and time.monotonic() >= stage_deadline:
             raise StageDeadlineReached("LLM %s call refused: the stage deadline has passed." % op_label)
 
         eff_timeout_s, eff_retries = self._effective_budget()
+        max_rate_retries = max(eff_retries, 7) if self._max_retries > 0 else 0
         self.last_call_ceiling_s = eff_timeout_s if self._ceiling_policy is not None else None
-        for attempt in range(eff_retries + 1):
+        attempt = 0
+        while True:
             box = {"resp": None, "err": None}
 
             def _worker():
@@ -226,16 +296,31 @@ class ResilientTimeoutLLM:
                     return box["resp"]
                 last_err = box["err"]
                 err_txt = str(last_err).lower()
+                if "budget_exceeded" in err_txt:
+                    raise last_err
                 if not stripped_reasoning and "400" in err_txt and "reasoning" in err_txt:
                     stripped_reasoning = True
                     active_params = self._strip_reasoning_param(active_params)
                     continue
-                retryable = any(
-                    tok in err_txt
-                    for tok in ("timeout", "timed out", "429", "500", "502", "503", "504", "reset", "eof", "incomplete")
+                if not stripped_user and "400" in err_txt and "user" in err_txt:
+                    stripped_user = True
+                    active_params = self._strip_user_param(active_params)
+                    continue
+                is_upstream_rate_limit = any(
+                    tok in err_txt for tok in ("429", "rate-limit", "rate limit", "502", "503")
                 )
-                if not retryable or attempt >= eff_retries:
+                retryable = is_upstream_rate_limit or any(
+                    tok in err_txt
+                    for tok in ("timeout", "timed out", "500", "504", "reset", "eof", "incomplete")
+                )
+                allowed_retries = max_rate_retries if is_upstream_rate_limit else eff_retries
+                if not retryable or attempt >= allowed_retries:
                     raise last_err
+                sleep_s = (
+                    min(30.0, 2.5 * (1.75 ** attempt))
+                    if is_upstream_rate_limit
+                    else (1.5 * (attempt + 1))
+                )
             else:
                 if self._ceiling_policy is not None:
                     raise CallCeilingExceeded(
@@ -250,15 +335,40 @@ class ResilientTimeoutLLM:
                 # consuming upstream tokens and retrying doubles latency and cost.
                 if eff_timeout_s >= 60.0 or attempt >= eff_retries:
                     raise last_err
-            time.sleep(1.5 * (attempt + 1))
+                sleep_s = 1.5 * (attempt + 1)
+            deadline_now = self._active_deadline()
+            if deadline_now is not None:
+                rem_now = deadline_now - time.monotonic()
+                if rem_now <= 2.0:
+                    raise last_err
+                sleep_s = min(sleep_s, max(0.5, rem_now - 2.0))
+            time.sleep(sleep_s)
+            attempt += 1
             eff_timeout_s, eff_retries = self._effective_budget()
-        raise last_err
 
-    def chat(self, messages, tools=None, params=None, **kwargs):
-        """Invoke ``self._inner.chat`` under a hard wall-clock deadline with retry."""
+    def chat(self, messages, tools=None, params=None, on_stream_event=None, **kwargs):
+        """Invoke ``self._inner.chat`` under a hard wall-clock deadline with retry.
+
+        When ``stream=True``, drains the lazy ``_chat_stream`` generator inside the deadline
+        worker thread (forwarding live chunks through ``on_stream_event``) so streaming calls
+        in ``--mode jsonl`` enforce per-call ceilings and retry transient upstream HTTP 429/5xx
+        errors instead of returning an unstarted generator outside ``_run_with_deadline``.
+        """
+        def _invoke_chat(active_params):
+            res = self._inner.chat(messages, tools=tools, params=active_params, **kwargs)
+            if kwargs.get("stream") and not isinstance(res, dict) and hasattr(res, "__iter__"):
+                done_ev = None
+                for ev in res:
+                    if callable(on_stream_event):
+                        on_stream_event(ev)
+                    if isinstance(ev, dict) and ev.get("type") == "done":
+                        done_ev = ev
+                return [done_ev] if done_ev is not None else []
+            return res
+
         return self._run_with_deadline(
             "chat",
-            lambda p: self._inner.chat(messages, tools=tools, params=p, **kwargs),
+            _invoke_chat,
             params=params,
         )
 
@@ -444,8 +554,12 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
     catalog = load_models_catalog()
     provider_entry = catalog.get(chosen_provider) or {}
     base_url = role_override.get("base_url") or provider_entry.get("base_url") or provider_entry.get("baseUrl")
-    if not base_url and chosen_provider == "openrouter":
-        base_url = "https://openrouter.ai/api/v1"
+    if chosen_provider == "openrouter":
+        env_or_base = os.environ.get("OPENROUTER_BASE_URL", "").strip()
+        if env_or_base:
+            base_url = env_or_base
+        elif not base_url:
+            base_url = "https://openrouter.ai/api/v1"
     elif not base_url and chosen_provider == "ai-server-01":
         base_url = "http://localhost:8741/v1"
 
@@ -514,7 +628,7 @@ def default_call_params(spec):
 
     if spec.get("reasoning"):
         compat = spec.get("compat") or {}
-        if "openrouter.ai" in str(spec.get("base_url") or ""):
+        if spec.get("provider") == "openrouter" or "openrouter.ai" in str(spec.get("base_url") or ""):
             if mapped_thinking and mapped_thinking != "off":
                 params["reasoning"] = {"effort": mapped_thinking}
         elif compat.get("thinkingFormat") == "qwen-chat-template":
@@ -527,30 +641,31 @@ def default_call_params(spec):
     return params
 
 
-def reduced_thinking_params(spec, config):
-    """Return per-call parameter overrides that make a retry think less (V4c Slice B).
+def reduced_thinking_params(spec, config, task_text=""):
+    """Return per-call parameter overrides after a stall/ceiling abort (Hotfix V5).
 
-    After a per-call ceiling abort the model was thinking for longer than the ceiling allows.
-    Waiting longer does not help a model that reasons for minutes, so the retry asks for less
-    reasoning and caps the reply: ``max_tokens`` drops to ``ceiling_retry_max_tokens`` (reasoning
-    tokens count against it on most providers), and reasoning is lowered through whatever knob
-    the provider uses (OpenRouter ``reasoning.effort``, or the Qwen chat-template flag). A model
-    whose spec has no reasoning support only gets the ``max_tokens`` cap.
+    Bounds ``max_tokens`` to ``ceiling_retry_max_tokens`` (default ``10240``). On non-mathematical
+    tasks, lowers reasoning effort so a stuck monologue converges cleanly; on mathematical,
+    scientific, or algorithmic tasks (``is_math_or_algo_task``) when ``preserve_math_reasoning``
+    is enabled, reasoning effort is NEVER downgraded so derivations stay intact.
 
     Examples::
 
         >>> spec = {"max_tokens": 32000, "reasoning": True, "base_url": "https://openrouter.ai/api/v1"}
         >>> reduced_thinking_params(spec, {"ceiling_retry_max_tokens": 8000})
         {'max_tokens': 8000, 'reasoning': {'effort': 'low'}}
+        >>> reduced_thinking_params(spec, {"ceiling_retry_max_tokens": 10240}, task_text="Solve Hamiltonian eigenvalue")
+        {'max_tokens': 10240}
         >>> reduced_thinking_params({"max_tokens": 4000}, {"ceiling_retry_max_tokens": 8000})
         {'max_tokens': 4000}
     """
     cfg = config or {}
-    cap = int(cfg.get("ceiling_retry_max_tokens", 8000))
+    cap = int(cfg.get("ceiling_retry_max_tokens", 10240))
     overrides = {"max_tokens": min(int(spec.get("max_tokens") or cap), cap)}
-    if spec.get("reasoning"):
+    preserve_math = bool(cfg.get("preserve_math_reasoning", True)) and is_math_or_algo_task(task_text)
+    if spec.get("reasoning") and not preserve_math:
         compat = spec.get("compat") or {}
-        if "openrouter.ai" in str(spec.get("base_url") or ""):
+        if spec.get("provider") == "openrouter" or "openrouter.ai" in str(spec.get("base_url") or ""):
             overrides["reasoning"] = {"effort": str(cfg.get("ceiling_retry_reasoning_effort", "low"))}
         elif compat.get("thinkingFormat") == "qwen-chat-template":
             overrides["chat_template_kwargs"] = {"enable_thinking": False}
@@ -582,7 +697,7 @@ def build_llm(config, role=None, provider=None, model=None, thinking=None, casse
 
     wall_timeout = int(config.get("llm_call_timeout_seconds") or 90)
     sock_timeout = max(15, wall_timeout - 10)
-    if spec["provider"] == "openrouter":
+    if spec["provider"] == "openrouter" and "openrouter.ai" in str(spec.get("base_url") or "https://openrouter.ai"):
         raw_llm = OpenRouterLLM(
             model=spec["model"],
             key=spec["api_key"],

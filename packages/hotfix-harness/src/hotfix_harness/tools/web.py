@@ -87,7 +87,7 @@ def make_web_search_tool(runtime_ctx):
         wrapped = _quarantine_wrap("web_search:%s" % query, rendered)
         return finalize_tool_output("web_search", wrapped, runtime_ctx)
 
-    return TOOL(
+    tool = TOOL(
         name="web_search",
         description="Search public web documentation and references (quarantined intake).",
         parameters={
@@ -100,6 +100,8 @@ def make_web_search_tool(runtime_ctx):
         },
         fn=_run_web_search,
     )
+    tool.concurrent_safe = True
+    return tool
 
 
 def make_web_fetch_tool(runtime_ctx):
@@ -138,7 +140,7 @@ def make_web_fetch_tool(runtime_ctx):
         wrapped = _quarantine_wrap(url, cleaned)
         return finalize_tool_output("web_fetch", wrapped, runtime_ctx, hint_path=url)
 
-    return TOOL(
+    tool = TOOL(
         name="web_fetch",
         description="Fetch and extract plain text from an http(s) documentation or issue URL (quarantined).",
         parameters={
@@ -151,3 +153,5 @@ def make_web_fetch_tool(runtime_ctx):
         },
         fn=_run_web_fetch,
     )
+    tool.concurrent_safe = True
+    return tool

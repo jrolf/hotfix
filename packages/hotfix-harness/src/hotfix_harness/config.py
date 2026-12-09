@@ -34,8 +34,8 @@ BANNED_PROVIDER_WORDS = ("ollama", "llama.cpp", "llamacpp", "llama-server")
 
 DEFAULT_CONFIG = {
     # 1. Central Context Engineering and Token Ceilings (applies per-agent independently)
-    "per_agent_context_cap_tokens": 64000,
-    "soft_epoch_watermark_ratio": 0.86,
+    "per_agent_context_cap_tokens": 128000,
+    "soft_epoch_watermark_ratio": 0.85,
     "reply_reserve_tokens": 4096,
     "zone1_frozen_cap_tokens": 3200,
     "zone2_contract_cap_tokens": 4000,
@@ -56,7 +56,7 @@ DEFAULT_CONFIG = {
     "history_snip_threshold_tokens": 600,
     "history_snip_side_tokens": 250,
     "zone4_lazy_ratio": 0.85,
-    "zone2_evidence_cap_tokens": 1500,
+    "zone2_evidence_cap_tokens": 2500,
 
     # 2. 70/30 Context Purity vs KV-Cache Governor
     "context_purity_weight": 0.70,
@@ -64,17 +64,22 @@ DEFAULT_CONFIG = {
     "cache_read_price_ratio": 0.10,
     "cache_ttl_seconds": 300,
     "preserve_intra_turn_reasoning": True,
+    "strip_historical_reasoning": True,
+    "freeze_zone2_across_epochs": True,
+    "enable_sticky_cache_routing": True,
 
     # 3. Delegation Tree and Concurrency Governance
     "force_strategist_delegation": True,
-    "max_delegation_hops": 3,
+    "max_delegation_hops": 2,
+    "max_delegation_depth": 2,
     "hop_max_iterations": [44, 44, 16, 8],
-    "llm_call_timeout_seconds": 180,
-    "parallel_read_max_workers": 3,
-    "parallel_write_worktrees": False,
+    "llm_call_timeout_seconds": 150,
+    "stall_watchdog_seconds": 150,
+    "parallel_read_max_workers": 8,
+    "parallel_write_worktrees": True,
     "require_fresh_verifier_gate": True,
     "enable_fast_path": True,
-    "tier1_max_mutated_files": 2,
+    "tier1_max_mutated_files": 32,
 
     # 4. Retrieval and Vector Similarity (ThoughtFlow EMBED + NumPy)
     "enable_vector_index": True,
@@ -107,9 +112,9 @@ DEFAULT_CONFIG = {
         "scout": 4096,
         "researcher": 4096,
         "architect": 8192,
-        "builder": 16384,
-        "debugger": 16384,
-        "verifier": 8192,
+        "builder": 10240,
+        "debugger": 10240,
+        "verifier": 4096,
     },
     "mcp_direct_budget_tokens": 4000,
 
@@ -119,13 +124,26 @@ DEFAULT_CONFIG = {
     "direct_tool_count_threshold": 8,
     "enable_self_evolution": True,
 
-    # 7. V3a Phase-Budget Governor, Runaway-CoT Guard, and Workspace Integrity
+    # 7. V3a/V5 Phase-Budget Governor, Pacing Reminder, and Workspace Integrity
     "trial_wall_budget_seconds": None,
     "trial_token_budget": None,
-    "first_draft_max_turns": 6,
+    "first_draft_max_turns": 10,
     "first_draft_wall_ratio": 0.35,
-    "hard_draft_max_turns": 10,
-    "hard_draft_wall_ratio": 0.55,
+    "hard_draft_max_turns": 14,
+    "hard_draft_max_tokens": 240000,
+    "hard_draft_token_ratio": 0.28,
+    "hard_draft_wall_ratio": 0.50,
+    "pacing_reminder_turns": 8,
+    "pacing_reminder_budget_ratio": 0.20,
+    "bash_recon_max_consecutive": 2,
+    "enable_executor_draft_gate": True,
+    "enable_scout_prelocalization": True,
+    "scout_preloc_min_files": 25,
+    "scout_preloc_max_iters": 5,
+    "scout_preloc_max_wall_s": 60,
+    "scout_preloc_wall_ratio": 0.12,
+    "scout_preloc_max_tokens": 80000,
+    "scout_preloc_token_ratio": 0.08,
     "stabilize_budget_ratio": 0.75,
     "hard_wrap_budget_ratio": 0.88,
     "hard_clamp_budget_ratio": 0.95,
@@ -139,22 +157,23 @@ DEFAULT_CONFIG = {
     "max_length_truncation_retries": 2,
     "warm_tier1_repair_max_iters": 6,
 
-    # 9. V4a Stage Clock, Per-Call Ceilings, Green Closure (docs/V4A_DESIGN.md)
-    # Slice A: the clean-room verifier reserves this fraction of the cooperative turn budget.
-    # It is a floor, not a cap: builder time left unused rolls forward to verify and repair.
-    # An agent's ``budget_share`` frontmatter overrides it for that role.
-    "verifier_budget_share": 0.20,
-    # Slice A: how many check -> repair rounds the fast path may run inside the turn budget.
+    # 9. V5 Dual-Axis Stage Clock, Stall Watchdog, Green Closure, and Completion Critic
+    # Pre-stop verification and warm repair reserve 12% of both wall seconds and trial tokens
+    # (14% under eval_enforcement so warm_repair retains ~90k-100k tokens after Critic).
+    # It is a floor, not a cap: builder time or tokens left unused roll forward to verify and repair.
+    "verifier_budget_share": 0.12,
+    "eval_verifier_budget_share": 0.14,
+    "use_completion_critic": True,
+    "enable_executable_critic": True,
+    # How many check -> repair rounds the verified workflow may run inside the turn budget.
     "max_verify_rounds": 2,
-    # Slice A: a re-verification round needs at least this many seconds left to start.
-    "min_verifier_seconds": 30,
-    # Slice B: per-call ceiling = clamp(fraction * stage_remaining, floor, cap), where the cap
-    # is ``call_ceiling_draft_s`` before the agent's first write and ``call_ceiling_working_s``
-    # after. A call that hits its ceiling is abandoned and the agent gets a write-now notice.
+    # Minimum seconds required to start a verification or repair round.
+    "min_verifier_seconds": 15,
+    # Per-call stall watchdog ceiling = clamp(fraction * stage_remaining, floor, cap).
     "per_call_ceiling_enabled": True,
-    # V4b: turn loop. "eval" (library default) is V4a exactly; the CLI, TUI, and RPC entry
-    # points apply tfc.conversation.INTERACTIVE_CONFIG ("interactive": the Strategist owns
-    # every reply and the per-call ceiling is off). See docs/V4B_CONVERSATION_DESIGN.md.
+    # V4b: turn loop. "eval" (library default) is V4a/V5; the CLI, TUI, and RPC entry
+    # points apply hotfix_harness.conversation.INTERACTIVE_CONFIG ("interactive": the Strategist owns
+    # every reply and the per-call ceiling is off).
     "profile": "eval",
     # V4b: starting session mode (auto | agent | plan | ask); ask and plan are read-only on
     # every hop. Interactive entry points start in agent mode (INTERACTIVE_CONFIG).
@@ -164,11 +183,11 @@ DEFAULT_CONFIG = {
     "policy_ask_as_allow": False,
     # V4b: character budget of the conversation brief attached to specialist contracts.
     "conversation_brief_chars": 4000,
-    "call_ceiling_fraction": 0.3333,
-    "call_ceiling_draft_s": 45,
-    "call_ceiling_working_s": 90,
+    "call_ceiling_fraction": 0.75,
+    "call_ceiling_draft_s": 75,
+    "call_ceiling_working_s": 150,
     "call_ceiling_floor_s": 15,
-    "max_ceiling_recoveries": 3,
+    "max_ceiling_recoveries": 2,
     # Slice D: a builder/debugger may hand off only after a passing executable check that
     # follows its last edit; otherwise it is nudged to write and run one (bounded retries).
     "require_green_closure": True,
@@ -178,43 +197,21 @@ DEFAULT_CONFIG = {
     "enable_stabilize_verify": False,
     "enable_hard_wrap_up": False,
     "enable_runaway_cot_guard": False,
-    # V4c umbrella: every V4c benchmark behavior (draft-first tool gating, forced drafts,
-    # reduced-thinking ceiling retries, token-aware finishing, contract-aware verification)
-    # runs only when this is True AND the profile is "eval" (see ``eval_enforced``). It
-    # defaults to False and ``INTERACTIVE_CONFIG`` pins it False, so a person using ``tfc``
-    # interactively never sees tool blocking, forced drafts, or changed verifier prompts.
-    # The HARNESS SAGE runner turns it on for ``tfc-v4c`` trials.
+    # Benchmark enforcement umbrella (active only when True AND profile == "eval").
     "eval_enforcement": False,
 
     "disallowed_local_backends": [],
     "allowed_local_ports": [],
 
-
-    # V4c Slice A (draft-first, all inert unless ``eval_enforced``): after COMMIT_DRAFT_HARD plus
-    # this many model calls with no edit, a builder is offered only the lock tools; once pressure
-    # reaches ``forced_draft_pressure`` (or the lock held this many more calls) it is offered only
-    # the forced tools, at most ``forced_draft_max`` times; ``max_no_draft_reentries`` bounds the
-    # re-entries after a builder stops without writing anything.
-    "draft_lock_after_turns": 2,
-    "draft_lock_allowed_tools": ["edit", "write", "read_slice", "run_checks"],
-    "forced_draft_pressure": 0.60,
-    "forced_draft_after_lock_turns": 3,
-    "forced_draft_max": 2,
-    "forced_draft_tools": ["edit", "write"],
-    "max_no_draft_reentries": 2,
-    # V4c Slice B (inert unless ``eval_enforced``): after a per-call ceiling abort and before the
-    # first draft, the retry caps ``max_tokens`` and lowers reasoning effort; after
-    # ``ceiling_abort_force_after`` consecutive aborts the builder gets the Slice A forced draft.
-    "ceiling_retry_max_tokens": 8000,
+    # V5 non-mutating pacing & re-entry bounds (Zone 1 tool schemas remain 100% byte-frozen).
+    "max_no_draft_reentries": 1,
+    # V5 stall retry parameters: bound step output tokens without downgrading math/algo reasoning.
+    "ceiling_retry_max_tokens": 10240,
     "ceiling_retry_reasoning_effort": "low",
-    "ceiling_abort_force_after": 2,
-    # V4c Slice D: token axis of the Stage Clock. Under eval enforcement every model call adds
-    # its tokens to one ledger shared by all agents of the trial, and no new call starts once
-    # the ledger reaches this fraction of ``trial_token_budget``, so the trial ends cleanly
-    # with its workspace intact instead of by HTTP 429 at the proxy.
-    "token_finish_ratio": 0.92,
-    # V4c Slice E: verifier temp files (TMPDIR/GOTMPDIR) go to one per-workspace directory that is
-    # deleted whenever it grows past this many MiB, and 'go test ./...' is refused under eval.
+    "preserve_math_reasoning": True,
+    # V5 unified 0.96 token finish ceiling across the shared trial_token_ledger.
+    "token_finish_ratio": 0.96,
+    # Verifier temp files (TMPDIR/GOTMPDIR) go to one per-workspace directory bounded by this quota.
     "verifier_scratch_quota_mb": 512,
 }
 
@@ -311,34 +308,30 @@ def project_root():
 
 
 def normalize_harness_id(name):
-    """Return the canonical build id (``tfc-v4b``) for ``v4b``, ``tfc-v4b``, or ``tf-coder-v4b``; ``latest`` stays.
+    """Return the canonical build id (``tfc-v4b``, ``hotfix-0.6.1``, or ``hotfix``); ``latest`` stays.
 
     Example::
 
         >>> normalize_harness_id("V4c")
         'tfc-v4c'
+        >>> normalize_harness_id("hotfix-0.6.1-exp")
+        'hotfix-0.6.1-exp'
     """
     text = str(name or "").strip().lower()
     if text in ("", "latest"):
         return "latest"
-    if text in ("hotfix", "hfx"):
+    if text in ("hotfix", "hfx", "hfx-v5a"):
         return "hotfix"
+    if text.startswith("hotfix-"):
+        return text
     for prefix in ("tf-coder-", "tfc-"):
         if text.startswith(prefix):
             text = text[len(prefix):]
     return "tfc-" + text
 
 
-def list_tfc_harnesses(projects_dir=None, active_root=None):
-    """List the conversational ThoughtFlow Coder builds that can be switched to, oldest first.
-
-    A build qualifies when ``legacy/tf-coder-v*`` has an executable ``bin/hotfix``, a
-    ``.venv/bin/python``, and ``tfc/tui/interface.py`` (the V4b-and-later conversational
-    client); earlier builds have no resumable ``SessionEngine`` and are skipped.
-
-    Returns a list of dicts: ``id`` (``tfc-v4b``), ``version`` (``v4b``), ``path``, ``bin``,
-    and ``active`` (True for the build this process is running).
-    """
+def list_tfc_harnesses(projects_dir=None, active_root=None, home_dir=None):
+    """List conversational Hotfix / TFC builds AND forged ``~/.hotfix/versions/`` builds."""
     projects = projects_dir or os.path.join(workspace_root(), "projects")
     active = os.path.realpath(active_root or project_root())
     rows = []
@@ -377,7 +370,18 @@ def list_tfc_harnesses(projects_dir=None, active_root=None):
     discovered = [row for _, row in rows]
     if projects_dir is not None:
         return discovered
-    return _merge_standalone_hotfix_build(discovered, active)
+
+    merged = _merge_standalone_hotfix_build(discovered, active)
+    try:
+        from hotfix_harness.ext.version_forge import list_forged_versions
+
+        existing_ids = {r.get("id") for r in merged}
+        for forged in list_forged_versions(home_dir=home_dir, active_root=active_root):
+            if forged["id"] not in existing_ids:
+                merged.append(forged)
+    except Exception:
+        pass
+    return merged
 
 
 def _merge_standalone_hotfix_build(rows, active_realpath):
@@ -687,13 +691,19 @@ def trial_tokens_used(config, own_total=0):
     return int(own_total)
 
 
-def token_budget_exhausted(config):
-    """Return True when an enforced trial has spent ``token_finish_ratio`` of its token budget."""
+def token_budget_exhausted(config, stage_token_limit=None):
+    """Return True when an enforced trial has reached its stage token limit or ``token_finish_ratio`` ceiling."""
     if not eval_enforced(config):
         return False
-    budget = config.get("trial_token_budget")
-    ledger = config.get("trial_token_ledger")
-    if not budget or float(budget) <= 0 or not isinstance(ledger, dict):
+    ledger = (config or {}).get("trial_token_ledger")
+    if not isinstance(ledger, dict):
         return False
-    limit = float(budget) * float(config.get("token_finish_ratio", 0.92))
-    return trial_tokens_used(config) >= limit
+    used = trial_tokens_used(config)
+    if stage_token_limit is not None and float(stage_token_limit) > 0:
+        if used >= float(stage_token_limit):
+            return True
+    budget = (config or {}).get("trial_token_budget")
+    if not budget or float(budget) <= 0:
+        return False
+    limit = float(budget) * float(config.get("token_finish_ratio", 0.96))
+    return used >= limit

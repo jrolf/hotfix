@@ -1,8 +1,12 @@
 """Ephemeral clean-room Specialist builder, Zone 2 evidence hydrator, and upward verdict extractor."""
 
+import importlib.util
 import json
 import os
 import re
+import shutil
+import subprocess
+import sys
 
 from thoughtflow import MEMORY, THOUGHT
 from thoughtflow._util import extract_balanced_json
@@ -39,6 +43,275 @@ VERDICT_PROMPT_TEMPLATE = (
     "Final Specialist Response:\n{final_response}\n\n"
     "Recent Trajectory Tail:\n{recent_tail}\n"
 )
+
+
+_NATIVE_EXT_BUILD_MARKERS = (
+    "extension(",
+    "cythonize(",
+    "pybind11",
+    "mesonpy",
+    "meson-python",
+    "scikit-build",
+    "numpy.distutils",
+)
+
+_SKIP_TOP_PKG_DIRS = frozenset({
+    "tests",
+    "test",
+    "testing",
+    "doc",
+    "docs",
+    "examples",
+    "example",
+    "benchmarks",
+    "benchmark",
+    "scripts",
+    "tools",
+    "build",
+    "dist",
+    "venv",
+    "node_modules",
+    "__pycache__",
+})
+
+_ENV_PROBE_CACHE = {}
+
+
+def _count_workspace_files(cwd, cap=2000):
+    """Return tracked file count via ``git ls-files`` or a bounded ``os.walk`` fallback."""
+    if os.path.exists(os.path.join(cwd, ".git")):
+        try:
+            proc = subprocess.run(
+                ["git", "-C", cwd, "ls-files"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+            )
+            if proc.returncode == 0:
+                return sum(1 for line in proc.stdout.splitlines() if line.strip())
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    count = 0
+    for _root, dirs, files in os.walk(cwd):
+        dirs[:] = [
+            d for d in dirs
+            if not d.startswith(".")
+            and d not in ("node_modules", "__pycache__", "venv", "build", "dist")
+        ]
+        count += len(files)
+        if count >= cap:
+            return cap
+    return count
+
+
+def _discover_top_python_package(cwd):
+    """Return ``(import_root_dir, package_name)`` for a Python package repo, or ``(None, None)``."""
+    if not (
+        os.path.isfile(os.path.join(cwd, "setup.py"))
+        or os.path.isfile(os.path.join(cwd, "pyproject.toml"))
+        or os.path.isfile(os.path.join(cwd, "setup.cfg"))
+    ):
+        return None, None
+
+    for sub in ("src", "lib", ""):
+        base = os.path.join(cwd, sub) if sub else cwd
+        if not os.path.isdir(base):
+            continue
+        try:
+            entries = sorted(os.listdir(base))
+        except OSError:
+            continue
+        for name in entries:
+            if name.startswith((".", "_")) or name.lower() in _SKIP_TOP_PKG_DIRS:
+                continue
+            if not name.isidentifier():
+                continue
+            pkg_dir = os.path.join(base, name)
+            if os.path.isdir(pkg_dir) and os.path.isfile(os.path.join(pkg_dir, "__init__.py")):
+                return base, name
+    return None, None
+
+
+def _probe_host_python_import(cwd):
+    """Run a <=1.5s host import check on the repo's top package and return a 1-line error if broken."""
+    pkg_root, pkg_name = _discover_top_python_package(cwd)
+    if not pkg_root or not pkg_name:
+        return ""
+    code_snip = "import sys; sys.path.insert(0, %r); import %s" % (pkg_root, pkg_name)
+    try:
+        proc = subprocess.run(
+            [sys.executable or "python3", "-I", "-c", code_snip],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+        )
+        if proc.returncode == 0:
+            return ""
+        stderr_lines = [ln.strip() for ln in (proc.stderr or "").splitlines() if ln.strip()]
+        if stderr_lines:
+            last_line = stderr_lines[-1]
+            if any(err_k in last_line for err_k in ("ModuleNotFoundError", "ImportError", "SyntaxError", "OSError")):
+                return last_line[:180]
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return ""
+
+
+def _probe_external_service_deps(cwd):
+    """Return a short hint when a Node/web repo requires backing services absent on the host."""
+    pkg_json_p = os.path.join(cwd, "package.json")
+    if not os.path.isfile(pkg_json_p):
+        return ""
+    try:
+        with open(pkg_json_p, "r", encoding="utf-8", errors="replace") as handle:
+            raw = handle.read(49152).lower()
+    except OSError:
+        return ""
+    has_compose = any(
+        os.path.isfile(os.path.join(cwd, dc))
+        for dc in ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml")
+    )
+    svc_hits = [
+        svc for svc in ("redis", "ioredis", "mongodb", "mongoose", "pg")
+        if ('"%s"' % svc) in raw
+    ]
+    if svc_hits and (has_compose or '"nodebb"' in raw or '"connect-redis"' in raw):
+        return ", ".join(svc_hits[:3])
+    return ""
+
+
+def probe_workspace_environment(cwd):
+    """Probe workspace execution capabilities with zero LLM tokens (cached per workspace).
+
+    Detects ``./tb_exec`` container wrappers, repo-local virtualenvs, tracked file counts,
+    unbuilt native C/Cython extensions, missing host Python dependencies, and required
+    external services (Redis/Mongo/Postgres) so specialists never waste 15+ turns fighting
+    a broken host test runner when verification happens inside an evaluation container.
+    """
+    info = {
+        "has_tb_exec": False,
+        "has_repo_venv": False,
+        "has_unbuilt_native_ext": False,
+        "host_import_error": "",
+        "requires_external_services": False,
+        "external_service_hint": "",
+        "tracked_file_count": 0,
+        "has_pytest": False,
+        "runners": ["unittest"],
+    }
+    if not cwd or not os.path.isdir(cwd):
+        return info
+
+    real_cwd = os.path.realpath(os.path.abspath(cwd))
+    tb_path = os.path.join(real_cwd, "tb_exec")
+    has_tb = os.path.isfile(tb_path) and os.access(tb_path, os.X_OK)
+    cache_key = (real_cwd, has_tb)
+    cached = _ENV_PROBE_CACHE.get(cache_key)
+    if isinstance(cached, dict):
+        return dict(cached)
+
+    info["has_tb_exec"] = has_tb
+    info["tracked_file_count"] = _count_workspace_files(real_cwd)
+
+    for venv_rel in (".venv/bin/python", "venv/bin/python"):
+        if os.path.isfile(os.path.join(real_cwd, venv_rel)):
+            info["has_repo_venv"] = True
+            break
+
+    has_pytest = importlib.util.find_spec("pytest") is not None or shutil.which("pytest") is not None
+    info["has_pytest"] = bool(has_pytest)
+    if has_pytest:
+        info["runners"].insert(0, "pytest")
+    for bin_name in ("node", "go", "cargo"):
+        if shutil.which(bin_name):
+            info["runners"].append(bin_name)
+
+    if not info["has_repo_venv"]:
+        declares_native = os.path.isfile(os.path.join(real_cwd, "meson.build"))
+        for cfg_name in ("setup.py", "pyproject.toml"):
+            if declares_native:
+                break
+            cfg_p = os.path.join(real_cwd, cfg_name)
+            if not os.path.isfile(cfg_p):
+                continue
+            try:
+                with open(cfg_p, "r", encoding="utf-8", errors="replace") as handle:
+                    head = handle.read(32768).lower()
+                if any(m in head for m in _NATIVE_EXT_BUILD_MARKERS):
+                    declares_native = True
+                    break
+            except OSError:
+                continue
+        found_so = False
+        found_pyx = False
+        checked_dirs = 0
+        for _root_dir, dirs, files in os.walk(real_cwd):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "__pycache__", "tests", "doc", "docs")]
+            if any(f.endswith((".so", ".pyd")) for f in files):
+                found_so = True
+                break
+            if any(f.endswith((".pyx", ".pxd")) for f in files):
+                found_pyx = True
+            checked_dirs += 1
+            if checked_dirs >= 40:
+                break
+        if (declares_native or found_pyx) and not found_so:
+            info["has_unbuilt_native_ext"] = True
+
+    if not info["has_tb_exec"] and not info["has_repo_venv"]:
+        if not info["has_unbuilt_native_ext"]:
+            info["host_import_error"] = _probe_host_python_import(real_cwd)
+        svc_hint = _probe_external_service_deps(real_cwd)
+        if svc_hint:
+            info["requires_external_services"] = True
+            info["external_service_hint"] = svc_hint
+
+    if len(_ENV_PROBE_CACHE) > 128:
+        _ENV_PROBE_CACHE.clear()
+    _ENV_PROBE_CACHE[cache_key] = dict(info)
+    return info
+
+
+def format_environment_fact_block(env_info):
+    """Render a compact Zone 2 execution fact block from ``probe_workspace_environment``."""
+    if not isinstance(env_info, dict):
+        return ""
+    lines = []
+    file_count = int(env_info.get("tracked_file_count") or 0)
+    if file_count > 0:
+        lines.append("- Workspace tracked files: ~%d" % file_count)
+    if env_info.get("has_tb_exec"):
+        lines.append(
+            "- Container wrapper `./tb_exec` is PRESENT: execute all build, test, and runtime "
+            "verification commands through `./tb_exec '<cmd>'` so work is verified inside the container."
+        )
+    if env_info.get("has_unbuilt_native_ext"):
+        lines.append(
+            "- Unbuilt C/Cython native extensions detected on host: do NOT run `setup.py build_ext`, "
+            "`pip install`, or full-suite `pytest` on the host; verify behavior with `ast.parse` syntax "
+            "checks and isolated pure-Python probes in `/tmp`."
+        )
+    elif env_info.get("host_import_error") and not env_info.get("has_tb_exec"):
+        lines.append(
+            "- Host Testbed Limitation: importing the top package on host Python fails (`%s`) because "
+            "third-party dependencies reside in the grading container, not on this host. Do NOT loop on "
+            "failing host `pytest` or `pip install`; verify changed logic via `ast.parse` syntax checks "
+            "and isolated `/tmp` unit probes that test or mock the edited helpers directly."
+            % env_info["host_import_error"]
+        )
+    if env_info.get("requires_external_services") and not env_info.get("has_tb_exec"):
+        lines.append(
+            "- Host Service Limitation: repository integration tests expect external backing services "
+            "(%s) not running on this host. Do NOT loop on full `npm test` suites; verify your changes "
+            "via `node --check` syntax validation and isolated `/tmp` unit probes."
+            % (env_info.get("external_service_hint") or "redis/db")
+        )
+    runners = ", ".join(env_info.get("runners") or ["unittest"])
+    if runners:
+        lines.append("- Available host runners: %s" % runners)
+    return "\n".join(lines)
 
 
 def _hydrate_evidence_pointers(evidence_pointers, cwd, cap_tokens=1500, model_id=None, calibrator=None):
@@ -198,6 +471,15 @@ def _build_zone2_specialist_brief(
     if extra_skills:
         sections.append(extra_skills)
 
+    if role in ("scout", "architect", "builder", "debugger"):
+        from hotfix_harness.tools.toolchain import format_recon_toolchain_header
+        sections.append(format_recon_toolchain_header(home_dir=home_dir))
+
+    if cwd and role in ("builder", "debugger"):
+        env_facts = format_environment_fact_block(probe_workspace_environment(cwd))
+        if env_facts:
+            sections.append("## Workspace Execution Environment\n" + env_facts)
+
     if cwd:
         sections.append("Workspace Root: %s" % cwd)
     return "\n\n".join(sections)
@@ -237,20 +519,31 @@ def normalize_verifier_verdict(parsed):
 
 
 def verifier_outcome(verdict):
-    """Return the plain V4a ``{passed, reason, next_action}`` dict for any verifier verdict.
+    """Return the plain ``{passed, reason, next_action, inconclusive}`` dict for a verifier verdict.
 
-    Works on normalized verdicts (``status``/``summary``/``recommended_next``) so callers in
-    the strategist never need to know which prompt shape the verifier answered with.
-    A ``partial`` verdict (no verdict produced, for example cut off at its deadline) is
-    reported as not passed with an empty ``next_action``, which callers read as inconclusive.
+    Fixes the V4c ``partial`` loop-break bug: a ``partial`` verdict that carries actionable
+    ``recommended_next`` or ``uncertainties`` is treated as an actionable failure
+    (``passed=False, inconclusive=False``) so ``run_verify_repair_rounds`` enters warm repair.
+    Only an empty non-JSON fallback with neither ``recommended_next`` nor ``uncertainties``
+    is treated as ``inconclusive=True``.
     """
     v = verdict or {}
     status = str(v.get("status") or "").strip().lower()
+    reason = str(v.get("summary") or "").strip()
+    next_action = str(v.get("recommended_next") or "").strip()
+    uncertainties = [str(u).strip() for u in (v.get("uncertainties") or []) if str(u).strip()]
+    if status == "passed":
+        return {"passed": True, "reason": reason, "next_action": "", "inconclusive": False}
+    if status == "failed":
+        return {"passed": False, "reason": reason, "next_action": next_action, "inconclusive": False}
+    if status == "partial" and (next_action or uncertainties):
+        fallback_next = next_action or ("; ".join(uncertainties))
+        return {"passed": False, "reason": reason, "next_action": fallback_next, "inconclusive": False}
     return {
-        "passed": status == "passed",
-        "reason": str(v.get("summary") or "").strip(),
-        "next_action": str(v.get("recommended_next") or "").strip(),
-        "inconclusive": status not in ("passed", "failed"),
+        "passed": False,
+        "reason": reason,
+        "next_action": next_action,
+        "inconclusive": True,
     }
 
 
@@ -444,6 +737,8 @@ def execute_specialist_loop(
     team_config=None,
     hermetic_team=False,
     stage_deadline_monotonic=None,
+    stage_token_limit=None,
+    max_iterations_override=None,
 ):
     """Instantiate a brand-new clean-room ``MEMORY()`` and run one Specialist to verdict.
 
@@ -548,6 +843,8 @@ def execute_specialist_loop(
 
     hop_caps = list(config.get("hop_max_iterations") or [40, 36, 16, 8])
     max_iters = hop_caps[min(hop, len(hop_caps) - 1)]
+    if max_iterations_override is not None and int(max_iterations_override) > 0:
+        max_iters = min(max_iters, int(max_iterations_override))
 
     acceptance_text = "; ".join(contract.get("acceptance_checks") or ["Verify objective completion."])
     if role == "verifier":
@@ -559,6 +856,16 @@ def execute_specialist_loop(
             "with a single compact JSON object:\n"
             '{"passed": true or false, "reason": "the decisive evidence, with file:line or check output", '
             '"next_action": "if failed: the one concrete fix the builder should make; otherwise empty"}'
+        ) % (contract["task_id"], role, contract["objective"], acceptance_text)
+    elif role == "scout":
+        task_prompt = (
+            "Execute Task %s (%s):\nObjective: %s\nAcceptance Checks: %s\n"
+            "Batch parallel `grep`, `ast_search`, `find`, and `read_slice` calls per turn to localize "
+            "all primary edit files AND paired cross-file callers/exports/configs/tests quickly.\n"
+            "State your localization map clearly first, then end your final message with a single "
+            "compact JSON object:\n"
+            '{"status": "completed", "summary": "concise multi-file localization map + paired callers", '
+            '"evidence": ["rel/path.py:10-80", "rel/caller.py:20-60"], "artifacts_written": [], "uncertainties": []}'
         ) % (contract["task_id"], role, contract["objective"], acceptance_text)
     else:
         task_prompt = (
@@ -596,6 +903,7 @@ def execute_specialist_loop(
         policy_engine=policy_engine,
         hook_bus=hook_bus,
         stage_deadline_monotonic=stage_deadline_monotonic,
+        stage_token_limit=stage_token_limit,
     )
 
     ephemeral_memory = agent(ephemeral_memory)
@@ -624,6 +932,9 @@ def execute_specialist_loop(
         p_tok = int(thought_usage.get("prompt_tokens") or thought_usage.get("input_tokens") or 0)
         c_tok = int(thought_usage.get("completion_tokens") or thought_usage.get("output_tokens") or 0)
         ca_tok = int(thought_usage.get("cached_tokens") or 0)
+        ledger = (config or {}).get("trial_token_ledger")
+        if isinstance(ledger, dict):
+            ledger["total"] = int(ledger.get("total") or 0) + p_tok + c_tok
         combined_stats["calls"] += 1
         combined_stats["prompt_tokens"] += p_tok
         combined_stats["completion_tokens"] += c_tok
@@ -664,17 +975,16 @@ def continue_warm_specialist_loop(
     max_extra_iters=6,
     calibrator=None,
     stage_deadline_monotonic=None,
+    stage_token_limit=None,
 ):
     """Continue an existing specialist ``MMUAgent`` + ``MEMORY`` in-place to preserve KV cache.
 
     Appends one warm ``user`` repair directive at the tail of the existing Zone-3 history
-    so Tier-1 deterministic check failures are fixed inside the builder's warm prefix
-    rather than spawning a cold-prefix debugger specialist.
+    so Tier-1 deterministic check failures and Completion Critic findings are fixed inside
+    the builder's warm prefix rather than spawning a cold-prefix debugger specialist.
     """
     before_stats = dict(agent.stats)
-    # V4a: the repair runs under its own stage deadline; reset the per-run nudge counters
-    # so green closure can fire again for edits made during this repair pass.
-    agent.set_stage_deadline(stage_deadline_monotonic)
+    agent.set_stage_deadline(stage_deadline_monotonic, token_limit=stage_token_limit)
     agent.green_closure_nudges = 0
     memory.add_msg("user", str(repair_prompt or "").strip())
 
@@ -719,6 +1029,9 @@ def continue_warm_specialist_loop(
         p_tok = int(thought_usage.get("prompt_tokens") or thought_usage.get("input_tokens") or 0)
         c_tok = int(thought_usage.get("completion_tokens") or thought_usage.get("output_tokens") or 0)
         ca_tok = int(thought_usage.get("cached_tokens") or 0)
+        ledger = (config or {}).get("trial_token_ledger")
+        if isinstance(ledger, dict):
+            ledger["total"] = int(ledger.get("total") or 0) + p_tok + c_tok
         delta_stats["calls"] += 1
         delta_stats["prompt_tokens"] += p_tok
         delta_stats["completion_tokens"] += c_tok

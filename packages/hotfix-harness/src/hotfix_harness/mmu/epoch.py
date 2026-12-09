@@ -262,8 +262,10 @@ def run_epoch_rollover(
     memory.set_var("_mmu_epoch", next_epoch, desc="Active 50k MMU cache epoch index")
     memory.set_var("_mmu_zone3_start_idx", new_start_idx, desc="Start index of active Zone 3 messages")
     memory.set_var("_mmu_epoch_checkpoint", checkpoint_dict, desc="Structured checkpoint of prior epochs")
-    # Clear frozen Zone 2 snapshot so the new epoch captures the latest upserted beliefs.
-    memory.set_var("_mmu_zone2_frozen", None, desc="Epoch-pinned Zone 2 snapshot")
+    # Keep Zone 2 frozen across epoch rollovers by default so Zone 1 + Zone 2 prefix bytes
+    # remain warm in provider KV cache while new beliefs live inside _mmu_epoch_checkpoint.
+    if not bool(config.get("freeze_zone2_across_epochs", True)):
+        memory.set_var("_mmu_zone2_frozen", None, desc="Epoch-pinned Zone 2 snapshot")
     return checkpoint_dict
 
 

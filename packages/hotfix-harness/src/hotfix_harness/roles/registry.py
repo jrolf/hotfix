@@ -29,6 +29,9 @@ TOOL_ALIAS_MAP = {
     "glob": "find",
     "ls": "ls",
     "repo_map": "repo_map",
+    "repo_outline": "repo_outline",
+    "ast_search": "ast_search",
+    "ast-grep": "ast_search",
     "search_artifact": "search_artifact",
     "edit": "edit",
     "write": "write",
@@ -74,6 +77,21 @@ def _parse_budget_share(val):
     return None
 
 
+VALID_DELEGATION_AUTHORITIES = ("none", "readonly", "tactical_mutating")
+
+
+def _infer_delegation_authority(raw_authority, direct_mutation, subdelegations):
+    """Normalize or infer ``delegation_authority`` separately from ``direct_mutation``."""
+    explicit = str(raw_authority or "").strip().lower()
+    if explicit in VALID_DELEGATION_AUTHORITIES:
+        return explicit
+    if not subdelegations:
+        return "none"
+    if direct_mutation or any(child in ("builder", "debugger") for child in subdelegations):
+        return "tactical_mutating"
+    return "readonly"
+
+
 def _parse_agent_file(path, source_scope="builtin"):
     """Parse one Markdown agent spec into a normalized plain dict."""
     try:
@@ -97,15 +115,26 @@ def _parse_agent_file(path, source_scope="builtin"):
     if not norm_tools:
         norm_tools = ["read_slice", "grep", "find", "ls"]
 
-    mutating = bool(meta.get("mutating", any(t in ("edit", "write", "bash_scoped") for t in norm_tools)))
+    default_mut = any(t in ("edit", "write", "bash_scoped") for t in norm_tools)
+    if "direct_mutation" in meta:
+        direct_mutation = bool(meta.get("direct_mutation"))
+    else:
+        direct_mutation = bool(meta.get("mutating", default_mut))
     subdelegations = _to_list(meta.get("allowed_subdelegations"))
+    delegation_authority = _infer_delegation_authority(
+        meta.get("delegation_authority"),
+        direct_mutation=direct_mutation,
+        subdelegations=subdelegations,
+    )
     desc = str(meta.get("description") or "").strip() or first_summary_line(body)
 
     return {
         "name": name,
         "description": desc,
         "tools": norm_tools,
-        "mutating": mutating,
+        "mutating": direct_mutation,
+        "direct_mutation": direct_mutation,
+        "delegation_authority": delegation_authority,
         "allowed_subdelegations": subdelegations,
         "max_output_tokens": int(meta.get("max_output_tokens") or 3072),
         "reasoning_effort": str(meta.get("reasoning_effort") or "low").strip().lower(),
@@ -139,14 +168,26 @@ class AgentRegistry:
                 norm_tools.append(mapped)
         if not norm_tools:
             norm_tools = ["read_slice", "grep", "find", "ls"]
-        mutating = bool(raw.get("mutating", any(t in ("edit", "write", "bash_scoped") for t in norm_tools)))
+        default_mut = any(t in ("edit", "write", "bash_scoped") for t in norm_tools)
+        if "direct_mutation" in raw:
+            direct_mutation = bool(raw.get("direct_mutation"))
+        else:
+            direct_mutation = bool(raw.get("mutating", default_mut))
+        subdelegations = _to_list(raw.get("allowed_subdelegations"))
+        delegation_authority = _infer_delegation_authority(
+            raw.get("delegation_authority"),
+            direct_mutation=direct_mutation,
+            subdelegations=subdelegations,
+        )
         sys_prompt = str(raw.get("system_prompt") or raw.get("body") or "").strip()
         return {
             "name": str(name).strip().lower(),
             "description": str(raw.get("description") or "").strip() or first_summary_line(sys_prompt),
             "tools": norm_tools,
-            "mutating": mutating,
-            "allowed_subdelegations": _to_list(raw.get("allowed_subdelegations")),
+            "mutating": direct_mutation,
+            "direct_mutation": direct_mutation,
+            "delegation_authority": delegation_authority,
+            "allowed_subdelegations": subdelegations,
             "max_output_tokens": int(raw.get("max_output_tokens") or 3072),
             "reasoning_effort": str(raw.get("reasoning_effort") or "low").strip().lower(),
             "dormant": bool(raw.get("dormant", False)),
@@ -222,11 +263,25 @@ class AgentRegistry:
         return [self._agents[n] for n in self.list_names(include_dormant=include_dormant)]
 
     def is_mutating(self, name):
-        """Return True if role ``name`` is allowed to mutate repository files."""
+        """Return True if role ``name`` holds ``direct_mutation`` authority on workspace files."""
         spec = self.get(name)
         if spec is None:
             return False
-        return bool(spec.get("mutating"))
+        return bool(spec.get("direct_mutation", spec.get("mutating")))
+
+    def direct_mutation(self, name):
+        """Return True if role ``name`` directly mutates repository files."""
+        return self.is_mutating(name)
+
+    def delegation_authority(self, name):
+        """Return ``'none' | 'readonly' | 'tactical_mutating'`` for ``name``."""
+        r = str(name or "").strip().lower()
+        if r == "strategist":
+            return "tactical_mutating"
+        spec = self.get(r)
+        if spec is None:
+            return "none"
+        return str(spec.get("delegation_authority") or "none")
 
     def budget_share(self, name):
         """Return the agent's reserved ``budget_share`` fraction, or ``None`` when flexible."""

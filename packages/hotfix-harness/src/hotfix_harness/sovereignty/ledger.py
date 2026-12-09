@@ -23,8 +23,8 @@ def _compute_entry_hash(prev_hash, record_without_hash):
 class AuditLedger:
     """Append-only tamper-evident SHA-256 chained audit log stored as JSONL."""
 
-    def __init__(self, path=None):
-        self.path = path or os.path.join(hotfix_home(), "audit_ledger.jsonl")
+    def __init__(self, path=None, home_dir=None):
+        self.path = path or os.path.join(home_dir or hotfix_home(), "audit_ledger.jsonl")
         self._lock = threading.Lock()
 
     def _last_hash_and_seq(self):

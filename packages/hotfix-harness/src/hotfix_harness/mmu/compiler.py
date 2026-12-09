@@ -75,8 +75,14 @@ def _collect_pinned_beliefs(memory):
     return "Pinned Beliefs:\n" + "\n".join(lines[:20])
 
 
-def _build_zone1_system(role_spec, zone1_cap, tool_tokens, model_id=None, calibrator=None):
-    """Assemble the 100% project-independent Zone 1 ``cached_system`` message."""
+def _build_zone1_system(role_spec, zone1_cap, tool_tokens, model_id=None, calibrator=None, memory=None):
+    """Assemble the 100% project-independent Zone 1 ``cached_system`` message.
+
+    Once compiled on Turn 1 for a given ``(disposition, seed_skill, zone1_cap)``, the exact
+    system prompt string is frozen on ``memory`` (``_mmu_zone1_frozen``) so online
+    ``TokenCalibrator.observe()`` EMA updates on subsequent turns NEVER shift the truncation
+    boundary of ``messages[0]`` and invalidate the entire provider KV cache at token ~2,176.
+    """
     disposition = str((role_spec or {}).get("disposition") or "You are a focused software engineering agent.").strip()
     seed_skill = str((role_spec or {}).get("seed_skill") or "").strip()
     if seed_skill:
@@ -84,8 +90,16 @@ def _build_zone1_system(role_spec, zone1_cap, tool_tokens, model_id=None, calibr
     else:
         combined = disposition
 
-    text_budget = max(256, int(zone1_cap) - int(tool_tokens))
+    sig = hashlib.sha256(("%d:%s" % (int(zone1_cap), combined)).encode("utf-8")).hexdigest()[:16]
+    if memory is not None and hasattr(memory, "get_var"):
+        cached_pair = memory.get_var("_mmu_zone1_frozen")
+        if isinstance(cached_pair, dict) and cached_pair.get("sig") == sig and isinstance(cached_pair.get("text"), str):
+            return cached_system(cached_pair["text"])
+
+    text_budget = max(1200, int(zone1_cap) - int(tool_tokens))
     trimmed = _truncate_to_token_cap(combined, text_budget, model_id=model_id, calibrator=calibrator)
+    if memory is not None and hasattr(memory, "set_var"):
+        memory.set_var("_mmu_zone1_frozen", {"sig": sig, "text": trimmed}, desc="Frozen Zone 1 system prompt")
     return cached_system(trimmed)
 
 
@@ -183,17 +197,19 @@ def _project_zone3_messages(
     start_idx = int(memory.get_var("_mmu_zone3_start_idx") or 0)
     active = [copy.deepcopy(m) for m in all_msgs[start_idx:]]
 
-    last_user_idx = -1
-    for idx, msg in enumerate(active):
-        if msg.get("role") == "user":
-            last_user_idx = idx
-
-    for idx, msg in enumerate(active):
-        if msg.get("role") != "assistant":
-            continue
-        in_open_turn = idx > last_user_idx
-        if not (preserve_intra_turn_reasoning and in_open_turn):
-            msg.pop("reasoning", None)
+    # V5b prefix-cache immutability law: NEVER condition historical assistant message
+    # fields on ``last_user_idx``. Toggling ``reasoning`` when a mid-run user nudge
+    # (green closure, ceiling recovery, no-draft re-entry, or warm repair) enters
+    # ``MEMORY`` retroactively mutates Turn 1's wire bytes (and server-side Qwen Jinja
+    # ``<think>`` rendering), collapsing KV cache back to Zone 1 (~2.1k tokens).
+    # Stripping ``reasoning`` / ``reasoning_content`` uniformly from all projected
+    # Zone 3 assistant turns keeps prompt growth lean and 100% prefix-immutable.
+    strip_reasoning = bool(cfg.get("strip_historical_reasoning", True)) or (not preserve_intra_turn_reasoning)
+    if strip_reasoning:
+        for msg in active:
+            if msg.get("role") == "assistant":
+                msg.pop("reasoning", None)
+                msg.pop("reasoning_content", None)
 
     snipped_count = 0
     if not bool(cfg.get("append_only_zone3", True)):
@@ -352,6 +368,7 @@ def compile_four_zone_frame(
         tool_tokens=tool_tokens,
         model_id=model_id,
         calibrator=cal,
+        memory=memory,
     )
     zone1_tokens = tool_tokens + cal.estimate_message(zone1_msg, model_id=model_id)
 

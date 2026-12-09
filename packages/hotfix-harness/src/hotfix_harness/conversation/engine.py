@@ -90,6 +90,7 @@ class SessionEngine:
 
     def __init__(self, session, sessions_dir=None):
         self.session = session
+        session._bound_engine = self
         self.sessions_dir = sessions_dir
         self.listeners = []
         self.turns = 0
@@ -218,6 +219,8 @@ class SessionEngine:
     def _run_one(self, message):
         """Run exactly one Strategist turn, persist it, and emit ``tfc_turn_result``."""
         self.session.cancel_event.clear()
+        if hasattr(self.session, "intercept_pending_answer"):
+            message = self.session.intercept_pending_answer(message)
         cost_before = self.session.aggregate_metrics()["total_cost_usd"]
         self._dispatch({"type": "hotfix_user_message", "text": message})
 
@@ -399,7 +402,7 @@ class SessionEngine:
                 save_user_settings({"default_harness": "latest"})
             self.pending_switch = None
             return {"id": "latest", "switched": False}
-        builds = list_tfc_harnesses()
+        builds = list_tfc_harnesses(home_dir=getattr(self.session, "home_dir", None))
         target = None
         if wanted != "latest":
             for build in builds:
@@ -420,6 +423,7 @@ class SessionEngine:
         self.pending_switch = {
             "id": target["id"],
             "bin": target["bin"],
+            "pythonpath": target.get("pythonpath") or "",
             "session_id": self.session.session_id if saved else "",
             "mode": self.session.mode,
         }
@@ -427,6 +431,7 @@ class SessionEngine:
             "type": "harness_switch",
             "target": target["id"],
             "bin": target["bin"],
+            "pythonpath": target.get("pythonpath") or "",
             "sessionId": self.pending_switch["session_id"],
             "mode": self.pending_switch["mode"],
         })

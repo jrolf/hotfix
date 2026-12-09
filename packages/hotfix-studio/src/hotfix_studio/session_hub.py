@@ -487,6 +487,10 @@ class JsonlDriver:
             emit("notice", {"level": str(rec.get("level") or "info"), "text": str(rec.get("text") or "")})
             return
 
+        if rtype == "harness_switch" and hasattr(self, "_handle_harness_switch"):
+            self._handle_harness_switch(rec)
+            return
+
         if rtype.startswith(JSONL_PASSTHROUGH_PREFIXES):
             emit("harness", {"event": rec})
 
@@ -624,7 +628,37 @@ class HotfixDriver(JsonlDriver):
         resume_id = str(self.ctx.get("resume_session_id") or "").strip()
         if resume_id:
             cmd.extend(["--resume", resume_id])
-        return cmd, dict(os.environ)
+        env = dict(os.environ)
+        forged_pp = str(self.ctx.get("forged_pythonpath") or "").strip()
+        if forged_pp:
+            existing_pp = env.get("PYTHONPATH", "")
+            env["PYTHONPATH"] = forged_pp + ((os.pathsep + existing_pp) if existing_pp else "")
+        return cmd, env
+
+    def _handle_harness_switch(self, rec):
+        """Hot-restart the RPC child against a forged or sibling Hotfix version."""
+        target = str(rec.get("target") or "")
+        sid = str(rec.get("sessionId") or self.session_id or "")
+        pp = str(rec.get("pythonpath") or "")
+        if sid:
+            self.ctx["resume_session_id"] = sid
+            self.session_id = sid
+        if pp:
+            self.ctx["forged_pythonpath"] = pp
+        if rec.get("mode"):
+            self.mode = normalize_mode(rec.get("mode"))
+        old_child = self._child
+        self._closing = True
+        try:
+            if old_child is not None:
+                old_child.close()
+        finally:
+            self._closing = False
+        self.start()
+        self.ctx["emit"](
+            "notice",
+            {"level": "info", "text": "Switched active Hotfix runtime to %s." % (target or "selected version")},
+        )
 
 
 class AcpDriver:

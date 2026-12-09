@@ -299,7 +299,7 @@ def _streamed_text(records):
 
 CONVERSATION_SCRIPT = [
     ("What does calc.py do?", [
-        _call("s1", "read_slice", {"path": "calc.py"}),
+        _call("s1", "repo_outline", {"path": "."}),
         _final("calc.py defines add(a, b), which returns a + b, and a module constant RATE = 1."),
     ]),
     ("Does it handle floats?", [
@@ -360,19 +360,20 @@ class V4bConversationTests(unittest.TestCase):
             self.assertEqual(state["mode"], "agent")
             self.assertTrue(state["sessionId"])
 
-            # 1. A repository question: the Strategist reads the file itself and answers.
+            # 1. A repository question: Depth 0 Strategist uses bounded repo_outline (<1.5k tokens).
             recs = rpc.turn("What does calc.py do?")
             self.assertIn("defines add(a, b)", _final_reply(recs))
             self.assertIn("defines add(a, b)", _streamed_text(recs))
             tool_starts = [r for r in recs if r.get("type") == "tool_execution_start"]
-            self.assertEqual([r["toolName"] for r in tool_starts], ["read_slice"])
+            self.assertEqual([r["toolName"] for r in tool_starts], ["repo_outline"])
             self.assertEqual(tool_starts[0]["hop"], 0)
             self.assertFalse([r for r in recs if r.get("type") == "tfc_delegation_node"])
             self.assertIn("RATE = 1", _read(tmp, "calc.py"))
             offered = llm.strategist_calls[0]["tools"]
-            for name in ("read_slice", "grep", "find", "ls", "repo_map", "delegate_task", "ask_user"):
+            for name in ("repo_outline", "delegate_task", "ask_user"):
                 self.assertIn(name, offered)
-            self.assertNotIn("edit", offered)
+            for stripped in ("read_slice", "grep", "find", "ls", "edit"):
+                self.assertNotIn(stripped, offered)
 
             # 2. A dependent follow-up: the previous answer is in the Strategist's memory.
             recs = rpc.turn("Does it handle floats?")
@@ -535,7 +536,7 @@ class V4bEngineGuaranteeTests(unittest.TestCase):
 
 PLAN_SCRIPT = [
     ("Plan the RATE change", [
-        _call("p1", "read_slice", {"path": "calc.py"}),
+        _call("p1", "repo_outline", {"path": "."}),
         _call("p2", "propose_plan", {
             "title": "Set RATE to 2",
             "overview": "One constant in calc.py changes.",
@@ -563,11 +564,11 @@ class V4bYoloAndPlanModeTests(unittest.TestCase):
     """Interactive sessions are YOLO by default; plan mode researches, proposes, then builds."""
 
     def _policy_ask_turn(self, extra_config=None):
-        """Run one read-only turn with a policy rule that says ``ask`` for ``read_slice``."""
+        """Run one read-only turn with a policy rule that says ``ask`` for ``repo_outline``."""
         tmp = tempfile.mkdtemp()
         _make_repo(tmp)
         sess = _make_session(tmp, ScriptedConversationLLM(CONVERSATION_SCRIPT), extra_config)
-        sess.policy_engine.inline_policy = {"ask": [{"tool": "read_slice", "reason": "review reads"}]}
+        sess.policy_engine.inline_policy = {"ask": [{"tool": "repo_outline", "reason": "review reads"}]}
         sess.policy_engine.reload()
         engine = SessionEngine(sess)
         events = []

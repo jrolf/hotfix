@@ -7,6 +7,14 @@ import sys
 import threading
 
 from hotfix_coder import __version__
+from hotfix_coder.onboarding import (
+    check_model_readiness,
+    classify_turn_failure,
+    format_cli_readiness_help,
+    format_plain_failure,
+    list_local_provider_options,
+    run_cli_setup_wizard,
+)
 from hotfix_harness.__main__ import run_self_check
 from hotfix_harness.config import load_config
 from hotfix_harness.conversation import INTERACTIVE_CONFIG, SessionEngine
@@ -89,6 +97,14 @@ def main(argv=None):
 
     if raw_args and raw_args[0] == "studio":
         return _dispatch_studio(raw_args[1:])
+
+    if raw_args and raw_args[0] in ("setup", "onboard"):
+        if any(flag in raw_args[1:] for flag in ("-h", "--help")):
+            print("Usage: hotfix setup\nInteractive setup for OpenRouter API keys or local OpenAI-compatible model servers.")
+            return 0
+        cfg = load_config(cwd=cwd)
+        res = run_cli_setup_wizard(config=cfg, cwd=cwd)
+        return 0 if res.get("configured") else 1
 
     mgmt = ("secrets", "trust", "inbox", "chron", "ledger", "migrate-tfc", "import", "evolve", "team")
     if raw_args and raw_args[0] in mgmt:
@@ -192,14 +208,39 @@ def main(argv=None):
 
     prompt_text = args.print_prompt or (" ".join(args.prompt_words).strip() if args.prompt_words else "")
     if prompt_text:
+        readiness = check_model_readiness(engine, probe_local=True)
+        if not readiness.get("ready", True):
+            local_opts = list_local_provider_options(config=config, probe=True, cwd=cwd)
+            if args.mode == "json":
+                payload = {
+                    "type": "turn_result",
+                    "ok": False,
+                    "error": readiness.get("headline") or "Model connection needed.",
+                    "onboarding": readiness,
+                }
+                sys.stdout.write(json.dumps(payload, sort_keys=True) + "\n")
+                sys.stdout.flush()
+            else:
+                sys.stderr.write(format_cli_readiness_help(readiness, local_opts) + "\n")
+            return 1
+
         out = engine.run_turn_sync(prompt_text)
         if out.get("suspended"):
             InboxStore().enqueue_suspended(session.memory, cwd=cwd, session_id=session.session_id)
+        failure = classify_turn_failure(
+            reply=out.get("reply") or "",
+            error=out.get("error") or "",
+            config=config,
+            cwd=cwd,
+        )
         if args.mode == "json":
             sys.stdout.write(json.dumps({"type": "turn_result", **out}, sort_keys=True, default=str) + "\n")
             sys.stdout.flush()
-        else:
-            print(out.get("reply") or "")
+            return 1 if failure is not None else 0
+        if failure is not None:
+            sys.stderr.write(format_plain_failure(failure) + "\n")
+            return 1
+        print(out.get("reply") or "")
         return 0
 
     use_repl = args.repl or args.plain or not (sys.stdin.isatty() and sys.stdout.isatty())

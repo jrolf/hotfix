@@ -54,6 +54,16 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Markdown, OptionList, Rule, Static, TextArea
 from textual.widgets.option_list import Option
 
+from hotfix_coder import __version__
+from hotfix_coder.onboarding import (
+    check_model_readiness,
+    classify_turn_failure,
+    list_local_provider_options,
+    provider_readiness_map,
+    save_custom_local_provider,
+    uses_runtime_llm_builder,
+    verify_provider_connection,
+)
 from hotfix_coder.rich_repl import (
     GLYPHS,
     HIDDEN_TOOLS,
@@ -65,7 +75,12 @@ from hotfix_coder.rich_repl import (
     first_line,
     format_tokens,
 )
-from hotfix_harness.config import is_project_meta_path, list_tfc_harnesses, project_root
+from hotfix_harness.config import (
+    assert_policy_safe_provider,
+    is_project_meta_path,
+    list_tfc_harnesses,
+    project_root,
+)
 from hotfix_harness.sovereignty.credentials import (
     clear_credential,
     describe_credentials,
@@ -80,10 +95,18 @@ MODE_ORDER = ("agent", "plan", "auto", "ask")
 THINKING_CYCLE = ("off", "low", "medium", "high")
 COLUMN_WIDTH = 108
 SPINNER_FRAMES = "\u280b\u2819\u2839\u2838\u283c\u2834\u2826\u2827\u2807\u280f"
-KEY_HINTS = "Enter send \u00b7 Shift+Enter newline \u00b7 Shift+Tab mode \u00b7 Ctrl+P model \u00b7 Ctrl+R think \u00b7 Ctrl+Y theme"
+KEY_HINTS = "Enter send \u00b7 Shift+Enter newline \u00b7 Shift+Tab mode \u00b7 Ctrl+P model \u00b7 Ctrl+K setup/keys \u00b7 Ctrl+Y theme"
 # Keys that mean "newline, not send". Apple Terminal sends a plain Enter for Shift+Enter unless
 # the profile maps it (see README); Alt/Option+Enter and Ctrl+J always work.
 NEWLINE_KEYS = ("shift+enter", "alt+enter", "meta+enter", "ctrl+enter", "ctrl+j")
+
+
+def _resolve_version_tag():
+    """Return the version label shown beside the Hotfix brand in the top bar and welcome card."""
+    folder = os.path.basename(project_root())
+    if folder.startswith("tf-coder-"):
+        return folder[len("tf-coder-"):]
+    return __version__
 
 
 
@@ -311,7 +334,7 @@ class AgentTurn(Vertical):
 
     def compose(self):
         with Horizontal(classes="msghead"):
-            yield Tag("TFC", classes="who tfctag")
+            yield Tag("HOTFIX", classes="who tfctag")
             yield CopyLink(self.raw_text)
 
     def raw_text(self):
@@ -388,6 +411,37 @@ class QuestionCard(Vertical):
             button.disabled = True
 
 
+class RecoveryCard(Vertical):
+    """Structured plain-English card rendered when a model or API call fails for lack of connection.
+
+    Replaces raw ``(No reply: ... HTTP 401: {...})`` error dumps with a readable diagnosis,
+    concrete steps, and interactive buttons that open the masked credential / local-server
+    setup flow directly in place.
+    """
+
+    def __init__(self, failure):
+        super().__init__(classes="card errorcard recovery")
+        self._failure = dict(failure or {})
+        self.border_title = str(self._failure.get("title") or "Model Connection Needed")
+
+    def compose(self):
+        summary = str(self._failure.get("summary") or "The model request could not be completed.")
+        yield Static(Text(summary, style="bold " + PALETTE["agent_text"]), classes="recovery-summary")
+        for step in self._failure.get("steps") or []:
+            yield Static(Text("  %s %s" % (GLYPHS["dot"], step), style=PALETTE["muted"]), classes="recovery-step")
+        technical = str(self._failure.get("technical") or "").strip()
+        if technical:
+            yield Static(Text("  " + technical, style=PALETTE["faint"]), classes="recovery-tech")
+        actions = list(self._failure.get("actions") or [])
+        if actions:
+            with Horizontal(classes="recovery-actions"):
+                for index, act in enumerate(actions):
+                    slot = str(act.get("secret_slot") or "")
+                    btn_name = "recovery:%s:%s" % (act.get("id") or "setup", slot)
+                    variant = "primary" if index == 0 else "default"
+                    yield Button(str(act.get("label") or "Configure"), name=btn_name, variant=variant, classes="recovery-btn")
+
+
 class ModelPickerModal(ModalScreen):
     """Modal picker for switching the active model from the catalog or by custom ID.
 
@@ -400,12 +454,13 @@ class ModelPickerModal(ModalScreen):
         Binding("escape", "cancel", "Cancel", priority=True),
     ]
 
-    def __init__(self, models, current_provider, current_model, parse_target):
+    def __init__(self, models, current_provider, current_model, parse_target, readiness_by_provider=None):
         super().__init__()
         self._models = list(models)
         self._current_provider = str(current_provider or "")
         self._current_model = str(current_model or "")
         self._parse_target = parse_target
+        self._readiness_by_provider = dict(readiness_by_provider or {})
         self._visible_targets = []
 
     def compose(self):
@@ -450,6 +505,9 @@ class ModelPickerModal(ModalScreen):
             row.append(full_id, style=("bold " + PALETTE["heading"]) if is_active else PALETTE["agent_text"])
             if item["name"] and item["name"] != item["id"]:
                 row.append("  " + item["name"], style=PALETTE["muted"])
+            prov_info = self._readiness_by_provider.get(item["provider"])
+            if prov_info and not prov_info.get("ready"):
+                row.append("  [%s]" % prov_info["badge"], style=PALETTE["warn"])
             option_list.add_option(Option(row))
             self._visible_targets.append((item["provider"], item["id"]))
 
@@ -655,8 +713,9 @@ class KeysModal(ModalScreen):
     """List of every credential slot with its status; pick one to set, replace, or clear it.
 
     Rows come from ``describe_credentials`` (built-in slots, ``$VAR`` placeholders in the MCP
-    configs, and anything already in secrets.json). The last row adds a custom key. Values are
-    only ever typed into ``KeyEditModal`` and written to secrets.json; this list shows status.
+    configs, and anything already in secrets.json). The top row opens guided two-path model
+    setup; the last row adds a custom key. Values are only ever typed into ``KeyEditModal``
+    and written to secrets.json; this list shows status.
     """
 
     BINDINGS = [Binding("escape", "cancel", "Close", priority=True)]
@@ -672,7 +731,7 @@ class KeysModal(ModalScreen):
             yield Static(Text(GLYPHS["brand"] + " API credentials"), id="keys-title")
             yield OptionList(id="keys-list")
             yield Static(
-                Text("Enter set/replace \u00b7 Esc close \u00b7 file: %s \u00b7 CLI: tfc secrets set <NAME>" % secrets_file_path()),
+                Text("Enter set/replace \u00b7 Esc close \u00b7 file: %s \u00b7 CLI: hotfix secrets set <NAME>" % secrets_file_path()),
                 id="keys-hint",
             )
 
@@ -685,6 +744,10 @@ class KeysModal(ModalScreen):
         option_list.clear_options()
         self._rows = describe_credentials(cwd=self._cwd, trusted=is_repo_trusted(self._cwd))
         self._targets = []
+        option_list.add_option(
+            Option(Text("  " + GLYPHS["brand"] + " Guided model setup (OpenRouter or Local Server)", style="bold " + PALETTE["accent"]))
+        )
+        self._targets.append("setup")
         category = None
         for row in self._rows:
             if row["category"] != category:
@@ -698,6 +761,8 @@ class KeysModal(ModalScreen):
                 line.append("  %s %s" % (row["source"], row["masked_hint"]), style=PALETTE["muted"])
             else:
                 line.append("not set", style=PALETTE["faint"])
+            if row.get("purpose"):
+                line.append("  \u00b7 %s" % row["purpose"], style=PALETTE["faint"])
             option_list.add_option(Option(line))
             self._targets.append(row)
         option_list.add_option(Option(Text("  + Add custom key", style=PALETTE["accent"])))
@@ -707,6 +772,9 @@ class KeysModal(ModalScreen):
     def on_option_list_option_selected(self, event):
         target = self._targets[event.option_index]
         if target is None:
+            return
+        if target == "setup":
+            self.dismiss("open_setup")
             return
         if target == "add":
             modal = KeyEditModal()
@@ -731,6 +799,370 @@ class KeysModal(ModalScreen):
         if message:
             self.query_one("#keys-hint", Static).update(Text(message, style=PALETTE["accent"]))
         self.query_one("#keys-list", OptionList).focus()
+
+    def action_cancel(self):
+        self.dismiss(None)
+
+
+class SetupModal(ModalScreen):
+    """Two-path Step-0 model onboarding screen: OpenRouter cloud catalog vs. Local Model Server.
+
+    Holds no plaintext secret in transcript memory: API keys are entered in masked ``password=True``
+    fields, verified against the target endpoint, and saved straight to mode-0600 ``secrets.json``.
+    Dismisses with ``{"configured": True, "provider": str, "model": str}`` or ``None``.
+    """
+
+    BINDINGS = [
+        Binding("escape", "cancel", "Cancel", priority=True),
+    ]
+
+    def __init__(self, engine, initial_tab="openrouter", pending_message=""):
+        super().__init__()
+        self._engine = engine
+        self._active_tab = "local" if initial_tab == "local" else "openrouter"
+        self._queued_user_prompt = str(pending_message or "").strip()
+        self._or_models = [
+            row for row in engine.list_models()
+            if row.get("provider") == "openrouter"
+        ]
+        self._local_options = list_local_provider_options(
+            config=engine.session.config,
+            probe=True,
+            cwd=engine.session.cwd,
+        )
+        self._allow_offline_or = False
+        self._allow_offline_local = False
+
+    def compose(self):
+        any_live = any(opt.get("ready") for opt in self._local_options)
+        local_tab_label = "2 \u00b7 Local Model Server (LIVE)" if any_live else "2 \u00b7 Local Model Server"
+        with Vertical(id="setup-dialog"):
+            yield Static(Text(GLYPHS["brand"] + " Connect an AI Model"), id="setup-title")
+            if self._queued_user_prompt:
+                yield Static(
+                    Text("Once connected, Hotfix will automatically send your queued message.", style=PALETTE["accent"]),
+                    id="setup-pending-note",
+                )
+            if any_live:
+                top_live = [opt for opt in self._local_options if opt.get("ready")][0]
+                live_model = (", serving %s" % top_live["detected_models"][0]) if top_live["detected_models"] else ""
+                yield Static(
+                    Text(
+                        "%s Live local server detected: %s (%s%s)"
+                        % (GLYPHS["ok"], top_live["name"], top_live["base_url"], live_model),
+                        style=PALETTE["ok"],
+                    ),
+                    id="setup-live-banner",
+                )
+
+            with Horizontal(id="setup-tabs"):
+                yield Button("1 \u00b7 OpenRouter (Cloud API)", id="setup-tab-or", variant="primary")
+                yield Button(local_tab_label, id="setup-tab-local")
+
+            with Vertical(id="setup-or-pane"):
+                yield Static(
+                    Text(
+                        "One API key unlocks Qwen 4, DeepSeek, GLM-5.3, Claude, and GPT routes.\n"
+                        "Get a key at https://openrouter.ai/keys \u00b7 Saved locally in %s (mode 0600)."
+                        % secrets_file_path(),
+                        style=PALETTE["muted"],
+                    ),
+                    classes="setup-lead",
+                )
+                yield Input(
+                    placeholder="Paste OPENROUTER_API_KEY (sk-or-..., hidden)",
+                    password=True,
+                    id="setup-or-key",
+                )
+                yield OptionList(id="setup-or-models")
+                with Horizontal(classes="setup-buttons"):
+                    yield Button("Verify & Connect", id="setup-or-save", variant="primary")
+                    yield Button("Use Local Model Instead", id="setup-go-local")
+                    yield Button("Cancel", id="setup-or-cancel")
+
+            with Vertical(id="setup-local-pane"):
+                yield Static(
+                    Text(
+                        "Connect directly to a local OpenAI-compatible server (MLX, vLLM, SGLang, llama.cpp, Ollama, or custom URL).",
+                        style=PALETTE["muted"],
+                    ),
+                    classes="setup-lead",
+                )
+                yield OptionList(id="setup-local-list")
+                yield Input(placeholder="Base URL, e.g. http://localhost:8741/v1", id="setup-local-url")
+                yield Input(placeholder="Model ID (e.g. default or qwen4)", id="setup-local-model")
+                yield Input(
+                    placeholder="Optional local API key (leave blank unless server requires auth)",
+                    password=True,
+                    id="setup-local-key",
+                )
+                with Horizontal(classes="setup-buttons"):
+                    yield Button("Test & Connect", id="setup-local-save", variant="primary")
+                    yield Button("Rescan Ports", id="setup-local-rescan")
+                    yield Button("Cancel", id="setup-local-cancel")
+
+            yield Static(
+                Text("Enter verify & save \u00b7 Up/Down pick model \u00b7 Esc cancel", style=PALETTE["faint"]),
+                id="setup-status",
+            )
+
+    def on_mount(self):
+        self._populate_or_models()
+        self._populate_local_list()
+        self._set_tab(self._active_tab)
+
+    def _populate_or_models(self):
+        option_list = self.query_one("#setup-or-models", OptionList)
+        option_list.clear_options()
+        current_mod = str(self._engine.session.config.get("default_model") or "")
+        highlight_idx = 0
+        for idx, item in enumerate(self._or_models):
+            is_cur = item["id"] == current_mod
+            if is_cur:
+                highlight_idx = idx
+            row = Text(no_wrap=True, overflow="ellipsis")
+            row.append("* " if is_cur else "  ", style=PALETTE["ok"] if is_cur else PALETTE["faint"])
+            row.append(item["id"], style=("bold " + PALETTE["heading"]) if is_cur else PALETTE["agent_text"])
+            if item.get("name") and item["name"] != item["id"]:
+                row.append("  " + item["name"], style=PALETTE["muted"])
+            option_list.add_option(Option(row))
+        if self._or_models:
+            option_list.highlighted = highlight_idx
+
+    def _populate_local_list(self):
+        option_list = self.query_one("#setup-local-list", OptionList)
+        option_list.clear_options()
+        for opt in self._local_options:
+            row = Text(no_wrap=True, overflow="ellipsis")
+            if opt.get("ready"):
+                row.append("\u25cf LIVE     ", style="bold " + PALETTE["ok"])
+            elif opt.get("auth_required"):
+                row.append("\u25cb AUTH     ", style=PALETTE["warn"])
+            else:
+                row.append("\u25cb offline  ", style=PALETTE["faint"])
+            row.append("%-26s " % opt["name"], style=PALETTE["agent_text"])
+            row.append(opt["base_url"], style=PALETTE["muted"])
+            if opt.get("detected_models"):
+                row.append("  (%s)" % opt["detected_models"][0], style=PALETTE["ok"])
+            option_list.add_option(Option(row))
+        option_list.add_option(
+            Option(Text("+ Custom OpenAI-compatible URL (http://host:port/v1)", style="bold " + PALETTE["accent"]))
+        )
+        option_list.highlighted = 0
+        self._sync_local_fields(0)
+
+    def _sync_local_fields(self, index):
+        self._allow_offline_local = False
+        url_input = self.query_one("#setup-local-url", Input)
+        mod_input = self.query_one("#setup-local-model", Input)
+        if 0 <= index < len(self._local_options):
+            chosen = self._local_options[index]
+            url_input.value = chosen["base_url"]
+            mod_input.value = chosen["default_model"]
+        else:
+            url_input.value = ""
+            mod_input.value = "default"
+
+    def _set_tab(self, tab_name):
+        self._active_tab = "local" if tab_name == "local" else "openrouter"
+        or_pane = self.query_one("#setup-or-pane")
+        local_pane = self.query_one("#setup-local-pane")
+        or_btn = self.query_one("#setup-tab-or", Button)
+        local_btn = self.query_one("#setup-tab-local", Button)
+        if self._active_tab == "openrouter":
+            or_pane.remove_class("hidden")
+            local_pane.add_class("hidden")
+            or_btn.variant = "primary"
+            local_btn.variant = "default"
+            self.query_one("#setup-or-key", Input).focus()
+        else:
+            or_pane.add_class("hidden")
+            local_pane.remove_class("hidden")
+            or_btn.variant = "default"
+            local_btn.variant = "primary"
+            self.query_one("#setup-local-list", OptionList).focus()
+
+    def _set_status(self, message, color_key="faint"):
+        self.query_one("#setup-status", Static).update(Text(str(message), style=PALETTE.get(color_key, PALETTE["faint"])))
+
+    def on_key(self, event):
+        if self._active_tab == "openrouter" and isinstance(self.focused, Input) and self.focused.id == "setup-or-key":
+            models_list = self.query_one("#setup-or-models", OptionList)
+            if event.key == "down":
+                event.stop()
+                event.prevent_default()
+                models_list.action_cursor_down()
+            elif event.key == "up":
+                event.stop()
+                event.prevent_default()
+                models_list.action_cursor_up()
+
+    def on_option_list_option_highlighted(self, event):
+        if event.option_list.id == "setup-local-list" and event.option_index is not None:
+            self._sync_local_fields(event.option_index)
+
+    def on_option_list_option_selected(self, event):
+        if event.option_list.id == "setup-or-models":
+            self._save_openrouter()
+            return
+        if event.option_list.id == "setup-local-list":
+            if event.option_index == len(self._local_options):
+                self.query_one("#setup-local-url", Input).focus()
+            else:
+                self._save_local()
+
+    def on_input_changed(self, event):
+        if event.input.id == "setup-or-key":
+            self._allow_offline_or = False
+        elif event.input.id in ("setup-local-url", "setup-local-model", "setup-local-key"):
+            self._allow_offline_local = False
+
+    def on_input_submitted(self, event):
+        if event.input.id == "setup-or-key":
+            self._save_openrouter()
+        elif event.input.id == "setup-local-url":
+            self.query_one("#setup-local-model", Input).focus()
+        elif event.input.id in ("setup-local-model", "setup-local-key"):
+            self._save_local()
+
+    def on_button_pressed(self, event):
+        event.stop()
+        bid = event.button.id
+        if bid == "setup-tab-or":
+            self._set_tab("openrouter")
+        elif bid in ("setup-tab-local", "setup-go-local"):
+            self._set_tab("local")
+        elif bid == "setup-or-save":
+            self._save_openrouter()
+        elif bid == "setup-local-save":
+            self._save_local()
+        elif bid == "setup-local-rescan":
+            self._local_options = list_local_provider_options(
+                config=self._engine.session.config,
+                probe=True,
+                cwd=self._engine.session.cwd,
+            )
+            self._populate_local_list()
+            live_cnt = sum(1 for row in self._local_options if row.get("ready"))
+            self._set_status(
+                "Rescanned local ports: %d live server(s) detected." % live_cnt,
+                "ok" if live_cnt else "muted",
+            )
+        elif bid in ("setup-or-cancel", "setup-local-cancel"):
+            self.dismiss(None)
+
+    def _selected_or_model(self):
+        models_list = self.query_one("#setup-or-models", OptionList)
+        idx = models_list.highlighted
+        if idx is not None and 0 <= idx < len(self._or_models):
+            return self._or_models[idx]["id"]
+        current_prov = self._engine.session.config.get("default_provider")
+        current_mod = self._engine.session.config.get("default_model")
+        if current_prov == "openrouter" and current_mod:
+            return str(current_mod)
+        return "z-ai/glm-5.3"
+
+    def _save_openrouter(self):
+        raw_key = self.query_one("#setup-or-key", Input).value.strip()
+        if not raw_key:
+            self._set_status(
+                "Paste your OpenRouter API key (sk-or-...) above, or click '2 \u00b7 Local Model Server'.",
+                "warn",
+            )
+            self.query_one("#setup-or-key", Input).focus()
+            return
+
+        check = verify_provider_connection("openrouter", api_key=raw_key)
+        if not check["ok"]:
+            if check["network_error"] and not self._allow_offline_or:
+                self._allow_offline_or = True
+                self._set_status("%s Press Enter again to save key offline anyway." % check["message"], "warn")
+                return
+            if not check["network_error"]:
+                self._set_status(check["message"], "err")
+                self.query_one("#setup-or-key", Input).focus()
+                return
+
+        try:
+            save_credential("OPENROUTER_API_KEY", raw_key)
+            chosen_mod = self._selected_or_model()
+            self._engine.set_model("openrouter", chosen_mod)
+        except ValueError as exc:
+            self._set_status(str(exc), "err")
+            return
+        self.dismiss({"configured": True, "provider": "openrouter", "model": chosen_mod})
+
+    def _save_local(self):
+        local_list = self.query_one("#setup-local-list", OptionList)
+        idx = local_list.highlighted if local_list.highlighted is not None else 0
+        is_custom = idx >= len(self._local_options)
+        preset = None if is_custom else self._local_options[idx]
+
+        base_url = self.query_one("#setup-local-url", Input).value.strip()
+        model_id = self.query_one("#setup-local-model", Input).value.strip() or "default"
+        raw_key = self.query_one("#setup-local-key", Input).value.strip()
+
+        prov_id = "local-custom" if is_custom else preset["provider"]
+        if not base_url and preset:
+            base_url = preset["base_url"]
+        if not base_url:
+            self._set_status("Enter the local server Base URL (for example http://localhost:8000/v1).", "warn")
+            self.query_one("#setup-local-url", Input).focus()
+            return
+
+        try:
+            assert_policy_safe_provider(
+                prov_id,
+                base_url=base_url,
+                model_id=model_id,
+                config=self._engine.session.config,
+            )
+        except ValueError as exc:
+            self._set_status(str(exc), "err")
+            return
+
+        slot = (preset.get("secret_slot") if preset else "") or ""
+        check = verify_provider_connection(prov_id, base_url=base_url, api_key=raw_key)
+        if check.get("models") and model_id == "default" and prov_id != "ai-server-01":
+            model_id = check["models"][0]
+            self.query_one("#setup-local-model", Input).value = model_id
+
+        if check["auth_required"]:
+            self._set_status(
+                "%s Enter the local API key in the masked field above." % check["message"],
+                "warn",
+            )
+            self.query_one("#setup-local-key", Input).focus()
+            return
+
+        if not check["ok"] and not self._allow_offline_local:
+            self._allow_offline_local = True
+            self.query_one("#setup-local-save", Button).label = "Save Anyway (Offline)"
+            self._set_status(
+                "%s Start the server and click Rescan, or press Enter again to save anyway." % check["message"],
+                "warn",
+            )
+            return
+
+        try:
+            if raw_key:
+                target_slot = slot or "AI_SERVER_API_KEY"
+                save_credential(target_slot, raw_key)
+            if is_custom or (preset and base_url.rstrip("/") != preset["base_url"].rstrip("/")):
+                saved = save_custom_local_provider(
+                    prov_id if is_custom else (prov_id + "-custom"),
+                    base_url=base_url,
+                    model_id=model_id,
+                    api_key_slot=(slot or "AI_SERVER_API_KEY") if raw_key else "",
+                    config=self._engine.session.config,
+                )
+                prov_id = saved["provider"]
+                model_id = saved["model"]
+            self._engine.set_model(prov_id, model_id)
+        except ValueError as exc:
+            self._set_status(str(exc), "err")
+            return
+        self.dismiss({"configured": True, "provider": prov_id, "model": model_id})
 
     def action_cancel(self):
         self.dismiss(None)
@@ -815,8 +1247,14 @@ class InterfaceApp(App):
     .question { border: round $tfc-accent; }
     .diff { margin: 0 0 1 0; padding: 0 1; border: round $tfc-card-edge; border-title-color: $tfc-heading; border-title-style: bold; }
     .errorcard { border: round $tfc-err; color: $tfc-errtext; }
+    .recovery-summary { height: auto; margin-bottom: 1; }
+    .recovery-step { height: auto; }
+    .recovery-tech { height: auto; margin-top: 1; }
+    .recovery-actions { height: auto; margin-top: 1; }
+    .recovery-btn { margin: 0 1 0 0; }
     .hint { height: 1; margin-top: 1; color: $tfc-faint; }
     .notice { height: auto; margin: 1 0; padding: 0 2; border-left: solid $tfc-hairline; color: $tfc-muted; }
+    .hidden { display: none; }
 
     Button { height: 1; min-width: 16; margin: 1 0 0 0; padding: 0 2; border: none; background: $tfc-code-bg; color: $tfc-agent-text; text-style: none; }
     Button:hover { background: $tfc-hover; }
@@ -841,7 +1279,7 @@ class InterfaceApp(App):
     #composer > .text-area--selection { background: $tfc-selection; }
     #status { width: 100%; max-width: 108; height: 1; padding: 0 1; background: $tfc-canvas; }
 
-    ModelPickerModal { align: center middle; background: rgba(11, 15, 25, 0.78); }
+    ModelPickerModal, SetupModal { align: center middle; background: rgba(11, 15, 25, 0.78); }
     #model-dialog { width: 84; max-width: 92%; height: auto; max-height: 80%; padding: 1 2; background: $tfc-chrome; border: round $tfc-accent; }
     #model-title { height: 1; margin-bottom: 1; }
     #model-filter { margin-bottom: 1; background: $tfc-canvas; color: $tfc-agent-text; border: round $tfc-card-edge; }
@@ -850,8 +1288,23 @@ class InterfaceApp(App):
     #model-list > .option-list--option-highlighted { background: $tfc-highlight; color: $tfc-selection-fg; }
     #model-hint { height: 1; margin-top: 1; }
 
+    #setup-dialog { width: 92; max-width: 94%; height: auto; max-height: 88%; padding: 1 2; background: $tfc-chrome; border: round $tfc-accent; }
+    #setup-title { height: 1; margin-bottom: 1; color: $tfc-heading; text-style: bold; }
+    #setup-pending-note, #setup-live-banner { height: auto; margin-bottom: 1; }
+    #setup-tabs { height: 1; margin-bottom: 1; }
+    #setup-tabs Button { height: 1; margin: 0 1 0 0; }
+    .setup-lead { height: auto; margin-bottom: 1; }
+    #setup-or-pane, #setup-local-pane { height: auto; }
+    #setup-or-pane Input, #setup-local-pane Input { margin-bottom: 1; background: $tfc-canvas; color: $tfc-agent-text; border: round $tfc-card-edge; }
+    #setup-or-pane Input:focus, #setup-local-pane Input:focus { border: round $tfc-accent; }
+    #setup-or-models, #setup-local-list { height: auto; max-height: 7; margin-bottom: 1; background: $tfc-canvas; border: round $tfc-hairline; }
+    #setup-or-models > .option-list--option-highlighted, #setup-local-list > .option-list--option-highlighted { background: $tfc-highlight; color: $tfc-selection-fg; }
+    .setup-buttons { height: 1; margin-top: 0; }
+    .setup-buttons Button { height: 1; min-width: 12; margin: 0 1 0 0; padding: 0 2; }
+    #setup-status { height: auto; margin-top: 1; }
+
     ThemePickerModal { align: center middle; background: rgba(11, 15, 25, 0.55); }
-    #theme-dialog, #harness-dialog, #keys-dialog { width: 62; max-width: 92%; height: auto; max-height: 80%; padding: 1 2; background: $tfc-chrome; border: round $tfc-accent; }
+    #theme-dialog, #harness-dialog, #keys-dialog { width: 72; max-width: 94%; height: auto; max-height: 80%; padding: 1 2; background: $tfc-chrome; border: round $tfc-accent; }
     #theme-title, #harness-title, #keys-title { height: 1; margin-bottom: 1; color: $tfc-heading; text-style: bold; }
     #theme-list, #harness-list, #keys-list { height: auto; max-height: 16; background: $tfc-canvas; border: round $tfc-hairline; }
     #theme-list > .option-list--option-highlighted, #harness-list > .option-list--option-highlighted, #keys-list > .option-list--option-highlighted { background: $tfc-highlight; color: $tfc-selection-fg; }
@@ -861,7 +1314,7 @@ class InterfaceApp(App):
     #keys-dialog Input { margin-top: 1; }
     """
 
-    def __init__(self, engine):
+    def __init__(self, engine, enforce_readiness=None):
         super().__init__()
         self.engine = engine
         self._thread_id = None
@@ -872,10 +1325,18 @@ class InterfaceApp(App):
         self._flash_text = ""
         self._flash_until = 0.0
         self._last_copied = ""
-        # Which build is running ("v4c"), shown beside the brand so a /harness switch is visible.
-        self._version_tag = os.path.basename(project_root())[len("tf-coder-"):]
+        self._version_tag = _resolve_version_tag()
         self._selection_text = ""
         self._stopping = False
+        self._last_failed_prompt = ""
+        if enforce_readiness is None:
+            self._enforce_readiness = uses_runtime_llm_builder(engine)
+        else:
+            self._enforce_readiness = bool(enforce_readiness)
+        self._readiness = {"ready": True}
+        self._live_locals = []
+        if self._enforce_readiness:
+            self._refresh_readiness(probe_local=True)
         # The palette must be in place before Textual first parses the CSS, which reads the
         # ``$tfc-*`` variables from ``get_css_variables`` below.
         try:
@@ -1024,7 +1485,11 @@ class InterfaceApp(App):
             self._end_turn(event)
         elif etype == "mode_changed":
             self._refresh_chrome()
-        elif etype in ("model_changed", "thinking_level_changed"):
+        elif etype == "model_changed":
+            if self._enforce_readiness:
+                self._refresh_readiness(probe_local=True)
+            self._refresh_chrome()
+        elif etype == "thinking_level_changed":
             self._refresh_chrome()
         elif etype == "harness_switch":
             # The engine already saved the session; leave the app so __main__ can exec the target build.
@@ -1060,6 +1525,7 @@ class InterfaceApp(App):
         stream.mount(turn_widget)
         self._turn.update(
             widget=turn_widget,
+            user_text=text,
             buffer="",
             dirty=False,
             running=True,
@@ -1247,7 +1713,18 @@ class InterfaceApp(App):
         if widget is None:
             return
         widget.remove_class("streaming")
-        if event.get("error"):
+        failure = None
+        if not event.get("aborted"):
+            failure = classify_turn_failure(
+                reply=event.get("reply") or "",
+                error=event.get("error") or "",
+                config=self.engine.session.config,
+                cwd=self.engine.session.cwd,
+            )
+        if failure is not None:
+            self._last_failed_prompt = str(self._turn.get("user_text") or "")
+            widget.add_block(RecoveryCard(failure))
+        elif event.get("error"):
             card = Static(Text(str(event["error"])), classes="card errorcard")
             card.border_title = "Error"
             widget.add_block(card)
@@ -1255,13 +1732,15 @@ class InterfaceApp(App):
             widget.set_text(str(event["reply"]))
 
         mark, color_key = GLYPHS["ok"], "ok"
-        if event.get("error"):
+        if failure is not None or event.get("error"):
             mark, color_key = GLYPHS["fail"], "err"
         elif event.get("aborted"):
             mark, color_key = GLYPHS["stopped"], "warn"
         parts = ["%ds" % int(time.monotonic() - self._turn["started"])]
         if event.get("aborted"):
             parts.insert(0, "stopped")
+        elif failure is not None:
+            parts.insert(0, "connection needed")
         turn_cost = float(event.get("turn_cost_usd") or 0.0)
         session_cost = float(self.engine.session.aggregate_metrics().get("total_cost_usd") or 0.0)
         parts.append("$%.4f turn" % turn_cost)
@@ -1297,26 +1776,64 @@ class InterfaceApp(App):
             return
         for message in messages:
             if message["role"] == "user":
+                self._last_failed_prompt = str(message["content"] or "")
                 if len(stream.children) > 0:
                     stream.mount(Rule(line_style="solid", classes="divider"))
                 stream.mount(UserMessage(message["content"]))
             else:
                 turn_widget = AgentTurn()
                 stream.mount(turn_widget)
-                turn_widget.set_text(message["content"])
+                raw_content = str(message.get("content") or "")
+                hist_failure = (
+                    classify_turn_failure(
+                        reply=raw_content,
+                        config=self.engine.session.config,
+                        cwd=self.engine.session.cwd,
+                    )
+                    if raw_content.lstrip().startswith("(No reply:")
+                    else None
+                )
+                if hist_failure is not None:
+                    turn_widget.add_block(RecoveryCard(hist_failure))
+                else:
+                    turn_widget.set_text(raw_content)
+
+    def _refresh_readiness(self, probe_local=True):
+        """Recompute active model readiness and live local server discovery."""
+        if not self._enforce_readiness:
+            self._readiness = {"ready": True}
+            self._live_locals = []
+            return self._readiness
+        self._readiness = check_model_readiness(self.engine, probe_local=probe_local)
+        if not self._readiness.get("ready", True):
+            self._live_locals = [
+                row for row in list_local_provider_options(
+                    config=self.engine.session.config,
+                    probe=probe_local,
+                    cwd=self.engine.session.cwd,
+                )
+                if row.get("ready")
+            ]
+        else:
+            self._live_locals = []
+        if self.is_running and len(self.screen_stack) >= 1:
+            for welcome in self.query("#welcome"):
+                if isinstance(welcome, Live):
+                    welcome.restyle()
+        return self._readiness
 
     def _welcome(self):
         """Return the empty-session card (rebuilt on theme switches by ``Live``)."""
         return Live(self._welcome_renderable, id="welcome")
 
     def _welcome_renderable(self):
-        """Return the welcome card's content: what this is, the modes, and the keys."""
+        """Return the welcome card's content: what this is, Step-0 readiness if needed, modes, and keys."""
         config = self.engine.session.config
         model = "%s/%s" % (config.get("default_provider") or "?", config.get("default_model") or "?")
         state = self.engine.state()
         title = Text()
         title.append(GLYPHS["brand"] + " Hotfix", style="bold " + PALETTE["accent"])
-        title.append("  v4b", style=PALETTE["muted"])
+        title.append("  %s" % self._version_tag, style=PALETTE["muted"])
         lead = Text("Describe what to build, fix, or understand. Every reply comes from the Strategist, "
                     "which reads the code itself and hands changes to verified specialists.",
                     style=PALETTE["agent_text"])
@@ -1324,6 +1841,29 @@ class InterfaceApp(App):
             self.engine.session.cwd, GLYPHS["dot"], model, GLYPHS["dot"], state["sessionId"]),
             style=PALETTE["muted"])
         rows = [title, Text(""), lead, Text(""), where, Text("")]
+        if self._enforce_readiness and not self._readiness.get("ready", True):
+            banner = Text()
+            banner.append(GLYPHS["brand"] + " Step 0 - Connect an AI Model: ", style="bold " + PALETTE["warn"])
+            banner.append(str(self._readiness.get("headline") or ""), style=PALETTE["agent_text"])
+            rows.append(banner)
+            if self._live_locals:
+                top_live = self._live_locals[0]
+                served = (", model: %s" % top_live["detected_models"][0]) if top_live.get("detected_models") else ""
+                rows.append(
+                    Text(
+                        "  %s Live local server detected: %s (%s%s)"
+                        % (GLYPHS["ok"], top_live["name"], top_live["base_url"], served),
+                        style=PALETTE["ok"],
+                    )
+                )
+            rows.append(
+                Text(
+                    "  Type /setup (or press Ctrl+K) to connect OpenRouter or a local model server, "
+                    "or send any message below to open guided setup.",
+                    style=PALETTE["muted"],
+                )
+            )
+            rows.append(Text(""))
         for mode in MODE_ORDER:
             row = Text()
             row.append_text(chip(mode))
@@ -1356,8 +1896,10 @@ class InterfaceApp(App):
         provider = config.get("default_provider") or "?"
         model_id = config.get("default_model") or "?"
         thinking = str(config.get("default_thinking_level") or "off")
+        needs_setup = self._enforce_readiness and not self._readiness.get("ready", True)
         by_priority = [
             ("cost", ["$%.4f" % cost]),
+            ("setup", ["setup needed"] if needs_setup else []),
             ("think", ["think: %s" % thinking]),
             ("ctx", [self._turn["context"]] if self._turn["context"] else []),
             ("model", ["%s/%s" % (provider, model_id), model_id]),
@@ -1374,10 +1916,10 @@ class InterfaceApp(App):
                     chosen[name] = text
                     used += cost_of
                     break
-        # Shown left to right as model, context, thinking, cost.
+        # Shown left to right as model, setup notice, context, thinking, cost.
         meta = Text(no_wrap=True)
         first = True
-        for name in ("model", "ctx", "think", "cost"):
+        for name in ("model", "setup", "ctx", "think", "cost"):
             if name not in chosen:
                 continue
             if not first:
@@ -1385,6 +1927,8 @@ class InterfaceApp(App):
             first = False
             if name == "model":
                 style = PALETTE["agent_text"]
+            elif name == "setup":
+                style = "bold " + PALETTE["warn"]
             elif name == "think":
                 style = PALETTE["accent"] if thinking != "off" else PALETTE["faint"]
             else:
@@ -1533,7 +2077,10 @@ class InterfaceApp(App):
 
     def on_click(self, event):
         if event.widget is not None and event.widget.id == "meta":
-            self.action_pick_model()
+            if self._enforce_readiness and not self._readiness.get("ready", True):
+                self.action_open_setup()
+            else:
+                self.action_pick_model()
 
     # ------------------------------------------------------------------ input
 
@@ -1545,8 +2092,11 @@ class InterfaceApp(App):
         composer.remember(text)
         composer.load_text("")
 
-        # Bare ``/model`` and ``/theme`` open interactive pickers instead of dumping a text list.
+        # Bare ``/model``, ``/theme``, ``/setup``, and ``/keys`` open interactive modals.
         lowered = text.strip().lower()
+        if lowered in ("/setup", "/connect", "/onboard"):
+            self.action_open_setup()
+            return
         if lowered == "/model":
             self.action_pick_model()
             return
@@ -1582,21 +2132,89 @@ class InterfaceApp(App):
             self._hide_selection_bar()
             self.query_one("#composer", Composer).focus()
             return
-        index = int(event.button.name or 0)
+        btn_name = str(event.button.name or "")
+        if btn_name.startswith("recovery:"):
+            event.stop()
+            parts = btn_name.split(":", 2)
+            action_id = parts[1] if len(parts) > 1 else "setup"
+            slot_name = parts[2] if len(parts) > 2 else ""
+            self._handle_recovery_action(action_id, slot_name)
+            return
+        index = int(btn_name or 0)
         options = self._pending_options
         if 0 <= index < len(options):
             self._send(options[index])
 
-    def _send(self, text):
-        """Start a turn with ``text`` (a bare number picks a pending choice) or queue it."""
-        options = self._pending_options
-        if options and text.isdigit() and 1 <= int(text) <= len(options):
-            text = options[int(text) - 1]
+    def _handle_recovery_action(self, action_id, slot_name=""):
+        """Dispatch an action button clicked inside a ``RecoveryCard``."""
+        retry_msg = self._last_failed_prompt
+        if action_id == "retry":
+            if retry_msg:
+                self._send(retry_msg)
+            else:
+                self._flash("Type a message below to retry")
+            return
+        if action_id == "local":
+            self.action_open_setup(initial_tab="local", pending_message=retry_msg)
+            return
+        if action_id == "model":
+            self.action_pick_model(pending_message=retry_msg)
+            return
+        if slot_name and slot_name not in ("OPENROUTER_API_KEY", "AI_SERVER_API_KEY", "API_KEY"):
+            self._prompt_single_secret(slot_name, pending_message=retry_msg)
+            return
+        self.action_open_setup(initial_tab="openrouter", pending_message=retry_msg)
+
+    def _prompt_single_secret(self, slot_name, pending_message=""):
+        """Open ``KeyEditModal`` directly for one required secret slot and optionally retry."""
+        if len(self.screen_stack) > 1:
+            return
+        rows = describe_credentials(cwd=self.engine.session.cwd, trusted=is_repo_trusted(self.engine.session.cwd))
+        in_file = any(r["name"] == slot_name and r.get("in_file") for r in rows)
+
+        def _after(result):
+            if not result or result.get("action") != "save":
+                return
+            try:
+                saved_name = save_credential(result["name"], result["value"])
+            except ValueError as exc:
+                self._notice(str(exc))
+                return
+            self._refresh_readiness(probe_local=True)
+            self._refresh_chrome()
+            self._flash("Saved %s" % saved_name)
+            if pending_message:
+                self._submit_ready(pending_message)
+
+        self.push_screen(KeyEditModal(name=slot_name, label=slot_name, in_file=in_file), _after)
+
+    def _submit_ready(self, text):
+        """Submit ``text`` to the engine once connection readiness is satisfied."""
         self._settle_question()
         self._hide_selection_bar()
         result = self.engine.submit(text)
         if result.get("queued"):
             self._notice("queued as a follow-up; it runs when the current turn ends")
+
+    def _send(self, text):
+        """Start a turn with ``text`` (intercepting for Step-0 setup if unconfigured)."""
+        options = self._pending_options
+        if options and text.isdigit() and 1 <= int(text) <= len(options):
+            text = options[int(text) - 1]
+        if self._enforce_readiness and not self.engine.is_running():
+            cur_prov = str(self.engine.session.config.get("default_provider") or "openrouter")
+            cur_mod = str(self.engine.session.config.get("default_model") or "")
+            need_probe = (
+                not self._readiness.get("ready", True)
+                or self._readiness.get("provider") != cur_prov
+                or self._readiness.get("model") != cur_mod
+            )
+            readiness = self._refresh_readiness(probe_local=need_probe)
+            if not readiness.get("ready", True):
+                tab = "local" if readiness.get("is_local") else "openrouter"
+                self.action_open_setup(initial_tab=tab, pending_message=text, restore_on_cancel=True)
+                return
+        self._submit_ready(text)
 
     # ------------------------------------------------------------------ actions
 
@@ -1627,16 +2245,49 @@ class InterfaceApp(App):
         index = MODE_ORDER.index(current) if current in MODE_ORDER else -1
         self.engine.set_mode(MODE_ORDER[(index + 1) % len(MODE_ORDER)])
 
-    def action_pick_model(self):
+    def action_open_setup(self, initial_tab=None, pending_message="", restore_on_cancel=False):
+        """Open the guided two-path model setup modal (OpenRouter vs. Local Server)."""
+        if len(self.screen_stack) > 1:
+            return
+        tab = initial_tab
+        if not tab:
+            cur_prov = str(self.engine.session.config.get("default_provider") or "openrouter")
+            tab = "local" if cur_prov != "openrouter" and self._readiness.get("is_local") else "openrouter"
+        modal = SetupModal(self.engine, initial_tab=tab, pending_message=pending_message)
+
+        def _after(result):
+            self._refresh_readiness(probe_local=True)
+            self._refresh_chrome()
+            if result and result.get("configured"):
+                self._flash("Connected: %s/%s" % (result["provider"], result["model"]))
+                if pending_message:
+                    self._submit_ready(pending_message)
+                return
+            if restore_on_cancel and pending_message:
+                composer = self.query_one("#composer", Composer)
+                if not composer.text.strip():
+                    composer.load_text(pending_message)
+                    composer.move_cursor(composer.document.end)
+                self._flash("Setup deferred - type /setup or press Ctrl+K when ready", seconds=3.5)
+
+        self.push_screen(modal, _after)
+
+    def action_pick_model(self, pending_message=""):
         """Open the model picker modal and apply the chosen model to the live engine."""
         if len(self.screen_stack) > 1:
             return
         config = self.engine.session.config
+        readiness_map = (
+            provider_readiness_map(config=config, cwd=self.engine.session.cwd)
+            if self._enforce_readiness
+            else None
+        )
         modal = ModelPickerModal(
             models=self.engine.list_models(),
             current_provider=config.get("default_provider") or "openrouter",
             current_model=config.get("default_model") or "",
             parse_target=self.engine.parse_model_target,
+            readiness_by_provider=readiness_map,
         )
 
         def _apply(choice):
@@ -1649,6 +2300,16 @@ class InterfaceApp(App):
                 self._notice("Could not switch model: %s" % exc)
                 return
             self._flash("Model: %s/%s" % (res["provider"], res["model"]))
+            if self._enforce_readiness:
+                readiness = self._refresh_readiness(probe_local=True)
+                self._refresh_chrome()
+                if not readiness.get("ready", True) and readiness.get("reason") == "missing_api_key":
+                    slot = readiness.get("secret_slot")
+                    if slot:
+                        self._prompt_single_secret(slot, pending_message=pending_message)
+                        return
+                if pending_message and readiness.get("ready", True):
+                    self._submit_ready(pending_message)
 
         self.push_screen(modal, _apply)
 
@@ -1706,7 +2367,15 @@ class InterfaceApp(App):
         """Open the API credentials screen (status list, masked entry, custom keys)."""
         if len(self.screen_stack) > 1:
             return
-        self.push_screen(KeysModal(self.engine.session.cwd))
+
+        def _after_keys(result):
+            if self._enforce_readiness:
+                self._refresh_readiness(probe_local=True)
+            self._refresh_chrome()
+            if result == "open_setup":
+                self.action_open_setup()
+
+        self.push_screen(KeysModal(self.engine.session.cwd), _after_keys)
 
     def action_copy_chat(self):
         """Copy the whole conversation as Markdown."""

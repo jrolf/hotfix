@@ -589,3 +589,62 @@ def diff_imports(cwd=None, scope="both", home_dir=None, tfc_home_dir=None):
         "entries": entries_report,
         "summary": counts,
     }
+
+
+def discover_external_mcp_servers(cwd=None, user_home=None, hotfix_home_dir=None):
+    """Read-only scan of Cursor and Claude MCP config files, scrubbing literal secrets to ``${VAR}``.
+
+    Scans:
+      - ``~/.cursor/mcp.json``
+      - ``<cwd>/.cursor/mcp.json``
+      - ``~/.claude.json``
+      - ``<cwd>/.claude/mcp.json``
+      - ``<cwd>/.mcp.json``
+    Never exposes raw secret values; replaces secret literals with ``${ENV_KEY}`` placeholders.
+    """
+    from hotfix_harness.tools.mcp_router import extract_secret_placeholders, find_missing_secrets
+
+    u_home = os.path.abspath(user_home or os.path.expanduser("~"))
+    candidates = [
+        ("cursor", "user", os.path.join(u_home, ".cursor", "mcp.json")),
+        ("claude", "user", os.path.join(u_home, ".claude.json")),
+    ]
+    if cwd:
+        p_root = os.path.abspath(cwd)
+        candidates.extend([
+            ("cursor", "project", os.path.join(p_root, ".cursor", "mcp.json")),
+            ("claude", "project", os.path.join(p_root, ".claude", "mcp.json")),
+            ("claude", "project", os.path.join(p_root, ".mcp.json")),
+        ])
+
+    discovered = []
+    warnings = []
+    for ecosystem, scope_label, path in candidates:
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                raw_text = handle.read()
+        except OSError as exc:
+            warnings.append("Could not read %s: %s" % (path, exc))
+            continue
+
+        sanitized, warns = _sanitize_mcp_config(raw_text)
+        warnings.extend(warns)
+        if not sanitized or not isinstance(sanitized.get("mcpServers"), dict):
+            continue
+
+        for srv_name, clean_spec in sorted(sanitized["mcpServers"].items()):
+            req_secrets = extract_secret_placeholders(clean_spec)
+            missing = find_missing_secrets(clean_spec, home_dir=hotfix_home_dir)
+            discovered.append({
+                "name": srv_name,
+                "ecosystem": ecosystem,
+                "scope": scope_label,
+                "source_path": path,
+                "spec": clean_spec,
+                "required_secrets": req_secrets,
+                "missing_secrets": missing,
+            })
+
+    return {"servers": discovered, "warnings": warnings}

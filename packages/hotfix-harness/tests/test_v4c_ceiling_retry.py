@@ -29,11 +29,21 @@ class ReducedThinkingParamsTests(unittest.TestCase):
         overrides = reduced_thinking_params(OPENROUTER_SPEC, {"ceiling_retry_max_tokens": 8000})
         self.assertEqual(overrides, {"max_tokens": 8000, "reasoning": {"effort": "low"}})
 
-    def test_qwen_template_model_gets_thinking_disabled(self):
+    def test_qwen_template_model_gets_thinking_disabled_for_non_math_task(self):
         spec = {"max_tokens": 32000, "reasoning": True, "base_url": "http://local/v1", "compat": {"thinkingFormat": "qwen-chat-template"}}
-        overrides = reduced_thinking_params(spec, {})
+        overrides = reduced_thinking_params(spec, {}, task_text="Rename button label in settings.py")
         self.assertEqual(overrides["chat_template_kwargs"], {"enable_thinking": False})
-        self.assertEqual(overrides["max_tokens"], 8000)
+        self.assertEqual(overrides["max_tokens"], 10240)
+
+    def test_math_or_scientific_task_preserves_reasoning_effort(self):
+        overrides = reduced_thinking_params(
+            OPENROUTER_SPEC,
+            {},
+            task_text="Compute eigenvalues of the sparse Hamiltonian matrix using Lanczos iteration.",
+        )
+        self.assertEqual(overrides, {"max_tokens": 10240})
+        self.assertNotIn("reasoning", overrides)
+        self.assertNotIn("chat_template_kwargs", overrides)
 
     def test_non_reasoning_model_only_gets_the_cap_and_never_a_higher_one(self):
         self.assertEqual(reduced_thinking_params({"max_tokens": 4000}, {}), {"max_tokens": 4000})
@@ -95,13 +105,14 @@ class CeilingRetryAgentTests(unittest.TestCase):
         _run(llm, eval_enforcement=True, profile="eval")
         self.assertIsNone(llm.calls[0]["params"])
         retry_params = llm.calls[1]["params"]
-        self.assertEqual(retry_params["max_tokens"], 8000)
+        self.assertEqual(retry_params["max_tokens"], 10240)
         self.assertEqual(retry_params["reasoning"], {"effort": "low"})
 
-    def test_two_aborts_hand_off_to_the_forced_draft(self):
+    def test_two_aborts_keep_zone1_tool_schemas_byte_frozen(self):
         llm = _AbortingLLM(aborts=2)
         agent = _run(llm, eval_enforcement=True, profile="eval")
-        self.assertEqual(llm.calls[2]["tools"], ["edit", "write"])
+        # V5 invariant: Zone 1 tool schemas remain byte-frozen across ceiling recoveries.
+        self.assertEqual(llm.calls[2]["tools"], ["bash_scoped", "edit", "read_slice", "write"])
         self.assertTrue(agent.has_draft())
 
     def test_without_enforcement_the_retry_is_unchanged(self):
