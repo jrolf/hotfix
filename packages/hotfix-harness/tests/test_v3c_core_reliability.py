@@ -235,10 +235,7 @@ class V3cCoreReliabilityTests(unittest.TestCase):
                         "usage": {"prompt_tokens": 290, "completion_tokens": 25},
                     }
 
-            cfg = merge_config(DEFAULT_CONFIG, {
-                "require_green_closure": False,
-                "enable_phase_decide": False,
-            })
+            cfg = merge_config(DEFAULT_CONFIG, {"require_green_closure": False})
             sess = StrategistSession(
                 cwd=tmp,
                 config=cfg,

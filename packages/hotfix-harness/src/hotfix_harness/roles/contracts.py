@@ -286,8 +286,8 @@ def validate_and_cap_verdict(
             verdict["summary"] = verdict["summary"][:max(200, len(verdict["summary"]) - 160)] + "..." + pointer_note
     from hotfix_harness.roles.handoffs import enrich_handoff
     enriched = enrich_handoff(redact_object(verdict))
-    # Handoff fields are added after the trim. Shrink the summary until the
-    # enriched object is back inside the upward cap.
+    # Handoff fields are added after the character trim above, so the enriched
+    # object can land back over the token cap. Shrink the summary until it fits.
     while cal.estimate_text(json.dumps(enriched, sort_keys=True), model_id=model_id) > int(cap_tokens):
         summary = str(enriched.get("summary") or "")
         if len(summary) <= 80:

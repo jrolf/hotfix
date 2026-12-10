@@ -489,6 +489,7 @@ def list_forged_versions(home_dir=None, active_root=None):
         rows.append({
             "id": m.get("id") or entry,
             "version": m.get("version") or entry[len("hotfix-"):],
+            "label": m.get("summary") or (m.get("id") or entry),
             "source_hash": m.get("source_hash") or compute_source_tree_hash(src_pkg),
             "path": folder,
             "pythonpath": m.get("pythonpath") or os.path.join(folder, "src"),

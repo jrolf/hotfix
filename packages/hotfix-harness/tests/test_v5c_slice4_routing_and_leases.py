@@ -71,17 +71,6 @@ class _ScriptedRoleLLM:
                 reply.setdefault("usage", {"prompt_tokens": 120, "completion_tokens": 40, "cached_tokens": 80})
                 return reply
 
-            def call(self_inner, msgs, params=None, **kwargs):
-                """Closing thought replay. Does not consume the chat queue."""
-                seq = parent.queues.get(role_key) or []
-                for item in reversed(seq):
-                    content = str(item.get("content") or "")
-                    if item.get("tool_calls"):
-                        continue
-                    if content.strip():
-                        return [content]
-                return ['{"status":"completed","summary":"ok","artifacts_written":[],"uncertainties":[]}']
-
         return _Client(), {"provider": "openrouter", "model": "qwen/qwen4-35b-a3b", "reasoning": True}
 
 
@@ -306,14 +295,14 @@ class TestV5cSlice4RoutingAndLeases(unittest.TestCase):
                     "eval_enforcement": True,
                     "scout_preloc_max_iters": 1,
                     "require_green_closure": False,
-                    "enable_phase_decide": False,
                 },
             )
             sess = StrategistSession(cwd=ws, llm_builder=script.for_role, config=cfg, emit_event=events.append)
             sess.run_turn("Update compute() to return 2 and refresh caller.py.")
 
-            # The tool turn is the only scout chat. The closing thought carries the map.
-            self.assertEqual(len(script.calls_by_role["scout"]), 1)
+            # Verify Scout ran a tools=None synthesis turn after hitting max_iterations=1.
+            self.assertEqual(len(script.calls_by_role["scout"]), 2)
+            self.assertIsNone(script.calls_by_role["scout"][1]["tools"])
 
             # Verify Builder started with narrowed lease ["pkg_alpha/**"] and evidence pointers.
             b_start = next(

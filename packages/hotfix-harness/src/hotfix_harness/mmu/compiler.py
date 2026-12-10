@@ -452,12 +452,6 @@ def compile_four_zone_frame(
 
     assembled = [zone1_msg] + zone2_msgs + zone3_msgs
     final_messages = _attach_zone4_tail(assembled, zone4_text)
-    # The decision line is its own trailing user message. It does not pull in
-    # the spec, DAG, or budget block, and it does not rewrite Zone 1 or Zone 2.
-    decision_text = str((runtime_tail or {}).get("decision_line") or "").strip()
-    if decision_text:
-        final_messages = _attach_zone4_tail(final_messages, decision_text)
-        zone4_tokens += cal.estimate_text(decision_text, model_id=model_id)
     total_prompt_tokens = zone1_tokens + zone2_tokens + zone3_tokens + zone4_tokens
 
     telemetry = {

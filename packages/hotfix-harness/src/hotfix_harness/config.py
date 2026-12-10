@@ -94,9 +94,11 @@ DEFAULT_CONFIG = {
     "default_thinking_level": "off",
     # Full-screen interface color theme id (see hotfix_harness/conversation/themes.py); switched live with /theme.
     "theme": "slate-paper",
-    # Which ThoughtFlow Coder build the global ``tfc`` launcher starts: ``latest`` (highest
-    # runnable ``legacy/tf-coder-v*``) or a build id such as ``tfc-v4b``. Switched live with /harness.
-    "default_harness": "latest",
+    # Which Hotfix build the global ``hotfix`` launcher starts: the built-in
+    # ``hfx-v7a`` harness by default, or a build id such as ``hotfix-0.11.1``.
+    # ``latest``, ``default``, ``hotfix``, ``hfx``, and ``hfx-v7a`` all resolve
+    # to the built-in harness. Switched live with /harness.
+    "default_harness": "hfx-v7a",
     "role_models": {},
     "role_reasoning_effort": {
         "strategist": "low",
@@ -163,19 +165,6 @@ DEFAULT_CONFIG = {
 
     # 8. V3b/V3c Zero-Cold-Drop Warm Spine, Length Recovery & Warm Tier-1 Repair
     "deterministic_fast_path_verdict": True,
-    # V6a: closing THOUGHT is the specialist success path. The inline JSON scrape
-    # remains the rescue when that thought's outcome is not ok. Ablate with False.
-    "enable_closing_thought": True,
-    # V6a: builder and debugger rebind allow per beat. The first beat is doctrine
-    # and does not call DECIDE. Other roles keep one open tool menu.
-    "enable_phase_decide": True,
-    "phase_decide_roles": ["builder", "debugger"],
-    "enable_stop_decide": True,
-    "enable_delegate_decide": True,
-    "enable_repair_decide": True,
-    # Optional System-One router. Both must be set before build_dm constructs DM("provider:model").
-    "decision_provider": "",
-    "decision_model": "",
     "tier2_only_on_failure_or_multifile": True,
     "max_length_truncation_retries": 2,
     "warm_tier1_repair_max_iters": 6,
@@ -343,7 +332,11 @@ def normalize_harness_id(name):
     text = str(name or "").strip().lower()
     if text in ("", "latest"):
         return "latest"
-    if text in ("hotfix", "hfx", "hfx-v5a"):
+    # ``hotfix`` is the built-in install's row id. The generation slug and the
+    # word ``default`` both name that same build, so a person or a config file
+    # can say "hfx-v7a", "HFX-V7A", or "default" and land on the live harness
+    # instead of an unknown-build error.
+    if text in ("hotfix", "hfx", "default", "hfx-v7a"):
         return "hotfix"
     if text.startswith("hotfix-"):
         return text
@@ -408,16 +401,26 @@ def list_tfc_harnesses(projects_dir=None, active_root=None, home_dir=None):
 
 
 def _merge_standalone_hotfix_build(rows, active_realpath):
-    """Ensure the running Hotfix install appears in harness listings for standalone installs."""
-    from hotfix_harness import __version__
+    """Ensure the running Hotfix install appears in harness listings for standalone installs.
+
+    The row carries the generation badge so the picker shows ``HFX-V7A``
+    rather than a bare package number, and ``label`` is what any list surface
+    prints. ``id`` stays ``hotfix`` because that is the pin a settings file
+    stores.
+    """
+    from hotfix_harness import HARNESS_GENERATION, __version__
 
     root = os.path.realpath(project_root())
     for row in rows:
         if os.path.realpath(row.get("path") or "") == root:
+            row.setdefault("generation", HARNESS_GENERATION)
+            row.setdefault("label", "%s (%s)" % (HARNESS_GENERATION, __version__))
             return rows
     standalone = {
         "id": "hotfix",
         "version": __version__,
+        "generation": HARNESS_GENERATION,
+        "label": "%s (%s)" % (HARNESS_GENERATION, __version__),
         "path": root,
         "bin": shutil.which("hotfix") or sys.executable,
         "active": root == active_realpath,

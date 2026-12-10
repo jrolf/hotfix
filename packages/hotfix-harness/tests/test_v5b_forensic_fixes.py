@@ -165,7 +165,7 @@ class TestV5bForensicFixes(unittest.TestCase):
                 run_id="r002_h1_builder",
                 llm=cap_llm,
                 model_spec={"model": "qwen/qwen4-35b-a3b"},
-                config=merge_config(DEFAULT_CONFIG, {"eval_enforcement": True, "enable_phase_decide": False}),
+                config=merge_config(DEFAULT_CONFIG, {"eval_enforcement": True}),
                 cwd=tmp,
                 artifact_store=None,
             )
@@ -535,7 +535,6 @@ class TestV5bForensicFixes(unittest.TestCase):
                 {
                     "trial_token_ledger": {"prompt": 0, "completion": 0, "total": 0},
                     "require_green_closure": False,
-                    "enable_phase_decide": False,
                 },
             )
             shared_llm = _ExecCriticLLM()

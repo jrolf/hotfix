@@ -235,32 +235,6 @@ class MultiFileRefactorReplayLLM:
         }
 
     def call(self, msgs, params=None, **kwargs):
-        """Echo a verdict the transcript already stated, which is what the close reads."""
-        raw = ""
-        if isinstance(msgs, list):
-            for msg in reversed(msgs):
-                raw += "\n" + str(msg.get("content") if isinstance(msg, dict) else msg)
-        start = raw.rfind("{")
-        while start >= 0:
-            depth = 0
-            end = None
-            for index in range(start, len(raw)):
-                char = raw[index]
-                if char == "{":
-                    depth += 1
-                elif char == "}":
-                    depth -= 1
-                    if depth == 0:
-                        end = index + 1
-                        break
-            if end:
-                try:
-                    parsed = json.loads(raw[start:end])
-                except Exception:
-                    parsed = None
-                if isinstance(parsed, dict) and ("passed" in parsed or "status" in parsed):
-                    return [json.dumps(parsed)]
-            start = raw.rfind("{", 0, start)
         return [json.dumps({
             "status": "completed",
             "summary": "Completed specialist step cleanly.",
@@ -298,7 +272,7 @@ class Slice4StrategistAndGraphTests(unittest.TestCase):
             sess = StrategistSession(
                 cwd=tmp,
                 llm_builder=lambda role=None: (llm, {"model": "scripted", "cost": {}}),
-                config={"enable_fast_path": False, "enable_phase_decide": False},
+                config={"enable_fast_path": False},
                 emit_event=events.append,
             )
 

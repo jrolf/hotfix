@@ -40,7 +40,7 @@ class V3bWarmSpineAndShellGuardTests(unittest.TestCase):
     """Verify V3b zero-cold-THOUGHT verdicts and shell-level protected baseline test enforcement."""
 
     def test_b1_deterministic_fast_path_verdict_skips_cold_thought_call(self):
-        """Builder first beat is doctrine. The closing thought is the one ``call()``."""
+        """Builder fast-path constructs structured verdict in Python with zero cold THOUGHT calls."""
         with tempfile.TemporaryDirectory() as tmp:
             store = ArtifactStore(os.path.join(tmp, ".tfc"), auto_flush=False)
             llm = _CountingNoThoughtLLM()
@@ -63,8 +63,8 @@ class V3bWarmSpineAndShellGuardTests(unittest.TestCase):
                 cwd=tmp,
                 artifact_store=store,
             )
-            self.assertEqual(llm.chat_calls, 2)
-            self.assertEqual(llm.call_calls, 1)
+            self.assertEqual(llm.chat_calls, 1)
+            self.assertEqual(llm.call_calls, 0)
             self.assertEqual(out["verdict"]["status"], "completed")
             self.assertEqual(out["verdict"]["uncertainties"], [])
 

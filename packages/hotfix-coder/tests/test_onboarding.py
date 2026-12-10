@@ -405,9 +405,11 @@ class FullStackOnboardingTests(unittest.TestCase):
                 app = InterfaceApp(engine, enforce_readiness=True)
             async with app.run_test(size=(130, 46)) as pilot:
                 await pilot.pause()
-                # 1. Brand shows real version (0.6.0), never "rness", and meta shows "setup needed".
+                # 1. Brand shows the generation badge, never "rness", and meta shows "setup needed".
+                from hotfix_harness import HARNESS_GENERATION
+
                 brand_text = str(app.query_one("#brand").content)
-                self.assertIn(__version__, brand_text)
+                self.assertIn(HARNESS_GENERATION, brand_text)
                 self.assertNotIn("rness", brand_text)
                 self.assertIn("setup needed", str(app.query_one("#meta").content))
 

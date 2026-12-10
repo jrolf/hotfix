@@ -105,11 +105,33 @@ NEWLINE_KEYS = ("shift+enter", "alt+enter", "meta+enter", "ctrl+enter", "ctrl+j"
 
 
 def _resolve_version_tag():
-    """Return the version label shown beside the Hotfix brand in the top bar and welcome card."""
-    folder = os.path.basename(project_root())
-    if folder.startswith("tf-coder-"):
-        return folder[len("tf-coder-"):]
-    return __version__
+    """Return the label shown beside the Hotfix brand in the top bar and welcome card.
+
+    The generation badge is what a person reads and what the Strategist quotes
+    back, so it leads: ``HFX-V7A``. A forged build switched in via ``/harness``
+    shows its folder suffix instead. The package number is available from
+    ``hotfix --version`` and ``/self``; putting it here as well made the top
+    bar disagree with the agent.
+    """
+    try:
+        from hotfix_harness import HARNESS_GENERATION
+
+        generation = str(HARNESS_GENERATION)
+    except Exception:
+        generation = ""
+    # A forged build carries a manifest beside its ``src`` directory. Only that
+    # case overrides the badge, because the folder name is then the version the
+    # person chose. An editable install inside ``packages/hotfix-harness`` is
+    # not a forged build, and its folder name must not be mistaken for a version.
+    try:
+        from hotfix_harness.ext.version_forge import inspect_build_identity
+
+        build = inspect_build_identity()
+        if build.get("forged") and build.get("forged_id"):
+            return str(build["forged_id"])[len("hotfix-"):] or str(build["forged_id"])
+    except Exception:
+        pass
+    return generation or __version__
 
 
 
@@ -866,7 +888,13 @@ class HarnessPickerModal(ModalScreen):
         active_index = 0
         for index, build in enumerate(self._builds):
             marker = "* " if build["active"] else "  "
-            option_list.add_option(Option(Text("%s%s" % (marker, build["version"]), no_wrap=True)))
+            # ``label`` is set by the harness listing: the generation badge for
+            # the built-in build, the forged summary for a fork. Falling back to
+            # the raw version keeps older harnesses renderable.
+            name = build.get("label") or build["version"]
+            if build["active"]:
+                name = "%s - active" % name
+            option_list.add_option(Option(Text("%s%s" % (marker, name), no_wrap=True)))
             if build["active"]:
                 active_index = index
         option_list.highlighted = active_index
@@ -1756,6 +1784,36 @@ class InterfaceApp(App):
     def _stream(self):
         return self.query_one("#stream", VerticalScroll)
 
+    def _self_report(self):
+        """Return the multi-line answer for ``/self``: badge, versions, source roots, git state.
+
+        This is the same identity the Strategist reads from its Zone 2 block,
+        so the person and the agent can never disagree about which build is
+        running. The interface version is the coder package; the engine version
+        comes from the loaded harness module.
+        """
+        from hotfix_harness import HARNESS_GENERATION, HARNESS_ID
+        from hotfix_harness.tools.introspect import build_self_introspection_report
+
+        engine_root, coder_root = source_roots()
+        try:
+            report = build_self_introspection_report(self.engine.session, section="summary")
+            identity = report.get("identity") or {}
+        except Exception as exc:
+            identity = {"error": "%s: %s" % (type(exc).__name__, exc)}
+        lines = [
+            "Harness %s (%s)" % (HARNESS_GENERATION, HARNESS_ID),
+            "hotfix-harness %s | hotfix-coder %s" % (identity.get("harness_version", "?"), __version__),
+            "Engine %s" % engine_root,
+            "Interface %s" % coder_root,
+        ]
+        git_state = identity.get("git_state") or ""
+        if git_state:
+            lines.append("Build %s%s" % (git_state, " (uncommitted changes)" if identity.get("git_dirty") else ""))
+        if identity.get("error"):
+            lines.append("Identity unavailable: %s" % identity["error"])
+        return "\n".join(lines)
+
     def _notice(self, text):
         """Show a quiet system note (slash command output, queue and stop messages)."""
         self._stream().mount(Static(Text(str(text)), classes="notice"))
@@ -2561,8 +2619,7 @@ class InterfaceApp(App):
             self.action_copy_chat()
             return
         if lowered == "/self":
-            engine_root, coder_root = source_roots()
-            self._notice("Engine %s\nInterface %s" % (engine_root, coder_root))
+            self._notice(self._self_report())
             return
 
         slash = self.engine.handle_slash(text)

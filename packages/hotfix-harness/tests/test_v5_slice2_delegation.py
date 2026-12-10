@@ -250,11 +250,7 @@ class V5Slice2DelegationTests(unittest.TestCase):
                     }
 
             llm = _ThreeLevelLLM()
-            cfg = merge_config(DEFAULT_CONFIG, {
-                "enable_fast_path": False,
-                "require_green_closure": False,
-                "enable_phase_decide": False,
-            })
+            cfg = merge_config(DEFAULT_CONFIG, {"enable_fast_path": False, "require_green_closure": False})
             sess = StrategistSession(
                 cwd=tmp,
                 config=cfg,

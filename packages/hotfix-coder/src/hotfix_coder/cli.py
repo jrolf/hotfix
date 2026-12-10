@@ -29,6 +29,29 @@ from hotfix_harness.session_factory import (
 from hotfix_harness.sovereignty import is_repo_trusted
 
 
+def _version_line():
+    """Return the one-line version banner: generation badge plus both package versions.
+
+    The badge comes from the harness so the terminal, the TUI top bar, and the
+    agent all quote the same name. Both package numbers follow, because a bug
+    report needs to name the interface and the engine separately.
+    """
+    from hotfix_harness import HARNESS_GENERATION
+
+    return "Hotfix %s (hotfix-harness %s, hotfix-coder %s)" % (
+        HARNESS_GENERATION,
+        _harness_version(),
+        __version__,
+    )
+
+
+def _harness_version():
+    """Return the harness package version the running process imported."""
+    from hotfix_harness import __version__ as harness_version
+
+    return harness_version
+
+
 def _dispatch_studio(rest):
     """Invoke the optional hotfix-studio entry point."""
     try:
@@ -116,7 +139,7 @@ def main(argv=None):
     parser = build_arg_parser()
     args = parser.parse_args(raw_args)
     if args.version:
-        print("hotfix %s" % __version__)
+        print(_version_line())
         return 0
 
     cwd = os.path.abspath(args.cwd)

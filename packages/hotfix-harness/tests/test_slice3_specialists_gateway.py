@@ -183,7 +183,7 @@ class Slice3SpecialistsAndGatewayTests(unittest.TestCase):
             )
             gw = AdmissionGateway(
                 cwd=tmp,
-                config=dict(DEFAULT_CONFIG, enable_phase_decide=False),
+                config=DEFAULT_CONFIG,
                 llm_builder=lambda role=None: (llm, {"model": "scripted", "cost": {}}),
                 artifact_store=store,
             )

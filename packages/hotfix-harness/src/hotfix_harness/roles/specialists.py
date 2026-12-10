@@ -22,19 +22,8 @@ from hotfix_harness.prompt import (
     load_seed_skill,
     make_rule_injector,
 )
-from hotfix_harness.roles.beats import (
-    append_decision,
-    decision_line,
-    delegate_role_choices,
-    finish_model_beat,
-    phase_prompt,
-    plan_beat,
-    run_decide,
-)
-from hotfix_harness.roles.contracts import UPWARD_VERDICT_SCHEMA, validate_and_cap_verdict, validate_task_contract
-from hotfix_harness.roles.handoffs import closing_schema
+from hotfix_harness.roles.contracts import UPWARD_VERDICT_SCHEMA, validate_and_cap_verdict
 from hotfix_harness.roles.mmu_agent import MMUAgent
-from hotfix_harness.roles.phase_governor import evaluate_phase_governor
 from hotfix_harness.sovereignty.redact import redact_text
 from hotfix_harness.tools import SPECIALIST_ROLES, build_specialist_tools
 
@@ -225,6 +214,21 @@ def probe_workspace_environment(cwd):
 
     info["has_tb_exec"] = has_tb
     info["tracked_file_count"] = _count_workspace_files(real_cwd)
+    # Cheap ecosystem markers so scout test commands can be accepted or rejected
+    # without a model call. Mixed repos keep both flags true.
+    info["has_package_json"] = os.path.isfile(os.path.join(real_cwd, "package.json"))
+    info["has_pyproject"] = (
+        os.path.isfile(os.path.join(real_cwd, "pyproject.toml"))
+        or os.path.isfile(os.path.join(real_cwd, "setup.py"))
+    )
+    if info["has_package_json"] and info["has_pyproject"]:
+        info["primary_ecosystem"] = "mixed"
+    elif info["has_package_json"]:
+        info["primary_ecosystem"] = "node"
+    elif info["has_pyproject"]:
+        info["primary_ecosystem"] = "python"
+    else:
+        info["primary_ecosystem"] = "unknown"
 
     for venv_rel in (".venv/bin/python", "venv/bin/python"):
         if os.path.isfile(os.path.join(real_cwd, venv_rel)):
@@ -637,66 +641,6 @@ def strip_trailing_verdict_json(text):
     return raw
 
 
-def _run_closing_thought(role, llm, contract, final_resp, ephemeral_memory, mutated_paths, contracts_written):
-    """Run one closing ``THOUGHT``. Return ``(verdict_or_none, usage_or_none)``.
-
-    History is not included. The evidence is the contract, the mutated paths,
-    and a short tail of the specialist transcript. A failed parse returns None
-    so the caller can scrape or synthesize.
-    """
-    if llm is None or not callable(getattr(llm, "call", None)):
-        return None, None
-    msgs = ephemeral_memory.get_llm_msgs(format="openai") if ephemeral_memory is not None else []
-    tail_snippets = []
-    for msg in msgs[-8:]:
-        tail_snippets.append("[%s] %s" % (msg.get("role", "msg"), str(msg.get("content") or "")[:400]))
-    prompt = (
-        "Close this {role} task. Return only the schema fields.\n"
-        "Contract:\n{contract_json}\n\n"
-        "Mutated paths: {mutated_paths}\n\n"
-        "Final message:\n{final_response}\n\n"
-        "Recent tail:\n{recent_tail}\n"
-    )
-    thought = THOUGHT(
-        name="specialist_close",
-        llm=llm,
-        prompt=prompt,
-        template_mode="substitute",
-        include_history=False,
-        hold_msg=True,
-        max_retries=1,
-        output_schema=closing_schema(role),
-    )
-    scratch = MEMORY()
-    try:
-        scratch = thought(
-            scratch,
-            {
-                "role": role,
-                "contract_json": json.dumps(contract or {}, sort_keys=True)[:4000],
-                "mutated_paths": ", ".join(list(mutated_paths or []) + list(contracts_written or [])) or "(none)",
-                "final_response": str(final_resp or "")[:2000],
-                "recent_tail": "\n".join(tail_snippets),
-            },
-        )
-    except Exception:
-        return None, None
-    usage = None
-    last_u = getattr(llm, "last_usage", None)
-    if isinstance(last_u, dict):
-        usage = dict(last_u)
-    outcome = scratch.get_var("specialist_close_outcome") or {}
-    candidate = scratch.get_var("specialist_close_result")
-    if not (outcome.get("ok") and isinstance(candidate, dict)):
-        return None, usage
-    if role == "verifier":
-        return normalize_verifier_verdict(candidate), usage
-    if role == "scout" and isinstance(candidate.get("spans"), list):
-        candidate = dict(candidate)
-        candidate["spans"] = list(candidate["spans"])[:8]
-    return dict(candidate), usage
-
-
 def _extract_specialist_verdict(
     ephemeral_memory,
     contract,
@@ -717,32 +661,11 @@ def _extract_specialist_verdict(
     else:
         final_resp = str(last_msg or "").strip()
 
+    raw_verdict = _try_parse_inline_verdict(final_resp)
     thought_usage = None
-    raw_verdict = None
-    if bool((config or {}).get("enable_closing_thought", True)):
-        closed, thought_usage = _run_closing_thought(
-            role=role,
-            llm=llm,
-            contract=contract,
-            final_resp=final_resp,
-            ephemeral_memory=ephemeral_memory,
-            mutated_paths=mutated_paths,
-            contracts_written=contracts_written,
-        )
-        if isinstance(closed, dict):
-            raw_verdict = closed
-
-    if raw_verdict is None:
-        raw_verdict = _try_parse_inline_verdict(final_resp)
 
     skip_cold_thought = bool((config or {}).get("deterministic_fast_path_verdict", True)) and role != "verifier"
-    if (
-        raw_verdict is None
-        and not bool((config or {}).get("enable_closing_thought", True))
-        and not skip_cold_thought
-        and llm is not None
-        and callable(getattr(llm, "call", None))
-    ):
+    if raw_verdict is None and not skip_cold_thought and llm is not None and callable(getattr(llm, "call", None)):
         msgs = ephemeral_memory.get_llm_msgs(format="openai")
         tail_snippets = []
         for m in msgs[-10:]:
@@ -825,264 +748,6 @@ def _extract_specialist_verdict(
     except OSError:
         pass
     return capped, thought_usage
-
-
-def _phase_state(agent, contract, beat, last_observation, last_tool, empty_continuation, continuation_class):
-    """Build the compact state dict a phase decision is allowed to see."""
-    paths = [str(p) for p in (contract.get("allowed_paths") or []) if str(p).strip() and str(p) != "**"]
-    has_draft = bool(agent.has_draft()) if hasattr(agent, "has_draft") else False
-    checks = 0
-    if has_draft and int(getattr(agent, "last_test_exec_step", 0) or 0) >= int(getattr(agent, "last_edit_step", 0) or 0):
-        if int(getattr(agent, "last_edit_step", 0) or 0) > 0:
-            checks = 1
-    own = int(agent.stats.get("prompt_tokens") or 0) + int(agent.stats.get("completion_tokens") or 0)
-    gov = evaluate_phase_governor(
-        {
-            "turn": beat,
-            "elapsed_s": 0.0,
-            "total_tokens": own,
-            "mutated_files": 1 if has_draft else 0,
-            "emitted_cues": getattr(agent, "_emitted_phase_cues", set()),
-        },
-        agent.config,
-    )
-    out_of_lease = "outside" in str(last_observation or "").lower() and "lease" in str(last_observation or "").lower()
-    return {
-        "role": contract.get("role") or agent.role_name,
-        "lane": str((agent.config or {}).get("lane") or ""),
-        "beat": beat,
-        "has_draft": has_draft,
-        "checks_since_edit": checks,
-        "last_tool": last_tool,
-        "last_observation": str(last_observation or "")[:800],
-        "lease_valid": True,
-        "out_of_lease": out_of_lease,
-        "scout_calls": int(getattr(agent, "scout_calls", 0) or 0),
-        "debugger_calls": int(getattr(agent, "debugger_calls", 0) or 0),
-        "named_paths": bool(paths),
-        "governor_cue": gov.get("cue") or "",
-        "force_continuation": bool(empty_continuation),
-        "continuation_class": continuation_class or "",
-        "task": str(contract.get("objective") or "")[:800],
-    }
-
-
-def _latest_tool_observation(memory):
-    """Return ``(text, tool_name)`` from the newest tool message, or empty strings."""
-    getter = getattr(memory, "get_msgs", None)
-    msgs = getter() if callable(getter) else []
-    for msg in reversed(list(msgs or [])):
-        if msg.get("role") == "tool":
-            return str(msg.get("content") or "")[:800], str(msg.get("name") or "")
-    return "", ""
-
-
-def _dispatch_delegate_decision(agent, tools, llm, contract, config, state):
-    """Choose a role and a contract, then call ``delegate_task`` if both succeed.
-
-    An empty role choice or a failed contract thought does not dispatch.
-    Returns a short observation string for the next beat.
-    """
-    tool = None
-    for item in tools or []:
-        if getattr(item, "name", "") == "delegate_task":
-            tool = item
-            break
-    names = delegate_role_choices(
-        ["scout", "researcher", "architect", "builder", "debugger", "verifier"],
-        scout_calls=state.get("scout_calls") or 0,
-        debugger_calls=state.get("debugger_calls") or 0,
-    )
-    if tool is None or not names:
-        return "delegate unavailable", ""
-    picked, source, usage, margin, confidence = run_decide(
-        "delegate_role",
-        llm,
-        "Choose the specialist role for the next contract. Empty means do not delegate.",
-        names,
-        names[0],
-        state,
-    )
-    if not picked:
-        return "delegation declined", ""
-    prompt = (
-        "Write the task contract for role {role}. Objective only, grounded in the task.\n"
-        "Task: {task}\n"
-    )
-    thought = THOUGHT(
-        name="delegate_contract",
-        llm=llm,
-        prompt=prompt,
-        template_mode="substitute",
-        include_history=False,
-        hold_msg=True,
-        max_retries=1,
-        output_schema={
-            "type": "object",
-            "required": ["objective"],
-            "properties": {
-                "objective": {"type": "string"},
-                "allowed_paths": {"type": "array", "items": {"type": "string"}},
-            },
-        },
-    )
-    scratch = MEMORY()
-    try:
-        scratch = thought(scratch, {"role": picked, "task": str(contract.get("objective") or "")[:1500]})
-    except Exception:
-        return "delegation contract failed", picked
-    outcome = scratch.get_var("delegate_contract_outcome") or {}
-    body = scratch.get_var("delegate_contract_result")
-    if not (outcome.get("ok") and isinstance(body, dict) and str(body.get("objective") or "").strip()):
-        return "delegation contract failed", picked
-    try:
-        built = validate_task_contract({
-            "task_id": "%s-d" % (contract.get("task_id") or "T"),
-            "role": picked,
-            "objective": body.get("objective"),
-            "allowed_paths": body.get("allowed_paths") or contract.get("allowed_paths") or ["**"],
-            "acceptance_checks": contract.get("acceptance_checks") or [],
-        })
-    except ValueError:
-        return "delegation contract failed", picked
-    try:
-        rendered = tool({
-            "assignments": [built],
-            "concurrency": "auto",
-            "verified_workflow": False,
-        })
-    except Exception as exc:
-        return "delegation error: %s" % exc, picked
-    if picked == "scout":
-        agent.scout_calls = int(getattr(agent, "scout_calls", 0) or 0) + 1
-    if picked == "debugger":
-        agent.debugger_calls = int(getattr(agent, "debugger_calls", 0) or 0) + 1
-    return str(rendered or "")[:800], picked
-
-
-def _run_phase_beats(agent, memory, contract, tools, llm, config, emit_event, max_beats, decision_holder):
-    """Run doctrine and ``DECIDE`` beats, one actuation each, on ``memory``."""
-    available = [t.name for t in tools]
-    agent.stats["phase_calls"] = int(agent.stats.get("phase_calls") or 0)
-    agent.stats["phase_prompt_tokens"] = int(agent.stats.get("phase_prompt_tokens") or 0)
-    agent.stats["phase_completion_tokens"] = int(agent.stats.get("phase_completion_tokens") or 0)
-    last_observation = ""
-    last_tool = ""
-    continuation_pending = False
-    continuation_class = ""
-    continuations_used = 0
-    beat = 0
-    limit = max(1, int(max_beats or 1))
-    while beat < limit:
-        beat += 1
-        state = _phase_state(
-            agent,
-            contract,
-            beat,
-            last_observation,
-            last_tool,
-            continuation_pending,
-            continuation_class,
-        )
-        preview = plan_beat(state, available)
-        if preview.get("needs_model"):
-            if bool((config or {}).get("enable_phase_decide", True)):
-                picked, source, usage, margin, confidence = run_decide(
-                    preview["name"],
-                    llm,
-                    phase_prompt(state),
-                    preview["choices"],
-                    preview["default"],
-                    state,
-                )
-                record = finish_model_beat(
-                    preview,
-                    picked,
-                    source,
-                    usage=usage,
-                    margin=margin,
-                    confidence=confidence,
-                    available=available,
-                )
-                agent.stats["phase_calls"] = int(agent.stats.get("phase_calls") or 0) + 1
-                agent.stats["phase_prompt_tokens"] = int(agent.stats.get("phase_prompt_tokens") or 0) + int((usage or {}).get("prompt_tokens") or 0)
-                agent.stats["phase_completion_tokens"] = int(agent.stats.get("phase_completion_tokens") or 0) + int((usage or {}).get("completion_tokens") or 0)
-            else:
-                record = finish_model_beat(
-                    preview,
-                    preview.get("default"),
-                    "doctrine",
-                    available=available,
-                )
-        else:
-            record = preview["record"]
-        record = append_decision(memory, record, emit_event=emit_event)
-        decision_holder["line"] = decision_line(record)
-        if record.get("reason") == "commit_draft" and callable(emit_event):
-            emit_event({
-                "type": "hotfix_pacing_reminder",
-                "role": contract.get("role"),
-                "cue": "COMMIT_DRAFT",
-                "source": "doctrine",
-            })
-        if record.get("choice") == "stop":
-            break
-        continuation_pending = False
-        if record.get("choice") == "delegate" and bool((config or {}).get("enable_delegate_decide", True)):
-            text, picked_role = _dispatch_delegate_decision(agent, tools, llm, contract, config, state)
-            last_observation = text
-            last_tool = "delegate_task"
-            memory.add_msg("assistant", "Delegation %s: %s" % (picked_role or "none", text[:500]))
-            continue
-        agent.allow = list(record.get("allow") or [])
-        agent.max_iterations = 1
-        memory = agent(memory)
-        last_observation, last_tool = _latest_tool_observation(memory)
-        had_tools = bool(getattr(agent, "last_had_tool_calls", False))
-        if not had_tools and bool((config or {}).get("enable_stop_decide", True)):
-            if continuations_used < 1 and record.get("choice") in ("edit", "verify"):
-                continuations_used += 1
-                continuation_pending = True
-                continuation_class = record.get("choice")
-                continue
-            stop = append_decision(
-                memory,
-                {
-                    "kind": "decide",
-                    "name": "%s_phase" % (contract.get("role") or "agent"),
-                    "beat": beat,
-                    "choice": "stop",
-                    "source": "doctrine",
-                    "allow": [],
-                    "margin": None,
-                    "confidence": None,
-                    "reason": "empty_tool_turn",
-                    "usage": {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0},
-                },
-                emit_event=emit_event,
-            )
-            decision_holder["line"] = decision_line(stop)
-            break
-        if continuations_used and record.get("reason") == "empty_tool_continuation":
-            stop = append_decision(
-                memory,
-                {
-                    "kind": "decide",
-                    "name": "%s_phase" % (contract.get("role") or "agent"),
-                    "beat": beat,
-                    "choice": "stop",
-                    "source": "doctrine",
-                    "allow": [],
-                    "margin": None,
-                    "confidence": None,
-                    "reason": "empty_tool_turn",
-                    "usage": {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0},
-                },
-                emit_event=emit_event,
-            )
-            decision_holder["line"] = decision_line(stop)
-            break
-    return memory
 
 
 def execute_specialist_loop(
@@ -1262,37 +927,17 @@ def execute_specialist_loop(
         ) % (contract["task_id"], role, contract["objective"], acceptance_text, recipe_line)
     ephemeral_memory.add_msg("user", task_prompt)
 
-    phase_roles = list((config or {}).get("phase_decide_roles") or ["builder", "debugger"])
-    use_phase = bool((config or {}).get("enable_phase_decide", True)) and role in phase_roles
-    agent_config = dict(config or {})
-    if use_phase:
-        # The beat loop owns continuation. Internal re-entry would spend a second
-        # model call inside a beat that was supposed to be one actuation.
-        agent_config["max_no_draft_reentries"] = 0
-        agent_config["max_green_closure_nudges"] = 0
-        agent_config["max_length_truncation_retries"] = 0
-        agent_config["require_green_closure"] = False
-
-    decision_holder = {"line": ""}
-
-    def _runtime_tail(ag, _m):
-        """Zone 4 tail plus the latest decision line, which the compiler appends alone."""
-        tail = {
-            "spec_accumulator": [contract["objective"]] + list(contract.get("acceptance_checks") or [])[:4],
-            "current_step": max(1, ag.iteration_count),
-            "max_steps": max_iters,
-        }
-        if decision_holder["line"]:
-            tail["decision_line"] = decision_holder["line"]
-        return tail
-
     agent = MMUAgent(
         llm=llm,
         tools=tools,
         role_spec=role_spec,
-        config=agent_config,
+        config=config,
         contract_or_rules=zone2_brief,
-        runtime_tail_fn=_runtime_tail,
+        runtime_tail_fn=lambda ag, _m: {
+            "spec_accumulator": [contract["objective"]] + list(contract.get("acceptance_checks") or [])[:4],
+            "current_step": max(1, ag.iteration_count),
+            "max_steps": max_iters,
+        },
         max_iterations=max_iters,
         name="%s_%s" % (role, run_id),
         agent_id=run_id,
@@ -1311,20 +956,7 @@ def execute_specialist_loop(
         stage_token_limit=stage_token_limit,
     )
 
-    if use_phase:
-        ephemeral_memory = _run_phase_beats(
-            agent=agent,
-            memory=ephemeral_memory,
-            contract=contract,
-            tools=tools,
-            llm=llm,
-            config=config,
-            emit_event=emit_event,
-            max_beats=max_iters,
-            decision_holder=decision_holder,
-        )
-    else:
-        ephemeral_memory = agent(ephemeral_memory)
+    ephemeral_memory = agent(ephemeral_memory)
 
     last_raw = ephemeral_memory.last_asst_msg()
     raw_final_text = str(last_raw.get("content") or "") if isinstance(last_raw, dict) else str(last_raw or "")
@@ -1334,8 +966,7 @@ def execute_specialist_loop(
         or not raw_final_text.strip()
     )
     if (
-        not bool((config or {}).get("enable_closing_thought", True))
-        and role == "scout"
+        role == "scout"
         and scout_cut_off_on_tools
         and _try_parse_inline_verdict(raw_final_text) is None
         and callable(getattr(agent.llm, "chat", None))

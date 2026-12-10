@@ -1,11 +1,20 @@
-"""First-class harness self-awareness (`<harness_identity>`), `introspect_self`, and `manage_harness_version`."""
+"""First-class harness self-awareness (`<harness_identity>`), `introspect_self`, and `manage_harness_version`.
+
+One identity, stated once. The generation badge (``HFX-V7A``), the slug
+(``hfx-v7a``), and both package versions all come from
+``hotfix_harness.__init__`` and the installed ``hotfix_coder`` package, never
+from a constant restated here. That is what stops the Zone 2 greeting from
+claiming a version the running process is not.
+"""
 
 import json
 import os
+import subprocess
+import sys
 
 from thoughtflow import TOOL
 
-from hotfix_harness import __version__
+from hotfix_harness import HARNESS_GENERATION, HARNESS_ID, __version__
 from hotfix_harness.config import hotfix_home, list_tfc_harnesses
 from hotfix_harness.ext.version_forge import (
     activate_harness_version,
@@ -20,15 +29,132 @@ from hotfix_harness.sovereignty.redact import redact_object
 from hotfix_harness.tools.common import coder_package_root, harness_package_root
 
 
-HARNESS_CANONICAL_ID = "hfx-v5a"
+def _coder_version():
+    """Return the installed ``hotfix_coder`` version, or ``""`` when it is absent.
+
+    The number is read from the package source the running process would
+    import. Package metadata is only a fallback, because an editable install
+    keeps whatever version was current when it was linked, and the greeting
+    must never quote a number the interface does not actually have.
+    """
+    coder_root = coder_package_root()
+    if coder_root:
+        init_path = os.path.join(coder_root, "__init__.py")
+        try:
+            with open(init_path, "r", encoding="utf-8") as handle:
+                for line in handle:
+                    stripped = line.strip()
+                    if stripped.startswith("__version__"):
+                        return stripped.split("=", 1)[1].strip().strip("\"'")
+        except OSError:
+            pass
+    from importlib import metadata
+
+    try:
+        return str(metadata.version("hotfix-coder"))
+    except Exception:
+        return ""
+
+
+def _active_git_state(package_root):
+    """Return ``(branch@short-sha, dirty)`` for the checkout holding the running package.
+
+    Empty when the tree is not a git checkout, which is normal for a frozen
+    eval snapshot. Read-only subprocess calls with a short timeout; this
+    block is built on every turn, so it must never block or raise.
+    """
+    state = ""
+    coder_dirty = False
+    try:
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=package_root,
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        if top.returncode == 0:
+            git_top = (top.stdout or "").strip()
+            branch = subprocess.run(
+                ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                cwd=git_top,
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            sha = subprocess.run(
+                ["git", "rev-parse", "--short=12", "HEAD"],
+                cwd=git_top,
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            status = subprocess.run(
+                ["git", "status", "--porcelain", "--", package_root],
+                cwd=git_top,
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            if branch.returncode == 0 and sha.returncode == 0:
+                state = "%s@%s" % ((branch.stdout or "").strip(), (sha.stdout or "").strip())
+            coder_dirty = bool(status.returncode == 0 and (status.stdout or "").strip())
+    except Exception:
+        state = ""
+    return state, coder_dirty
+
+
+def _distribution_facts(name):
+    """Return ``{"version", "path"}`` for an installed distribution, or ``{}`` when absent."""
+    from importlib import metadata
+
+    try:
+        dist = metadata.distribution(name)
+    except Exception:
+        return {}
+    try:
+        return {"version": str(dist.version), "path": str(dist.locate_file(""))}
+    except Exception:
+        return {"version": str(dist.version), "path": ""}
+
+
+def _inactive_builds(builds, self_root):
+    """Return one label per build on disk that is not the running one.
+
+    ``list_tfc_harnesses`` merges the built-in install with every forged
+    directory, so a stale fork can appear beside the live build with no
+    marker. Labeling each inactive row ``inactive`` is what keeps the agent
+    from telling a person it is "running on top of" a fork it is not using.
+    """
+    labels = []
+    active_real = os.path.realpath(self_root)
+    for build in builds:
+        build_path = os.path.realpath(str(build.get("path") or ""))
+        if build_path and build_path == active_real:
+            continue
+        if build.get("active"):
+            continue
+        labels.append(
+            "%s (inactive, verified=%s, changed_files=%s)"
+            % (
+                build.get("id") or build.get("version") or "unknown",
+                "yes" if build.get("verified") else "no",
+                build.get("changed_files_count", "?") if build.get("forged") else "n/a",
+            )
+        )
+    return labels
 
 
 def format_harness_identity_block(session):
-    """Build a deterministic, cache-stable Zone 2 ``<harness_identity>`` block (no wall timestamps)."""
+    """Build a deterministic, cache-stable Zone 2 ``<harness_identity>`` block (no wall timestamps).
+
+    Exactly one build is named as active, with its source path and git state.
+    Every other build on disk is listed as inactive so a greeting can never
+    claim the running process is a fork it merely found on disk.
+    """
     self_root = harness_package_root()
     hfx_home = os.path.abspath(session.home_dir or hotfix_home())
     builds = list_tfc_harnesses(home_dir=hfx_home)
-    sibling_ids = [b["id"] for b in builds]
     prov = session.config.get("default_provider") or "openrouter"
     mod = session.config.get("default_model") or "auto"
     roles = list(session.agent_registry.list_names(include_dormant=False))
@@ -36,12 +162,20 @@ def format_harness_identity_block(session):
     trust_label = "trusted" if session.trusted else "untrusted"
 
     coder_root = coder_package_root()
+    coder_ver = _coder_version()
+    git_state, git_dirty = _active_git_state(self_root)
+    inactive = _inactive_builds(builds, self_root)
+
+    packages = "hotfix-harness %s" % __version__
+    if coder_ver:
+        packages += ", hotfix-coder %s" % coder_ver
     lines = [
         "<harness_identity>",
-        "harness_id: %s (hotfix-harness %s)" % (HARNESS_CANONICAL_ID, __version__),
+        "harness: %s (%s, %s)" % (HARNESS_GENERATION, HARNESS_ID, packages),
         "profile: %s | mode: %s | trust: %s" % (session.profile, session.mode, trust_label),
         "workspace_cwd: %s | project_hotfix_dir: %s" % (session.cwd, os.path.join(session.cwd, ".hotfix")),
-        "self_source_root (@self/): %s (read-only via scout/read_slice/grep/ast_search)" % self_root,
+        "active_build_source (@self/): %s%s"
+        % (self_root, (" | git %s%s" % (git_state, ", dirty" if git_dirty else "")) if git_state else ""),
     ]
     if coder_root:
         lines.append(
@@ -49,7 +183,7 @@ def format_harness_identity_block(session):
         )
     lines.extend([
         "hotfix_home: %s | versions_dir: %s" % (hfx_home, versions_root(home_dir=hfx_home)),
-        "installed_versions: %s" % (", ".join(sibling_ids) if sibling_ids else "hotfix"),
+        "other_builds_on_disk: %s" % ("; ".join(inactive) if inactive else "none"),
         "active_model: %s/%s" % (prov, mod),
         "active_specialists (%d): %s | configured_mcp_servers: %d" % (len(roles), ", ".join(roles), mcp_count),
         "</harness_identity>",
@@ -83,15 +217,21 @@ def build_self_introspection_report(session, section="summary"):
     self_root = harness_package_root()
     coder_root = coder_package_root()
     hfx_home = os.path.abspath(session.home_dir or hotfix_home())
+    coder_ver = _coder_version()
+    git_state, git_dirty = _active_git_state(self_root)
 
     identity = {
-        "harness_id": HARNESS_CANONICAL_ID,
-        "package_version": __version__,
+        "harness_generation": HARNESS_GENERATION,
+        "harness_id": HARNESS_ID,
+        "harness_version": __version__,
+        "coder_version": coder_ver,
         "profile": session.profile,
         "mode": session.mode,
         "workspace_cwd": session.cwd,
         "trusted": bool(session.trusted),
-        "self_source_root": self_root,
+        "active_build_source": self_root,
+        "git_state": git_state,
+        "git_dirty": bool(git_dirty),
         "self_path_alias": "@self/",
         "coder_source_root": coder_root or "",
         "coder_path_alias": "@coder/" if coder_root else "",
@@ -100,6 +240,19 @@ def build_self_introspection_report(session, section="summary"):
         "active_provider": session.config.get("default_provider"),
         "active_model": session.config.get("default_model"),
     }
+
+    if sec == "runtime":
+        # Why the running interpreter and library paths are here: a report of
+        # "which Hotfix am I" is incomplete without knowing which Python and
+        # which ThoughtFlow are executing, because a stale install in a
+        # different environment looks identical from the outside.
+        return redact_object({
+            "identity": identity,
+            "python_executable": sys.executable,
+            "python_version": sys.version.split()[0],
+            "thoughtflow": _distribution_facts("thoughtflow"),
+            "numpy": _distribution_facts("numpy"),
+        })
 
     if sec == "architecture":
         return redact_object({
@@ -162,9 +315,9 @@ def build_self_introspection_report(session, section="summary"):
         "identity": identity,
         "self_subsystems": sorted(_list_self_modules(self_root).keys()),
         "roles": list(session.agent_registry.list_names(include_dormant=False)),
-        "installed_versions": [b["id"] for b in list_tfc_harnesses(home_dir=hfx_home)],
+        "other_builds_on_disk": _inactive_builds(list_tfc_harnesses(home_dir=hfx_home), self_root),
         "extensions_summary": session.introspect_extensions(),
-        "tip": "Call introspect_self(section='architecture'|'roles'|'tools'|'config'|'versions'|'extensions') or read '@self/<module>.py' and '@coder/interface.py'. A change to either tree is manage_harness_version (fork, edit inside the fork, test, activate). Revert is action 'revert'.",
+        "tip": "Call introspect_self(section='architecture'|'roles'|'tools'|'config'|'versions'|'runtime'|'extensions') or read '@self/<module>.py' and '@coder/interface.py'. A change to either tree is manage_harness_version (fork, edit inside the fork, test, activate). Revert is action 'revert'.",
     })
 
 
@@ -187,7 +340,7 @@ def make_introspect_self_tool(session):
             "properties": {
                 "section": {
                     "type": "string",
-                    "enum": ["summary", "architecture", "roles", "tools", "config", "versions", "mcp", "extensions"],
+                    "enum": ["summary", "architecture", "roles", "tools", "config", "versions", "runtime", "mcp", "extensions"],
                     "description": "Aspect of Hotfix to inspect (default 'summary').",
                 },
             },

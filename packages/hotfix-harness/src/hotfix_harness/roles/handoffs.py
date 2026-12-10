@@ -171,59 +171,6 @@ def synthesize_failure_handoff(stage, mode, summary, last_tool="", duration_s=0)
     )
 
 
-SCOUT_CLOSE_SCHEMA = {
-    "type": "object",
-    "required": ["status", "summary"],
-    "properties": {
-        "status": {"type": "string"},
-        "summary": {"type": "string"},
-        "spans": {"type": "array", "items": {"type": "object"}},
-        "evidence": {"type": "array", "items": {"type": "string"}},
-        "test_command": {"type": "string"},
-        "artifacts_written": {"type": "array", "items": {"type": "string"}},
-        "uncertainties": {"type": "array", "items": {"type": "string"}},
-    },
-}
-
-VERIFIER_CLOSE_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "passed": {"type": "boolean"},
-        "reason": {"type": "string"},
-        "next_action": {"type": "string"},
-        "status": {"type": "string"},
-        "summary": {"type": "string"},
-    },
-}
-
-HANDOFF_CLOSE_SCHEMA = {
-    "type": "object",
-    "required": ["status", "summary"],
-    "properties": {
-        "status": {"type": "string"},
-        "summary": {"type": "string"},
-        "what_changed_or_found": {"type": "array", "items": {"type": "string"}},
-        "evidence": {"type": "array", "items": {"type": "string"}},
-        "verification_level": {"type": "string"},
-        "notes_concerns_deviations": {"type": "string"},
-        "brief_feedback": {"type": "string"},
-        "suggested_follow_ups": {"type": "array", "items": {"type": "string"}},
-        "artifacts_written": {"type": "array", "items": {"type": "string"}},
-        "uncertainties": {"type": "array", "items": {"type": "string"}},
-    },
-}
-
-
-def closing_schema(role):
-    """Return the ``THOUGHT`` output schema for this specialist's closing judgment."""
-    name = str(role or "")
-    if name == "scout":
-        return SCOUT_CLOSE_SCHEMA
-    if name == "verifier":
-        return VERIFIER_CLOSE_SCHEMA
-    return HANDOFF_CLOSE_SCHEMA
-
-
 def handoff_dir(cwd, scratch_root=""):
     """Return the directory that holds handoff files for this trial or session."""
     if scratch_root:
@@ -353,7 +300,7 @@ def verify_recipe_from_test_command(test_command):
     return (
         "Setup: use the workspace root as the working directory.\n"
         "Automated: %s\n"
-        "Manual: if the command cannot run, report verifier_blocked and the error.\n"
+        "Manual: if the command cannot run, report that verification is blocked by the environment and include the error.\n"
         "Gotchas: do not change baseline tests; keep scratch probes out of the workspace."
         % cmd
     )
