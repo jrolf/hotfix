@@ -1,0 +1,40 @@
+{
+  "id": "draft_visible",
+  "tags": ["coding"],
+  "brief": "Type a sentence, see that it is still a draft, then send it",
+  "turn_timeout_s": 20,
+  "world": {
+    "kind": "host",
+    "fixture": "calc"
+  },
+  "agent": {
+    "mode": "scripted",
+    "replies": [
+      {
+        "match": "hello",
+        "steps": [
+          {"text": "Hello back."}
+        ]
+      },
+      {
+        "match": "world",
+        "steps": [
+          {"text": "World back."}
+        ]
+      }
+    ]
+  },
+  "person": {
+    "policy": "script",
+    "steps": [
+      {"action": "type", "text": "hello", "why": "Draft a sentence."},
+      {"action": "send", "why": "Send the draft that is already in the box."},
+      {"action": "type", "text": "hello", "why": "Start a second draft."},
+      {"action": "say", "text": "world", "why": "Replace that draft and send the new sentence."},
+      {"action": "stop", "reason": "goal_met", "why": "Both sends landed as their own messages."}
+    ]
+  },
+  "probes": [
+    {"argv": ["test", "-f", "calc.py"], "cwd": "workspace"}
+  ]
+}

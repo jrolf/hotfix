@@ -5,7 +5,7 @@ from hotfix_harness.conversation import SessionEngine
 from hotfix_harness.roles.strategist import StrategistSession
 from hotfix_harness.session_factory import build_session
 
-__version__ = "0.8.0"
+__version__ = "0.10.0"
 __all__ = [
     "__version__",
     "DEFAULT_CONFIG",

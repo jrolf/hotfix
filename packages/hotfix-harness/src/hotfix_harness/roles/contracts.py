@@ -115,6 +115,7 @@ def validate_task_contract(raw, default_task_id="T1", allowed_roles=None, mutati
         "evidence_pointers": _to_str_list(raw.get("evidence_pointers")),
         "allowed_paths": allowed_paths,
         "acceptance_checks": _to_str_list(raw.get("acceptance_checks")),
+        "verify_recipe": str(raw.get("verify_recipe") or "").strip()[:1200],
     }
 
 
@@ -248,7 +249,8 @@ def validate_and_cap_verdict(
     cal = calibrator or default_calibrator()
     serialized = json.dumps(verdict, indent=2, sort_keys=True)
     if cal.estimate_text(serialized, model_id=model_id) <= int(cap_tokens):
-        return verdict
+        from hotfix_harness.roles.handoffs import enrich_handoff
+        return enrich_handoff(verdict)
 
     # Offload full detail to Plane B and replace oversized text fields with concise URI pointers.
     full_uri = ""
@@ -282,7 +284,16 @@ def validate_and_cap_verdict(
             verdict["evidence"] = verdict["evidence"][:4]
         else:
             verdict["summary"] = verdict["summary"][:max(200, len(verdict["summary"]) - 160)] + "..." + pointer_note
-    return redact_object(verdict)
+    from hotfix_harness.roles.handoffs import enrich_handoff
+    enriched = enrich_handoff(redact_object(verdict))
+    # Handoff fields are added after the trim. Shrink the summary until the
+    # enriched object is back inside the upward cap.
+    while cal.estimate_text(json.dumps(enriched, sort_keys=True), model_id=model_id) > int(cap_tokens):
+        summary = str(enriched.get("summary") or "")
+        if len(summary) <= 80:
+            break
+        enriched["summary"] = summary[: max(80, len(summary) - 240)]
+    return enriched
 
 
 def wrap_quarantined_verdict(role, task_id, run_id, verdict):

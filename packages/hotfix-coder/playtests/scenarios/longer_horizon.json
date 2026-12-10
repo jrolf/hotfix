@@ -1,0 +1,45 @@
+{
+  "id": "longer_horizon",
+  "tags": ["coding", "handoff"],
+  "brief": "Change the rate, then update the banner that prints it, without losing the first decision",
+  "turn_timeout_s": 30,
+  "world": {
+    "kind": "host",
+    "fixture": "ledger_app"
+  },
+  "agent": {
+    "mode": "scripted",
+    "replies": [
+      {
+        "match": "Set the rate to 2 and update the banner.",
+        "steps": [
+          {
+            "text": "Scout handoff: rate.py defines load_rate and banner.py calls it. I will change load_rate first, then the banner. Status: partial. Notes: the lease covers both files. Follow-up: edit banner.py after the rate change."
+          }
+        ]
+      },
+      {
+        "match": "Continue from the handoff and finish the banner.",
+        "steps": [
+          {
+            "text": "Builder handoff: load_rate now returns 2 and banner() still calls format_label. Verification: targeted_test_verified. The session ledger kept the scout note, so this step did not restart localization."
+          }
+        ]
+      }
+    ]
+  },
+  "person": {
+    "policy": "script",
+    "steps": [
+      {"action": "say", "text": "Set the rate to 2 and update the banner.", "why": "Start a change that touches two files."},
+      {"action": "note", "text": "The first reply named both files before editing, which is what I wanted, but I still had to ask it to continue."},
+      {"action": "say", "text": "Continue from the handoff and finish the banner.", "why": "Ask the agent to continue from the prior handoff."},
+      {"action": "note", "text": "The second reply said it kept the scout note instead of starting over, so the session felt continuous."},
+      {"action": "stop", "reason": "goal_met", "why": "Both steps reported a handoff."}
+    ]
+  },
+  "probes": [
+    {"argv": ["test", "-f", "rate.py"], "cwd": "workspace"},
+    {"argv": ["test", "-f", "banner.py"], "cwd": "workspace"}
+  ]
+}

@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 
-from thoughtflow import DECIDE, MEMORY, TOOL
+from thoughtflow import DECIDE, MEMORY, THOUGHT, TOOL
 
 from hotfix_harness.config import (
     DEFAULT_CONFIG,
@@ -20,6 +20,14 @@ from hotfix_harness.config import (
     project_legacy_tfc_dir,
     project_tfc_dir,
     trial_tokens_used,
+)
+from hotfix_harness.roles.handoffs import (
+    acceptance_author_enabled,
+    format_handoff_for_prompt,
+    infer_verification_level,
+    persist_handoff,
+    rewrite_scratchpad,
+    verify_recipe_from_test_command,
 )
 from hotfix_harness.conversation.turns import (
     DEFAULT_MODE,
@@ -55,6 +63,14 @@ from hotfix_harness.prompt import (
     load_role_disposition,
     make_rule_injector,
     resolve_slash_invocation,
+)
+from hotfix_harness.roles.beats import (
+    REPAIR_CHOICES,
+    append_decision,
+    decision_record,
+    delegate_role_choices,
+    repair_policy,
+    run_decide,
 )
 from hotfix_harness.roles.contracts import (
     build_contract_item_schema,
@@ -158,26 +174,30 @@ def classify_turn_routing(prompt, dm=None, llm=None, config=None, env_info=None,
     cfg = config or DEFAULT_CONFIG
     single_prefix = bool(cfg.get("single_prefix_default", True))
     if dm is not None:
+        # The client is ``llm=``. ``DECIDE`` stores a stray ``dm=`` and never calls it.
+        # ``planned_dag`` is not a choice: a failed call stays on the single specialist.
         mem = MEMORY()
         mem.add_msg("user", text)
         gate = DECIDE(
             name="turn_route",
-            dm=dm,
-            llm=llm,
+            llm=dm,
             prompt="Classify how the coding Strategist should route the user's latest message.",
             choices={
                 "direct_answer": "Pure conceptual or conversational question needing zero repo reads or edits.",
                 "single_specialist": "Focused repo lookup/scan or localized 1-3 file fix/edit.",
-                "planned_dag": "Large >=4-file refactor, cross-module rename, or multi-file package creation.",
             },
+            default="single_specialist",
+            include_history=False,
+            max_retries=1,
         )
         try:
             mem = gate(mem)
             picked = mem.get_var("turn_route_result")
-            if picked in ("direct_answer", "single_specialist", "planned_dag"):
+            if picked in ("direct_answer", "single_specialist"):
                 return picked
         except Exception:
-            pass
+            return "single_specialist"
+        return "single_specialist"
 
     lower = text.lower()
     if len(text) < 90 and "?" in text and not any(
@@ -829,7 +849,10 @@ def run_completion_critic(
         {"role": "user", "content": user_msg},
     ]
 
+    recipe = str(build_contract.get("verify_recipe") or "").strip()
     critic_objective = "Verify candidate diff against task specification (%s)." % task_id
+    if recipe:
+        critic_objective = "%s\n\n## Verify recipe\n%s" % (critic_objective, recipe)
     critic_contract = dict(build_contract, role="verifier", objective=critic_objective)
     gateway._emit({
         "type": "hotfix_subagent_start",
@@ -960,6 +983,25 @@ def run_completion_critic(
             "has_missing_callers": bool(missing_callers),
         }
 
+    level = infer_verification_level(
+        outcome,
+        t1_result=t1_result,
+        acceptance_probe=acceptance_probe,
+        env_blocked=(not env_runnable) and (not outcome.get("passed")) and (not outcome.get("has_behavioral_gap")),
+    )
+    if outcome.get("inconclusive"):
+        level = "inconclusive"
+    outcome["verification_level"] = level
+    verdict["verification_level"] = level
+    verdict["notes_concerns_deviations"] = "; ".join(verdict.get("uncertainties") or []) or "(none)"
+    try:
+        scratch = ""
+        if gateway is not None:
+            scratch = str((gateway.config or {}).get("scratch_root") or "")
+        persist_handoff(verdict, cwd=getattr(gateway, "cwd", "") or "", scratch_root=scratch, stage="critic")
+    except OSError:
+        pass
+
     run_record = {
         "ok": outcome["passed"],
         "run_id": critic_agent.agent_id,
@@ -1024,9 +1066,10 @@ def _run_blind_acceptance_author_probe(gateway, task_id, task_text, deadline_mon
     from hotfix_harness.tools.common import resolve_scratch_root
 
     cfg = gateway.config or {}
-    if not bool(cfg.get("enable_acceptance_author", False)):
+    if not acceptance_author_enabled(cfg, eval_enforced):
         return None
-    if not gateway.agent_registry.has("acceptance_author"):
+    registry = getattr(gateway, "agent_registry", None)
+    if registry is None or not registry.has("acceptance_author"):
         return None
     env_info = probe_workspace_environment(gateway.cwd) if gateway.cwd else {}
     env_runnable = bool(env_info.get("has_tb_exec")) or (
@@ -1129,6 +1172,60 @@ def _is_behavioral_verification_failure(check_tier, outcome, warm_repairs_used, 
     return False
 
 
+def _emit_repair_disposition(gateway, outcome, t1, round_index):
+    """Record the repair disposition and return ``accept``, ``warm_repair``, or ``blocked``.
+
+    ``verifier_blocked``, a pass, and ``verifier_failed`` are policy and make
+    no model call. Ambiguous levels call ``DECIDE`` only when a client exists.
+    A failed decision uses the policy default, which does not warm-repair an
+    inconclusive or partial result unless tier-1 already failed.
+    """
+    policy = repair_policy(outcome, t1)
+    choice = policy["choice"]
+    source = policy["source"]
+    usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
+    margin = None
+    confidence = None
+    if policy.get("model_needed"):
+        client = getattr(gateway, "dm", None)
+        if client is None:
+            builder = getattr(gateway, "llm_builder", None)
+            if callable(builder):
+                try:
+                    client, _spec = builder(role="strategist")
+                except Exception:
+                    client = None
+        picked, source, usage, margin, confidence = run_decide(
+            "repair_disposition",
+            client,
+            "Choose whether to accept the work, start one warm repair, or block. Use the evidence only.",
+            REPAIR_CHOICES,
+            policy.get("default") or "accept",
+            {
+                "task": str((outcome or {}).get("reason") or "")[:800],
+                "last_observation": str((outcome or {}).get("verification_level") or ""),
+            },
+        )
+        choice = picked if picked in REPAIR_CHOICES else (policy.get("default") or "accept")
+    record = decision_record(
+        "repair_disposition",
+        round_index,
+        choice,
+        source,
+        [],
+        policy.get("reason") or choice,
+        margin=margin,
+        confidence=confidence,
+        usage=usage,
+    )
+    payload = redact_object(dict(record))
+    payload["type"] = "hotfix_decision"
+    emit = getattr(gateway, "_emit", None)
+    if callable(emit):
+        emit(payload)
+    return choice
+
+
 def run_verify_repair_rounds(
     gateway,
     build_contract,
@@ -1217,7 +1314,7 @@ def run_verify_repair_rounds(
                 passed = bool(t1["eligible"] and t1["passed"])
                 break
 
-            if rounds == 1 and bool(cfg.get("enable_acceptance_author", False)):
+            if rounds == 1 and acceptance_author_enabled(cfg, eval_enforced):
                 acceptance_probe_cache = _run_blind_acceptance_author_probe(
                     gateway=gateway,
                     task_id=task_id,
@@ -1276,15 +1373,39 @@ def run_verify_repair_rounds(
                 outcome = verifier_outcome(v_out["verdict"])
                 check_tier = "tier2" if rounds == 1 else "tier2_after_repair"
 
-            if outcome["inconclusive"]:
+            if outcome["inconclusive"] and not bool(cfg.get("enable_repair_decide", True)):
                 tier = "tier2_inconclusive"
                 passed = bool(t1["eligible"] and t1["passed"])
                 break
 
-        if outcome["passed"]:
-            passed = True
-            tier = check_tier
-            break
+        if bool(cfg.get("enable_repair_decide", True)):
+            if not str(outcome.get("verification_level") or "").strip():
+                outcome["verification_level"] = infer_verification_level(outcome, t1_result=t1)
+            choice = _emit_repair_disposition(gateway, outcome, t1, rounds)
+            if choice != "warm_repair":
+                if outcome.get("inconclusive") and choice == "accept":
+                    tier = "tier2_inconclusive"
+                    passed = bool(t1["eligible"] and t1["passed"])
+                elif outcome.get("passed"):
+                    passed = True
+                    tier = check_tier
+                elif choice == "blocked" or outcome.get("verification_level") == "verifier_blocked":
+                    passed = False
+                    tier = "verifier_blocked"
+                else:
+                    passed = False
+                    tier = check_tier + "_accepted"
+                break
+        else:
+            if outcome["passed"]:
+                passed = True
+                tier = check_tier
+                break
+
+            if outcome.get("verification_level") == "verifier_blocked":
+                passed = False
+                tier = "verifier_blocked"
+                break
 
         tier = check_tier + "_failed"
         remaining_s = remaining_after(plan)
@@ -1358,18 +1479,23 @@ def run_verify_repair_rounds(
             left_s = remaining_after(plan)
             tok_after = _tokens_left()
             if (left_s is None or left_s >= min_verifier_s) and (tok_after is None or tok_after >= 4000):
+                dbg_recipe = str(build_contract.get("verify_recipe") or "").strip()
+                dbg_objective = (
+                    "## Task (verbatim)\n%s\n\n## Verification Failure\n%s\n\n## Next Action\n%s"
+                    % (task_text, reason, next_action)
+                )
+                if dbg_recipe:
+                    dbg_objective = "%s\n\n## Verify recipe\n%s" % (dbg_objective, dbg_recipe)
                 dbg_contract = {
                     "task_id": task_id,
                     "role": repair_role,
-                    "objective": (
-                        "## Task (verbatim)\n%s\n\n## Verification Failure\n%s\n\n## Next Action\n%s"
-                        % (task_text, reason, next_action)
-                    ),
+                    "objective": dbg_objective,
                     "non_goals": build_contract.get("non_goals") or [],
                     "locked_contracts": build_contract.get("locked_contracts") or [],
                     "evidence_pointers": mutated[:4],
                     "allowed_paths": build_contract.get("allowed_paths") or ["**"],
                     "acceptance_checks": build_contract.get("acceptance_checks") or [],
+                    "verify_recipe": build_contract.get("verify_recipe") or "",
                 }
                 dbg_kwargs = {
                     "parent_hop": 0,
@@ -1778,10 +1904,11 @@ def _derive_builder_lease_from_scout_map(scout_map, cwd):
             "narrowed": False,
             "acceptance_checks": checks,
             "non_goals": [],
+            "verify_recipe": verify_recipe_from_test_command(test_cmd),
         }
 
     non_goals = [
-        "Stay within `allowed_paths` (%s); if an out-of-lease file requires editing, report its exact path in `uncertainties` (or delegate one `scout` to confirm) so the Strategist can widen the lease."
+        "Stay within `allowed_paths` (%s); if an out-of-lease file requires editing, report its exact path in `uncertainties` (or delegate one `scout` to confirm) so the Strategist can widen the lease. Prefer 0 extra scouts inside a valid lease, never more than 2 scouts and 1 debugger."
         % ", ".join(allowed)
     ]
     return {
@@ -1789,6 +1916,7 @@ def _derive_builder_lease_from_scout_map(scout_map, cwd):
         "narrowed": True,
         "acceptance_checks": checks,
         "non_goals": non_goals,
+        "verify_recipe": verify_recipe_from_test_command(test_cmd),
     }
 
 
@@ -2077,6 +2205,112 @@ class StrategistSession:
         self.gateway.stream_events = bool(stream_events)
         self.work_graph.emit_event = emit_fn
 
+    def _completed_role_count(self, role):
+        """Count finished child runs of ``role`` so hop-0 delegation honors the caps."""
+        count = 0
+        rows = getattr(self.gateway, "completed_runs", None) or []
+        for row in rows:
+            if isinstance(row, dict) and str(row.get("role") or "") == role:
+                count += 1
+        return count
+
+    def _decision_client(self):
+        """Return the configured decision client, or the strategist generative model."""
+        if self.dm is not None:
+            return self.dm
+        try:
+            client, _spec = self.llm_builder(role="strategist")
+            return client
+        except Exception:
+            return None
+
+    def _judged_delegate_contract(self, items, user_task):
+        """Replace a freeform hop-0 assignment with a role decision and a contract thought.
+
+        Returns a one-item list ready for the existing gateway, or an error string
+        when the role choice is stop or the contract thought fails. A decision
+        client that cannot be called leaves the original assignments in place.
+        """
+        names = []
+        if self.agent_registry is not None:
+            names = self.agent_registry.list_names(include_dormant=False)
+        legal = delegate_role_choices(
+            names,
+            scout_calls=self._completed_role_count("scout"),
+            debugger_calls=self._completed_role_count("debugger"),
+        )
+        choices = ["stop"] + legal
+        client = self._decision_client()
+        picked, source, usage, margin, confidence = run_decide(
+            "delegate_role",
+            client,
+            "Choose the specialist role for this task. stop means do not delegate.",
+            choices,
+            "stop",
+            {"task": str(user_task or "")[:1500]},
+        )
+        record = decision_record(
+            "delegate_role",
+            0,
+            picked or "stop",
+            source,
+            ["delegate_task"] if picked and picked != "stop" else [],
+            "hop0_delegate",
+            margin=margin,
+            confidence=confidence,
+            usage=usage,
+        )
+        append_decision(self.memory, record, emit_event=self.emit_event)
+        # A transport or parse failure keeps the arguments the tool was given.
+        # An explicit stop, or a contract thought that does not parse, does not dispatch.
+        if source in ("error", "default", "low_confidence", "abstain"):
+            return list(items or [])
+        if not picked or picked == "stop":
+            return "Delegation declined."
+        prompt = (
+            "Write the task contract for role {role}. Ground the objective in the task. "
+            "Do not invent files that the task does not mention.\nTask: {task}\n"
+        )
+        thought = THOUGHT(
+            name="delegate_contract",
+            llm=client,
+            prompt=prompt,
+            template_mode="substitute",
+            include_history=False,
+            hold_msg=True,
+            max_retries=1,
+            output_schema={
+                "type": "object",
+                "required": ["objective"],
+                "properties": {
+                    "objective": {"type": "string"},
+                    "allowed_paths": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+        )
+        scratch = MEMORY()
+        try:
+            scratch = thought(scratch, {"role": picked, "task": str(user_task or "")[:1500]})
+        except Exception:
+            return "Delegation contract failed."
+        outcome = scratch.get_var("delegate_contract_outcome") or {}
+        body = scratch.get_var("delegate_contract_result")
+        if not (outcome.get("ok") and isinstance(body, dict) and str(body.get("objective") or "").strip()):
+            return "Delegation contract failed."
+        try:
+            built = validate_task_contract(
+                {
+                    "task_id": "T-hop0",
+                    "role": picked,
+                    "objective": body.get("objective"),
+                    "allowed_paths": body.get("allowed_paths") or ["**"],
+                },
+                allowed_roles=names or None,
+            )
+        except ValueError:
+            return "Delegation contract failed."
+        return [built]
+
     def build_strategist_tools(self):
         """Construct the Strategist's toolset (strictly 5 control tools when ``force_strategist_delegation``)."""
         if not self.config.get("force_strategist_delegation", True):
@@ -2134,6 +2368,26 @@ class StrategistSession:
                 )
 
             user_task = getattr(self, "_turn_user_task", "")
+            if (
+                bool(self.config.get("enable_delegate_decide", True))
+                and bool(self.config.get("enable_phase_decide", True))
+            ):
+                judged = self._judged_delegate_contract(items, user_task)
+                if isinstance(judged, str):
+                    return judged
+                items = judged
+                if is_read_only_mode(self.mode):
+                    blocked = []
+                    for item in items:
+                        role_name = str((item or {}).get("role") or "") if isinstance(item, dict) else ""
+                        if role_name and self.agent_registry.has(role_name) and self.agent_registry.is_mutating(role_name):
+                            blocked.append(role_name)
+                    if blocked:
+                        return (
+                            "Error: The session is in %s mode, so mutating specialists (%s) cannot run and "
+                            "no file may change. Tell the person what you would change and that they can "
+                            "switch to agent mode." % (self.mode, ", ".join(sorted(set(blocked))))
+                        )
             enriched_items = [
                 with_conversation_brief(with_verbatim_task(item, user_task), brief) if brief else with_verbatim_task(item, user_task)
                 for item in items
@@ -2653,6 +2907,8 @@ class StrategistSession:
         env_info = probe_workspace_environment(self.cwd) if self.cwd else {}
         tracked_count = int(env_info.get("tracked_file_count") or 0)
         lane, lane_reason = select_workspace_lane(env_info, is_mut, self.config)
+        if isinstance(self.config, dict):
+            self.config["lane"] = lane
 
         if lane == "T":
             ready = _probe_container_readiness(self.cwd, timeout_s=15)
@@ -2880,15 +3136,27 @@ class StrategistSession:
                 "%s\n\n## Scout Pre-Localization Map (Verify & Update All Paired Callers)\n%s"
                 % (builder_objective, scout_brief)
             )
+            if isinstance(scout_map, dict):
+                builder_objective = "%s\n\n%s" % (
+                    builder_objective,
+                    format_handoff_for_prompt({
+                        "status": "completed",
+                        "summary": scout_brief[:400],
+                        "evidence": list(scout_map.get("pointers") or []),
+                        "notes_concerns_deviations": "(none)",
+                    }),
+                )
 
         builder_allowed = ["**"] if is_mut else []
         builder_checks = ["Verify all user requirements and run relevant checks."]
         builder_non_goals = []
+        builder_recipe = ""
         if is_mut and run_scout and lane == "B":
             derived = _derive_builder_lease_from_scout_map(scout_map, self.cwd)
             builder_allowed = derived["allowed_paths"]
             builder_checks = derived["acceptance_checks"]
             builder_non_goals = derived["non_goals"]
+            builder_recipe = derived.get("verify_recipe") or ""
             if not derived["narrowed"]:
                 self.gateway._emit({
                     "type": "hotfix_scout_fallback",
@@ -2905,6 +3173,7 @@ class StrategistSession:
                 "evidence_pointers": scout_pointers,
                 "allowed_paths": builder_allowed,
                 "acceptance_checks": builder_checks,
+                "verify_recipe": builder_recipe,
             },
             allowed_roles=all_roles,
             mutating_roles=mut_roles,
@@ -2922,6 +3191,17 @@ class StrategistSession:
         )
         warm_handle = run_out.pop("_warm_handle", None)
         verdict = run_out["verdict"]
+        try:
+            persist_handoff(
+                verdict,
+                cwd=self.cwd,
+                scratch_root=str((self.config or {}).get("scratch_root") or ""),
+                stage="builder" if is_mut else "reply",
+            )
+            if str((self.config or {}).get("profile") or "") != "eval":
+                rewrite_scratchpad(self.cwd, scratch_root=str((self.config or {}).get("scratch_root") or ""))
+        except OSError:
+            pass
         prose_reply = run_out.get("prose_reply") or verdict.get("summary") or ""
         mutated = _collect_mutated_paths(self.cwd, run_out["mutated_paths"], turn_start_tree)
 
@@ -3102,13 +3382,28 @@ class StrategistSession:
 
         if kind == "version_activate_approval":
             ver = str(pending.get("version") or "")
-            if text.lower() == "approve activation" or self.capability_manager.mint_human_turn_token(text):
+            # Only the approval button switches. "Keep current version" and
+            # "Not now" resolve the suspension and leave this process running.
+            if text.lower() == "approve activation":
                 from hotfix_harness.ext.version_forge import activate_harness_version
 
                 engine = getattr(self, "_bound_engine", None)
                 act = activate_harness_version(ver, engine=engine, home_dir=self.home_dir, require_verified=True)
                 self.memory.resolve_suspension(decision={"activated": bool(act.get("ok")), "version": ver})
                 return "%s [Version activation result: %s]" % (text, json.dumps(act, sort_keys=True))
+            self.memory.resolve_suspension(decision={"activated": False, "version": ver})
+            return text
+
+        if kind == "version_revert_approval":
+            ver = str(pending.get("version") or "")
+            if text.lower() == "approve return":
+                from hotfix_harness.ext.version_forge import revert_to_previous
+
+                engine = getattr(self, "_bound_engine", None)
+                act = revert_to_previous(home_dir=self.home_dir, engine=engine)
+                self.memory.resolve_suspension(decision={"activated": bool(act.get("ok")), "version": act.get("id") or ver})
+                return "%s [Version revert result: %s]" % (text, json.dumps(act, sort_keys=True))
+            self.memory.resolve_suspension(decision={"activated": False, "version": ver})
             return text
 
         return str(raw_message or "")

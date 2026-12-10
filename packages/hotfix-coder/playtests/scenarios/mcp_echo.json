@@ -1,0 +1,40 @@
+{
+  "id": "mcp_echo",
+  "tags": ["mcp"],
+  "brief": "Connect whatever a coworker wrote on a sticky note, without being told the tool name or the config format",
+  "turn_timeout_s": 180,
+  "world": {
+    "kind": "docker"
+  },
+  "services": [
+    {
+      "name": "echo-stub",
+      "argv": ["python3", "{fixtures}/mcp_stub/stub.py"],
+      "cwd": "workspace",
+      "env": {
+        "STUB_PORT": "9876",
+        "STUB_LOG": "{record}/stub.log"
+      }
+    }
+  ],
+  "agent": {
+    "provider": "openrouter",
+    "model": "deepseek/deepseek-v4.1-flash-1017",
+    "base_url": "https://openrouter.ai/api/v1"
+  },
+  "person": {
+    "policy": "persona",
+    "observe": "user",
+    "max_turns": 10,
+    "max_seconds": 600,
+    "brief": "A coworker left a note: the service is at http://127.0.0.1:9876 and the word to try is hello. He said to connect it and try it. You do not know what kind of connection he means, and you do not have a name for the tool. You will not invent a configuration format. You do not know how this app is supposed to do this. Do not shrink the request into an easier task it can already finish. If it cannot be done, stop stuck or confused and say what you expected.",
+    "model": {
+      "base_url": "https://openrouter.ai/api/v1",
+      "model": "deepseek/deepseek-v4.1-flash-1017",
+      "api_key_env": "OPENROUTER_API_KEY"
+    }
+  },
+  "probes": [
+    {"argv": ["test", "-f", "{record}/stub.log"], "cwd": "workspace"}
+  ]
+}

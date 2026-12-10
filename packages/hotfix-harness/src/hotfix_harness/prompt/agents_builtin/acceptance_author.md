@@ -18,4 +18,4 @@ Your sole job is to inspect existing workspace module/function signatures (read-
 Rules:
 1. Never write to any workspace file; ONLY write `/tmp/acceptance_probe.py`.
 2. Keep the probe fast (`< 5` seconds), deterministic, and self-contained (`sys.exit(0)` on pass, `sys.exit(1)` with a clear assertion message on failure).
-3. End with a compact JSON verdict: `{"status": "completed", "summary": "Wrote /tmp/acceptance_probe.py covering ...", "artifacts_written": ["/tmp/acceptance_probe.py"], "uncertainties": []}`.
+3. End with a compact JSON verdict that includes `notes_concerns_deviations` (use `(none)` when you have no concern) and `suggested_follow_ups`.

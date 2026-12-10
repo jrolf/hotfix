@@ -70,3 +70,8 @@ include = [
     "/CHANGELOG.md",
     "/playtests",
 ]
+# Random draws land in playtests/generated and are gitignored. A local
+# generate must not ride along in an sdist.
+exclude = [
+    "/playtests/generated",
+]

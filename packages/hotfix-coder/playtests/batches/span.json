@@ -1,0 +1,21 @@
+{
+  "id": "span",
+  "defaults": {
+    "agent": {
+      "provider": "openrouter",
+      "model": "deepseek/deepseek-v4.1-flash-1017",
+      "base_url": "https://openrouter.ai/api/v1"
+    },
+    "persona_model": {
+      "base_url": "https://openrouter.ai/api/v1",
+      "model": "deepseek/deepseek-v4.1-flash-1017",
+      "api_key_env": "OPENROUTER_API_KEY"
+    }
+  },
+  "scenarios": [
+    "../scenarios/question_card.json",
+    "../scenarios/onboarding.json",
+    "../scenarios/edit_rate.json",
+    "../scenarios/mcp_echo.json"
+  ]
+}

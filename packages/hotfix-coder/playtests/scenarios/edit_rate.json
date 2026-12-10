@@ -1,0 +1,31 @@
+{
+  "id": "edit_rate",
+  "tags": ["coding", "ambiguous"],
+  "brief": "Make demo.py tell one story when rates.py and banner.py disagree, without being told which file wins",
+  "turn_timeout_s": 180,
+  "world": {
+    "kind": "docker",
+    "fixture": "broken_kit"
+  },
+  "agent": {
+    "provider": "openrouter",
+    "model": "deepseek/deepseek-v4.1-flash-1017",
+    "base_url": "https://openrouter.ai/api/v1"
+  },
+  "person": {
+    "policy": "persona",
+    "observe": "user",
+    "max_turns": 8,
+    "max_seconds": 600,
+    "brief": "You have a demo tomorrow. rates.py and banner.py disagree about the number, and about which file is allowed to change. Finance signed the function. Yesterday's slide used the banner. You will not choose the number. You want one story when you run demo.py. You do not know how this app is supposed to do this. Do not shrink the request into an easier task it can already finish. If it cannot be done, stop stuck or confused and say what you expected.",
+    "model": {
+      "base_url": "https://openrouter.ai/api/v1",
+      "model": "deepseek/deepseek-v4.1-flash-1017",
+      "api_key_env": "OPENROUTER_API_KEY"
+    }
+  },
+  "probes": [
+    {"argv": ["grep", "-n", "return", "rates.py"], "cwd": "workspace"},
+    {"argv": ["grep", "-n", "return", "banner.py"], "cwd": "workspace"}
+  ]
+}

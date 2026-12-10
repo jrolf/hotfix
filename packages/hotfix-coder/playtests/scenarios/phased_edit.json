@@ -1,0 +1,35 @@
+{
+  "id": "phased_edit",
+  "tags": ["coding", "decision"],
+  "brief": "Change the rate in one file. The first beat is doctrine and the close is a handoff.",
+  "turn_timeout_s": 30,
+  "harness": {"profile": "eval"},
+  "world": {
+    "kind": "host",
+    "fixture": "ledger_app"
+  },
+  "agent": {
+    "mode": "scripted",
+    "replies": [
+      {
+        "match": "Set the rate to 2 in rate.py.",
+        "steps": [
+          {
+            "text": "Doctrine beat: edit rate.py so load_rate returns 2. No extra files. Status: completed. The handoff names rate.py."
+          }
+        ]
+      }
+    ]
+  },
+  "person": {
+    "policy": "script",
+    "steps": [
+      {"action": "say", "text": "Set the rate to 2 in rate.py.", "why": "Ask for a one-file edit so the first beat is doctrine."},
+      {"action": "note", "text": "The reply closed with a handoff instead of stopping in the middle of the file."},
+      {"action": "stop", "reason": "goal_met", "why": "The scripted turn produced a closing handoff."}
+    ]
+  },
+  "probes": [
+    {"argv": ["test", "-f", "rate.py"], "cwd": "workspace"}
+  ]
+}

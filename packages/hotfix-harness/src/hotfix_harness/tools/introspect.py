@@ -10,12 +10,14 @@ from hotfix_harness.config import hotfix_home, list_tfc_harnesses
 from hotfix_harness.ext.version_forge import (
     activate_harness_version,
     fork_harness_version,
+    last_activation_previous,
     list_forged_versions,
+    revert_to_previous,
     test_harness_version,
     versions_root,
 )
 from hotfix_harness.sovereignty.redact import redact_object
-from hotfix_harness.tools.common import harness_package_root
+from hotfix_harness.tools.common import coder_package_root, harness_package_root
 
 
 HARNESS_CANONICAL_ID = "hfx-v5a"
@@ -33,18 +35,25 @@ def format_harness_identity_block(session):
     mcp_count = len(session.mcp_servers or [])
     trust_label = "trusted" if session.trusted else "untrusted"
 
+    coder_root = coder_package_root()
     lines = [
         "<harness_identity>",
         "harness_id: %s (hotfix-harness %s)" % (HARNESS_CANONICAL_ID, __version__),
         "profile: %s | mode: %s | trust: %s" % (session.profile, session.mode, trust_label),
         "workspace_cwd: %s | project_hotfix_dir: %s" % (session.cwd, os.path.join(session.cwd, ".hotfix")),
         "self_source_root (@self/): %s (read-only via scout/read_slice/grep/ast_search)" % self_root,
+    ]
+    if coder_root:
+        lines.append(
+            "coder_source_root (@coder/): %s (read-only; fork a version to change the interface)" % coder_root
+        )
+    lines.extend([
         "hotfix_home: %s | versions_dir: %s" % (hfx_home, versions_root(home_dir=hfx_home)),
         "installed_versions: %s" % (", ".join(sibling_ids) if sibling_ids else "hotfix"),
         "active_model: %s/%s" % (prov, mod),
         "active_specialists (%d): %s | configured_mcp_servers: %d" % (len(roles), ", ".join(roles), mcp_count),
         "</harness_identity>",
-    ]
+    ])
     return "\n".join(lines)
 
 
@@ -72,6 +81,7 @@ def build_self_introspection_report(session, section="summary"):
     """Assemble a secret-scrubbed introspection dictionary for ``section``."""
     sec = str(section or "summary").strip().lower()
     self_root = harness_package_root()
+    coder_root = coder_package_root()
     hfx_home = os.path.abspath(session.home_dir or hotfix_home())
 
     identity = {
@@ -83,6 +93,8 @@ def build_self_introspection_report(session, section="summary"):
         "trusted": bool(session.trusted),
         "self_source_root": self_root,
         "self_path_alias": "@self/",
+        "coder_source_root": coder_root or "",
+        "coder_path_alias": "@coder/" if coder_root else "",
         "hotfix_home": hfx_home,
         "versions_root": versions_root(home_dir=hfx_home),
         "active_provider": session.config.get("default_provider"),
@@ -94,7 +106,7 @@ def build_self_introspection_report(session, section="summary"):
             "identity": identity,
             "hierarchy": "3-level: Depth 0 Strategist -> Depth 1 Tactical Specialists -> Depth 2 Leaf Workers",
             "self_module_map": _list_self_modules(self_root),
-            "read_hint": "Delegate to 'scout' with paths starting with '@self/' (e.g. '@self/roles/mmu_agent.py') to inspect exact source lines from any workspace.",
+            "read_hint": "Delegate to 'scout' with '@self/' for the engine and '@coder/' for the interface (for example '@coder/interface.py').",
         })
 
     if sec == "roles":
@@ -152,7 +164,7 @@ def build_self_introspection_report(session, section="summary"):
         "roles": list(session.agent_registry.list_names(include_dormant=False)),
         "installed_versions": [b["id"] for b in list_tfc_harnesses(home_dir=hfx_home)],
         "extensions_summary": session.introspect_extensions(),
-        "tip": "Call introspect_self(section='architecture'|'roles'|'tools'|'config'|'versions'|'extensions') or delegate a scout to read '@self/<module>.py'.",
+        "tip": "Call introspect_self(section='architecture'|'roles'|'tools'|'config'|'versions'|'extensions') or read '@self/<module>.py' and '@coder/interface.py'. A change to either tree is manage_harness_version (fork, edit inside the fork, test, activate). Revert is action 'revert'.",
     })
 
 
@@ -242,21 +254,42 @@ def make_manage_harness_version_tool(session, suspend_fn=None):
             res = activate_harness_version(version=version, engine=engine, home_dir=hfx_home, require_verified=True)
             return json.dumps(redact_object(res), indent=2, sort_keys=True)
 
-        return json.dumps({"ok": False, "error": "Unknown action %r; expected list|fork|test|activate." % act})
+        if act == "revert":
+            previous = last_activation_previous(hfx_home)
+            if not previous:
+                return json.dumps({"ok": False, "error": "No previous version is recorded."})
+            has_human_token = bool(session.capability_manager.active_human_turn_token())
+            if not has_human_token and callable(suspend_fn):
+                suspend_fn(
+                    "Return this session to %s?" % previous,
+                    ["Approve return", "Keep current version"],
+                    extra={"kind": "version_revert_approval", "version": previous},
+                )
+                return json.dumps({
+                    "ok": True,
+                    "pending_approval": True,
+                    "version": previous,
+                    "message": "Asked the user to confirm returning to %r." % previous,
+                }, indent=2, sort_keys=True)
+            res = revert_to_previous(home_dir=hfx_home, engine=getattr(session, "_bound_engine", None))
+            return json.dumps(redact_object(res), indent=2, sort_keys=True)
+
+        return json.dumps({"ok": False, "error": "Unknown action %r; expected list|fork|test|activate|revert." % act})
 
     return TOOL(
         name="manage_harness_version",
         description=(
             "Manage side-by-side Hotfix versions under `~/.hotfix/versions/hotfix-<version>` without "
-            "mutating the live `@self/` engine: list versions, fork a new version, run constitutional + "
-            "self-check tests on a fork, or activate a verified fork (carrying the live session over)."
+            "mutating the live `@self/` or `@coder/` trees: list versions, fork a new version, run "
+            "constitutional + self-check tests on a fork, activate a verified fork, or revert to the "
+            "version that was current before the latest activation."
         ),
         parameters={
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["list", "fork", "test", "activate"],
+                    "enum": ["list", "fork", "test", "activate", "revert"],
                 },
                 "version": {
                     "type": "string",

@@ -14,11 +14,12 @@ from hotfix_harness.ext.version_forge import (
     activate_harness_version,
     fork_harness_version,
     list_forged_versions,
+    revert_to_previous,
     test_harness_version,
 )
 from hotfix_harness.roles.strategist import StrategistSession
 from hotfix_harness.tools import build_specialist_tools
-from hotfix_harness.tools.common import ToolError
+from hotfix_harness.tools.common import ToolError, coder_package_root, resolve_workspace_path
 from hotfix_harness.tools.introspect import format_harness_identity_block
 
 
@@ -41,6 +42,7 @@ class TestV5Slice4SelfAwareness(unittest.TestCase):
             self.assertIn("<harness_identity>", block)
             self.assertIn("hfx-v5a", block)
             self.assertIn("@self/", block)
+            self.assertIn("coder_source_root (@coder/)", block)
             self.assertIn(ext_cwd, block)
 
             z2 = session._build_zone2_strategist_context("quick")
@@ -121,6 +123,7 @@ class TestV5Slice4SelfAwareness(unittest.TestCase):
                 manifest = fork_res["manifest"]
                 self.assertEqual(manifest["id"], "hotfix-0.6.1-test1")
                 self.assertTrue(os.path.isdir(os.path.join(manifest["pythonpath"], "hotfix_harness")))
+                self.assertTrue(os.path.isdir(os.path.join(manifest["pythonpath"], "hotfix_coder")))
                 self.assertTrue(os.access(manifest["bin"], os.X_OK))
 
                 # Unverified activation is refused by default!
@@ -170,6 +173,50 @@ class TestV5Slice4SelfAwareness(unittest.TestCase):
                     os.environ.pop("HOTFIX_HOME", None)
                 else:
                     os.environ["HOTFIX_HOME"] = old_env
+
+
+    def test_coder_alias_is_readable_and_not_writable(self):
+        root = coder_package_root()
+        self.assertTrue(root and os.path.isfile(os.path.join(root, "interface.py")))
+        abs_path, label = resolve_workspace_path("/tmp", "@coder/interface.py", allow_self_read=True)
+        self.assertTrue(abs_path.endswith(os.path.join("hotfix_coder", "interface.py")))
+        self.assertEqual(label, "@coder/interface.py")
+        with self.assertRaises(ToolError) as caught:
+            resolve_workspace_path("/tmp", "@coder/interface.py", allow_self_read=False)
+        self.assertIn("Fork a version", str(caught.exception))
+
+    def test_decline_leaves_the_current_version_and_revert_restores_latest(self):
+        with tempfile.TemporaryDirectory() as ext_cwd, tempfile.TemporaryDirectory() as tmp_home:
+            session = StrategistSession(
+                cwd=ext_cwd,
+                config={"profile": "interactive"},
+                home_dir=tmp_home,
+                llm_builder=lambda role, **kw: _NoopLLM(),
+            )
+            session.memory.suspend(
+                reason="switch",
+                pending={"kind": "version_activate_approval", "version": "try"},
+            )
+            reply = session.intercept_pending_answer("Keep current version")
+            self.assertIn("Keep current version", reply)
+            self.assertFalse(session.memory.is_suspended())
+
+            versions = os.path.join(tmp_home, "versions")
+            os.makedirs(versions)
+            ledger = os.path.join(versions, "forge_ledger.jsonl")
+            with open(ledger, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps({
+                    "action": "activate",
+                    "id": "hotfix-try",
+                    "previous_id": "latest",
+                }) + "\n")
+            with open(os.path.join(tmp_home, "settings.json"), "w", encoding="utf-8") as handle:
+                json.dump({"default_harness": "hotfix-try"}, handle)
+            restored = revert_to_previous(home_dir=tmp_home, engine=None)
+            self.assertTrue(restored.get("ok"), restored)
+            self.assertEqual(restored.get("id"), "latest")
+            with open(os.path.join(tmp_home, "settings.json"), encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle).get("default_harness"), "latest")
 
 
 if __name__ == "__main__":

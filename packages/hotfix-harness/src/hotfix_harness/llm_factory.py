@@ -716,11 +716,26 @@ def build_llm(config, role=None, provider=None, model=None, thinking=None, casse
 
 
 def build_dm(llm, config=None):
-    """Return a System-One ``DM`` client backed by ``DM.from_llm(llm)`` generative fallback."""
-    if config:
-        validate_provider = config.get("decision_provider")
-        if validate_provider:
-            assert_policy_safe_provider(validate_provider)
+    """Return the decision client for routing and repair.
+
+    Both ``decision_provider`` and ``decision_model`` construct a real
+    ``DM("provider:model")`` after the policy check and the usual secret lookup.
+    A provider with no model keeps ``DM.from_llm``. The default config sets
+    neither, so the strategist still routes from workspace shape and does not
+    call a model.
+    """
+    cfg = config or {}
+    provider = str(cfg.get("decision_provider") or "").strip()
+    model = str(cfg.get("decision_model") or "").strip()
+    if provider:
+        assert_policy_safe_provider(provider, model_id=model or None)
+    if provider and model:
+        key = ""
+        if provider == "openrouter":
+            key = resolve_secret("OPENROUTER_API_KEY") or ""
+        elif provider in ("anthropic", "openai"):
+            key = resolve_secret("%s_API_KEY" % provider.upper()) or ""
+        return DM("%s:%s" % (provider, model), key=key or "API_KEY")
     return DM.from_llm(llm)
 
 

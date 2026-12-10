@@ -748,7 +748,15 @@ class MMUAgent(AGENT):
         gov_decision = evaluate_phase_governor(gov_state, self.config)
         if gov_decision.get("cue"):
             self._emitted_phase_cues.add(gov_decision["cue"])
-            tail["phase_notice"] = gov_decision["notice"]
+            phase_roles = list(self.config.get("phase_decide_roles") or ["builder", "debugger"])
+            cue_name = str(gov_decision.get("cue") or "")
+            consumed_as_doctrine = (
+                bool(self.config.get("enable_phase_decide", True))
+                and self.role_name in phase_roles
+                and cue_name in ("COMMIT_DRAFT", "COMMIT_DRAFT_HARD")
+            )
+            if not consumed_as_doctrine:
+                tail["phase_notice"] = gov_decision["notice"]
 
         # Non-mutating V5 pacing reminder in Zone 4 after >=14 read-only steps and >45% budget.
         pressure = self._current_budget_pressure()

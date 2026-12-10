@@ -149,6 +149,9 @@ DEFAULT_CONFIG = {
     "enable_lane_c_multi_contract": True,
     "enable_reproduce_first": True,
     "enable_acceptance_author": False,
+    "enable_acceptance_author_eval": False,
+    "disable_acceptance_author": False,
+    "long_result_spill_chars": 8000,
     "shell_memory_watchdog_mb": 2800,
     "enable_scicode_substep_checkpoint": False,
     "stabilize_budget_ratio": 0.75,
@@ -160,6 +163,19 @@ DEFAULT_CONFIG = {
 
     # 8. V3b/V3c Zero-Cold-Drop Warm Spine, Length Recovery & Warm Tier-1 Repair
     "deterministic_fast_path_verdict": True,
+    # V6a: closing THOUGHT is the specialist success path. The inline JSON scrape
+    # remains the rescue when that thought's outcome is not ok. Ablate with False.
+    "enable_closing_thought": True,
+    # V6a: builder and debugger rebind allow per beat. The first beat is doctrine
+    # and does not call DECIDE. Other roles keep one open tool menu.
+    "enable_phase_decide": True,
+    "phase_decide_roles": ["builder", "debugger"],
+    "enable_stop_decide": True,
+    "enable_delegate_decide": True,
+    "enable_repair_decide": True,
+    # Optional System-One router. Both must be set before build_dm constructs DM("provider:model").
+    "decision_provider": "",
+    "decision_model": "",
     "tier2_only_on_failure_or_multifile": True,
     "max_length_truncation_retries": 2,
     "warm_tier1_repair_max_iters": 6,

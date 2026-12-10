@@ -18,9 +18,11 @@ What the person sees, top to bottom:
   each specialist as a small role-colored tree, every edit as a red and green diff card,
   plans and questions as cards (a question's choices are clickable buttons), and the
   streamed reply rendered as Markdown;
-- a composer card: a multi-line text area (Enter sends, Ctrl+J or a trailing backslash
-  adds a line), with a status strip below it (a spinner, the activity, elapsed time, and
-  live cost while a turn runs; the mode and key hints when idle).
+- a composer card: a multi-line text area (Enter or the Send button sends, Ctrl+J or a
+  trailing backslash adds a line). While the box holds unsent text the status line says
+  "Draft. Enter sends." A "You said" strip above the box keeps a few facts from the last
+  sent message. The status strip below shows a spinner, the activity, elapsed time, and
+  live cost while a turn runs, and the mode and key hints when the box is empty.
 
 Every color is an explicit hex value from ``PALETTE`` (``rich_terminal.py``), set through a
 registered Textual theme and the CSS below, so nothing inherits the terminal profile's own
@@ -38,6 +40,7 @@ Source stays ASCII: glyphs come from ``rich_terminal.GLYPHS`` or are written as 
 escapes.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -67,7 +70,6 @@ from hotfix_coder.onboarding import (
 from hotfix_coder.rich_repl import (
     GLYPHS,
     HIDDEN_TOOLS,
-    MODE_HINTS,
     PALETTE,
     SHELL_TOOLS,
     contract_label,
@@ -89,6 +91,7 @@ from hotfix_harness.sovereignty.credentials import (
 )
 from hotfix_harness.sovereignty.trust import is_repo_trusted
 from hotfix_coder.repl import short_args
+from hotfix_coder.surface import first_prose_lines, parse_you_said, present_as_prose, trace_group_summary
 from hotfix_coder.themes import DEFAULT_THEME, THEMES, build_palette, normalize_theme, textual_theme, theme_ids
 
 MODE_ORDER = ("agent", "plan", "auto", "ask")
@@ -179,6 +182,47 @@ def tree_close_row(hop, role, status, failed, seconds):
         line.append("  %ds" % seconds, style=PALETTE["faint"])
         return line
     return build
+
+
+def source_roots():
+    """Return the engine directory and the interface directory this process loaded.
+
+    The engine path is ``harness_package_root()``. The interface path is the
+    ``hotfix_coder`` package directory. When the harness is older and has no
+    ``coder_package_root``, this file's own package directory is the interface.
+    The strings are filesystem paths, not a guessed checkout.
+    """
+    from hotfix_harness.tools import common as harness_common
+
+    engine = harness_common.harness_package_root()
+    finder = getattr(harness_common, "coder_package_root", None)
+    coder = ""
+    if callable(finder):
+        coder = finder() or ""
+    if not coder:
+        coder = os.path.realpath(os.path.dirname(os.path.abspath(__file__)))
+    return engine, coder
+
+
+def _forge_trace_title(name, args):
+    """Return a forge header, or empty when this tool start is ordinary work.
+
+    Fork and test name the version so the collapsed summary says what the
+    run was. Activate and revert are a question card, not a trace title.
+    """
+    if name != "manage_harness_version" or not isinstance(args, dict):
+        return ""
+    action = str(args.get("action") or "")
+    version = str(args.get("version") or "").strip()
+    if version.startswith("hotfix-"):
+        version = version[len("hotfix-"):]
+    if not version:
+        return ""
+    if action == "fork":
+        return "Forking hotfix-%s" % version
+    if action == "test":
+        return "Testing hotfix-%s" % version
+    return ""
 
 
 class Live(Static):
@@ -311,98 +355,282 @@ class UserMessage(Vertical):
         yield Static(Text(self.raw_text), classes="usertext")
 
 
-class AgentTurn(Vertical):
-    """One agent turn: a ``TFC`` label, then whatever the turn produces, in order.
+class TraceHeader(Static):
+    """The one line that opens and closes a run of background rows.
 
-    The turn is a vertical stack that only grows: trace rows (tool steps and specialist
-    trees) collect in a shared ``Live`` block, streamed text goes into a ``Markdown``
-    segment, and cards (diffs, plans, questions) are their own widgets. Adding anything
-    that is not the current kind closes the current block, so a Strategist sentence, a
-    tool step, and the next sentence stay in the order they happened. ``raw_text()`` is
-    the turn's prose as Markdown (what the ``copy`` link copies).
+    Click it, or press Enter while it is focused. The parent ``TraceGroup``
+    owns the rows. This widget only asks it to toggle.
+    """
+
+    can_focus = True
+
+    def on_click(self, event):
+        event.stop()
+        self.parent.toggle()
+
+    def on_key(self, event):
+        if event.key == "enter":
+            event.stop()
+            event.prevent_default()
+            self.parent.toggle()
+
+
+class TraceGroup(Vertical):
+    """One run of tool, thought, and delegation rows, with a summary header.
+
+    Rows arrive one at a time. One or two start expanded. The third collapses
+    the body unless the person has already toggled the header. Collapsing
+    hides the rows. It does not drop them, and expanding does not re-run
+    anything. A title, when set, replaces the counted summary (a forge or a
+    test names itself).
+    """
+
+    def __init__(self):
+        super().__init__(classes="trace-group")
+        self._entries = []
+        self._builders = []
+        self._title = ""
+        self._user_set = False
+        self._expanded = True
+        self._started = time.monotonic()
+        self._body = None
+
+    def compose(self):
+        yield TraceHeader("", classes="trace-header")
+        yield Live(self._body_renderable, classes="trace-body")
+
+    def on_mount(self):
+        self._body = self.query_one(".trace-body", Live)
+        self._refresh()
+
+    def _body_renderable(self):
+        """Return every stored row, in the order it was recorded."""
+        if not self._builders:
+            return Text("")
+        return Group(*[make() for make in self._builders])
+
+    def add_row(self, builder, kind="tool", error=""):
+        """Remember one row and redraw the header. ``error`` is a first line or empty."""
+        self._entries.append({"kind": kind, "error": str(error or "").strip()})
+        self._builders.append(builder)
+        if not self._user_set and len(self._builders) >= 3:
+            self._expanded = False
+        self._refresh()
+
+    def set_title(self, title):
+        """Use ``title`` as the header instead of the counted summary."""
+        self._title = str(title or "").strip()
+        self._refresh()
+
+    def toggle(self):
+        """Open the rows if they are hidden, or hide them if they are open."""
+        self._user_set = True
+        self._expanded = not self._expanded
+        self._refresh()
+
+    def _refresh(self):
+        header = self.query(".trace-header")
+        body = self._body or (self.query(".trace-body").first() if self.query(".trace-body") else None)
+        if not header:
+            return
+        mark = "\u25be" if self._expanded else "\u25b8"
+        if self._title:
+            label = self._title
+        else:
+            elapsed = time.monotonic() - self._started
+            label = trace_group_summary(self._entries, seconds=elapsed)
+        # Tool errors land in this label. A raw string would be read as markup
+        # and a bracket in the error would throw while the turn is drawing.
+        header.first().update(Text("%s %s" % (mark, label)))
+        if body is None:
+            return
+        if self._expanded:
+            body.remove_class("collapsed")
+            if hasattr(body, "restyle"):
+                body.restyle()
+        else:
+            body.add_class("collapsed")
+
+
+class ArtifactCard(Vertical):
+    """A file body or a command result, shown as the thing the person asked for.
+
+    ``prose`` puts the words first and the filename in the border. A proof
+    card puts the command in the border and the output in the body. Copy
+    always uses the full text, not the clipped preview.
+    """
+
+    def __init__(self, title, body, copy_text, prose=False):
+        classes = "card artifact letter" if prose else "card artifact"
+        super().__init__(classes=classes)
+        self.border_title = str(title or "file")
+        self._body = str(body or "")
+        self._copy_text = str(copy_text or "")
+
+    def compose(self):
+        yield Static(Text(self._body), classes="artifact-body")
+        yield CopyLink(lambda: self._copy_text, what="file")
+
+
+class AgentTurn(Vertical):
+    """One agent turn: a label, a presence line, then whatever the turn produces.
+
+    The turn is a vertical stack that only grows. Background rows collect in
+    a ``TraceGroup`` (a summary that opens). Streamed text goes into a
+    ``Markdown`` segment. Cards (diffs, letters, proofs, plans, questions)
+    are their own widgets and are not members of the group. Adding prose or
+    a card ends the current group, so the next tool run starts a new one.
+    ``raw_text()`` is the turn's prose plus the latest tool error, which is
+    what the copy link copies.
     """
 
     def __init__(self):
         super().__init__(classes="agent")
-        self._trace = None
-        self._trace_rows = []
+        self._group = None
         self._segment = None
         self._texts = []
-        # Every trace row of the whole turn in plain text (the visible blocks are split
-        # by diff cards and text); handy for tests and for debugging a drawing.
+        self._error_line = ""
+        self._error_widget = None
+        # Every trace row of the whole turn in plain text. The visible rows
+        # may be collapsed inside a group. Tests and debugging read this log.
         self.trace_log = []
 
     def compose(self):
         with Horizontal(classes="msghead"):
             yield Tag("HOTFIX", classes="who tfctag")
             yield CopyLink(self.raw_text)
+        yield Static("", classes="presence blank")
 
     def raw_text(self):
-        """Return the turn's prose (every text segment) as Markdown."""
-        return "\n\n".join(text.strip() for text in self._texts if text.strip())
+        """Return the turn's prose, and the latest tool error when one happened."""
+        body = "\n\n".join(text.strip() for text in self._texts if text.strip())
+        if self._error_line:
+            if body:
+                return body + "\n\n" + self._error_line
+            return self._error_line
+        return body
 
     def close_segment(self):
         """End the current text segment, so the next text starts a fresh one."""
         self._segment = None
 
+    def set_presence(self, text):
+        """Show the live one-liner, or hide it when ``text`` is empty."""
+        line = self.query(".presence")
+        if not line:
+            return
+        widget = line.first()
+        shown = str(text or "").strip()
+        widget.update(Text(shown))
+        if shown:
+            widget.remove_class("blank")
+        else:
+            widget.add_class("blank")
+
+    def note_error(self, tool, line):
+        """Remember the latest tool failure and keep it under the prose.
+
+        Later prose does not clear it. The line is ``tool: first line``.
+        """
+        first = " ".join(str(line or "").split())
+        self._error_line = "%s: %s" % (tool, first) if first else str(tool)
+        self._place_error_line()
+        if self._segment is not None and self._texts:
+            self._segment.update(self._texts[-1])
+
     def set_text(self, markdown):
         """Show ``markdown`` as the current text segment, creating it when needed."""
+        self._group = None
         if self._segment is None:
             # A widget must be mounted before ``update`` works, so a new segment is born
             # with its text; only later updates go through ``update``.
             self._segment = Markdown(markdown, classes="reply")
             self._texts.append(markdown)
             self.mount(self._segment)
-            self._trace = None
+            self._place_error_line()
             return
         self._texts[-1] = markdown
         self._segment.update(markdown)
+        self._place_error_line()
 
-    def add_trace(self, row):
-        """Append one trace row (a zero-argument builder returning ``Text``) to the current block."""
+    def add_trace(self, row, kind="tool", error="", title=""):
+        """Append one background row to the open trace group.
+
+        ``row`` is a zero-argument builder returning Rich ``Text``. ``kind``
+        is ``tool``, ``thought``, or ``delegation``. ``error`` is the first
+        error line, empty on success. ``title`` replaces the counted header
+        for this group (a forge or a test). The plain text always lands in
+        ``trace_log``, including while the group is collapsed.
+        """
         self._segment = None
-        if self._trace is None:
-            rows = []
-            self._trace_rows = rows
-            self._trace = Live(lambda: Group(*[make() for make in rows]), classes="trace")
-            self.mount(self._trace)
-        self._trace_rows.append(row)
+        if self._group is None:
+            self._group = TraceGroup()
+            self.mount(self._group)
+        if title:
+            self._group.set_title(title)
         self.trace_log.append(row().plain)
-        self._trace.restyle()
+        self._group.add_row(row, kind=kind, error=error)
 
     def add_block(self, widget):
-        """Mount a card widget and close any open trace block or text segment."""
+        """Mount a card and end the open trace group and text segment.
+
+        The card stays outside the group. The next background row starts a
+        new group after it.
+        """
         self._segment = None
-        self._trace = None
+        self._group = None
         self.mount(widget)
+
+    def _place_error_line(self):
+        """Keep the latest tool error mounted at the end of the turn's prose."""
+        if not self._error_line:
+            return
+        # The line quotes a tool result. Brackets in that result are not markup.
+        if self._error_widget is None:
+            self._error_widget = Static(Text(self._error_line), classes="error-line")
+            self.mount(self._error_widget)
+            return
+        self._error_widget.update(Text(self._error_line))
+        if self._error_widget.parent is self:
+            self._error_widget.remove()
+            self.mount(self._error_widget)
 
 
 class QuestionCard(Vertical):
     """A question (or plan approval) with one button per choice, answerable by number too.
 
-    Pressing a button answers with that choice's text; the app then disables the card so
-    a stale question cannot be answered twice.
+    Pressing a button answers with that choice's text. A question that is not
+    a plan also offers ``Not now``, which submits ``decline_text`` and does
+    not pick option 1. The app then disables the card so a stale question
+    cannot be answered twice. Plan approval already has its own decline
+    choice, so it does not grow a third button.
     """
 
-    def __init__(self, title, options, is_plan):
+    def __init__(self, title, options, is_plan, decline_text="", preface=""):
         super().__init__(classes="card question")
         self.border_title = "Plan approval" if is_plan else "Question"
         self._title = title
         self._options = list(options)
         self._is_plan = is_plan
+        self.decline_text = decline_text or "Not now. Keep going with what I asked."
+        self._preface = str(preface or "")
 
     def compose(self):
+        if self._preface:
+            yield Static(Text(self._preface), classes="hint")
         yield Markdown(str(self._title or "Question"), classes="question-text")
         for index, option in enumerate(self._options, start=1):
             label = "%d  %s" % (index, option)
             variant = "primary" if index == 1 else "default"
             yield Button(label, name=str(index - 1), variant=variant, classes="choice")
+        if not self._is_plan:
+            yield Button("Not now", name="decline", classes="choice decline")
         if self._is_plan:
             hint = "1 or /build builds in agent mode; 2 or any feedback keeps planning"
         elif self._options:
-            hint = "press a button, type its number, or answer in your own words"
+            hint = "press a button, type its number, or answer in your own words. Not now leaves this question and returns to the composer."
         else:
-            hint = "type your answer below"
+            hint = "type your answer below. Not now leaves this question and returns to the composer."
         yield Static(Text(hint), classes="hint")
 
     def settle(self):
@@ -1241,6 +1469,15 @@ class InterfaceApp(App):
     Markdown.reply MarkdownHorizontalRule { color: $tfc-card-edge; }
     Markdown.reply MarkdownBullet { color: $tfc-accent; }
 
+    .presence { height: 1; margin: 0 0 0 0; color: $tfc-accent; }
+    .presence.blank { display: none; }
+    .error-line { height: auto; margin: 0 0 1 0; color: $tfc-err; }
+    .trace-group { height: auto; margin: 0 0 0 0; }
+    .trace-header { height: auto; color: $tfc-muted; }
+    .trace-header:focus { color: $tfc-accent; }
+    .trace-body { height: auto; }
+    .trace-body.collapsed { display: none; }
+    .said-chip { height: 1; width: auto; margin: 0 1 0 0; padding: 0 1; background: $tfc-card; color: $tfc-heading; }
     .card { height: auto; margin: 1 0; padding: 1 2; background: $tfc-card; border: round $tfc-card-edge; border-title-color: $tfc-heading; border-title-style: bold; }
     .card Markdown { height: auto; margin: 0; padding: 0; background: transparent; color: $tfc-agent-text; }
     .plan { border: round $tfc-plan; }
@@ -1268,10 +1505,14 @@ class InterfaceApp(App):
     #selection-bar Button { height: 1; min-width: 14; margin: 0 0 0 1; padding: 0 1; }
 
     #dock { dock: bottom; height: auto; padding: 1 3 1 3; border-top: solid $tfc-dockline; align-horizontal: center; background: $tfc-canvas; }
+    #you-said { width: 100%; max-width: 108; height: auto; margin-bottom: 1; }
+    #you-said.blank { display: none; }
+    #composer-row { width: 100%; max-width: 108; height: auto; }
     #composer {
-        width: 100%; max-width: 108; height: auto; min-height: 3; max-height: 10;
+        width: 1fr; height: auto; min-height: 3; max-height: 10;
         padding: 0 1; background: $tfc-chrome; color: $tfc-agent-text; border: round $tfc-card-edge;
     }
+    #send-btn { width: 10; min-width: 10; height: 3; margin: 0 0 0 1; }
     #composer:focus { border: round $tfc-accent; background: $tfc-chrome; }
     #composer > .text-area--cursor-line { background: $tfc-chrome; }
     #composer > .text-area--cursor { background: $tfc-accent; color: $tfc-ink; }
@@ -1329,6 +1570,7 @@ class InterfaceApp(App):
         self._selection_text = ""
         self._stopping = False
         self._last_failed_prompt = ""
+        self._you_said_text = ""
         if enforce_readiness is None:
             self._enforce_readiness = uses_runtime_llm_builder(engine)
         else:
@@ -1366,6 +1608,11 @@ class InterfaceApp(App):
             "runs": {},
             "seen_runs": [],
             "streamed": False,
+            "saw_tool": False,
+            "live_tool": "",
+            "live_role": "",
+            "error_hold": "",
+            "user_text": "",
         }
 
     def get_css_variables(self):
@@ -1389,7 +1636,10 @@ class InterfaceApp(App):
                 yield Static("", id="selection-info")
                 yield Button("Quote & Reply", id="quote-btn", variant="primary")
                 yield Button("Clear", id="clear-btn")
-            yield Composer(id="composer")
+            yield Horizontal(id="you-said", classes="blank")
+            with Horizontal(id="composer-row"):
+                yield Composer(id="composer")
+                yield Button("Send", id="send-btn", variant="primary")
             yield Static("", id="status")
 
     async def on_mount(self):
@@ -1479,6 +1729,8 @@ class InterfaceApp(App):
                 self._meta_dirty = True
         elif etype == "hotfix_plan":
             self._on_plan(event)
+        elif etype == "hotfix_decision":
+            self._on_decision(event)
         elif etype == "extension_ui_request":
             self._on_question(event)
         elif etype == "hotfix_turn_result":
@@ -1509,6 +1761,119 @@ class InterfaceApp(App):
         self._stream().mount(Static(Text(str(text)), classes="notice"))
         self.call_after_refresh(self._follow_tail)
 
+    def _composer_draft(self):
+        """Return True when the composer holds text and the person has not sent it."""
+        if not self.is_mounted or not self.query("#composer"):
+            return False
+        return bool(self.query_one("#composer", Composer).text.strip())
+
+    def _show_you_said(self, text):
+        """Rebuild the fact strip from the message that was just accepted.
+
+        An empty parse clears the strip. A question or a running turn does
+        not call this, so the chips stay up while the person answers.
+        """
+        self._you_said_text = str(text or "")
+        if not self.is_mounted or not self.query("#you-said"):
+            return
+        strip = self.query_one("#you-said", Horizontal)
+        strip.remove_children()
+        chips = parse_you_said(self._you_said_text)
+        if not chips:
+            strip.add_class("blank")
+            return
+        strip.remove_class("blank")
+        for label in chips:
+            strip.mount(Static(label, classes="said-chip"))
+
+    def _refresh_presence(self):
+        """Copy the open turn's live line into the place the person is reading.
+
+        The dock strip keeps the spinner. This line names the tool, the
+        specialist, the wait, or the latest error.
+        """
+        widget = self._turn.get("widget")
+        if widget is None:
+            return
+        if not self._turn.get("running"):
+            widget.set_presence("")
+            return
+        held = str(self._turn.get("error_hold") or "").strip()
+        if held:
+            widget.set_presence(held)
+            return
+        elapsed = int(time.monotonic() - self._turn["started"])
+        live_tool = str(self._turn.get("live_tool") or "").strip()
+        if live_tool:
+            widget.set_presence("Working %ds. %s." % (elapsed, live_tool))
+            return
+        live_role = str(self._turn.get("live_role") or "").strip()
+        if live_role:
+            widget.set_presence("Working %ds. %s." % (elapsed, live_role))
+            return
+        quiet = elapsed >= 15 and not self._turn.get("streamed") and not self._turn.get("saw_tool")
+        if quiet:
+            widget.set_presence("Working %ds. No tool yet." % elapsed)
+            return
+        if elapsed >= 1:
+            widget.set_presence("Working %ds." % elapsed)
+            return
+        widget.set_presence("")
+
+    def _mount_write_card(self, path, args):
+        """Show a written file when the tool call carried a body."""
+        widget = self._turn.get("widget")
+        if widget is None or not isinstance(args, dict):
+            return
+        content = args.get("content")
+        if content is None:
+            content = args.get("contents")
+        if not isinstance(content, str) or not content.strip():
+            return
+        title = path or str(args.get("path") or "file")
+        prose = present_as_prose(title, self._you_said_text)
+        preview = first_prose_lines(content, limit=12)
+        card = ArtifactCard(title, preview, content, prose=prose)
+        widget.add_block(card)
+
+    def _mount_proof(self, command, output):
+        """Replace this turn's proof card with the latest successful shell result."""
+        widget = self._turn.get("widget")
+        if widget is None:
+            return
+        for old in list(widget.query(".proof")):
+            old.remove()
+        preview = first_prose_lines(output, limit=20)
+        body = command + "\n" + preview if command else preview
+        card = ArtifactCard(command or "output", body, str(output or ""), prose=False)
+        card.add_class("proof")
+        widget.add_block(card)
+
+    def _show_introspect_roots(self, result):
+        """Mount the two source roots when ``introspect_self`` returned them."""
+        widget = self._turn.get("widget")
+        if widget is None:
+            return
+        try:
+            data = json.loads(result)
+        except (TypeError, ValueError):
+            return
+        if not isinstance(data, dict):
+            return
+        identity = data.get("identity") if isinstance(data.get("identity"), dict) else data
+        engine = str(identity.get("self_source_root") or "").strip()
+        coder = str(identity.get("coder_source_root") or "").strip()
+        if not engine and not coder:
+            return
+        lines = []
+        if engine:
+            lines.append("Engine  %s" % engine)
+        if coder:
+            lines.append("Interface  %s" % coder)
+        card = Static(Text("\n".join(lines)), classes="card roots")
+        card.border_title = "This process"
+        widget.add_block(card)
+
     def _begin_turn(self, text):
         """Open a new user message and agent turn; the engine announces every turn first."""
         self._settle_question()
@@ -1536,8 +1901,13 @@ class InterfaceApp(App):
             runs={},
             seen_runs=[],
             streamed=False,
+            saw_tool=False,
+            live_tool="",
+            live_role="",
+            error_hold="",
         )
         self._pending_options = []
+        self._show_you_said(text)
 
     def _flush_text(self, close=False):
         """Draw buffered Strategist text into the current segment; ``close`` ends the segment."""
@@ -1561,6 +1931,7 @@ class InterfaceApp(App):
             return
         if self._turn["running"]:
             self._flush_text()
+            self._refresh_presence()
         if self._meta_dirty:
             self._refresh_chrome()
         elif self._turn["running"] or (self._flash_text and time.monotonic() >= self._flash_until):
@@ -1599,35 +1970,56 @@ class InterfaceApp(App):
             self._turn["activity"] = "Running %s" % name
         else:
             self._turn["activity"] = "%s %s %s" % (role or "specialist", GLYPHS["dot"], name)
+        self._turn["saw_tool"] = True
+        self._turn["error_hold"] = ""
+        self._turn["live_role"] = ""
+        detail = short_args(args)
+        self._turn["live_tool"] = name if not detail else "%s %s" % (name, detail)
+        self._refresh_presence()
         # Edits and writes are drawn when they finish, so only successful changes show.
         if name in ("edit", "write"):
             return
         widget = self._turn["widget"]
+        if widget is None:
+            return
+        title = _forge_trace_title(name, args)
         if name in SHELL_TOOLS:
             command = str((args or {}).get("command") or "") if isinstance(args, dict) else ""
             body = " ".join(command.split())[:200] or name
-            widget.add_trace(trace_row(hop, role, "$", body, "shell"))
+            widget.add_trace(trace_row(hop, role, "$", body, "shell"), title=title)
             return
         body = "%s %s" % (name, short_args(args))
-        widget.add_trace(trace_row(hop, role, GLYPHS["dot"], body, "muted"))
+        widget.add_trace(trace_row(hop, role, GLYPHS["dot"], body, "muted"), title=title)
 
     def _on_tool_end(self, event, hop):
         key = (event.get("agent_id"), event.get("toolCallId"))
         name, args = self._turn["tool_args"].pop(key, (str(event.get("toolName") or "tool"), None))
+        if args is None:
+            args = event.get("args")
         if name in HIDDEN_TOOLS:
             return
         role = event.get("role")
         widget = self._turn["widget"]
+        if widget is None:
+            return
         self._turn["activity"] = "Thinking" if hop == 0 else "%s working" % (role or "specialist")
+        self._turn["live_tool"] = ""
         result = str(event.get("result") or "")
         path = short_args(args)
         if event.get("isError"):
-            body = "%s %s failed: %s" % (name, path, first_line(result))
-            widget.add_trace(trace_row(hop, role, GLYPHS["fail"], body, "err"))
+            failed = first_line(result)
+            body = "%s %s failed: %s" % (name, path, failed)
+            widget.add_trace(trace_row(hop, role, GLYPHS["fail"], body, "err"), error=failed)
+            widget.note_error(name, failed)
+            self._turn["error_hold"] = "%s %s" % (name, failed)
+            self._refresh_presence()
             if name in SHELL_TOOLS:
                 for line in result.splitlines()[1:5]:
                     widget.add_trace(trace_row(hop, role, " ", line[:200], "faint"))
             return
+        self._turn["error_hold"] = ""
+        if name == "introspect_self":
+            self._show_introspect_roots(result)
         if name == "edit":
             widget.add_trace(trace_row(hop, role, GLYPHS["edit"], "edited %s" % path, "warn"))
             self._add_diff(hop, path, args)
@@ -1635,6 +2027,14 @@ class InterfaceApp(App):
         if name == "write":
             body = first_line(result) or "wrote %s" % path
             widget.add_trace(trace_row(hop, role, GLYPHS["write"], body, "ok"))
+            self._mount_write_card(path, args)
+            return
+        if name in SHELL_TOOLS:
+            command = ""
+            if isinstance(args, dict):
+                command = str(args.get("command") or "")
+            self._mount_proof(command or name, result)
+            return
 
     def _add_diff(self, hop, path, args):
         """Add a red and green diff card for an ``edit`` call, indented under its rail."""
@@ -1673,16 +2073,23 @@ class InterfaceApp(App):
             self._turn["runs"][run_id] = {"started": time.monotonic()}
             contract = event.get("contract") or {}
             label = contract_label(contract.get("objective"), limit=100) or event.get("task_id") or run_id
-            widget.add_trace(tree_open_row(hop, role, label))
+            widget.add_trace(tree_open_row(hop, role, label), kind="delegation")
             self._turn["activity"] = "%s working" % role
+            self._turn["live_tool"] = ""
+            self._turn["error_hold"] = ""
+            self._turn["live_role"] = str(role)
+            self._turn["saw_tool"] = True
+            self._refresh_presence()
             return
         if phase == "finished":
             opened = self._turn["runs"].pop(run_id, None) or {}
             seconds = int(time.monotonic() - opened.get("started", time.monotonic()))
             status = str((event.get("verdict") or {}).get("status") or "finished")
             failed = status in ("failed", "blocked", "error", "rejected")
-            widget.add_trace(tree_close_row(hop, role, status, failed, seconds))
+            error = status if failed else ""
+            widget.add_trace(tree_close_row(hop, role, status, failed, seconds), kind="delegation", error=error)
             self._turn["activity"] = "Thinking"
+            self._turn["live_role"] = ""
 
     def _on_plan(self, event):
         self._flush_text(close=True)
@@ -1690,14 +2097,47 @@ class InterfaceApp(App):
         card.border_title = "Plan %s %s" % (GLYPHS["dot"], event.get("path") or "")
         self._turn["widget"].add_block(card)
 
+    def _on_decision(self, event):
+        """Draw one thought row from a ``hotfix_decision`` beat."""
+        widget = self._turn.get("widget")
+        if widget is None:
+            return
+        choice = str(event.get("choice") or "decision")
+        reason = str(event.get("reason") or "")
+        body = choice if not reason else "%s: %s" % (choice, reason)
+        body = " ".join(body.split())[:200]
+        widget.add_trace(trace_row(0, "strategist", GLYPHS["dot"], body, "muted"), kind="thought")
+
     def _on_question(self, event):
         self._flush_text(close=True)
         options = list(event.get("options") or [])
         self._pending_options = options
         is_plan = event.get("kind") == "plan_approval"
-        card = QuestionCard(event.get("title") or "Question", options, is_plan)
+        kind = str(event.get("kind") or "")
+        decline = "Not now. Keep going with what I asked."
+        if kind in ("version_activate_approval", "version_revert_approval") and options:
+            decline = str(options[-1])
+        preface = ""
+        widget = self._turn["widget"]
+        if widget is None:
+            return
+        first_turn = len(list(self.query(AgentTurn))) == 1 and not self._turn.get("streamed")
+        if first_turn and not list(widget.query(".artifact")):
+            preface = "You can try one sentence before you answer this."
+        card = QuestionCard(
+            event.get("title") or "Question",
+            options,
+            is_plan,
+            decline_text=decline,
+            preface=preface,
+        )
+        artifacts = list(widget.query(".artifact"))
+        if artifacts:
+            filename = str(artifacts[-1].border_title or "").strip()
+            if filename:
+                card.border_title = "Question, %s is above" % filename
         self._question = card
-        self._turn["widget"].add_block(card)
+        widget.add_block(card)
         self._turn["streamed"] = True
 
     def _settle_question(self):
@@ -1713,6 +2153,10 @@ class InterfaceApp(App):
         if widget is None:
             return
         widget.remove_class("streaming")
+        widget.set_presence("")
+        self._turn["error_hold"] = ""
+        self._turn["live_tool"] = ""
+        self._turn["live_role"] = ""
         failure = None
         if not event.get("aborted"):
             failure = classify_turn_failure(
@@ -1834,13 +2278,20 @@ class InterfaceApp(App):
         title = Text()
         title.append(GLYPHS["brand"] + " Hotfix", style="bold " + PALETTE["accent"])
         title.append("  %s" % self._version_tag, style=PALETTE["muted"])
-        lead = Text("Describe what to build, fix, or understand. Every reply comes from the Strategist, "
-                    "which reads the code itself and hands changes to verified specialists.",
-                    style=PALETTE["agent_text"])
+        lead = Text(
+            "Describe what to build, fix, or understand. Every reply comes from the Strategist, "
+            "which reads the code itself and hands changes to verified specialists. "
+            "Try one sentence of your own.",
+            style=PALETTE["agent_text"],
+        )
         where = Text("%s  %s  %s  %s  session %s" % (
             self.engine.session.cwd, GLYPHS["dot"], model, GLYPHS["dot"], state["sessionId"]),
             style=PALETTE["muted"])
+        engine_root, coder_root = source_roots()
         rows = [title, Text(""), lead, Text(""), where, Text("")]
+        rows.append(Text("Engine  %s" % engine_root, style=PALETTE["muted"]))
+        rows.append(Text("Interface  %s" % coder_root, style=PALETTE["muted"]))
+        rows.append(Text(""))
         if self._enforce_readiness and not self._readiness.get("ready", True):
             banner = Text()
             banner.append(GLYPHS["brand"] + " Step 0 - Connect an AI Model: ", style="bold " + PALETTE["warn"])
@@ -1864,12 +2315,6 @@ class InterfaceApp(App):
                 )
             )
             rows.append(Text(""))
-        for mode in MODE_ORDER:
-            row = Text()
-            row.append_text(chip(mode))
-            row.append("  /%-6s %s" % (mode, MODE_HINTS[mode]), style=PALETTE["muted"])
-            rows.append(row)
-        rows.append(Text(""))
         rows.append(Text(KEY_HINTS, style=PALETTE["faint"]))
         return Group(*rows)
 
@@ -1972,6 +2417,9 @@ class InterfaceApp(App):
             line.append_text(chip(mode))
             line.append("  plan ready: press 1 or type /build to build it, or reply to keep planning",
                         style=PALETTE["warn"])
+        elif self._composer_draft():
+            line.append_text(chip(mode))
+            line.append("  Draft. Enter sends.", style=PALETTE["accent"])
         else:
             line.append_text(chip(mode))
             line.append("  " + KEY_HINTS, style=PALETTE["faint"])
@@ -2112,6 +2560,10 @@ class InterfaceApp(App):
         if lowered == "/copy":
             self.action_copy_chat()
             return
+        if lowered == "/self":
+            engine_root, coder_root = source_roots()
+            self._notice("Engine %s\nInterface %s" % (engine_root, coder_root))
+            return
 
         slash = self.engine.handle_slash(text)
         if slash is not None:
@@ -2123,6 +2575,14 @@ class InterfaceApp(App):
             return
         self._send(text)
 
+    def on_text_area_changed(self, event):
+        """Refresh the draft line while the person is typing and no turn is running."""
+        area = getattr(event, "text_area", None)
+        if area is None or area.id != "composer":
+            return
+        if not self._turn["running"]:
+            self._refresh_status()
+
     def on_button_pressed(self, event):
         if event.button.id == "quote-btn":
             self.action_quote_selection()
@@ -2131,6 +2591,19 @@ class InterfaceApp(App):
             self.screen.clear_selection()
             self._hide_selection_bar()
             self.query_one("#composer", Composer).focus()
+            return
+        if event.button.id == "send-btn":
+            event.stop()
+            composer = self.query_one("#composer", Composer)
+            composer.post_message(Composer.Submitted(composer.text.strip()))
+            return
+        if str(event.button.name or "") == "decline":
+            event.stop()
+            card = event.button
+            while card is not None and not isinstance(card, QuestionCard):
+                card = card.parent
+            text = card.decline_text if card is not None else "Not now. Keep going with what I asked."
+            self._send(text)
             return
         btn_name = str(event.button.name or "")
         if btn_name.startswith("recovery:"):

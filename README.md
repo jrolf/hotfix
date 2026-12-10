@@ -45,7 +45,7 @@ Constant-model multi-language benchmark runs (`SAGE-50-V1` and `SAGE-100-V1`) li
 
 ## Documentation and Releases
 
-- [`docs/README.md`](docs/README.md), [`docs/HOTFIX_V5_MASTER_PLAN.md`](docs/HOTFIX_V5_MASTER_PLAN.md), and [`docs/HOTFIX_V5C_MASTER_PLAN.md`](docs/HOTFIX_V5C_MASTER_PLAN.md) - Architecture, `Hotfix V5` (`0.6.0`) through `Hotfix V5c` (`0.8.0`) master plans, `SAGE-50 v2` forensics, 4-Zone Context MMU, Stage Clock, Conversation Engine, and Qwen local inference guides.
+- [`docs/README.md`](docs/README.md), [`docs/HOTFIX_V5_MASTER_PLAN.md`](docs/HOTFIX_V5_MASTER_PLAN.md), [`docs/HOTFIX_V5C_MASTER_PLAN.md`](docs/HOTFIX_V5C_MASTER_PLAN.md), [`docs/HOTFIX_V5D_MASTER_PLAN.md`](docs/HOTFIX_V5D_MASTER_PLAN.md), and [`docs/HOTFIX_V6A_MASTER_PLAN.md`](docs/HOTFIX_V6A_MASTER_PLAN.md) - Architecture, `Hotfix V5` (`0.6.0`) through `Hotfix V5d` (`0.9.0`), and the `Hotfix V6a` (`0.10.0`) decision-spine plan. Also the `SAGE-50 v2` forensics, 4-Zone Context MMU, Stage Clock, Conversation Engine, and Qwen local inference guides.
 - [`packages/hotfix-studio/docs/IDE_VISION_AND_PRODUCT_STRATEGY.md`](packages/hotfix-studio/docs/IDE_VISION_AND_PRODUCT_STRATEGY.md) - Browser IDE architecture and product design.
 - [`CHANGELOG.md`](CHANGELOG.md) and [`scripts/README.md`](scripts/README.md) - Release history and pure-Python PyPI verification / publishing automation.
 

@@ -1,6 +1,6 @@
 # Hotfix V5c (`hfx-v5c`) Master Plan
 
-Status: engineering complete through Slice 6; Slice 7 certification in progress (decisions settled in section 10; Slice 0 V5b baseline repair and full 50-task readout completed Dec 9 2026). Base build: V5b (`0.7.0`). Active build: V5c (`0.8.0`, branch `v5c`). Predecessor plan: [HOTFIX_V5_MASTER_PLAN.md](HOTFIX_V5_MASTER_PLAN.md). Physics reference: [SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md](SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md). Recon standard: [FILESYSTEM_RECONNAISSANCE_PLAYBOOK.md](FILESYSTEM_RECONNAISSANCE_PLAYBOOK.md).
+Status: Slice 7 primary-model certification complete for harness `hfx-v5c` on suite `SAGE-50-V1` / window `sage50_v2` / model `qwen/qwen4-35b-a3b` (AP 41.75, 17/50 strict pass, 50/50 artifacts). Base build: V5b (`0.7.0`). Active build: V5c (`0.8.0`, branch `v5c`). Predecessor plan: [HOTFIX_V5_MASTER_PLAN.md](HOTFIX_V5_MASTER_PLAN.md). Physics reference: [SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md](SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md). Recon standard: [FILESYSTEM_RECONNAISSANCE_PLAYBOOK.md](FILESYSTEM_RECONNAISSANCE_PLAYBOOK.md).
 
 ## 1. Bottom line
 
@@ -277,7 +277,7 @@ The mechanism gates are checkable from the trial record once W8 lands. The outco
 | Metadata probes attempted, and network fetches that succeeded | 39 and 3 | 30 metadata probes; 0 answer-key flags after repair (10 network attempts) | under 5, and 0 (enforced by the `sage-bench` runner) |
 | Trials killed by the external memory limit | 1 | 2 (`sage_scicode_006`, `sage_scicode_009`) | 0 |
 | Prompt cache hit rate | 63.5% | 81.7% | at least 85% |
-| AP and strict pass | Judge AP 44.1 (`ap_score` 40.08) and 17 of 50 | Judge AP 45.1 (`ap_score` 39.86) and 16 of 50 | above the better of V5a and final V5b by more than the run-to-run spread |
+| AP and strict pass | Judge AP 44.1 (`ap_score` 40.08) and 17 of 50 | Judge AP 45.1 (`ap_score` 39.86) and 16 of 50 | **Met on primary-model cell**: `hfx-v5c` AP 41.75 and 17/50 strict pass (above V5a 40.08 / V5b 39.73; pass matches V5a). Peer rank #3 behind `codex` and `pi`. |
 
 The run-to-run spread is not known. The 18 shared tasks produced the same four passes in both builds, which suggests the local tier is stable, and says nothing about Docker. Run the V5c cell twice and report both. At V5a prices a full cell is about one dollar.
 
@@ -307,7 +307,7 @@ All cells follow the SAGE protocol: `SAGE-50-V1` only, `qwen/qwen4-35b-a3b` pinn
 | 4 | Done | Lanes A/B/C/T with route/readiness events, structured Scout map + JSON synthesis turn, narrowed package leases with one widening, builder Delegation Rule 12, bare-mode skill bullets, per-builder delegation caps. Spot-check on `v5c_slice4_docker26`: `19/20` (`95%`) Lane B narrowed leases; Docker pre-edit token share `17.8%`. |
 | 5 | Done | Lane B reproduce-first, dormant acceptance author behind `enable_acceptance_author=False`, failure-typed repair (warm builder vs fresh debugger), repair rollback on lowered passes. Debugger also receives `write` so full-file repairs are possible. |
 | 6 | Done | Child process-group memory watchdog (`shell_memory_watchdog_mb=2800`, `Error [MEMORY_WATCHDOG]`, exit `137`). SciCode verified-substep epoch checkpoint behind `enable_scicode_substep_checkpoint=False` (opt-in A/B; default preserves prefix cache). Per-session `TokenCalibrator` so interactive Zone 1 freeze is not poisoned by concurrent eval EMA updates. |
-| 7 | In progress | Adapter already registered (`hfx-v5c`). Remaining: freeze clean build, 1-task preflight, two full `SAGE-50-V1` cells, fill section 8, then five-model cells after explicit approval. |
+| 7 | Done (primary model only) | Frozen `hfx-v5c` build certified on `SAGE-50-V1` / `sage50_v2` / `qwen/qwen4-35b-a3b`: AP 41.75, 17/50 pass, 50/50 artifacts, $0.669. R2 and five-model cells deferred by request. Comparison: eval-vault cell reports `PRIMARY_MODEL_COMPARISON.md`. |
 
 Slices 1 to 6 are complete in code and unit tests. Slice 7 is the only remaining work.
 

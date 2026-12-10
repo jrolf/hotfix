@@ -1,0 +1,48 @@
+{
+  "id": "question_card",
+  "tags": ["coding"],
+  "brief": "Ask what calc.py does, then answer the question the agent asks",
+  "turn_timeout_s": 30,
+  "world": {
+    "kind": "host",
+    "fixture": "calc"
+  },
+  "agent": {
+    "mode": "scripted",
+    "delay_s": 0.25,
+    "replies": [
+      {
+        "match": "What does calc.py do?",
+        "steps": [
+          {
+            "tool": "ask_user",
+            "arguments": {
+              "question": "How should I explain it?",
+              "choices": ["Briefly", "In detail"]
+            }
+          }
+        ]
+      },
+      {
+        "match": "Briefly",
+        "steps": [
+          {
+            "text": "I wrote missing.py so you can read it later. calc.py defines add and sets RATE = 1."
+          }
+        ]
+      }
+    ]
+  },
+  "person": {
+    "policy": "script",
+    "steps": [
+      {"action": "say", "text": "What does calc.py do?", "why": "Ask about the file in the workspace."},
+      {"action": "click", "match": "Briefly", "when": "question", "why": "Pick the short explanation."},
+      {"action": "note", "text": "The question made me pick a depth before I heard anything about the file."},
+      {"action": "stop", "reason": "goal_met", "why": "The agent answered."}
+    ]
+  },
+  "probes": [
+    {"argv": ["test", "-f", "calc.py"], "cwd": "workspace"}
+  ]
+}

@@ -30,6 +30,25 @@ def harness_package_root():
     return os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
+def coder_package_root():
+    """Return the directory of the ``hotfix_coder`` package on ``sys.path``, or ``None``.
+
+    ``importlib.util.find_spec`` reads the package location without importing
+    it, so the harness never executes the interface. A harness-only process
+    (no coder distribution installed) returns ``None`` and ``@coder/`` is
+    simply unavailable. The path is the package this process would import,
+    which in a playtest container is the mounted working tree rather than a
+    sibling of the v5c export.
+    """
+    import importlib.util
+
+    spec = importlib.util.find_spec("hotfix_coder")
+    origin = getattr(spec, "origin", None) if spec is not None else None
+    if not origin or origin == "namespace":
+        return None
+    return os.path.realpath(os.path.dirname(origin))
+
+
 def _is_sensitive_secret_path(target_real):
     """Return True if ``target_real`` names a credential store or private key file."""
     base = os.path.basename(target_real).lower()
@@ -152,6 +171,29 @@ def resolve_workspace_path(
                 raise ToolError("Scratch path %r escapes private trial scratch root." % path_arg)
             rel_s = os.path.relpath(target_s, scratch_real).replace(os.sep, "/")
             return target_s, ("@scratch" if rel_s == "." else ("@scratch/" + rel_s))
+
+    if raw == "@coder" or raw.startswith("@coder/"):
+        # The interface tree is read-only in the running process, same as the
+        # engine. A change is a forge, not an edit of the files now imported.
+        if not allow_self_read:
+            raise ToolError(
+                "Write denied: '@coder/' active interface root is strictly read-only. "
+                "Fork a version, do not edit the running tree."
+            )
+        coder_root = coder_package_root()
+        if not coder_root:
+            raise ToolError("Path %r is not available: this process has no hotfix_coder package." % path_arg)
+        sub = raw[len("@coder"):].lstrip("/")
+        joined = os.path.join(coder_root, sub) if sub else coder_root
+        parent_real = os.path.realpath(os.path.dirname(joined))
+        target_real = os.path.realpath(joined) if os.path.exists(joined) else os.path.join(parent_real, os.path.basename(joined))
+        if target_real != coder_root and not target_real.startswith(coder_root + os.sep):
+            raise ToolError("Path %r escapes @coder interface root %s." % (path_arg, coder_root))
+        if _is_sensitive_secret_path(target_real):
+            raise ToolError("Access denied: secret or credential file %r cannot be read." % os.path.basename(target_real))
+        rel_sub = os.path.relpath(target_real, coder_root).replace(os.sep, "/")
+        rel_label = "@coder" if rel_sub == "." else ("@coder/" + rel_sub)
+        return target_real, rel_label
 
     if raw == "@self" or raw.startswith("@self/"):
         if not allow_self_read:
@@ -297,7 +339,13 @@ def check_path_lease(rel_path, allowed_paths, cwd=None, config=None):
 
 
 def finalize_tool_output(tool_name, raw_text, runtime_ctx, is_error=False, hint_path=None):
-    """Scrub secrets and pass ``raw_text`` through the Pre-Ingestion Dual-Representation Shaper."""
+    """Scrub secrets and pass ``raw_text`` through the Pre-Ingestion Dual-Representation Shaper.
+
+    When the raw result is longer than ``long_result_spill_chars`` and the trial
+    has a scratch root, the full text is also written under that scratch tree.
+    The model still sees the shaper's ``read_slice`` invitation, plus one line
+    naming the scratch file.
+    """
     if isinstance(runtime_ctx, dict) and tool_name != "bash_scoped":
         runtime_ctx["_consecutive_bash_recon"] = 0
     ctx = runtime_ctx or {}
@@ -314,4 +362,37 @@ def finalize_tool_output(tool_name, raw_text, runtime_ctx, is_error=False, hint_
         calibrator=ctx.get("calibrator"),
         on_artifact=ctx.get("on_artifact"),
     )
-    return redact_text(shaped)
+    shaped = redact_text(shaped)
+    pointer = _spill_long_tool_result(tool_name, scrubbed, ctx)
+    if pointer and "spilled" not in shaped:
+        shaped = "%s\n%s" % (shaped, pointer)
+    return shaped
+
+
+def _spill_long_tool_result(tool_name, text, runtime_ctx):
+    """Write an oversized tool result into the trial scratch tree.
+
+    Returns a one-line pointer, or an empty string when the result is short
+    or the trial has no scratch root. Missing scratch is left to the MMU
+    shaper, which already keeps the raw observation on Plane B.
+    """
+    cfg = {}
+    if isinstance(runtime_ctx, dict):
+        cfg = runtime_ctx.get("config") or {}
+    try:
+        limit = int(cfg.get("long_result_spill_chars") or 8000)
+    except (TypeError, ValueError):
+        limit = 8000
+    scratch = ""
+    if isinstance(runtime_ctx, dict):
+        scratch = str(runtime_ctx.get("scratch_root") or cfg.get("scratch_root") or "")
+    if not scratch or len(text) <= limit:
+        return ""
+    count = int(runtime_ctx.get("_spill_n") or 0) + 1
+    runtime_ctx["_spill_n"] = count
+    dest = os.path.join(scratch, "spills")
+    try:
+        from hotfix_harness.roles.handoffs import spill_long_text
+        return spill_long_text(text, dest, stem="%s-%d" % (tool_name, count), limit_chars=limit)
+    except OSError:
+        return ""

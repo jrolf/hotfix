@@ -47,7 +47,7 @@ class _ScenarioLLM:
 
 class TestV5EndToEndScenarios(unittest.TestCase):
     def test_version_is_0_6_0(self):
-        self.assertEqual(__version__, "0.8.0")
+        self.assertEqual(__version__, "0.10.0")
 
     def test_scenario_a_parallel_recon_and_frozen_zone1(self):
         with tempfile.TemporaryDirectory() as ws:

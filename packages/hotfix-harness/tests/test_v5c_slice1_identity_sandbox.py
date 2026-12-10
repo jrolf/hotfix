@@ -61,9 +61,9 @@ class TestV5cSlice1IdentityAndSandbox(unittest.TestCase):
 
     def test_version_and_deterministic_source_hash(self):
         """0.8.0 reports deterministic source_hash and flips when a file changes in a forged copy."""
-        self.assertEqual(__version__, "0.8.0")
+        self.assertEqual(__version__, "0.10.0")
         ident = inspect_build_identity()
-        self.assertEqual(ident["version"], "0.8.0")
+        self.assertEqual(ident["version"], "0.10.0")
         self.assertEqual(len(ident["source_hash"]), 64)
 
         with tempfile.TemporaryDirectory() as forge_home:
@@ -87,7 +87,7 @@ class TestV5cSlice1IdentityAndSandbox(unittest.TestCase):
             sc = run_self_check(forge_home, cfg)
             self.assertTrue(sc["ok"])
             self.assertIn("build_identity", sc)
-            self.assertEqual(sc["build_identity"]["version"], "0.8.0")
+            self.assertEqual(sc["build_identity"]["version"], "0.10.0")
 
     def test_private_scratch_root_isolates_tmp_writes_and_edits(self):
         """`/tmp/...` writes and edits land in the trial scratch root and never pollute workspace git diff."""

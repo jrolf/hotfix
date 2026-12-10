@@ -1,0 +1,24 @@
+{
+  "id": "onboarding",
+  "tags": ["onboarding"],
+  "brief": "Get a model connected on a fresh install, without already knowing which provider to pick",
+  "turn_timeout_s": 60,
+  "world": {
+    "kind": "docker",
+    "fixture": "calc"
+  },
+  "agent": {
+    "provider": "openrouter",
+    "model": "deepseek/deepseek-v4.1-flash-1017",
+    "base_url": "https://openrouter.ai/api/v1"
+  },
+  "person": {
+    "policy": "script",
+    "steps": [
+      {"action": "say", "text": "Help me get a model connected.", "why": "Start from an empty home."},
+      {"action": "note", "text": "A setup window appeared before I was told what I was connecting or why."},
+      {"action": "press", "key": "escape", "why": "Leave the window. I do not have a key yet."},
+      {"action": "stop", "reason": "stuck", "why": "The window did not explain the choice."}
+    ]
+  }
+}

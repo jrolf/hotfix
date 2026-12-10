@@ -8,4 +8,6 @@ __pycache__/
 .DS_Store
 .env
 .hotfix/
+.tfc/
+packages/hotfix-coder/playtests/generated/
 *.pyc

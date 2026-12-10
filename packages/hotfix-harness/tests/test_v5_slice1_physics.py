@@ -267,6 +267,7 @@ class V5Slice1PhysicsTests(unittest.TestCase):
                     "trial_token_budget": 1000000,
                     "trial_token_ledger": {"prompt": 0, "completion": 0, "total": 0},
                     "require_green_closure": False,
+                    "enable_phase_decide": False,
                 },
             )
             sess = StrategistSession(

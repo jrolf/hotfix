@@ -28,7 +28,7 @@ import tempfile
 from hotfix_harness import __version__
 from hotfix_harness.config import hotfix_home, project_root, save_user_settings
 from hotfix_harness.ext.evolution import CONSTITUTIONAL_FROZEN_PATHS, check_constitutional_guard
-from hotfix_harness.tools.common import harness_package_root
+from hotfix_harness.tools.common import coder_package_root, harness_package_root
 
 _VERSION_SLUG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,48}$")
 _HASHABLE_EXTS = (".py", ".md", ".json")
@@ -267,9 +267,16 @@ def fork_harness_version(
         if os.path.isdir(tests_src):
             shutil.copytree(tests_src, os.path.join(stage_dir, "tests"), ignore=_ignore_copy_junk)
 
+        # Prefer the package this process would import. A sibling lookup only
+        # works in a monorepo checkout. The playtest container mounts the
+        # coder tree on PYTHONPATH, not next to the v5c harness export.
         monorepo_pkgs = os.path.dirname(proj_root)
-        coder_pkg_src = os.path.join(monorepo_pkgs, "hotfix-coder", "src", "hotfix_coder")
-        if os.path.isdir(coder_pkg_src):
+        sibling_coder = os.path.join(monorepo_pkgs, "hotfix-coder", "src", "hotfix_coder")
+        live_coder = coder_package_root()
+        coder_pkg_src = live_coder if live_coder and os.path.isdir(live_coder) else ""
+        if not coder_pkg_src and os.path.isdir(sibling_coder):
+            coder_pkg_src = sibling_coder
+        if coder_pkg_src:
             shutil.copytree(coder_pkg_src, os.path.join(stage_src_root, "hotfix_coder"), ignore=_ignore_copy_junk)
 
         dest_src_root = os.path.join(dest_dir, "src")
@@ -295,6 +302,7 @@ def fork_harness_version(
             "harness_bin": harness_bin_path,
             "verified": False,
             "last_test": None,
+            "coder_source_root": coder_pkg_src,
         }
         stage_manifest_path = os.path.join(stage_dir, "manifest.json")
         with open(stage_manifest_path, "w", encoding="utf-8") as handle:
@@ -396,6 +404,26 @@ def test_harness_version(
     )
     self_check_ok = sc_proc.returncode == 0
 
+    # A forged tree that includes the interface must import it. A harness-only
+    # fork has no hotfix_coder directory and skips this check.
+    coder_ok = True
+    coder_dir = os.path.join(src_path, "hotfix_coder")
+    if os.path.isdir(coder_dir):
+        coder_proc = subprocess.run(
+            [sys.executable, "-c", "import hotfix_coder.interface"],
+            cwd=dest_dir,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        coder_ok = coder_proc.returncode == 0
+        sc_proc_note = ""
+        if not coder_ok:
+            sc_proc_note = (coder_proc.stderr or coder_proc.stdout or "").strip()[:500]
+    else:
+        sc_proc_note = ""
+
     tests_ok = True
     test_tail = ""
     tests_dir = os.path.join(dest_dir, "tests")
@@ -411,7 +439,7 @@ def test_harness_version(
         tests_ok = t_proc.returncode == 0
         test_tail = ((t_proc.stdout or "") + "\n" + (t_proc.stderr or "")).strip()[-800:]
 
-    ok = bool(self_check_ok and tests_ok and not violations)
+    ok = bool(self_check_ok and tests_ok and coder_ok and not violations)
     report = {
         "ok": ok,
         "id": harness_id,
@@ -419,7 +447,8 @@ def test_harness_version(
         "changed_files": changed,
         "constitutional_violations": [],
         "self_check_ok": self_check_ok,
-        "self_check_output": (sc_proc.stdout or sc_proc.stderr or "").strip()[:500],
+        "coder_import_ok": coder_ok,
+        "self_check_output": sc_proc_note or (sc_proc.stdout or sc_proc.stderr or "").strip()[:500],
         "tests_ok": tests_ok,
         "test_output": test_tail,
         "tested_at": _utc_iso(),
@@ -509,6 +538,49 @@ def ensure_forged_harness(version, forge_home=None, source_root=None, refresh=Fa
     return res
 
 
+def current_harness_pin(home_dir=None):
+    """Return the ``default_harness`` pin, or ``latest`` when nothing is pinned.
+
+    Read this before ``switch_harness`` or ``save_user_settings`` overwrites it.
+    That value is what a later revert returns to.
+    """
+    from hotfix_harness.config import hotfix_home
+
+    path = os.path.join(home_dir or hotfix_home(), "settings.json")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return "latest"
+    pin = str((data or {}).get("default_harness") or "latest").strip()
+    return pin or "latest"
+
+
+def last_activation_previous(home_dir=None):
+    """Return the version id recorded before the latest successful switch.
+
+    The forge ledger stores ``previous_id`` on activate and on revert. The
+    last such line is the version a revert should restore. An empty string
+    means this home has never switched.
+    """
+    path = os.path.join(versions_root(home_dir=home_dir), "forge_ledger.jsonl")
+    previous = ""
+    if not os.path.isfile(path):
+        return ""
+    with open(path, "r", encoding="utf-8") as handle:
+        for line in handle:
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                row = json.loads(text)
+            except ValueError:
+                continue
+            if row.get("action") in ("activate", "activate_pin", "revert") and row.get("previous_id"):
+                previous = str(row["previous_id"])
+    return previous
+
+
 def activate_harness_version(version, engine=None, home_dir=None, require_verified=True):
     """Activate a verified forged build via ``SessionEngine.switch_harness`` or ``settings.json``."""
     slug = _normalize_version_slug(version)
@@ -524,13 +596,19 @@ def activate_harness_version(version, engine=None, home_dir=None, require_verifi
             % harness_id,
         }
 
+    previous = current_harness_pin(home_dir)
     if engine is not None and hasattr(engine, "switch_harness"):
         sw = engine.switch_harness(harness_id)
-        _append_forge_ledger(home_dir, {"action": "activate", "id": harness_id, "switched": sw.get("switched")})
-        return {"ok": True, "id": harness_id, "switch": sw, "bin": target["bin"], "pythonpath": target["pythonpath"]}
+        _append_forge_ledger(home_dir, {
+            "action": "activate",
+            "id": harness_id,
+            "previous_id": previous,
+            "switched": sw.get("switched"),
+        })
+        return {"ok": True, "id": harness_id, "previous_id": previous, "switch": sw, "bin": target["bin"], "pythonpath": target["pythonpath"]}
 
     save_user_settings({"default_harness": harness_id})
-    _append_forge_ledger(home_dir, {"action": "activate_pin", "id": harness_id})
+    _append_forge_ledger(home_dir, {"action": "activate_pin", "id": harness_id, "previous_id": previous})
     return {
         "ok": True,
         "id": harness_id,
@@ -540,3 +618,34 @@ def activate_harness_version(version, engine=None, home_dir=None, require_verifi
         "pythonpath": target["pythonpath"],
         "constitutional_frozen_paths": list(CONSTITUTIONAL_FROZEN_PATHS),
     }
+
+
+def revert_to_previous(home_dir=None, engine=None):
+    """Switch back to the version recorded before the latest activation.
+
+    A forged id goes through ``activate_harness_version`` (it must still be
+    verified). ``latest``, or any id that is not a forged ``hotfix-`` slug,
+    calls ``switch_harness`` directly because the live tree has no forge
+    manifest. Declining the question never calls this function.
+    """
+    previous = last_activation_previous(home_dir)
+    if not previous:
+        return {"ok": False, "error": "No previous version is recorded."}
+    leaving = current_harness_pin(home_dir)
+    forged = str(previous).startswith("hotfix-") and previous != "hotfix"
+    if not forged:
+        target = "latest" if previous in ("latest", "hotfix") else previous
+        if engine is not None and hasattr(engine, "switch_harness"):
+            sw = engine.switch_harness(target)
+            _append_forge_ledger(home_dir, {
+                "action": "revert",
+                "id": target,
+                "previous_id": leaving,
+                "switched": sw.get("switched"),
+            })
+            return {"ok": True, "id": target, "previous_id": leaving, "switch": sw}
+        save_user_settings({"default_harness": target}, home_dir=home_dir)
+        _append_forge_ledger(home_dir, {"action": "revert", "id": target, "previous_id": leaving})
+        return {"ok": True, "id": target, "previous_id": leaving, "pinned": True, "switched": False}
+    slug = str(previous)[len("hotfix-"):]
+    return activate_harness_version(slug, engine=engine, home_dir=home_dir, require_verified=True)
