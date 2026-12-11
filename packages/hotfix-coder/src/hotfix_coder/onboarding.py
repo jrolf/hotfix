@@ -26,6 +26,9 @@ import getpass
 import json
 import os
 import re
+import shutil
+import stat
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -35,6 +38,7 @@ from hotfix_harness.config import (
     assert_policy_safe_provider,
     hotfix_home,
     is_local_host,
+    load_config,
     save_user_settings,
 )
 from hotfix_harness.llm_factory import (
@@ -1247,3 +1251,216 @@ def _run_cli_local_branch(engine, config, local_opts, home_dir, input_fn, getpas
 
     emit("  Active model set to %s/%s." % (chosen_prov, chosen_mod))
     return {"configured": True, "provider": chosen_prov, "model": chosen_mod}
+
+
+RECOMMENDED_OPENROUTER_MODELS = (
+    "deepseek/deepseek-v4.1-flash-1017",
+    "z-ai/glm-5.3",
+    "qwen/qwen4-35b-a3b",
+    "anthropic/claude-sonnet-5.5",
+)
+
+
+def recommended_openrouter_model(models, current_provider="", current_model=""):
+    """Pick a fast, reliable default OpenRouter model ID for first-run setup.
+
+    Preserves ``current_model`` when the user is already configured on OpenRouter;
+    otherwise prefers the first matching model in ``RECOMMENDED_OPENROUTER_MODELS``
+    so new users only need to supply an API key and press Enter.
+    """
+    available = [str(item.get("id") or "") for item in (models or []) if item.get("id")]
+    if str(current_provider or "").strip().lower() == "openrouter" and current_model:
+        if not available or str(current_model) in available:
+            return str(current_model)
+    for preferred in RECOMMENDED_OPENROUTER_MODELS:
+        if preferred in available:
+            return preferred
+    if available:
+        return available[0]
+    return RECOMMENDED_OPENROUTER_MODELS[0]
+
+
+def read_clipboard_text(timeout=1.5):
+    """Read plain text from the OS clipboard using native platform tools, or return ``""``.
+
+    Supports macOS (``pbpaste``), Windows (PowerShell ``Get-Clipboard``), and Linux
+    (``wl-paste``, ``xclip``, ``xsel``) with zero extra Python dependencies.
+    """
+    if sys.platform == "darwin":
+        candidates = [["pbpaste"]]
+    elif sys.platform.startswith("win"):
+        candidates = [["powershell", "-NoProfile", "-Command", "Get-Clipboard"]]
+    else:
+        candidates = [
+            ["wl-paste", "--no-newline"],
+            ["xclip", "-o", "-selection", "clipboard"],
+            ["xsel", "-ob"],
+        ]
+
+    for cmd in candidates:
+        exe = shutil.which(cmd[0])
+        if not exe:
+            continue
+        try:
+            proc = subprocess.run(
+                [exe] + cmd[1:],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if proc.returncode == 0 and proc.stdout:
+            return proc.stdout.strip()
+    return ""
+
+
+def detect_clipboard_openrouter_key(read_fn=None):
+    """Return a clipboard OpenRouter key if it starts with ``sk-or-``, else ``""``.
+
+    Rejects multi-line or whitespace-containing strings so accidental prose in the
+    clipboard is never treated as an API key.
+    """
+    reader = read_fn or read_clipboard_text
+    try:
+        text = str(reader() or "").strip()
+    except Exception:
+        return ""
+    if not text or any(ch.isspace() for ch in text):
+        return ""
+    if text.startswith("sk-or-") and len(text) >= 12:
+        return text
+    return ""
+
+
+def detect_install_method(executable_path=None, sys_prefix=None):
+    """Classify how ``hotfix-coder`` was installed (``uv``, ``pipx``, ``homebrew``, ``editable``, or ``pip``)."""
+    exe = str(executable_path or sys.executable or "").replace("\\", "/")
+    prefix = str(sys_prefix or sys.prefix or "").replace("\\", "/")
+    combined = (exe + " " + prefix).lower()
+
+    if "/uv/tools/" in combined or "\\uv\\tools\\" in combined:
+        return "uv"
+    if "/pipx/venvs/" in combined or "\\pipx\\venvs\\" in combined:
+        return "pipx"
+    if "/cellar/hotfix" in combined or "/homebrew/" in combined:
+        return "homebrew"
+
+    # Editable checkouts live inside a source tree with pyproject.toml nearby.
+    pkg_dir = os.path.dirname(os.path.abspath(__file__))
+    repo_candidate = os.path.abspath(os.path.join(pkg_dir, "..", "..", "pyproject.toml"))
+    if os.path.isfile(repo_candidate) and ".venv" in combined:
+        return "editable"
+    return "pip"
+
+
+def run_cli_update(out=None, run_cmd=None, current_version=""):
+    """Upgrade ``hotfix-coder`` using the installer that owns the active environment.
+
+    Detects ``uv tool``, ``pipx``, ``homebrew``, ``editable``, or ``pip`` installations,
+    executes the matching upgrade command, and returns a process exit code (0 on success).
+    """
+    stream = out or sys.stdout
+    runner = run_cmd or subprocess.run
+    method = detect_install_method()
+
+    def _emit(line):
+        stream.write(str(line) + "\n")
+        stream.flush()
+
+    if method == "editable":
+        _emit("Hotfix is running from an editable development checkout (%s)." % sys.prefix)
+        _emit("Update it with: git pull && uv sync --all-packages")
+        return 0
+
+    if method == "uv":
+        uv_bin = shutil.which("uv")
+        if not uv_bin:
+            _emit("uv executable not found on PATH. Re-run: curl -fsSL https://hotfixcoder.com/install.sh | sh")
+            return 1
+        cmd = [uv_bin, "tool", "upgrade", "hotfix-coder"]
+    elif method == "pipx":
+        pipx_bin = shutil.which("pipx")
+        if not pipx_bin:
+            _emit("pipx executable not found on PATH. Run: pipx upgrade hotfix-coder")
+            return 1
+        cmd = [pipx_bin, "upgrade", "hotfix-coder"]
+    elif method == "homebrew":
+        brew_bin = shutil.which("brew")
+        if not brew_bin:
+            _emit("Homebrew not found on PATH. Run: brew upgrade hotfix")
+            return 1
+        cmd = [brew_bin, "upgrade", "hotfix"]
+    else:
+        cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "hotfix-coder"]
+
+    if current_version:
+        _emit("Current version: hotfix-coder %s (via %s)" % (current_version, method))
+    _emit("Running: %s" % " ".join(cmd))
+    try:
+        proc = runner(cmd, capture_output=True, text=True)
+    except OSError as exc:
+        _emit("Update failed to start: %s" % exc)
+        return 1
+
+    if proc.stdout:
+        _emit(proc.stdout.rstrip())
+    if proc.returncode != 0:
+        if proc.stderr:
+            _emit(proc.stderr.rstrip())
+        return int(proc.returncode or 1)
+    _emit("Update complete. Run `hotfix --version` to verify the active version.")
+    return 0
+
+
+def run_cli_doctor(config=None, cwd=None, home_dir=None, out=None, current_version=""):
+    """Run local environment, PATH, secrets permissions, and model-connection diagnostics.
+
+    Prints a clear checklist and returns 0 when Python, PATH/install, and at least the
+    active model route (or a live local server) are healthy, else 1.
+    """
+    stream = out or sys.stdout
+
+    def _emit(line):
+        stream.write(str(line) + "\n")
+        stream.flush()
+
+    ok_overall = True
+    py_ver = "%d.%d.%d" % (sys.version_info.major, sys.version_info.minor, sys.version_info.micro)
+    py_ok = (sys.version_info.major, sys.version_info.minor) >= (3, 12)
+    if not py_ok:
+        ok_overall = False
+    _emit("[%s] Python: %s (%s)" % ("OK" if py_ok else "FAIL", py_ver, sys.executable))
+
+    method = detect_install_method()
+    hotfix_bin = shutil.which("hotfix") or ""
+    _emit("[%s] CLI on PATH: %s (install method: %s)" % ("OK" if hotfix_bin else "WARN", hotfix_bin or "not found in PATH", method))
+    if current_version:
+        _emit("[OK] Package version: hotfix-coder %s" % current_version)
+
+    sec_path = secrets_file_path(home_dir)
+    if os.path.isfile(sec_path):
+        mode = stat.S_IMODE(os.stat(sec_path).st_mode)
+        perm_ok = (mode & 0o077) == 0
+        if not perm_ok:
+            ok_overall = False
+        _emit("[%s] Secrets file: %s (mode %04o)" % ("OK" if perm_ok else "WARN", sec_path, mode))
+    else:
+        _emit("[INFO] Secrets file: %s (not created yet)" % sec_path)
+
+    effective_cwd = cwd or os.getcwd()
+    effective_cfg = load_config(cwd=effective_cwd, overrides=config or {})
+    dummy_engine = type("_DoctorEngine", (), {"session": type("_DoctorSession", (), {"config": effective_cfg, "cwd": effective_cwd, "llm_builder": None})()})()
+    readiness = check_model_readiness(dummy_engine, probe_local=True)
+    if readiness.get("ready"):
+        _emit("[OK] Active model: %s/%s (%s)" % (readiness["provider"], readiness["model"], readiness.get("headline", "ready")))
+    else:
+        ok_overall = False
+        _emit("[FAIL] Active model: %s/%s - %s" % (readiness["provider"], readiness["model"], readiness.get("headline", "not configured")))
+        _emit("       Fix: run `hotfix setup` or `hotfix secrets set OPENROUTER_API_KEY`")
+
+    term_val = os.environ.get("TERM", "")
+    colorterm = os.environ.get("COLORTERM", "")
+    _emit("[INFO] Terminal: TERM=%s COLORTERM=%s" % (term_val or "(unset)", colorterm or "(unset)"))
+    return 0 if ok_overall else 1
+

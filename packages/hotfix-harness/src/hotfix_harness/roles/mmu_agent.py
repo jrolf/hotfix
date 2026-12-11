@@ -25,6 +25,7 @@ from hotfix_harness.config import eval_enforced, scaled_budgets, token_budget_ex
 from hotfix_harness.llm_factory import (
     CallCeilingExceeded,
     StageDeadlineReached,
+    TurnCancelled,
     ceiling_policy_from_config,
     price_usage,
     reduced_thinking_params,
@@ -57,6 +58,7 @@ READONLY_CONCURRENT_TOOLS = frozenset({
     "search_artifact",
     "inspect_artifact",
     "introspect_self",
+    "lookup_trace",
     "git_diff",
     "mcp_list",
     "mcp_status",
@@ -450,10 +452,20 @@ class _MMUChatProxy:
             params.update(reduced_thinking_params(agent.model_spec, agent.config, task_text=task_hint))
 
         # Zone 1 tool schemas remain strictly byte-frozen; never filter or mutate ``tools``.
+        if cancel_ev is not None and cancel_ev.is_set():
+            agent.last_abort = "cancelled"
+            raise TurnCancelled("Turn cancelled before LLM call.")
+        if hasattr(self._base, "bind_cancel_event"):
+            self._base.bind_cancel_event(cancel_ev)
+        agent._drain_steering_into(messages)
+        agent._maybe_inject_interactive_timebox(messages)
         agent.last_partial_stream_text = ""
         call_t0 = time.monotonic()
         try:
             final_msg = self._invoke(messages, tools, params, use_stream, cancel_ev)
+        except TurnCancelled:
+            agent.note_call_abort("cancelled", time.monotonic() - call_t0)
+            raise
         except CallCeilingExceeded:
             agent.note_call_abort("ceiling", time.monotonic() - call_t0)
             raise
@@ -587,6 +599,7 @@ class MMUAgent(AGENT):
         hook_bus=None,
         stage_deadline_monotonic=None,
         stage_token_limit=None,
+        drain_steering_fn=None,
     ):
         sorted_tools = sorted(list(tools or []), key=lambda t: t.name)
         self._frozen_tool_schemas = [t.to_schema() for t in sorted_tools]
@@ -636,6 +649,11 @@ class MMUAgent(AGENT):
         self.green_closure_nudges = 0
         self.no_draft_reentries = 0
         self.offered_draft_mode = ""
+        self.interactive_timer_start = time.monotonic()
+        self._sent_soft_checkin = False
+        self._sent_soft_wrapup = False
+        self._active_memory = None
+        self.drain_steering_fn = drain_steering_fn
         self.forced_drafts = 0
         self.tool_turns = 0
         self.multi_call_turns = 0
@@ -947,6 +965,15 @@ class MMUAgent(AGENT):
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             futures = [pool.submit(_run_slot, idx) for idx in range(len(batch))]
             for fut in futures:
+                while not fut.done():
+                    if self.cancel_event is not None and self.cancel_event.is_set():
+                        for pending_fut in futures:
+                            pending_fut.cancel()
+                        raise TurnCancelled("Turn cancelled during parallel tool execution.")
+                    try:
+                        fut.result(timeout=0.25)
+                    except TimeoutError:
+                        continue
                 fut.result()
 
         for item, res in zip(batch, results):
@@ -1454,52 +1481,124 @@ class MMUAgent(AGENT):
             return False
         return self.last_edit_step > self.last_test_exec_step
 
+    def _drain_steering_into(self, messages):
+        """Inject any live user steering notes into ``messages`` and ``self._active_memory``."""
+        if not self._is_interactive_strategist() or not callable(self.drain_steering_fn):
+            return
+        steers = self.drain_steering_fn() or []
+        if not steers:
+            return
+        for text in steers:
+            msg = str(text or "").strip()
+            if not msg:
+                continue
+            messages.append({"role": "user", "content": msg})
+            if self._active_memory is not None:
+                self._active_memory.add_msg("user", msg, metadata={"steering": True})
+            if callable(self.emit_event):
+                self.emit_event({"type": "steering_applied", "text": msg})
+        self.reset_interactive_timers()
+
+    def reset_interactive_timers(self):
+        """Reset the interactive soft check-in and wrap-up wall-clock timers."""
+        self.interactive_timer_start = time.monotonic()
+        self._sent_soft_checkin = False
+        self._sent_soft_wrapup = False
+
+    def _is_interactive_strategist(self):
+        """Return True only for Hop 0 Strategist running in interactive (non-eval) mode."""
+        if eval_enforced(self.config):
+            return False
+        if self.role_name != "strategist" or int(self.hop or 0) != 0:
+            return False
+        return bool(self.role_spec.get("interactive")) or str(self.config.get("profile") or "") == "interactive"
+
+    def _maybe_inject_interactive_timebox(self, messages):
+        """In interactive mode, nudge the Strategist at soft check-in (3m) and wrap-up (5m) thresholds."""
+        if not self._is_interactive_strategist():
+            return
+        elapsed_s = time.monotonic() - float(self.interactive_timer_start or time.monotonic())
+        checkin_s = float(self.config.get("interactive_soft_checkin_s", 180.0) or 180.0)
+        wrapup_s = float(self.config.get("interactive_soft_wrapup_s", 300.0) or 300.0)
+        notice = None
+        if not self._sent_soft_wrapup and wrapup_s > 0 and elapsed_s >= wrapup_s:
+            self._sent_soft_wrapup = True
+            self._sent_soft_checkin = True
+            notice = (
+                "[Harness control: Interactive soft timebox - %ds elapsed. Wrap up exploration now "
+                "and synthesize your findings concisely for the user unless they explicitly asked "
+                "for an exhaustive deep dive.]" % int(elapsed_s)
+            )
+        elif not self._sent_soft_checkin and checkin_s > 0 and elapsed_s >= checkin_s:
+            self._sent_soft_checkin = True
+            notice = (
+                "[Harness control: Interactive check-in - %ds elapsed. If you have enough to answer, "
+                "summarize concisely now; otherwise consider calling ask_user to confirm whether the "
+                "user wants a deeper investigation.]" % int(elapsed_s)
+            )
+        if notice:
+            messages.append({"role": "user", "content": notice})
+            if self._active_memory is not None:
+                self._active_memory.add_msg("user", notice, metadata={"internal": True, "control": "interactive_timebox"})
+
     def __call__(self, memory, *args, **kwargs):
         """Execute ``AGENT.__call__`` with stall recovery, length recovery, and green closure."""
-        memory = self._run_with_ceiling_recovery(memory, *args, **kwargs)
+        self._active_memory = memory
+        try:
+            memory = self._run_with_ceiling_recovery(memory, *args, **kwargs)
 
-        max_len_retries = int(self.config.get("max_length_truncation_retries", 2))
-        len_retries = 0
-        while (
-            self.last_finish_reason == "length"
-            and not self.last_had_tool_calls
-            and len_retries < max_len_retries
-            and self._can_continue(min_stage_s=float(self.config.get("call_ceiling_floor_s", 15)))
-        ):
-            len_retries += 1
-            memory = self._reenter(
-                memory,
-                "Continuation Notice: Your previous response hit the output-token cap during "
-                "reasoning before calling any tool. Stop deriving in prose and immediately emit "
-                "a concrete edit, write, or bash_scoped tool call on your best current hypothesis.",
-                *args,
-                **kwargs,
-            )
+            max_len_retries = int(self.config.get("max_length_truncation_retries", 2))
+            len_retries = 0
+            while (
+                self.last_finish_reason == "length"
+                and not self.last_had_tool_calls
+                and len_retries < max_len_retries
+                and self._can_continue(min_stage_s=float(self.config.get("call_ceiling_floor_s", 15)))
+            ):
+                len_retries += 1
+                memory = self._reenter(
+                    memory,
+                    "Continuation Notice: Your previous response hit the output-token cap during "
+                    "reasoning before calling any tool. Stop deriving in prose and immediately emit "
+                    "a concrete edit, write, or bash_scoped tool call on your best current hypothesis.",
+                    *args,
+                    **kwargs,
+                )
 
-        # Non-mutating empty-stop re-entry: all tools remain available (zero schema mutation).
-        max_no_draft = int(self.config.get("max_no_draft_reentries", 1))
-        while (
-            eval_enforced(self.config)
-            and self.role_name == "builder"
-            and not self.has_draft()
-            and self.no_draft_reentries < max_no_draft
-            and self._can_continue(min_stage_s=float(self.config.get("call_ceiling_floor_s", 15)))
-        ):
-            self.no_draft_reentries += 1
-            memory = self._reenter(memory, NO_DRAFT_REENTRY_NOTICE, *args, **kwargs)
+            # Non-mutating empty-stop re-entry: all tools remain available (zero schema mutation).
+            max_no_draft = int(self.config.get("max_no_draft_reentries", 1))
+            while (
+                eval_enforced(self.config)
+                and self.role_name == "builder"
+                and not self.has_draft()
+                and self.no_draft_reentries < max_no_draft
+                and self._can_continue(min_stage_s=float(self.config.get("call_ceiling_floor_s", 15)))
+            ):
+                self.no_draft_reentries += 1
+                memory = self._reenter(memory, NO_DRAFT_REENTRY_NOTICE, *args, **kwargs)
 
-        max_nudges = int(self.config.get("max_green_closure_nudges", 2))
-        while (
-            self.needs_green_closure()
-            and self.green_closure_nudges < max_nudges
-            and self._can_continue(
-                min_stage_s=float(self.config.get("call_ceiling_floor_s", 15)),
-                max_pressure=0.85,
-            )
-        ):
-            self.green_closure_nudges += 1
-            if callable(self.emit_event):
-                self.emit_event({"type": "hotfix_green_nudge", "count": self.green_closure_nudges})
-            edited_list = ", ".join(sorted(self.mutated_files)[:5])
-            memory = self._reenter(memory, GREEN_CLOSURE_NOTICE_TEMPLATE % edited_list, *args, **kwargs)
-        return memory
+            max_nudges = int(self.config.get("max_green_closure_nudges", 2))
+            while (
+                self.needs_green_closure()
+                and self.green_closure_nudges < max_nudges
+                and self._can_continue(
+                    min_stage_s=float(self.config.get("call_ceiling_floor_s", 15)),
+                    max_pressure=0.85,
+                )
+            ):
+                self.green_closure_nudges += 1
+                if callable(self.emit_event):
+                    self.emit_event({"type": "hotfix_green_nudge", "count": self.green_closure_nudges})
+                edited_list = ", ".join(sorted(self.mutated_files)[:5])
+                memory = self._reenter(memory, GREEN_CLOSURE_NOTICE_TEMPLATE % edited_list, *args, **kwargs)
+            return memory
+        except TurnCancelled:
+            self.last_abort = "cancelled"
+            partial = str(self.last_partial_stream_text or "").strip()
+            note = "[Turn stopped by user]"
+            if partial:
+                note = "%s\n\nPartial response before stop:\n%s" % (note, partial[-1200:])
+            memory.add_msg("assistant", note, metadata={"internal": True, "aborted": True})
+            return memory
+        finally:
+            self._active_memory = None

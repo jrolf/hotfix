@@ -270,19 +270,72 @@ def hotfix_home(env=None):
 tfc_home = hotfix_home
 
 
+def is_writable_workspace(cwd=None):
+    """Return True when ``cwd`` is a directory Hotfix can create state inside.
+
+    Hotfix keeps a small amount of project-scoped state (traces, plans, a work graph)
+    in ``<cwd>/.hotfix``. That is fine in a checkout and impossible at ``/``, in
+    ``/System``, or in any other read-only or missing directory. A person may start
+    the terminal anywhere on the machine, so this check decides whether the real
+    workspace gets its own state or the session falls back to a scratch directory.
+
+    The check walks up to the nearest existing ancestor, because a path can be
+    writable even when the final directory does not exist yet.
+    """
+    target = os.path.abspath(str(cwd or os.getcwd()))
+    probe = target
+    while probe and probe != os.path.dirname(probe):
+        if os.path.isdir(probe):
+            return os.access(probe, os.W_OK)
+        probe = os.path.dirname(probe)
+    return os.access(probe or os.sep, os.W_OK)
+
+
+def unavailable_workspace_dir(cwd=None):
+    """Return a deterministic scratch directory for a workspace that cannot hold state.
+
+    The name is derived from the path so two read-only locations do not share one
+    scratch folder: the filesystem root becomes ``_root``, and anything else becomes
+    ``_scratch_<short hash>`` with the last path component kept for legibility. This
+    is what makes ``hotfix`` work from ``/`` and from a read-only mount instead of
+    failing on the first directory creation.
+    """
+    import hashlib
+
+    base = os.path.abspath(str(cwd or os.getcwd()))
+    if base == os.sep:
+        name = "_root"
+    else:
+        leaf = os.path.basename(base.rstrip(os.sep)) or "workspace"
+        leaf = "".join(ch if (ch.isalnum() or ch in "-_") else "_" for ch in leaf)[:32]
+        digest = hashlib.sha256(base.encode("utf-8", errors="replace")).hexdigest()[:8]
+        name = "_scratch_%s_%s" % (leaf, digest)
+    return os.path.join(hotfix_home(), "workspaces", name)
+
+
 def project_hotfix_dir(cwd=None):
     """Return the project-scoped durable state directory for ``cwd``.
 
-    For an ordinary workspace that is ``<cwd>/.hotfix``. For the home directory itself
-    it is ``<HOTFIX_HOME>/workspaces/_home_scratch``, because ``<home>/.hotfix`` is the
-    Hotfix home: the same path would make user configuration read back as untrusted
-    project configuration, and a work graph or plan would land at the home root that the
-    Version Forge treats as protected. The scratch directory is not created here; the
-    callers that write into it already create their own folders.
+    For an ordinary writable workspace that is ``<cwd>/.hotfix``. Two cases move it
+    under ``<HOTFIX_HOME>/workspaces/`` instead, because the session has to work and
+    the alternative is a crash or a corrupt read:
+
+    - The home directory itself, because ``<home>/.hotfix`` is the Hotfix home: the
+      same path would make user configuration read back as untrusted project
+      configuration, and a work graph would land at a home root the Version Forge
+      treats as protected.
+    - Any directory that cannot hold state, such as ``/`` or a read-only mount. A
+      person may start the terminal anywhere, so the state has to move rather than
+      the session fail.
+
+    The directory is not created here; the callers that write into it already create
+    their own folders.
     """
     base = os.path.abspath(cwd or os.getcwd())
     if is_unscoped_home_cwd(base):
         return os.path.join(hotfix_home(), "workspaces", "_home_scratch")
+    if not is_writable_workspace(base):
+        return unavailable_workspace_dir(base)
     return os.path.join(base, ".hotfix")
 
 
@@ -303,8 +356,16 @@ project_tfc_dir = project_hotfix_dir
 
 
 def project_legacy_tfc_dir(cwd=None):
-    """Return legacy ``<cwd>/.tfc`` when present for backward-compatible overrides."""
+    """Return legacy ``<cwd>/.tfc`` when the workspace can hold it, else the current state dir.
+
+    The legacy mirror exists for backward-compatible overrides. In a workspace that
+    cannot hold state (``/``, a read-only mount) there is nowhere to put it, so this
+    returns the same scratch directory ``project_hotfix_dir`` chose rather than a path
+    that would fail to create.
+    """
     base = os.path.abspath(cwd or os.getcwd())
+    if not is_writable_workspace(base) or is_unscoped_home_cwd(base):
+        return project_hotfix_dir(base)
     return os.path.join(base, ".tfc")
 
 

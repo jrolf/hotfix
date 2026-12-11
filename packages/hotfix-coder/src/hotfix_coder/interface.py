@@ -8,32 +8,46 @@ events the engine emits and forwards what the person types.
 
 What the person sees, top to bottom:
 
-- a top bar: product and workspace on the left; model, context use, session cost, and the
-  mode chip on the right;
-- the conversation, in a centered reading column. The person's messages are tinted cards
-  with a bright sky edge and a ``YOU`` label in cool sky-teal text; the agent's turns are
-  open prose in warm paper white behind a quiet rail (the rail lights up while the turn
-  streams) with a ``TFC`` label. Between them: a hairline rule and breathing room. Inside
-  an agent turn, in the order they happen: the Strategist's tool steps as muted rows,
-  each specialist as a small role-colored tree, every edit as a red and green diff card,
-  plans and questions as cards (a question's choices are clickable buttons), and the
-  streamed reply rendered as Markdown;
-- a composer card: a multi-line text area (Enter or the Send button sends, Ctrl+J or a
-  trailing backslash adds a line). While the box holds unsent text the status line says
-  "Draft. Enter sends." A "You said" strip above the box keeps a few facts from the last
-  sent message. The status strip below shows a spinner, the activity, elapsed time, and
-  live cost while a turn runs, and the mode and key hints when the box is empty.
+- a two-row top bar over a hairline rule. The first row is the identity on the left
+  (product and workspace), the run facts on the right (model, context use, session cost),
+  and the action links at the far right (``logs``, ``settings``, ``copy chat``). The second
+  row is the version line, always visible: hotfix coder, the harness generation and
+  version, ThoughtFlow, and the Python it is all running on;
+- the conversation, in a wide reading column (240 columns, with a few columns of margin on
+  each side, so a big terminal shows dense text instead of empty space). The person's
+  messages are tinted cards with a bright sky edge, a ``YOU`` label in cool sky-teal text,
+  and a small local timestamp; the agent's turns are open prose in warm paper white behind
+  a quiet rail (the rail lights up while the turn streams) with a ``HOTFIX`` label. Inside
+  an agent turn, in the order they happen: the Strategist's reasoning in a collapsed
+  ``ThoughtGroup`` that opens on click, its tool steps as muted rows, each specialist as a
+  small role-colored tree, every edit as a red and green diff card, plans and questions as
+  cards, and the streamed reply. A finished reply splits its fenced code into
+  ``CodeBlockCard``s, each with its own copy control, and ends in a ``TurnFooter`` with the
+  elapsed time, per-turn and session cost, the local time, the turn's 16-character event
+  stamp, and a second copy control;
+- a composer card: a multi-line text area (Enter or the Send button sends; Shift+Enter,
+  Option+Enter, or Ctrl+J adds a line, and a trailing backslash works everywhere). While
+  the box holds unsent text the status line says "Draft. Enter sends." A "You said" strip
+  above the box keeps a few facts from the last sent message. The strip below the box is
+  the mode chip (click it to pick a mode), the thinking chip (click it to cycle), and the
+  live status.
+
+Keys: Enter send, Shift+Enter newline, Shift+Tab (or Ctrl+T) next mode, Ctrl+S settings,
+Ctrl+L event log, Ctrl+P model, Ctrl+K credentials, Ctrl+Y theme, Ctrl+O Hotfix version,
+Ctrl+G quote the selection, Esc or Ctrl+C stop the running turn, Ctrl+Q quit. Slash
+commands are the engine's. On macOS, Terminal.app and iTerm2 intercept Cmd+S and Cmd+L
+before they reach the app, so the buttons in the top bar are the reliable path there; the
+Settings Environment tab says exactly what to remap for each.
 
 Every color is an explicit hex value from ``PALETTE`` (``rich_terminal.py``), set through a
 registered Textual theme and the CSS below, so nothing inherits the terminal profile's own
-foreground. Keys: Enter send, Ctrl+J newline, Shift+Tab (or Ctrl+T) next mode, Esc or
-Ctrl+C stop the running turn, Ctrl+Q quit. Slash commands are the engine's.
+foreground.
 
 Threading: the engine calls listeners on its turn-worker thread (and on specialist
-threads), while Textual widgets may only be touched on the app's thread. Streamed text
-deltas are only appended to a plain string buffer (a timer draws it about twelve times a
-second); every other event is handed to the app thread with ``call_from_thread``, which
-also keeps events in order. Events raised on the app thread itself (a slash command
+threads), while Textual widgets may only be touched on the app's thread. Streamed reply and
+reasoning deltas are only appended to plain string buffers (a timer draws them about twelve
+times a second); every other event is handed to the app thread with ``call_from_thread``,
+which also keeps events in order. Events raised on the app thread itself (a slash command
 switching modes) are handled directly, because Textual refuses ``call_from_thread`` there.
 
 Source stays ASCII: glyphs come from ``rich_terminal.GLYPHS`` or are written as ``\\u``
@@ -44,10 +58,13 @@ import json
 import os
 import subprocess
 import sys
+import termios
 import threading
 import time
+import webbrowser
 
 from rich.console import Group
+from rich.syntax import Syntax
 from rich.text import Text
 from textual.app import App
 from textual.binding import Binding
@@ -58,16 +75,21 @@ from textual.widgets import Button, Input, Markdown, OptionList, Rule, Static, T
 from textual.widgets.option_list import Option
 
 from hotfix_coder import __version__
+from hotfix_coder.panels import DismissibleModal, LogsModal, ModePickerModal, SettingsModal, ShortcutsModal, local_time
 from hotfix_coder.onboarding import (
     check_model_readiness,
     classify_turn_failure,
+    detect_clipboard_openrouter_key,
     list_local_provider_options,
     provider_readiness_map,
+    read_clipboard_text,
+    recommended_openrouter_model,
     save_custom_local_provider,
     uses_runtime_llm_builder,
     verify_provider_connection,
 )
 from hotfix_coder.rich_repl import (
+    CODE_THEME,
     GLYPHS,
     HIDDEN_TOOLS,
     PALETTE,
@@ -91,17 +113,157 @@ from hotfix_harness.sovereignty.credentials import (
 )
 from hotfix_harness.sovereignty.trust import is_repo_trusted
 from hotfix_coder.repl import short_args
-from hotfix_coder.surface import first_prose_lines, parse_you_said, present_as_prose, trace_group_summary
+from hotfix_coder.surface import (
+    first_prose_lines,
+    parse_you_said,
+    present_as_prose,
+    split_markdown_fences,
+    trace_group_summary,
+)
 from hotfix_coder.themes import DEFAULT_THEME, THEMES, build_palette, normalize_theme, textual_theme, theme_ids
 
 MODE_ORDER = ("agent", "plan", "auto", "ask")
 THINKING_CYCLE = ("off", "low", "medium", "high")
+# The reading column's maximum width, restored to the original 108-column measure.
 COLUMN_WIDTH = 108
 SPINNER_FRAMES = "\u280b\u2819\u2839\u2838\u283c\u2834\u2826\u2827\u2807\u280f"
-KEY_HINTS = "Enter send \u00b7 Shift+Enter newline \u00b7 Shift+Tab mode \u00b7 Ctrl+P model \u00b7 Ctrl+K setup/keys \u00b7 Ctrl+Y theme"
-# Keys that mean "newline, not send". Apple Terminal sends a plain Enter for Shift+Enter unless
-# the profile maps it (see README); Alt/Option+Enter and Ctrl+J always work.
-NEWLINE_KEYS = ("shift+enter", "alt+enter", "meta+enter", "ctrl+enter", "ctrl+j")
+KEY_HINTS = (
+    "Enter send \u00b7 Shift+Enter newline \u00b7 Shift+Tab mode \u00b7 "
+    "Ctrl+S settings \u00b7 Ctrl+L log \u00b7 Ctrl+P model"
+)
+# The top-right action buttons, in draw order.
+ACTION_LABELS = ("\u2699 Settings", "\u2630 View Logs", "\u29c9 Copy Chat")
+LINKEDIN_URL = "https://www.linkedin.com/in/jamesrolfsen"
+# Keys that mean "newline, not send". Apple Terminal sends a plain Enter for Shift+Enter
+# unless the profile maps it, which is why Alt/Option+Enter and Ctrl+J are listed first
+# among the reliable alternatives. Textual also decodes the xterm ``modifyOtherKeys``
+# report as the odd-looking ``shift+\r`` (see ``Composer._on_key``).
+NEWLINE_KEYS = (
+    "shift+enter",
+    "shift+return",
+    "shift+\r",
+    "alt+enter",
+    "meta+enter",
+    "ctrl+enter",
+    "ctrl+j",
+    "ctrl+\r",
+)
+
+
+def _fit_pieces(entries, room):
+    """Return the leading run of ``entries`` whose drawn widths fit in ``room`` columns.
+
+    ``entries`` is ``[(label, value)]`` and a piece is drawn as ``label + " " + value`` (or
+    just ``value`` when the label is empty), separated from its neighbours by three spaces
+    and a middle dot. Fitting is measured on exactly that drawn text so the caller never has
+    to guess at the separator width, and a piece that does not fit ends the run rather than
+    being clipped: half a version number is worse than no entry.
+    """
+    chosen = []
+    used = 0
+    for label, value in entries:
+        piece = ("%s %s" % (label, value)).strip() if label else str(value)
+        cost = len(piece) + (5 if chosen else 0)
+        if room and used + cost > room:
+            break
+        chosen.append((label, value))
+        used += cost
+    return chosen
+
+
+def is_newline_key(key):
+    """Return True when ``key`` means "insert a newline" rather than "send".
+
+    A small wrapper instead of a set membership test because the terminals report
+    shifted Enter in three shapes: ``shift+enter`` (CSI-u / kitty protocol),
+    ``shift+\\r`` (xterm ``modifyOtherKeys`` level 2, which Textual decodes literally),
+    and ``alt+enter`` (Option+Enter in iTerm2 with "Esc+" mapping). Comparing the
+    normalized form catches all three without the caller knowing which terminal it is.
+    """
+    name = str(key or "").lower()
+    if name in NEWLINE_KEYS:
+        return True
+    # ``shift+<CR>`` and ``ctrl+<CR>`` both carry the literal carriage return character.
+    return name.endswith(("\r", "return")) and name.split("+")[0] in ("shift", "ctrl", "alt", "meta")
+
+
+# Escape sequences that make a terminal report the modifier keys a person actually held.
+# ``modifyOtherKeys`` level 2 (``>4;2``) is what iTerm2 and Terminal.app understand; the
+# kitty progressive-enhancement flag (``>1u``) is already sent by Textual's driver and is
+# repeated here only so a terminal that reset it (a resumed tmux pane) gets it back.
+ENABLE_KEYS_SEQ = "\x1b[>4;2m"
+DISABLE_KEYS_SEQ = "\x1b[>4;0m"
+
+
+class TerminalInputGuard:
+    """Put the tty into a mode where Ctrl+S and Ctrl+L arrive as keys instead of signals.
+
+    Two things have to be true for the Settings and Logs shortcuts to work in the
+    terminals this interface actually runs in:
+
+    1. **XON/XOFF flow control must be off.** On a tty with ``IXON`` set, Ctrl+S is
+       swallowed by the line discipline and freezes output until Ctrl+Q; the byte never
+       reaches the application. Textual's driver already clears it on the file it opens,
+       but the guard clears it on the app's own stdin as well, because ``hotfix`` may be
+       started under a wrapper that re-enables it.
+    2. **The original attributes must be restored.** Leaving a terminal in raw mode with
+       flow control disabled changes how the person's next shell behaves, so the guard
+       remembers the attributes it found and puts them back on exit.
+
+    Everything is best-effort: a non-tty stdin, a missing ``termios`` (Windows), or a
+    permission error leaves the interface working with only the on-screen buttons.
+    """
+
+    def __init__(self, stream=None):
+        self._stream = stream if stream is not None else sys.stdin
+        self._saved = None
+        self._tty = False
+
+    def __enter__(self):
+        self.enable()
+        return self
+
+    def __exit__(self, *_exc):
+        self.restore()
+        return False
+
+    def enable(self):
+        """Clear IXON/IXOFF on stdin and ask the terminal for modifier-rich key reports."""
+        try:
+            fd = self._stream.fileno()
+            if not os.isatty(fd):
+                return
+            self._saved = termios.tcgetattr(fd)
+            attrs = termios.tcgetattr(fd)
+            attrs[0] &= ~(termios.IXON | termios.IXOFF)
+            termios.tcsetattr(fd, termios.TCSANOW, attrs)
+        except (AttributeError, OSError, ValueError, termios.error):
+            self._saved = None
+            return
+        self._tty = True
+        self._write(ENABLE_KEYS_SEQ)
+
+    def restore(self):
+        """Undo :meth:`enable`, restoring the exact attributes the terminal had."""
+        if getattr(self, "_tty", False):
+            self._write(DISABLE_KEYS_SEQ)
+        if self._saved is None:
+            return
+        try:
+            fd = self._stream.fileno()
+            termios.tcsetattr(fd, termios.TCSANOW, self._saved)
+        except (AttributeError, OSError, ValueError, termios.error):
+            pass
+        self._saved = None
+        self._tty = False
+
+    def _write(self, sequence):
+        """Write one escape sequence to stdout, ignoring a closed or redirected stream."""
+        try:
+            sys.stdout.write(sequence)
+            sys.stdout.flush()
+        except (AttributeError, OSError, ValueError):
+            pass
 
 
 def _resolve_version_tag():
@@ -138,13 +300,6 @@ def _resolve_version_tag():
 def theme_name(theme_id):
     """Return the Textual theme name registered for a theme id (``slate-paper`` -> ``tfc-slate-paper``)."""
     return "tfc-" + str(theme_id)
-
-
-def chip(mode):
-    """Return a solid mode chip ``Text``, e.g. `` AGENT `` dark ink on the mode's hue."""
-    name = str(mode or "agent")
-    color = PALETTE.get("mode_" + name, PALETTE["mode_auto"])
-    return Text(" %s " % name.upper(), style="bold %s on %s" % (PALETTE["ink"], color))
 
 
 def role_color(role):
@@ -270,11 +425,54 @@ class Tag(Static):
     ALLOW_SELECT = False
 
 
+class ActionLink(Tag):
+    """A quiet clickable word in the top bar that runs a callback instead of copying.
+
+    Same look as ``copylink`` (it is the same kind of small, secondary control) but a
+    different intent, so the two stay distinguishable in code and in tests: a ``CopyLink``
+    always puts text on the clipboard, an ``ActionLink`` always opens something.
+    """
+
+    def __init__(self, on_press, label, **kwargs):
+        extra = str(kwargs.pop("classes", "") or "").strip()
+        classes = ("copylink " + extra).strip()
+        super().__init__(label, classes=classes, **kwargs)
+        self._on_press = on_press
+
+    def on_click(self, event):
+        event.stop()
+        self._on_press()
+
+
+class AttributionLink(Static):
+    """Right-aligned footer credit with a clickable LinkedIn hyperlink for James Rolfsen."""
+
+    def __init__(self, **kwargs):
+        label = Text(no_wrap=True)
+        label.append("Made with love by ", style=PALETTE["faint"])
+        label.append("James Rolfsen", style="underline " + PALETTE["muted"] + " link " + LINKEDIN_URL)
+        super().__init__(label, **kwargs)
+
+    def on_click(self, event):
+        event.stop()
+        try:
+            webbrowser.open(LINKEDIN_URL)
+        except Exception:
+            pass
+        self.app._flash("Opening %s" % LINKEDIN_URL)
+
+
 class CopyLink(Tag):
-    """A quiet clickable ``copy`` action that puts ``get_text()`` on the clipboard."""
+    """A quiet clickable ``copy`` action that puts ``get_text()`` on the clipboard.
+
+    ``classes`` is merged with the ``copylink`` base rather than replacing it, so a caller
+    can add placement classes (``footcopy``, ``stamp``) without losing the shared styling.
+    """
 
     def __init__(self, get_text, what="message", label="copy", **kwargs):
-        super().__init__(label, classes="copylink", **kwargs)
+        extra = str(kwargs.pop("classes", "") or "").strip()
+        classes = ("copylink " + extra).strip()
+        super().__init__(label, classes=classes, **kwargs)
         self._get_text = get_text
         self._what = what
 
@@ -334,7 +532,8 @@ class Composer(TextArea):
         self.move_cursor(self.document.end)
 
     async def _on_key(self, event):
-        if event.key == "enter":
+        key = str(event.key or "")
+        if key == "enter":
             event.stop()
             event.prevent_default()
             text = self.text.rstrip()
@@ -344,18 +543,18 @@ class Composer(TextArea):
                 return
             self.post_message(self.Submitted(text.strip()))
             return
-        if event.key in NEWLINE_KEYS:
+        if is_newline_key(key):
             event.stop()
             event.prevent_default()
             self.insert("\n")
             return
         row = self.cursor_location[0]
-        if event.key == "up" and row == 0 and self.selection.is_empty:
+        if key == "up" and row == 0 and self.selection.is_empty:
             event.stop()
             event.prevent_default()
             self._recall(-1)
             return
-        if event.key == "down" and row == self.document.line_count - 1 and self._cursor is not None:
+        if key == "down" and row == self.document.line_count - 1 and self._cursor is not None:
             event.stop()
             event.prevent_default()
             self._recall(1)
@@ -364,17 +563,27 @@ class Composer(TextArea):
 
 
 class UserMessage(Vertical):
-    """One person message: a tinted card with a sky edge, a ``YOU`` label, and a copy link."""
+    """One person message: a tinted card with a sky edge, a ``YOU`` label, a copy link, time.
 
-    def __init__(self, text):
+    The stamp under the text is the same ``YYYY-MM-DD HH:MM:SS`` local format every other
+    timestamp in the interface prints, so a person reading back a long session can see when
+    each exchange happened without opening the log. ``timestamp=None`` means "now", which is
+    the live case; an empty string means "not known", which is how a redrawn session from
+    before the event log simply omits the line instead of claiming a wrong time.
+    """
+
+    def __init__(self, text, timestamp=None):
         super().__init__(classes="user")
         self.raw_text = str(text)
+        self.timestamp = local_time() if timestamp is None else str(timestamp)
 
     def compose(self):
         with Horizontal(classes="msghead"):
             yield Tag("YOU", classes="who youtag")
             yield CopyLink(lambda: self.raw_text)
         yield Static(Text(self.raw_text), classes="usertext")
+        if self.timestamp:
+            yield Static(Text(self.timestamp), classes="msgtime")
 
 
 class TraceHeader(Static):
@@ -398,13 +607,16 @@ class TraceHeader(Static):
 
 
 class TraceGroup(Vertical):
-    """One run of tool, thought, and delegation rows, with a summary header.
+    """One run of tool and delegation rows, with a summary header.
 
     Rows arrive one at a time. One or two start expanded. The third collapses
     the body unless the person has already toggled the header. Collapsing
     hides the rows. It does not drop them, and expanding does not re-run
     anything. A title, when set, replaces the counted summary (a forge or a
     test names itself).
+
+    Reasoning is not a member of this group; it has its own ``ThoughtGroup``, which starts
+    collapsed and stays that way until asked, because it is context rather than action.
     """
 
     def __init__(self):
@@ -474,6 +686,133 @@ class TraceGroup(Vertical):
             body.add_class("collapsed")
 
 
+class ThoughtGroup(Vertical):
+    """The strategist's reasoning for part of a turn, collapsed until asked to open.
+
+    The reasoning streams in as deltas. It is inspectable, never the main line: the header
+    says how much has been thought so far and the body holds the text. Opening it is the
+    same gesture as opening a run of tool rows (click the header, or Enter while it has
+    focus), so there is one way to reveal hidden detail in this interface.
+
+    Collapsed by default on purpose. Reasoning is often longer than the reply it produces,
+    and a person reading the answer should not have to scroll past it to find the answer.
+    """
+
+    can_focus_children = False
+
+    def __init__(self):
+        super().__init__(classes="trace-group thought-group")
+        self._text = ""
+        self._started = time.monotonic()
+        self._expanded = False
+        self._body = None
+
+    def compose(self):
+        yield ThoughtHeader("", classes="trace-header thought-header")
+        yield Live(self._body_renderable, classes="trace-body thought-body collapsed")
+
+    def on_mount(self):
+        self._body = self.query_one(".thought-body", Live)
+        self._refresh()
+
+    def _body_renderable(self):
+        """Return the reasoning as wrapped muted prose (empty until something arrives)."""
+        if not self._text.strip():
+            return Text("")
+        return Text(self._text.strip(), style=PALETTE["muted"])
+
+    def append(self, delta):
+        """Add one reasoning delta and redraw; the body only re-renders while open."""
+        text = str(delta or "")
+        if not text:
+            return
+        self._text += text
+        self._refresh()
+
+    @property
+    def char_count(self):
+        """Return how many characters of reasoning this group holds."""
+        return len(self._text)
+
+    @property
+    def thought_text(self):
+        """Return the reasoning text this group holds (the same string its body draws)."""
+        return self._text
+
+    def toggle(self):
+        """Open or close the reasoning text."""
+        self._expanded = not self._expanded
+        self._refresh()
+
+    def _refresh(self):
+        header = self.query(".thought-header")
+        if header:
+            mark = "\u25be" if self._expanded else "\u25b8"
+            seconds = int(time.monotonic() - self._started)
+            if self._text.strip():
+                label = "Thought %s %s chars %s %ds" % (GLYPHS["dot"], format_tokens(self.char_count), GLYPHS["dot"], seconds)
+            else:
+                label = "Thinking %s %ds" % (GLYPHS["dot"], seconds)
+            header.first().update(Text("%s %s" % (mark, label)))
+        body = self._body or (self.query(".thought-body").first() if self.query(".thought-body") else None)
+        if body is None:
+            return
+        if self._expanded:
+            body.remove_class("collapsed")
+            if hasattr(body, "restyle"):
+                body.restyle()
+        else:
+            body.add_class("collapsed")
+
+
+class ThoughtHeader(Static):
+    """The clickable one line that opens and closes a ``ThoughtGroup``."""
+
+    can_focus = True
+
+    def on_click(self, event):
+        event.stop()
+        self.parent.toggle()
+
+    def on_key(self, event):
+        if event.key == "enter":
+            event.stop()
+            event.prevent_default()
+            self.parent.toggle()
+
+
+class CodeBlockCard(Vertical):
+    """One fenced code block from a reply, with its language and a one-click copy.
+
+    The body is Rich's own highlighter over the exact source, so what is copied is exactly
+    what is shown. A block is a card rather than an inline part of the Markdown so the copy
+    control belongs to the block: a person reading three snippets copies the one they mean.
+    """
+
+    def __init__(self, code, lang=""):
+        super().__init__(classes="code-card")
+        self.code = str(code or "")
+        self.lang = str(lang or "").strip()
+
+    def compose(self):
+        with Horizontal(classes="code-head"):
+            label = self.lang or "code"
+            yield Tag(label, classes="code-lang")
+            yield CopyLink(lambda: self.code, what="code")
+        yield Static(self._highlighted(), classes="code-body")
+
+    def _highlighted(self):
+        """Return the block as highlighted text, falling back to plain text."""
+        body = self.code.rstrip("\n")
+        if not body.strip():
+            return Text("")
+        try:
+            return Syntax(body, self.lang or "text", theme=CODE_THEME, word_wrap=True,
+                          background_color=PALETTE["card"], padding=(0, 0))
+        except Exception:
+            return Text(body)
+
+
 class ArtifactCard(Vertical):
     """A file body or a command result, shown as the thing the person asked for.
 
@@ -494,6 +833,37 @@ class ArtifactCard(Vertical):
         yield CopyLink(lambda: self._copy_text, what="file")
 
 
+class TurnFooter(Horizontal):
+    """The row under a finished agent turn: facts on the left, a copy control on the right.
+
+    Two copy controls per reply is deliberate. The one in the header sits where a person
+    looks before reading; this one sits where the reading ends, beside the facts about the
+    turn (elapsed time, per-turn cost, session cost, local time, event id). ``build`` is a
+    zero-argument builder returning Rich ``Text`` rather than finished text, because a
+    theme switch repaints every ``Live`` widget and these colors are literal hex values.
+    """
+
+    def __init__(self, build, copy_text, event_id=""):
+        super().__init__(classes="turnfooter-row")
+        self._build = build
+        self._copy_text = copy_text
+        self._event_id = str(event_id or "")
+
+    def compose(self):
+        foot = Live(self._build, classes="turnfooter")
+        yield foot
+        if self._event_id:
+            trace_link = CopyLink(
+                lambda: self._event_id,
+                what="trace ID",
+                label="Trace: %s" % self._event_id,
+                classes="tracelink",
+            )
+            trace_link.tooltip = "Click to copy trace ID %s" % self._event_id
+            yield trace_link
+        yield CopyLink(lambda: self._copy_text, what="message", label="copy", classes="footcopy")
+
+
 class AgentTurn(Vertical):
     """One agent turn: a label, a presence line, then whatever the turn produces.
 
@@ -504,18 +874,33 @@ class AgentTurn(Vertical):
     a card ends the current group, so the next tool run starts a new one.
     ``raw_text()`` is the turn's prose plus the latest tool error, which is
     what the copy link copies.
+
+    Reasoning streams into a ``ThoughtGroup`` that sits above the prose and stays
+    collapsed, so the answer is never pushed off the fold by the thinking that produced
+    it. ``finalize_markdown()`` runs once a turn is over: it splits the finished reply so
+    each fenced code block becomes a ``CodeBlockCard`` with its own copy control. During
+    streaming the reply stays one ``Markdown`` widget, because re-splitting a growing
+    document twelve times a second would cost more than the feature is worth.
     """
 
     def __init__(self):
         super().__init__(classes="agent")
         self._group = None
+        self._thought = None
         self._segment = None
         self._texts = []
+        # Every reply widget this turn mounted, parallel to ``_texts``. ``_segment`` points at
+        # the one still accepting updates and is cleared when the segment closes; this list
+        # survives that, which is what lets ``finalize_markdown`` convert a finished reply
+        # after the turn has already closed its segments.
+        self._segments = []
         self._error_line = ""
         self._error_widget = None
         # Every trace row of the whole turn in plain text. The visible rows
         # may be collapsed inside a group. Tests and debugging read this log.
         self.trace_log = []
+        # The reasoning of the whole turn, whether or not the group is open.
+        self.thought_text = ""
 
     def compose(self):
         with Horizontal(classes="msghead"):
@@ -560,20 +945,80 @@ class AgentTurn(Vertical):
         if self._segment is not None and self._texts:
             self._segment.update(self._texts[-1])
 
+    # ------------------------------------------------------------------ reasoning
+
+    def append_thinking(self, delta):
+        """Add reasoning text to this turn's open thought group, creating it on first use."""
+        text = str(delta or "")
+        if not text:
+            return
+        self.thought_text += text
+        if self._thought is None:
+            self._thought = ThoughtGroup()
+            self.mount(self._thought)
+        self._thought.append(text)
+
+    def end_thinking(self):
+        """Close the thought group, so later reasoning starts a fresh one after the reply."""
+        self._thought = None
+
+    # ------------------------------------------------------------------ prose
+
     def set_text(self, markdown):
         """Show ``markdown`` as the current text segment, creating it when needed."""
         self._group = None
+        self._thought = None
         if self._segment is None:
             # A widget must be mounted before ``update`` works, so a new segment is born
             # with its text; only later updates go through ``update``.
             self._segment = Markdown(markdown, classes="reply")
             self._texts.append(markdown)
+            self._segments.append(self._segment)
             self.mount(self._segment)
             self._place_error_line()
             return
         self._texts[-1] = markdown
         self._segment.update(markdown)
         self._place_error_line()
+
+    def finalize_markdown(self):
+        """Split every finished reply segment so each fenced code block gets a copy control.
+
+        Runs once per turn (and again when history is redrawn). A segment with no fences is
+        left exactly as it is, which keeps the common case free of extra widgets. Segments
+        are found through ``_segments`` rather than ``_segment``: the turn has already closed
+        its last segment by the time this runs, and a turn that used tools has several
+        replies, each of which can carry code.
+
+        A converted segment is replaced by its parts, so the widget order (prose, code card,
+        prose, ...) matches the reading order of the original Markdown.
+        """
+        for segment in list(self._segments):
+            if segment.parent is not self:
+                continue
+            index = self._segments.index(segment)
+            text = self._texts[index] if index < len(self._texts) else ""
+            parts = split_markdown_fences(text)
+            if not any(part["kind"] == "code" for part in parts):
+                continue
+            before = None
+            if self._error_widget is not None and self._error_widget.parent is self:
+                before = self._error_widget
+            for part in parts:
+                if part["kind"] == "prose":
+                    widget = Markdown(part["text"], classes="reply")
+                else:
+                    widget = CodeBlockCard(part["code"], part["lang"])
+                if before is not None:
+                    self.mount(widget, before=before)
+                else:
+                    self.mount(widget)
+            segment.remove()
+        # The list is cleared rather than filtered: a converted segment is gone, and leaving a
+        # stale reference would let a second call try to convert a widget that no longer has a
+        # parent. The turn only needs this once.
+        self._segments = []
+        self._segment = None
 
     def add_trace(self, row, kind="tool", error="", title=""):
         """Append one background row to the open trace group.
@@ -585,6 +1030,7 @@ class AgentTurn(Vertical):
         ``trace_log``, including while the group is collapsed.
         """
         self._segment = None
+        self._thought = None
         if self._group is None:
             self._group = TraceGroup()
             self.mount(self._group)
@@ -601,6 +1047,7 @@ class AgentTurn(Vertical):
         """
         self._segment = None
         self._group = None
+        self._thought = None
         self.mount(widget)
 
     def _place_error_line(self):
@@ -692,7 +1139,7 @@ class RecoveryCard(Vertical):
                     yield Button(str(act.get("label") or "Configure"), name=btn_name, variant=variant, classes="recovery-btn")
 
 
-class ModelPickerModal(ModalScreen):
+class ModelPickerModal(DismissibleModal):
     """Modal picker for switching the active model from the catalog or by custom ID.
 
     Typing in the filter input narrows the catalog list live; typing any custom
@@ -724,11 +1171,18 @@ class ModelPickerModal(ModalScreen):
                 id="model-filter",
             )
             yield OptionList(id="model-list")
+            with Horizontal(id="model-buttons"):
+                yield Button("Close", id="model-close")
             yield Static(
                 Text("Up/Down navigate \u00b7 Enter select \u00b7 Esc cancel \u00b7 auto-saved",
                      style=PALETTE["faint"]),
                 id="model-hint",
             )
+
+    def on_button_pressed(self, event):
+        if event.button.id == "model-close":
+            event.stop()
+            self.action_cancel()
 
     def on_mount(self):
         self._rebuild_options("")
@@ -817,7 +1271,7 @@ class ModelPickerModal(ModalScreen):
         self.dismiss(None)
 
 
-class ThemePickerModal(ModalScreen):
+class ThemePickerModal(DismissibleModal):
     """Modal list of the color themes with live preview.
 
     Moving the highlight applies that theme to the whole app immediately (the app behind
@@ -836,7 +1290,14 @@ class ThemePickerModal(ModalScreen):
         with Vertical(id="theme-dialog"):
             yield Static(Text(GLYPHS["brand"] + " Color theme"), id="theme-title")
             yield OptionList(id="theme-list")
+            with Horizontal(id="theme-buttons"):
+                yield Button("Close", id="theme-close")
             yield Static(Text("Up/Down preview \u00b7 Enter keep \u00b7 Esc cancel \u00b7 auto-saved"), id="theme-hint")
+
+    def on_button_pressed(self, event):
+        if event.button.id == "theme-close":
+            event.stop()
+            self.action_cancel()
 
     def on_mount(self):
         option_list = self.query_one("#theme-list", OptionList)
@@ -864,7 +1325,7 @@ class ThemePickerModal(ModalScreen):
         self.dismiss(None)
 
 
-class HarnessPickerModal(ModalScreen):
+class HarnessPickerModal(DismissibleModal):
     """Modal list of the conversational ThoughtFlow Coder builds (``/harness``, Ctrl+O).
 
     Enter dismisses with the chosen build id (``tfc-v4c``); Esc dismisses with ``None``. The
@@ -881,7 +1342,14 @@ class HarnessPickerModal(ModalScreen):
         with Vertical(id="harness-dialog"):
             yield Static(Text(GLYPHS["brand"] + " Hotfix version"), id="harness-title")
             yield OptionList(id="harness-list")
+            with Horizontal(id="harness-buttons"):
+                yield Button("Close", id="harness-close")
             yield Static(Text("Enter switch \u00b7 Esc cancel \u00b7 the conversation carries over"), id="harness-hint")
+
+    def on_button_pressed(self, event):
+        if event.button.id == "harness-close":
+            event.stop()
+            self.action_cancel()
 
     def on_mount(self):
         option_list = self.query_one("#harness-list", OptionList)
@@ -907,7 +1375,7 @@ class HarnessPickerModal(ModalScreen):
         self.dismiss(None)
 
 
-class KeyEditModal(ModalScreen):
+class KeyEditModal(DismissibleModal):
     """Masked entry for one credential (or a new custom one when ``name`` is empty).
 
     Enter saves; Esc cancels. Dismisses with ``{"action": "save", "name", "value"}``,
@@ -965,7 +1433,7 @@ class KeyEditModal(ModalScreen):
         self.dismiss(None)
 
 
-class KeysModal(ModalScreen):
+class KeysModal(DismissibleModal):
     """List of every credential slot with its status; pick one to set, replace, or clear it.
 
     Rows come from ``describe_credentials`` (built-in slots, ``$VAR`` placeholders in the MCP
@@ -986,10 +1454,17 @@ class KeysModal(ModalScreen):
         with Vertical(id="keys-dialog"):
             yield Static(Text(GLYPHS["brand"] + " API credentials"), id="keys-title")
             yield OptionList(id="keys-list")
+            with Horizontal(id="keys-buttons"):
+                yield Button("Close", id="keys-close")
             yield Static(
                 Text("Enter set/replace \u00b7 Esc close \u00b7 file: %s \u00b7 CLI: hotfix secrets set <NAME>" % secrets_file_path()),
                 id="keys-hint",
             )
+
+    def on_button_pressed(self, event):
+        if event.button.id == "keys-close":
+            event.stop()
+            self.action_cancel()
 
     def on_mount(self):
         self._populate()
@@ -1060,7 +1535,7 @@ class KeysModal(ModalScreen):
         self.dismiss(None)
 
 
-class SetupModal(ModalScreen):
+class SetupModal(DismissibleModal):
     """Two-path Step-0 model onboarding screen: OpenRouter cloud catalog vs. Local Model Server.
 
     Holds no plaintext secret in transcript memory: API keys are entered in masked ``password=True``
@@ -1088,6 +1563,7 @@ class SetupModal(ModalScreen):
         )
         self._allow_offline_or = False
         self._allow_offline_local = False
+        self._clipboard_or_key = detect_clipboard_openrouter_key()
 
     def compose(self):
         any_live = any(opt.get("ready") for opt in self._local_options)
@@ -1130,6 +1606,11 @@ class SetupModal(ModalScreen):
                     password=True,
                     id="setup-or-key",
                 )
+                with Horizontal(classes="setup-buttons"):
+                    yield Button("Open openrouter.ai/keys", id="setup-or-open-url")
+                    yield Button("Paste from Clipboard", id="setup-or-paste")
+                    if self._clipboard_or_key:
+                        yield Button("Use sk-or-... from Clipboard", id="setup-or-use-clipboard", variant="primary")
                 yield OptionList(id="setup-or-models")
                 with Horizontal(classes="setup-buttons"):
                     yield Button("Verify & Connect", id="setup-or-save", variant="primary")
@@ -1170,10 +1651,16 @@ class SetupModal(ModalScreen):
     def _populate_or_models(self):
         option_list = self.query_one("#setup-or-models", OptionList)
         option_list.clear_options()
+        current_prov = str(self._engine.session.config.get("default_provider") or "")
         current_mod = str(self._engine.session.config.get("default_model") or "")
+        default_mod = recommended_openrouter_model(
+            self._or_models,
+            current_provider=current_prov,
+            current_model=current_mod,
+        )
         highlight_idx = 0
         for idx, item in enumerate(self._or_models):
-            is_cur = item["id"] == current_mod
+            is_cur = item["id"] == default_mod
             if is_cur:
                 highlight_idx = idx
             row = Text(no_wrap=True, overflow="ellipsis")
@@ -1288,6 +1775,35 @@ class SetupModal(ModalScreen):
             self._set_tab("openrouter")
         elif bid in ("setup-tab-local", "setup-go-local"):
             self._set_tab("local")
+        elif bid == "setup-or-open-url":
+            opened = False
+            try:
+                opened = bool(webbrowser.open("https://openrouter.ai/keys"))
+            except Exception:
+                opened = False
+            self._set_status(
+                "Opened https://openrouter.ai/keys in your browser. Copy your sk-or-... key and click Paste from Clipboard."
+                if opened
+                else "Visit https://openrouter.ai/keys in your browser, copy your sk-or-... key, and paste it above.",
+                "ok" if opened else "muted",
+            )
+        elif bid == "setup-or-paste":
+            clip = read_clipboard_text()
+            if not clip:
+                self._set_status("Clipboard is empty. Copy your OpenRouter key (sk-or-...) and try again.", "warn")
+                self.query_one("#setup-or-key", Input).focus()
+                return
+            key_input = self.query_one("#setup-or-key", Input)
+            key_input.value = clip
+            self._allow_offline_or = False
+            self._set_status("Pasted key from clipboard (hidden). Press Enter or Verify & Connect.", "ok")
+            key_input.focus()
+        elif bid == "setup-or-use-clipboard":
+            if not self._clipboard_or_key:
+                self._set_status("No sk-or-... key found in clipboard.", "warn")
+                return
+            self.query_one("#setup-or-key", Input).value = self._clipboard_or_key
+            self._save_openrouter()
         elif bid == "setup-or-save":
             self._save_openrouter()
         elif bid == "setup-local-save":
@@ -1314,9 +1830,11 @@ class SetupModal(ModalScreen):
             return self._or_models[idx]["id"]
         current_prov = self._engine.session.config.get("default_provider")
         current_mod = self._engine.session.config.get("default_model")
-        if current_prov == "openrouter" and current_mod:
-            return str(current_mod)
-        return "z-ai/glm-5.3"
+        return recommended_openrouter_model(
+            self._or_models,
+            current_provider=current_prov,
+            current_model=current_mod,
+        )
 
     def _save_openrouter(self):
         raw_key = self.query_one("#setup-or-key", Input).value.strip()
@@ -1429,6 +1947,11 @@ class InterfaceApp(App):
 
     TITLE = "Hotfix"
     ENABLE_COMMAND_PALETTE = False
+    # Settings and logs get both a chord and a visible button, as asked: the chord is fast for
+    # a person who knows it, the button works in a terminal that cannot send the chord at all.
+    # ``super+`` bindings are declared because a terminal configured to forward Cmd (iTerm2
+    # with "Report modifiers", kitty protocol) sends them; on stock Terminal.app Cmd+S never
+    # reaches the process, which is why the buttons exist.
     BINDINGS = [
         Binding("escape", "stop_turn", "Stop", priority=True),
         Binding("ctrl+c", "stop_or_hint", "Copy / Stop", priority=True, show=False),
@@ -1437,8 +1960,15 @@ class InterfaceApp(App):
         Binding("ctrl+p", "pick_model", "Switch model", priority=True, show=False),
         Binding("ctrl+r", "cycle_thinking", "Cycle thinking", priority=True, show=False),
         Binding("ctrl+y", "pick_theme", "Color theme", priority=True, show=False),
-        Binding("ctrl+o", "pick_harness", "TFC version", priority=True, show=False),
+        Binding("ctrl+o", "pick_harness", "Hotfix version", priority=True, show=False),
         Binding("ctrl+k", "pick_keys", "API credentials", priority=True, show=False),
+        # Settings is the hub, not a replacement for the fast paths above: Ctrl+P still opens
+        # the model picker directly, because a person who knows that key should not have to
+        # click through a tab first.
+        Binding("ctrl+s", "open_settings('environment')", "Settings", priority=True, show=False),
+        Binding("super+s", "open_settings('environment')", "Settings", priority=True, show=False),
+        Binding("ctrl+l", "open_logs", "Event log", priority=True, show=False),
+        Binding("super+l", "open_logs", "Event log", priority=True, show=False),
         Binding("ctrl+g", "quote_selection", "Quote selection", priority=True, show=False),
         Binding("ctrl+v", "paste_clipboard", "Paste", priority=True, show=False),
         Binding("ctrl+q", "quit_app", "Quit", priority=True, show=False),
@@ -1449,8 +1979,13 @@ class InterfaceApp(App):
     Screen > .screen--selection { background: $tfc-selection; color: $tfc-selection-fg; }
 
     #topbar { dock: top; height: 2; padding: 0 3; background: $tfc-chrome; border-bottom: solid $tfc-hairline; }
+    #toprow { height: 1; width: 100%; }
     #brand { width: auto; height: 1; }
     #meta { width: 1fr; height: 1; text-align: right; }
+    /* The top-right action buttons: clearly defined, separated controls with icons. */
+    #actions { width: auto; height: 1; }
+    #actions Button { width: auto; min-width: 0; height: 1; margin: 0 0 0 1; padding: 0 1; border: none; background: $tfc-card; color: $tfc-agent-text; }
+    #actions Button:hover { background: $tfc-accent; color: $tfc-ink; text-style: bold; }
 
     #stream {
         background: $tfc-canvas;
@@ -1464,12 +1999,12 @@ class InterfaceApp(App):
         scrollbar-color-hover: $tfc-accent;
         scrollbar-color-active: $tfc-accent;
     }
-    #stream > * { width: 100%; max-width: 108; }
+    #stream > * { width: 100%; max-width: $tfc-column; }
 
     #welcome { height: auto; margin: 2 0; padding: 1 3; background: $tfc-card; border: round $tfc-card-edge; }
     .divider { height: 1; margin: 1 0 0 0; color: $tfc-hairline; }
 
-    UserMessage { height: auto; margin: 1 0; padding: 0 2; background: $tfc-user-bg; border-left: solid $tfc-user-edge; color: $tfc-user-text; }
+    UserMessage { height: auto; margin: 1 0; padding: 0 2 1 2; background: $tfc-user-bg; border-left: solid $tfc-user-edge; color: $tfc-user-text; }
 
     AgentTurn { height: auto; margin: 0 0 1 0; padding: 0 0 0 2; border-left: solid transparent; }
     AgentTurn.streaming { border-left: solid $tfc-accent; }
@@ -1479,11 +2014,15 @@ class InterfaceApp(App):
     .tfctag { color: $tfc-agent-label; }
     AgentTurn > .msghead { margin-bottom: 1; }
     .usertext { height: auto; color: $tfc-user-text; }
+    /* The local send time. Small and faint on purpose: it is reference, not content. */
+    .msgtime { height: 1; margin-top: 1; color: $tfc-faint; }
     .copylink { width: auto; height: 1; padding: 0 1; color: $tfc-faint; }
     .copylink:hover { color: $tfc-accent; text-style: bold underline; }
     #copychat { margin-left: 2; padding: 0; }
     .trace { height: auto; margin: 0 0 1 0; color: $tfc-muted; }
     .turnfooter { height: 1; color: $tfc-faint; }
+    .tracelink { width: auto; height: 1; padding: 0 1; color: $tfc-accent; }
+    .tracelink:hover { text-style: bold underline; }
 
     Markdown.reply { height: auto; margin: 0 0 1 0; padding: 0; background: transparent; color: $tfc-agent-text; }
     Markdown.reply MarkdownBlock { color: $tfc-agent-text; }
@@ -1500,11 +2039,29 @@ class InterfaceApp(App):
     .presence { height: 1; margin: 0 0 0 0; color: $tfc-accent; }
     .presence.blank { display: none; }
     .error-line { height: auto; margin: 0 0 1 0; color: $tfc-err; }
-    .trace-group { height: auto; margin: 0 0 0 0; }
+    /* A run of background rows always ends with one blank line, so the reply that follows
+       reads as an answer instead of as another trace row. This is the gap the person asked
+       for: trace, breathe, then prose. */
+    .trace-group { height: auto; margin: 0 0 1 0; }
     .trace-header { height: auto; color: $tfc-muted; }
     .trace-header:focus { color: $tfc-accent; }
     .trace-body { height: auto; }
     .trace-body.collapsed { display: none; }
+    /* Reasoning: quieter than a tool trace (it is context, not action), openable on demand. */
+    .thought-group { margin: 0 0 1 0; }
+    .thought-header { color: $tfc-faint; }
+    .thought-header:focus { color: $tfc-accent; }
+    .thought-body { padding: 0 0 0 2; color: $tfc-muted; }
+    /* One fenced code block with its own copy control. The border ties it to the code
+       rather than to the prose around it. */
+    .code-card { height: auto; margin: 1 0 1 0; background: $tfc-card; border: round $tfc-card-edge; }
+    .code-head { height: 1; width: 100%; padding: 0 1; background: $tfc-card; }
+    .code-lang { width: 1fr; height: 1; color: $tfc-faint; }
+    .code-body { height: auto; padding: 0 1 1 1; background: $tfc-card; }
+    /* The footer under an agent turn: facts on the left, secondary copy on the right. */
+    .turnfooter-row { height: 1; width: 100%; }
+    .turnfooter { width: 1fr; height: 1; color: $tfc-faint; }
+    .footcopy { width: auto; height: 1; }
     .said-chip { height: 1; width: auto; margin: 0 1 0 0; padding: 0 1; background: $tfc-card; color: $tfc-heading; }
     .card { height: auto; margin: 1 0; padding: 1 2; background: $tfc-card; border: round $tfc-card-edge; border-title-color: $tfc-heading; border-title-style: bold; }
     .card Markdown { height: auto; margin: 0; padding: 0; background: transparent; color: $tfc-agent-text; }
@@ -1527,15 +2084,15 @@ class InterfaceApp(App):
     Button.-primary:hover { background: $tfc-agent-label; }
     Button:disabled { background: $tfc-chrome; color: $tfc-faint; text-style: none; }
 
-    #selection-bar { display: none; width: 100%; max-width: 108; height: 1; margin-bottom: 1; padding: 0 1; background: $tfc-card; }
+    #selection-bar { display: none; width: 100%; max-width: $tfc-column; height: 1; margin-bottom: 1; padding: 0 1; background: $tfc-card; }
     #selection-bar.shown { display: block; }
     #selection-info { width: 1fr; height: 1; color: $tfc-muted; }
     #selection-bar Button { height: 1; min-width: 14; margin: 0 0 0 1; padding: 0 1; }
 
     #dock { dock: bottom; height: auto; padding: 1 3 1 3; border-top: solid $tfc-dockline; align-horizontal: center; background: $tfc-canvas; }
-    #you-said { width: 100%; max-width: 108; height: auto; margin-bottom: 1; }
+    #you-said { width: 100%; max-width: $tfc-column; height: auto; margin-bottom: 1; }
     #you-said.blank { display: none; }
-    #composer-row { width: 100%; max-width: 108; height: auto; }
+    #composer-row { width: 100%; max-width: $tfc-column; height: auto; }
     #composer {
         width: 1fr; height: auto; min-height: 3; max-height: 10;
         padding: 0 1; background: $tfc-chrome; color: $tfc-agent-text; border: round $tfc-card-edge;
@@ -1546,7 +2103,16 @@ class InterfaceApp(App):
     #composer > .text-area--cursor { background: $tfc-accent; color: $tfc-ink; }
     #composer > .text-area--placeholder { color: $tfc-faint; }
     #composer > .text-area--selection { background: $tfc-selection; }
-    #status { width: 100%; max-width: 108; height: 1; padding: 0 1; background: $tfc-canvas; }
+    /* The bottom strip: clickable mode and thinking chips, then live status. Both chips are
+       buttons so the thing that names a setting is also the thing that changes it. */
+    #status-bar { width: 100%; max-width: $tfc-column; height: 1; padding: 0 1; background: $tfc-canvas; }
+    #mode-chip, #think-chip, #shortcuts-btn { width: auto; height: 1; min-width: 0; margin: 0 1 0 0; padding: 0 1; border: none; text-style: bold; }
+    #think-chip, #shortcuts-btn { background: $tfc-code-bg; color: $tfc-faint; }
+    #think-chip.on { color: $tfc-accent; }
+    #mode-chip:hover, #think-chip:hover, #shortcuts-btn:hover { text-style: bold underline; color: $tfc-accent; }
+    #status { width: 1fr; height: 1; padding: 0 0 0 1; background: $tfc-canvas; }
+    #attribution { width: auto; height: 1; padding: 0 0 0 1; color: $tfc-faint; text-align: right; }
+    #attribution:hover { color: $tfc-accent; }
 
     ModelPickerModal, SetupModal { align: center middle; background: rgba(11, 15, 25, 0.78); }
     #model-dialog { width: 84; max-width: 92%; height: auto; max-height: 80%; padding: 1 2; background: $tfc-chrome; border: round $tfc-accent; }
@@ -1581,6 +2147,43 @@ class InterfaceApp(App):
     #keys-buttons { height: 1; margin-top: 1; }
     #keys-buttons Button { height: 1; min-width: 10; margin: 0 1 0 0; padding: 0 1; }
     #keys-dialog Input { margin-top: 1; }
+
+    ModePickerModal, SettingsModal, LogsModal, ShortcutsModal { align: center middle; background: rgba(11, 15, 25, 0.72); }
+    #mode-dialog { width: 84; max-width: 94%; height: auto; padding: 1 2; background: $tfc-chrome; border: round $tfc-accent; }
+    #mode-title { height: 1; margin-bottom: 1; }
+    #mode-list { height: auto; max-height: 8; background: $tfc-canvas; border: round $tfc-hairline; }
+    #mode-list > .option-list--option-highlighted { background: $tfc-highlight; color: $tfc-selection-fg; }
+    #mode-buttons, #model-buttons, #theme-buttons, #harness-buttons, #shortcuts-buttons { height: 1; margin-top: 1; }
+    #mode-buttons Button, #model-buttons Button, #theme-buttons Button, #harness-buttons Button, #shortcuts-buttons Button { height: 1; min-width: 10; margin: 0 1 0 0; padding: 0 2; border: none; }
+    #mode-hint { height: 1; margin-top: 1; }
+    #shortcuts-dialog { width: 68; max-width: 92%; height: auto; max-height: 84%; padding: 1 2; background: $tfc-chrome; border: round $tfc-accent; }
+    #shortcuts-title { height: 1; margin-bottom: 1; color: $tfc-heading; text-style: bold; }
+    #shortcuts-body { height: auto; padding: 1 1; background: $tfc-canvas; border: round $tfc-hairline; }
+
+    /* Settings and Logs are the two wide panels: they carry paths and JSON, so they take
+       more room than a picker and cap their height so the panes stay scroll-free. */
+    #settings-dialog { width: 100; max-width: 94%; height: auto; max-height: 88%; padding: 1 2; background: $tfc-chrome; border: round $tfc-accent; }
+    #settings-title { height: 1; margin-bottom: 1; color: $tfc-heading; text-style: bold; }
+    #settings-tabs { height: 1; margin-bottom: 1; }
+    #settings-tabs Button { height: 1; min-width: 14; margin: 0 1 0 0; padding: 0 2; }
+    .settings-pane { height: auto; }
+    #settings-env-body, #settings-model-body { height: auto; padding: 0 1; }
+    #settings-keys-list, #settings-prefs-list { height: auto; max-height: 14; background: $tfc-canvas; border: round $tfc-hairline; }
+    #settings-keys-list > .option-list--option-highlighted, #settings-prefs-list > .option-list--option-highlighted { background: $tfc-highlight; color: $tfc-selection-fg; }
+    .settings-buttons { height: 1; margin-top: 1; }
+    .settings-buttons Button { height: 1; min-width: 10; margin: 0 1 0 0; padding: 0 2; }
+    #settings-hint { height: 1; margin-top: 1; color: $tfc-faint; }
+
+    #logs-dialog { width: 120; max-width: 96%; height: auto; max-height: 90%; padding: 1 2; background: $tfc-chrome; border: round $tfc-accent; }
+    #logs-title { height: 1; margin-bottom: 1; color: $tfc-heading; text-style: bold; }
+    #logs-filter { margin-bottom: 1; background: $tfc-canvas; color: $tfc-agent-text; border: round $tfc-card-edge; }
+    #logs-filter:focus { border: round $tfc-accent; }
+    #logs-list { height: auto; max-height: 14; background: $tfc-canvas; border: round $tfc-hairline; }
+    #logs-list > .option-list--option-highlighted { background: $tfc-highlight; color: $tfc-selection-fg; }
+    #logs-detail { height: auto; max-height: 12; margin-top: 1; padding: 0 1; background: $tfc-canvas; border: round $tfc-hairline; overflow: hidden; }
+    #logs-buttons { height: 1; margin-top: 1; }
+    #logs-buttons Button { height: 1; min-width: 10; margin: 0 1 0 0; padding: 0 2; }
+    #logs-hint { height: 1; margin-top: 1; color: $tfc-faint; }
     """
 
     def __init__(self, engine, enforce_readiness=None):
@@ -1599,6 +2202,10 @@ class InterfaceApp(App):
         self._stopping = False
         self._last_failed_prompt = ""
         self._you_said_text = ""
+        # The mode chip remembers which mode it last painted, so the spinner timer does not
+        # restyle it twelve times a second. ``_apply_theme`` clears this because a theme
+        # switch changes the mode hue even though the mode itself has not changed.
+        self._chip_mode = ""
         if enforce_readiness is None:
             self._enforce_readiness = uses_runtime_llm_builder(engine)
         else:
@@ -1627,6 +2234,8 @@ class InterfaceApp(App):
             "widget": None,
             "buffer": "",
             "dirty": False,
+            "think_buffer": "",
+            "think_dirty": False,
             "running": False,
             "started": time.monotonic(),
             "activity": "Thinking",
@@ -1641,6 +2250,7 @@ class InterfaceApp(App):
             "live_role": "",
             "error_hold": "",
             "user_text": "",
+            "user_stamp": "",
         }
 
     def get_css_variables(self):
@@ -1649,26 +2259,41 @@ class InterfaceApp(App):
         for key, value in PALETTE.items():
             if " " not in value:
                 variables["tfc-" + key.replace("_", "-")] = value
+        # The reading column width lives in one variable so widening the app again is a
+        # one-line change instead of five scattered CSS rules that can drift apart.
+        variables["tfc-column"] = str(COLUMN_WIDTH)
         return variables
 
     # ------------------------------------------------------------------ layout
 
     def compose(self):
-        with Horizontal(id="topbar"):
-            yield Static("", id="brand")
-            yield Static("", id="meta")
-            yield CopyLink(self.engine.transcript_markdown, what="conversation", label="copy chat", id="copychat")
+        # Single minimalist row: HotfixCoder.com on the left, model/cost in the middle,
+        # and clearly separated Settings / View Logs / Copy Chat buttons on the right.
+        with Vertical(id="topbar"):
+            with Horizontal(id="toprow"):
+                yield Static("", id="brand")
+                yield Static("", id="meta")
+                with Horizontal(id="actions"):
+                    yield Button("\u2699 Settings", id="opensettings")
+                    yield Button("\u2630 View Logs", id="openlogs")
+                    yield Button("\u29c9 Copy Chat", id="copychat")
         yield VerticalScroll(id="stream")
         with Vertical(id="dock"):
             with Horizontal(id="selection-bar"):
                 yield Static("", id="selection-info")
+                yield Button("Copy", id="copy-sel-btn")
                 yield Button("Quote & Reply", id="quote-btn", variant="primary")
                 yield Button("Clear", id="clear-btn")
             yield Horizontal(id="you-said", classes="blank")
             with Horizontal(id="composer-row"):
                 yield Composer(id="composer")
                 yield Button("Send", id="send-btn", variant="primary")
-            yield Static("", id="status")
+            with Horizontal(id="status-bar"):
+                yield Button("agent", id="mode-chip")
+                yield Button("off", id="think-chip")
+                yield Button("Shortcuts", id="shortcuts-btn")
+                yield Static("", id="status")
+                yield AttributionLink(id="attribution")
 
     async def on_mount(self):
         from textual.theme import Theme
@@ -1696,6 +2321,11 @@ class InterfaceApp(App):
         self._apply_theme(self._theme_id)
         self._thread_id = threading.get_ident()
         self.engine.add_listener(self._on_engine_event)
+        # Clear XON/XOFF and ask for modifier-rich key reports before the first key arrives,
+        # so Ctrl+S reaches the app instead of freezing the terminal and Shift+Enter is
+        # reported as a distinct key rather than a plain Enter.
+        self._input_guard = TerminalInputGuard()
+        self._input_guard.enable()
         await self._rebuild_history()
         self._tick_timer = self.set_interval(1 / 12, self._tick)
         self.query_one("#composer", Composer).focus()
@@ -1705,6 +2335,9 @@ class InterfaceApp(App):
         if self._tick_timer is not None:
             self._tick_timer.stop()
             self._tick_timer = None
+        guard = getattr(self, "_input_guard", None)
+        if guard is not None:
+            guard.restore()
         self.engine.remove_listener(self._on_engine_event)
         if self.engine.is_running():
             self.engine.abort()
@@ -1713,9 +2346,21 @@ class InterfaceApp(App):
     # ------------------------------------------------------------------ engine bridge
 
     def _on_engine_event(self, event):
-        """Engine listener: runs on whichever thread raised the event (see module docstring)."""
+        """Engine listener: runs on whichever thread raised the event (see module docstring).
+
+        Text and reasoning deltas only append to plain buffers, because a widget may only be
+        touched on the app thread; the timer drains both. Everything else is handed to the
+        app thread whole, which is also what keeps the events in order.
+        """
         if event.get("type") == "message_update":
-            if int(event.get("hop") or 0) == 0 and event.get("channel", "text") == "text":
+            if int(event.get("hop") or 0) == 0:
+                channel = str(event.get("channel") or "text")
+                if channel == "thinking":
+                    self._turn["think_buffer"] += str(event.get("delta") or "")
+                    self._turn["think_dirty"] = True
+                    if not self._turn["saw_tool"]:
+                        self._turn["activity"] = "Thinking"
+                    return
                 self._turn["buffer"] += str(event.get("delta") or "")
                 self._turn["dirty"] = True
                 self._turn["activity"] = "Writing"
@@ -1741,6 +2386,9 @@ class InterfaceApp(App):
         etype = event.get("type")
         hop = int(event.get("hop") or 0)
         if etype == "hotfix_user_message":
+            # The person's message event is the turn's opening stamp: it is what the log
+            # records first for this turn, so the time under their message comes from it.
+            self._turn["user_stamp"] = str(event.get("local_time") or "")
             self._begin_turn(str(event.get("text") or ""))
         elif etype == "tool_execution_start":
             self._on_tool_start(event, hop)
@@ -1949,7 +2597,11 @@ class InterfaceApp(App):
         self.query("#welcome").remove()
         if has_history:
             stream.mount(Rule(line_style="solid", classes="divider"))
-        stream.mount(UserMessage(text))
+        # ``user_stamp`` was set by the event that opened this turn. It is consumed here and
+        # cleared so a later turn whose event lacks a stamp cannot inherit this one's time.
+        stamp = str(self._turn.get("user_stamp") or "")
+        self._turn["user_stamp"] = ""
+        stream.mount(UserMessage(text, timestamp=stamp or None))
         turn_widget = AgentTurn()
         turn_widget.add_class("streaming")
         stream.mount(turn_widget)
@@ -1958,6 +2610,8 @@ class InterfaceApp(App):
             user_text=text,
             buffer="",
             dirty=False,
+            think_buffer="",
+            think_dirty=False,
             running=True,
             started=time.monotonic(),
             activity="Thinking",
@@ -1974,11 +2628,33 @@ class InterfaceApp(App):
         self._pending_options = []
         self._show_you_said(text)
 
+    def _flush_thinking(self):
+        """Draw buffered reasoning into the turn's collapsed thought group.
+
+        Drained separately from the reply so reasoning and prose can stream in
+        interleaved order without one clobbering the other's buffer. The group is created on
+        the first delta and closed whenever prose or a tool row begins, which is what keeps
+        a turn's reasoning attributed to the stretch of work it belonged to.
+        """
+        widget = self._turn.get("widget")
+        if widget is None:
+            return
+        pending = self._turn.get("think_buffer") or ""
+        if not pending or not self._turn.get("think_dirty"):
+            return
+        widget.append_thinking(pending)
+        self._turn["think_buffer"] = ""
+        self._turn["think_dirty"] = False
+
     def _flush_text(self, close=False):
         """Draw buffered Strategist text into the current segment; ``close`` ends the segment."""
         widget = self._turn["widget"]
         if widget is None:
             return
+        # A reply that follows reasoning must not appear inside the thought group, and the
+        # reasoning must be complete before the reply starts, so the thought group closes
+        # here rather than at the end of the turn.
+        self._flush_thinking()
         text = self._turn["buffer"]
         if self._turn["dirty"] and text.strip():
             widget.set_text(text)
@@ -1995,6 +2671,8 @@ class InterfaceApp(App):
         if not self.query("#stream"):
             return
         if self._turn["running"]:
+            # ``_flush_text`` drains the reasoning buffer first, so reasoning is drawn even
+            # on a stretch of turn that never produces reply prose.
             self._flush_text()
             self._refresh_presence()
         if self._meta_dirty:
@@ -2249,17 +2927,24 @@ class InterfaceApp(App):
             widget.add_block(card)
         elif not self._turn["streamed"] and event.get("reply"):
             widget.set_text(str(event["reply"]))
+        # The turn is over, so the reply will not change again: split it now so each fenced
+        # code block gets its own copy control. Doing this once at the boundary, never on a
+        # delta, is what keeps streaming cheap.
+        widget.finalize_markdown()
 
         mark, color_key = GLYPHS["ok"], "ok"
         if failure is not None or event.get("error"):
             mark, color_key = GLYPHS["fail"], "err"
         elif event.get("aborted"):
             mark, color_key = GLYPHS["stopped"], "warn"
-        parts = ["%ds" % int(time.monotonic() - self._turn["started"])]
+        # Requested order: date/time -> elapsed -> turn cost -> session cost -> Trace: <id>.
+        stamp_time = str(event.get("local_time") or "") or local_time()
+        parts = [stamp_time]
         if event.get("aborted"):
-            parts.insert(0, "stopped")
+            parts.append("stopped")
         elif failure is not None:
-            parts.insert(0, "connection needed")
+            parts.append("connection needed")
+        parts.append("%ds" % int(time.monotonic() - self._turn["started"]))
         turn_cost = float(event.get("turn_cost_usd") or 0.0)
         session_cost = float(self.engine.session.aggregate_metrics().get("total_cost_usd") or 0.0)
         parts.append("$%.4f turn" % turn_cost)
@@ -2270,21 +2955,28 @@ class InterfaceApp(App):
         ]
         if changed:
             parts.append("changed %s" % ", ".join(changed))
+        event_id = str(event.get("event_id") or "")
 
         def build_footer():
             footer = Text(no_wrap=True, overflow="ellipsis")
             footer.append(mark + " ", style=PALETTE[color_key])
             footer.append(("  %s  " % GLYPHS["dot"]).join(parts), style=PALETTE["faint"])
+            if event_id:
+                footer.append("  %s " % GLYPHS["dot"], style=PALETTE["faint"])
             return footer
 
-        widget.add_block(Live(build_footer, classes="turnfooter"))
+        widget.add_block(TurnFooter(build_footer, widget.raw_text(), event_id))
         self._meta_dirty = True
         self._refresh_status()
 
-    # ------------------------------------------------------------------ drawing: history
-
     async def _rebuild_history(self):
-        """Redraw the stream from the engine's visible messages (start, ``/resume``, ``/new``)."""
+        """Redraw the stream from the engine's visible messages (start, ``/resume``, ``/new``).
+
+        Timestamps and event ids come from the session's event log rather than from the
+        transcript, because the transcript is derived from model memory and carries no
+        clock. A turn whose log line is missing (a session recorded before the log existed)
+        simply draws without a stamp instead of inventing one.
+        """
         stream = self._stream()
         await stream.remove_children()
         self._question = None
@@ -2293,12 +2985,16 @@ class InterfaceApp(App):
         if not messages:
             stream.mount(self._welcome())
             return
+        stamps = self._history_stamps()
+        turn_index = 0
         for message in messages:
             if message["role"] == "user":
                 self._last_failed_prompt = str(message["content"] or "")
                 if len(stream.children) > 0:
                     stream.mount(Rule(line_style="solid", classes="divider"))
-                stream.mount(UserMessage(message["content"]))
+                turn_index += 1
+                stamp = stamps.get(turn_index, {})
+                stream.mount(UserMessage(message["content"], timestamp=stamp.get("user_time") or ""))
             else:
                 turn_widget = AgentTurn()
                 stream.mount(turn_widget)
@@ -2316,6 +3012,79 @@ class InterfaceApp(App):
                     turn_widget.add_block(RecoveryCard(hist_failure))
                 else:
                     turn_widget.set_text(raw_content)
+                    turn_widget.finalize_markdown()
+                stamp = stamps.get(turn_index, {})
+                if stamp.get("reply_time") or stamp.get("event_id"):
+                    turn_widget.add_block(
+                        TurnFooter(
+                            self._history_footer(stamp, raw_content),
+                            raw_content,
+                            stamp.get("event_id") or "",
+                        )
+                    )
+        self.call_after_refresh(self._follow_tail)
+
+    def _history_stamps(self):
+        """Return ``{turn_index: {"user_time", "reply_time", "event_id", ...}}`` from the log.
+
+        A resumed session has no live turn state, but its log does have one
+        ``hotfix_user_message`` and one ``hotfix_turn_result`` per turn in order. Pairing
+        them by ``turn_index`` is what lets a redrawn reply keep the exact stamp a person
+        may already have copied.
+        """
+        found = {}
+        try:
+            events = self.engine.log_events()
+        except Exception:
+            return found
+        for event in events:
+            index = int(event.get("turn_index") or 0)
+            if index <= 0:
+                continue
+            slot = found.setdefault(index, {})
+            etype = str(event.get("type") or "")
+            if etype == "hotfix_user_message":
+                slot["user_time"] = str(event.get("local_time") or "")
+            elif etype == "hotfix_turn_result":
+                slot["reply_time"] = str(event.get("local_time") or "")
+                slot["event_id"] = str(event.get("event_id") or "")
+                slot["elapsed"] = int(event.get("elapsed_s") or 0)
+                slot["turn_cost"] = float(event.get("turn_cost_usd") or 0.0)
+                slot["changed"] = [
+                    path for path in (event.get("changed_files") or [])
+                    if not is_project_meta_path(path)
+                ]
+        return found
+
+    def _history_footer(self, stamp, reply_text):
+        """Return a builder for a redrawn reply's footer, using only what the log recorded.
+
+        Deliberately narrower than a live footer: the session cost at the time of an old
+        turn is not recoverable, so the line shows what the log actually knows (turn cost,
+        changed files, time) rather than a number that would be today's total dressed up as
+        that turn's.
+        """
+        parts = []
+        if stamp.get("reply_time"):
+            parts.append(str(stamp["reply_time"]))
+        elapsed = int(stamp.get("elapsed") or 0)
+        if elapsed:
+            parts.append("%ds" % elapsed)
+        if stamp.get("turn_cost"):
+            parts.append("$%.4f turn" % float(stamp["turn_cost"]))
+        for path in stamp.get("changed") or []:
+            parts.append("changed %s" % path)
+        event_id = str(stamp.get("event_id") or "")
+
+        def build():
+            footer = Text(no_wrap=True, overflow="ellipsis")
+            footer.append(GLYPHS["ok"] + " ", style=PALETTE["ok"])
+            footer.append(("  %s  " % GLYPHS["dot"]).join(parts), style=PALETTE["faint"])
+            if event_id:
+                footer.append("  %s " % GLYPHS["dot"], style=PALETTE["faint"])
+            return footer
+
+        return build
 
     def _refresh_readiness(self, probe_local=True):
         """Recompute active model readiness and live local server discovery."""
@@ -2364,18 +3133,43 @@ class InterfaceApp(App):
             return "Web: search and fetch are not configured."
 
     def _workspace_label(self):
-        """Return the workspace for the welcome card: a path, or a hint when it is the home folder.
+        """Return the workspace for the welcome card: a path, or a hint when state cannot live there.
 
         Printing the raw home path back at a person who launched from home is what made the
         first V7a session read as if the home folder were a project. The hint names the two
         ways forward instead: say which folder, or switch with ``/cd``.
+
+        A directory that cannot hold state (the filesystem root, a read-only mount) gets a
+        different hint, because the session does work there but its traces and plans live
+        under the Hotfix home. Saying so is the honest alternative to a silent surprise when
+        someone goes looking for a ``.hotfix`` folder that was never created.
         """
-        from hotfix_harness.config import is_unscoped_home_cwd
+        from hotfix_harness.config import is_unscoped_home_cwd, is_writable_workspace
 
         cwd = self.engine.session.cwd
         if is_unscoped_home_cwd(cwd):
             return "~ (home) - name a project folder or use /cd <path>"
+        if not is_writable_workspace(cwd):
+            return "%s (read-only, session state under ~/.hotfix/workspaces)" % cwd
         return cwd
+
+    def _bar_workspace_name(self):
+        """Return the short workspace name for the top bar, never an empty string.
+
+        The bar shows only the last path component, which is right for a repository and
+        useless for two cases: the filesystem root, where
+        ``"/".rstrip("/").rsplit("/", 1)[-1]`` is empty and the bar drew a trailing dot
+        with nothing after it, and the home directory, where the last component is the
+        account name rather than anything the person chose. Those two name themselves and
+        say home respectively; everything else keeps its folder name.
+        """
+        from hotfix_harness.config import is_unscoped_home_cwd
+
+        cwd = str(self.engine.session.cwd)
+        if is_unscoped_home_cwd(cwd):
+            return "home"
+        name = cwd.rstrip("/").rsplit("/", 1)[-1]
+        return name or "/"
 
     def _welcome_renderable(self):
         """Return the welcome card's content: what this is, Step-0 readiness if needed, modes, and keys."""
@@ -2431,6 +3225,80 @@ class InterfaceApp(App):
 
     # ------------------------------------------------------------------ chrome
 
+    def _harness_badge(self):
+        """Return the harness generation badge and its package version, e.g. ``HFX-V7A (0.12.0)``.
+
+        Read from the loaded harness module so the bar cannot disagree with the build that is
+        actually running. A forged build switched in via ``/harness`` already changes
+        ``_version_tag``; the package version stays whatever the loaded module reports.
+        """
+        try:
+            from hotfix_harness import __version__ as harness_version
+
+            harness_version = str(harness_version)
+        except Exception:
+            harness_version = ""
+        tag = str(self._version_tag or "").strip()
+        if harness_version and tag:
+            return "%s (%s)" % (tag, harness_version)
+        return tag or harness_version or "?"
+
+    def _brand_text(self, width=None):
+        """Return the top-left identity: ``🔥 HotfixCoder.com`` and the workspace."""
+        workspace = self._bar_workspace_name()
+        room = int(width or 0)
+        brand = Text(no_wrap=True, overflow="ellipsis")
+        brand.append("\U0001f525 HotfixCoder.com", style="bold " + PALETTE["accent"])
+        if workspace and (not room or len(brand.plain) + len(workspace) + 4 <= room):
+            brand.append("  %s  %s" % (GLYPHS["dot"], workspace), style=PALETTE["muted"])
+        return brand
+
+    def _versions_text(self, width=None):
+        """Return the always-visible version line: both packages and the runtime.
+
+        This is the answer to "which IDE and which harness am I running", and it is the same
+        set of facts the Settings Environment tab lists and the export bundle records, so the
+        three can never disagree. It degrades in two steps, in this order:
+
+        1. full labels (``hotfix coder 0.7.0   .   harness HFX-V7A (0.12.0)`` and so on);
+        2. compact labels (``0.7.0   .   HFX-V7A (0.12.0)``), which is what keeps both version
+           numbers on a phone-width terminal where the full labels alone would fill the row.
+
+        The runtime facts (ThoughtFlow, Python) drop away before either version does, and a
+        piece that does not fit is omitted whole so no version is ever clipped mid-number.
+        """
+        room = int(width or 0)
+        coder = str(__version__ or "?")
+        harness = str(self._harness_badge() or "?")
+        # The bare harness number, used only when even the compact form cannot hold the badge.
+        harness_number = harness.rsplit("(", 1)[-1].rstrip(")") if "(" in harness else harness
+        runtime = [
+            ("thoughtflow", self._package_version("thoughtflow")),
+            ("python", self._python_version().replace("cpython ", "")),
+        ]
+        layouts = [
+            [("hotfix coder", coder), ("harness", harness)] + runtime,
+            [("", coder), ("", harness)] + runtime,
+            [("", coder), ("", harness_number)],
+        ]
+        chosen = layouts[-1]
+        for entries in layouts:
+            picked = _fit_pieces(entries, room)
+            chosen = picked
+            # Accept a layout once it kept both version numbers (the first two entries).
+            if len(picked) >= 2 or not room:
+                break
+        line = Text(no_wrap=True, overflow="ellipsis")
+        first = True
+        for label, value in chosen:
+            if not first:
+                line.append("   %s   " % GLYPHS["dot"], style=PALETTE["faint"])
+            first = False
+            if label:
+                line.append(label + " ", style=PALETTE["faint"])
+            line.append(str(value), style=PALETTE["muted"])
+        return line
+
     def _refresh_chrome(self):
         """Redraw the top bar and the status strip from the engine's current state."""
         if not self.is_mounted or len(self.screen_stack) > 1:
@@ -2438,30 +3306,28 @@ class InterfaceApp(App):
             return
         self._meta_dirty = False
         config = self.engine.session.config
-        workspace = str(self.engine.session.cwd).rstrip("/").rsplit("/", 1)[-1]
-        brand = Text(no_wrap=True, overflow="ellipsis")
-        brand.append(GLYPHS["brand"] + " Hotfix", style="bold " + PALETTE["accent"])
-        brand.append(" %s" % self._version_tag, style=PALETTE["faint"])
-        brand.append("  %s  %s" % (GLYPHS["dot"], workspace), style=PALETTE["muted"])
+        # The action links on the right are a fixed, known set, so their width comes from
+        # the labels rather than from measuring widgets, which keeps the meta bar from
+        # fighting them for the last few columns.
+        actions_width = sum(len(label) + 3 for label in ACTION_LABELS)
+        brand = self._brand_text(width=max(20, self.size.width - 30 - actions_width))
         self.query_one("#brand", Static).update(brand)
 
         # The right side keeps what matters most when the window is narrow: cost first, then
-        # the thinking level, then context use, then the model (shortened to its bare id before
-        # being dropped). The mode chip lives only in the bottom strip, never duplicated here.
+        # context use, then the model (shortened to its bare id before being dropped). The
+        # mode and thinking chips live in the bottom strip, where the person can also click
+        # them, so neither is duplicated here.
         cost = float(self.engine.session.aggregate_metrics().get("total_cost_usd") or 0.0)
         provider = config.get("default_provider") or "?"
         model_id = config.get("default_model") or "?"
-        thinking = str(config.get("default_thinking_level") or "off")
         needs_setup = self._enforce_readiness and not self._readiness.get("ready", True)
         by_priority = [
             ("cost", ["$%.4f" % cost]),
             ("setup", ["setup needed"] if needs_setup else []),
-            ("think", ["think: %s" % thinking]),
             ("ctx", [self._turn["context"]] if self._turn["context"] else []),
             ("model", ["%s/%s" % (provider, model_id), model_id]),
         ]
-        copy_width = len("copy chat") + 2
-        room = self.size.width - 6 - len(brand.plain) - copy_width - 4
+        room = self.size.width - 6 - len(brand.plain) - actions_width - 2
         separator = 5
         chosen = {}
         used = 0
@@ -2472,10 +3338,10 @@ class InterfaceApp(App):
                     chosen[name] = text
                     used += cost_of
                     break
-        # Shown left to right as model, setup notice, context, thinking, cost.
+        # Shown left to right as model, setup notice, context, cost.
         meta = Text(no_wrap=True)
         first = True
-        for name in ("model", "setup", "ctx", "think", "cost"):
+        for name in ("model", "setup", "ctx", "cost"):
             if name not in chosen:
                 continue
             if not first:
@@ -2485,8 +3351,6 @@ class InterfaceApp(App):
                 style = PALETTE["agent_text"]
             elif name == "setup":
                 style = "bold " + PALETTE["warn"]
-            elif name == "think":
-                style = PALETTE["accent"] if thinking != "off" else PALETTE["faint"]
             else:
                 style = PALETTE["muted"]
             meta.append(chosen[name], style=style)
@@ -2502,11 +3366,47 @@ class InterfaceApp(App):
         self._flash_until = time.monotonic() + float(seconds)
         self._refresh_status()
 
+    def _set_chips(self, mode, thinking):
+        """Update the two clickable chips in the bottom strip.
+
+        The chip *is* the setting's name and its control, so it reads like a badge but behaves
+        like a button: clicking the mode opens the mode picker, clicking the thinking level
+        cycles it. Keeping the labels short (just the value) is what lets them sit beside the
+        status text without crowding it. The mode chip keeps the per-mode hue the old solid
+        badge used, so the color still tells a person at a glance which mode they are in.
+        """
+        mode_button = self.query("#mode-chip")
+        if mode_button:
+            widget = mode_button.first()
+            name = str(mode or "agent")
+            # This runs on the spinner timer while a turn is streaming, so the label and the
+            # hue are only touched when the mode actually changed. ``_apply_theme`` clears the
+            # cache, because a theme switch changes every palette hex and the chip has to
+            # repaint with the new one even though the mode did not change.
+            if self._chip_mode != name:
+                widget.label = name
+                widget.styles.background = PALETTE.get("mode_" + name, PALETTE["mode_auto"])
+                widget.styles.color = PALETTE["ink"]
+                self._chip_mode = name
+        think_button = self.query("#think-chip")
+        if think_button:
+            widget = think_button.first()
+            level = str(thinking or "off")
+            label = "think: %s" % level
+            if str(widget.label) != label:
+                widget.label = label
+            if level == "off":
+                widget.remove_class("on")
+            else:
+                widget.add_class("on")
+
     def _refresh_status(self):
         """Redraw the strip under the composer: a live status while running, hints when idle."""
         if not self.is_mounted or len(self.screen_stack) > 1:
             return
+        config = self.engine.session.config
         mode = self.engine.session.mode
+        self._set_chips(mode, config.get("default_thinking_level") or "off")
         line = Text(no_wrap=True, overflow="ellipsis")
         if self._turn["running"]:
             frame = SPINNER_FRAMES[int(time.monotonic() * 10) % len(SPINNER_FRAMES)]
@@ -2522,18 +3422,12 @@ class InterfaceApp(App):
             if not self._stopping:
                 line.append("   esc stops", style=PALETTE["faint"])
         elif self._flash_text and time.monotonic() < self._flash_until:
-            line.append_text(chip(mode))
-            line.append("  " + GLYPHS["ok"] + " " + self._flash_text, style=PALETTE["ok"])
+            line.append(" " + GLYPHS["ok"] + " " + self._flash_text, style=PALETTE["ok"])
         elif self.engine.plan_pending():
-            line.append_text(chip(mode))
-            line.append("  plan ready: press 1 or type /build to build it, or reply to keep planning",
+            line.append(" plan ready: press 1 or type /build to build it, or reply to keep planning",
                         style=PALETTE["warn"])
         elif self._composer_draft():
-            line.append_text(chip(mode))
-            line.append("  Draft. Enter sends.", style=PALETTE["accent"])
-        else:
-            line.append_text(chip(mode))
-            line.append("  " + KEY_HINTS, style=PALETTE["faint"])
+            line.append(" Draft. Enter sends.", style=PALETTE["accent"])
         self.query_one("#status", Static).update(line)
 
     # ------------------------------------------------------------------ clipboard & mouse
@@ -2694,6 +3588,28 @@ class InterfaceApp(App):
             self._refresh_status()
 
     def on_button_pressed(self, event):
+        if event.button.id == "opensettings":
+            event.stop()
+            self.action_open_settings("environment")
+            return
+        if event.button.id == "openlogs":
+            event.stop()
+            self.action_open_logs()
+            return
+        if event.button.id == "copychat":
+            event.stop()
+            self.action_copy_chat()
+            return
+        if event.button.id == "shortcuts-btn":
+            event.stop()
+            self.action_open_shortcuts()
+            return
+        if event.button.id == "copy-sel-btn":
+            # Explicit copy for the current highlight. Auto-copy on mouse release already
+            # happens, but an explicit control is what makes it trustworthy when the
+            # selection was made with the keyboard or the auto-copy was skipped.
+            self.action_copy_selection()
+            return
         if event.button.id == "quote-btn":
             self.action_quote_selection()
             return
@@ -2701,6 +3617,12 @@ class InterfaceApp(App):
             self.screen.clear_selection()
             self._hide_selection_bar()
             self.query_one("#composer", Composer).focus()
+            return
+        if event.button.id == "mode-chip":
+            self.action_pick_mode()
+            return
+        if event.button.id == "think-chip":
+            self.action_cycle_thinking()
             return
         if event.button.id == "send-btn":
             event.stop()
@@ -2816,7 +3738,11 @@ class InterfaceApp(App):
         self._settle_question()
         self._hide_selection_bar()
         result = self.engine.submit(text)
-        if result.get("queued"):
+        if result.get("steered"):
+            self._stream().mount(UserMessage(text, timestamp=local_time()))
+            self._flash("Steering active turn...")
+            self.call_after_refresh(self._follow_tail)
+        elif result.get("queued"):
             self._notice("queued as a follow-up; it runs when the current turn ends")
 
     def _send(self, text):
@@ -2951,6 +3877,9 @@ class InterfaceApp(App):
         PALETTE.update(build_palette(theme_id))
         self._theme_id = theme_id
         self.theme = theme_name(theme_id)
+        # The mode chip's hue is painted inline from the palette, so a theme switch has to
+        # invalidate the cache that normally keeps the timer from restyling it every tick.
+        self._chip_mode = ""
         for widget in self.query(Live):
             widget.restyle()
         self._meta_dirty = True
@@ -3003,6 +3932,314 @@ class InterfaceApp(App):
     def action_copy_chat(self):
         """Copy the whole conversation as Markdown."""
         self.copy_text(self.engine.transcript_markdown(), "conversation")
+
+    def action_export_metadata(self):
+        """Copy the full metadata bundle: versions, config, memory, and the stamped log."""
+        try:
+            text = self.engine.export_metadata_json(client_versions=self._client_versions())
+        except Exception as exc:  # noqa: BLE001 - an export must never kill the app
+            self._flash("Export failed: %s" % exc, seconds=4)
+            return
+        self.copy_text(text, "metadata")
+        self._flash("Copied metadata (%d chars)" % len(text))
+
+    def action_copy_selection(self):
+        """Copy the current highlight explicitly (the ``Copy`` button beside Quote)."""
+        text = self._selection_text or self._current_selection()
+        if not str(text or "").strip():
+            self._flash("Highlight some text first")
+            return
+        self._last_copied = str(text)
+        self.copy_text(str(text), "selection")
+
+    def action_pick_mode(self):
+        """Open the mode picker from the mode chip, keeping ``agent`` as the default."""
+        if len(self.screen_stack) > 1:
+            return
+        from hotfix_coder.rich_repl import MODE_HINTS
+
+        modal = ModePickerModal(MODE_ORDER, self.engine.session.mode, hints=MODE_HINTS)
+
+        def _apply(choice):
+            if not choice:
+                return
+            name = self.engine.set_mode(choice)
+            self._flash("Mode: %s" % name)
+
+        self.push_screen(modal, _apply)
+
+    # ------------------------------------------------------------------ settings & logs
+
+    def _client_versions(self):
+        """Return the facts only this package knows, for the export bundle and Settings.
+
+        The harness cannot import the coder (the coder depends on the harness), so the
+        client contributes its own numbers here instead of the export guessing at them.
+        """
+        facts = {"coder_version": __version__}
+        try:
+            import textual
+
+            facts["textual_version"] = str(getattr(textual, "__version__", "") or "")
+        except Exception:
+            facts["textual_version"] = ""
+        return facts
+
+    def settings_context(self):
+        """Return the plain-data facts the Settings modal draws, built fresh on every open.
+
+        Everything here is read from the live engine and the live credential store, so the
+        screen can never show a model, mode, or key status that the run is not actually
+        using. Returning one dict also means the modal needs no engine access of its own,
+        which keeps it small and makes it testable without a session.
+        """
+        config = self.engine.session.config
+        state = self.engine.state()
+        credentials = []
+        try:
+            credentials = describe_credentials(
+                cwd=self.engine.session.cwd,
+                trusted=is_repo_trusted(self.engine.session.cwd),
+            )
+        except Exception:
+            credentials = []
+        readiness = self._readiness or {}
+        model = {
+            "provider": config.get("default_provider") or "",
+            "model_id": config.get("default_model") or "",
+            "endpoint": config.get("default_base_url") or "",
+            "thinking": str(config.get("default_thinking_level") or "off"),
+            "ready": bool(readiness.get("ready", True)),
+            "status": str(readiness.get("headline") or ("ready" if readiness.get("ready", True) else "needs setup")),
+        }
+        try:
+            harnesses = [
+                {"id": row.get("id"), "label": row.get("label") or row.get("version"), "active": row.get("active")}
+                for row in list_tfc_harnesses()
+            ]
+        except Exception:
+            harnesses = []
+
+        return {
+            "title": "%s/%s" % (config.get("default_provider") or "?", config.get("default_model") or "?"),
+            "versions": {
+                "hotfix coder": __version__,
+                "hotfix harness": "%s (%s)" % (self._version_tag, self._harness_package_version()),
+                "thoughtflow": self._package_version("thoughtflow"),
+                "python": self._python_version().replace("cpython ", ""),
+            },
+            "session": {
+                "session_id": state.get("sessionId") or "",
+                "cwd": state.get("cwd") or self.engine.session.cwd,
+                "mode": state.get("mode") or "",
+                "profile": state.get("profile") or "",
+                "turns": state.get("turns") or 0,
+                "record_path": self._session_record_path(),
+                "events_path": self.engine.events_log_path() if hasattr(self.engine, "events_log_path") else "",
+            },
+            "model": model,
+            "credentials": credentials,
+            "modes": list(MODE_ORDER),
+            "thinking_levels": list(THINKING_CYCLE),
+            "themes": list(theme_ids()),
+            "theme": {"active": self._theme_id},
+            "harnesses": harnesses,
+            "shortcuts": [
+                "Ctrl+S settings  %s  Ctrl+L event log" % GLYPHS["dot"],
+                "Ctrl+P model  %s  Ctrl+K keys  %s  Ctrl+Y theme" % (GLYPHS["dot"], GLYPHS["dot"]),
+                "Enter send  %s  Shift+Enter newline  %s  Shift+Tab mode" % (GLYPHS["dot"], GLYPHS["dot"]),
+                "Terminal.app: map Shift+Return to \\033[13;2u for Shift+Enter;",
+                "iTerm2: Settings, Profiles, Keys, add Shift+Return sending \\033[13;2u.",
+            ],
+        }
+
+    def _package_version(self, name):
+        """Return ``name``'s ``__version__`` from the already-imported module, or ``?``."""
+        try:
+            module = sys.modules.get(name)
+            if module is None:
+                return "?"
+            return str(getattr(module, "__version__", "") or "?")
+        except Exception:
+            return "?"
+
+    def _python_version(self):
+        """Return the running interpreter as ``cpython 3.12.11``."""
+        parts = ".".join(str(part) for part in sys.version_info[:3])
+        return "%s %s" % (sys.implementation.name, parts)
+
+    def _harness_package_version(self):
+        """Return the loaded harness package's version number."""
+        try:
+            from hotfix_harness import __version__ as harness_version
+
+            return str(harness_version)
+        except Exception:
+            return "?"
+
+    def _session_record_path(self):
+        """Return the saved session record's path, or ``""`` when persistence is off."""
+        try:
+            hint = getattr(self.engine, "_record_path_hint", None)
+            if callable(hint):
+                return str(hint() or "")
+        except Exception:
+            return ""
+        return ""
+
+    def settings_apply(self, action, value):
+        """Apply one preference chosen in Settings, then repaint the chrome.
+
+        Settings only mutates through this one method, which is what keeps the modal from
+        knowing any engine internals and gives tests a single seam to drive.
+        """
+        try:
+            if action == "mode":
+                self.engine.set_mode(str(value))
+            elif action == "thinking":
+                self.engine.set_thinking_level(str(value))
+            elif action == "theme":
+                self.engine.set_theme(str(value))
+                self._apply_theme(str(value))
+            else:
+                self._flash("Nothing to apply for %s" % action)
+                return
+        except (ValueError, RuntimeError) as exc:
+            self._flash(str(exc), seconds=4)
+            return
+        self._refresh_chrome()
+
+    def action_open_settings(self, tab="environment"):
+        """Ctrl+S, Cmd+S, or the top-bar ``settings`` link: open the tabbed Settings modal."""
+        if len(self.screen_stack) > 1:
+            return
+        modal = SettingsModal(self.settings_context(), initial_tab=tab or "environment")
+
+        def _after(result):
+            if not result:
+                return
+            action = str(result.get("action") or "")
+            if action == "open":
+                target = str(result.get("target") or "")
+                if target == "model":
+                    self.action_pick_model()
+                elif target == "setup":
+                    self.action_open_setup()
+                elif target == "harness":
+                    self.action_pick_harness()
+                return
+            if action == "edit_key":
+                self._edit_credential(str(result.get("name") or ""))
+                return
+            if action == "logs":
+                self.action_open_logs()
+                return
+            if action == "export":
+                self.action_export_metadata()
+
+        self.push_screen(modal, _after)
+
+    def _edit_credential(self, name):
+        """Open the masked key editor for ``name`` (empty means ``add a custom key``)."""
+        rows = describe_credentials(cwd=self.engine.session.cwd, trusted=is_repo_trusted(self.engine.session.cwd))
+        match = next((row for row in rows if row.get("name") == name), None)
+        in_file = bool(match and match.get("in_file"))
+        label = str(match.get("label") or name) if match else name
+
+        def _after(result):
+            if not result:
+                return
+            try:
+                if result.get("action") == "save":
+                    saved = save_credential(result["name"], result["value"])
+                    self._flash("Saved %s" % saved)
+                elif result.get("action") == "clear":
+                    cleared = clear_credential(result["name"])
+                    self._flash("Cleared %s" % result["name"] if cleared else "%s was not stored" % result["name"])
+            except ValueError as exc:
+                self._flash(str(exc), seconds=4)
+                return
+            self._refresh_readiness(probe_local=True)
+            self._refresh_chrome()
+
+        self.push_screen(KeyEditModal(name=name, label=label, in_file=in_file), _after)
+
+    def action_open_shortcuts(self):
+        """Open the keyboard shortcuts reference dialog."""
+        if len(self.screen_stack) > 1:
+            return
+        self.push_screen(ShortcutsModal())
+
+    def action_open_logs(self):
+        """Ctrl+L, Cmd+L, or the top-bar ``logs`` link: open the stamped event log.
+
+        Named as an action because Textual binds it, and it is also the entry point the
+        Settings modal hands off to, so there is one path into the log view.
+        """
+        if len(self.screen_stack) > 1:
+            return
+        try:
+            events = self.engine.log_events()
+        except Exception as exc:  # noqa: BLE001 - the log view must open even if a read fails
+            self._flash("Could not read the event log: %s" % exc, seconds=4)
+            return
+        try:
+            export_json = self.engine.export_metadata_json(client_versions=self._client_versions())
+        except Exception:
+            export_json = ""
+        try:
+            log_path = self.engine.events_log_path()
+        except Exception:
+            log_path = ""
+        modal = LogsModal(
+            events,
+            log_path=log_path,
+            export_json=export_json,
+            title=self.engine.state().get("title") or "",
+        )
+
+        def _after(result):
+            if not result:
+                return
+            action = str(result.get("action") or "")
+            if action == "copy":
+                self.copy_text(str(result.get("text") or ""), str(result.get("what") or "event"))
+                return
+            if action == "export":
+                self.action_export_metadata()
+                return
+            if action == "save":
+                self._save_export(export_json)
+
+        self.push_screen(modal, _after)
+
+    def _save_export(self, export_json):
+        """Write the metadata bundle beside the session record and copy the path.
+
+        Writing next to the session is what makes the file findable later: it sits with the
+        conversation it describes, under the same workspace folder, and its name says which
+        session it belongs to.
+        """
+        events_path = ""
+        try:
+            events_path = self.engine.events_log_path()
+        except Exception:
+            events_path = ""
+        if not events_path or not export_json:
+            self._flash("Nothing to save (session persistence is off)", seconds=4)
+            return
+        target = events_path[: -len(".events.jsonl")] + ".export.json" if events_path.endswith(".events.jsonl") else ""
+        if not target:
+            self._flash("Nothing to save (no session path)", seconds=4)
+            return
+        try:
+            with open(target, "w", encoding="utf-8") as handle:
+                handle.write(export_json)
+        except OSError as exc:
+            self._flash("Could not write %s: %s" % (target, exc), seconds=4)
+            return
+        self.copy_text(target, "export path")
+        self._flash("Saved %s" % os.path.basename(target), seconds=3)
 
     def action_quote_selection(self):
         """Put the highlighted passage in the composer as a Markdown blockquote, ready for a comment."""

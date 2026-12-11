@@ -1,5 +1,19 @@
 # Changelog (`hotfix-harness`)
 
+## [0.14.0] - 2026-12-11
+
+### Added
+
+- Synchronized release `0.14.0` aligned with `hotfix-coder` (`0.14.0`) and `hotfix-studio` (`0.14.0`).
+
+## [0.13.0] - 2026-12-10
+
+### Added
+
+- Rebased onto `HFX-V7A` with Depth-0 read-only tools, working MCP transport, Brave + Jina web stack, and `set_workspace` live session switching.
+- Added 16-character ThoughtFlow `EventStamp` logging to `<session_id>.events.jsonl`, `export_metadata_bundle()`, `find_trace()`, and the Depth-0 `lookup_trace` self-inspection tool.
+- Added interactive-only upfront acknowledgement guidance, effort calibration, soft wall-clock timebox notices, fast `<10s` `TurnCancelled` abort preserving partial memory, and live mid-turn user steering (`eval` profile unchanged).
+
 ## [0.5.0a0] - 2026-12-08
 
 ### Added

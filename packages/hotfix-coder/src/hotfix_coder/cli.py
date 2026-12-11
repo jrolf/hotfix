@@ -13,7 +13,9 @@ from hotfix_coder.onboarding import (
     format_cli_readiness_help,
     format_plain_failure,
     list_local_provider_options,
+    run_cli_doctor,
     run_cli_setup_wizard,
+    run_cli_update,
 )
 from hotfix_harness.__main__ import run_self_check
 from hotfix_harness.config import load_config
@@ -128,6 +130,19 @@ def main(argv=None):
         cfg = load_config(cwd=cwd)
         res = run_cli_setup_wizard(config=cfg, cwd=cwd)
         return 0 if res.get("configured") else 1
+
+    if raw_args and raw_args[0] in ("update", "upgrade"):
+        if any(flag in raw_args[1:] for flag in ("-h", "--help")):
+            print("Usage: hotfix update\nUpgrade hotfix-coder using the installer that owns this environment (uv, pipx, Homebrew, or pip).")
+            return 0
+        return run_cli_update(current_version=__version__)
+
+    if raw_args and raw_args[0] == "doctor":
+        if any(flag in raw_args[1:] for flag in ("-h", "--help")):
+            print("Usage: hotfix doctor\nCheck Python version, PATH, secrets permissions, and active model connection.")
+            return 0
+        cfg = load_config(cwd=cwd)
+        return run_cli_doctor(config=cfg, cwd=cwd, current_version=__version__)
 
     mgmt = ("secrets", "trust", "inbox", "chron", "ledger", "migrate-tfc", "import", "evolve", "team")
     if raw_args and raw_args[0] in mgmt:

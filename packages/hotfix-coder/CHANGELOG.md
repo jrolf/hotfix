@@ -1,5 +1,19 @@
 # Changelog (`hotfix-coder`)
 
+## [0.14.0] - 2026-12-11
+
+### Added
+
+- **Step-0 Onboarding Quick Wins & CLI Diagnostics**: Added `Open openrouter.ai/keys` button, cross-platform clipboard `sk-or-` paste and auto-detect, smart default OpenRouter model selection in `SetupModal`, plus `hotfix update` and `hotfix doctor` CLI subcommands.
+
+## [0.13.0] - 2026-12-10
+
+### Added
+
+- Minimalist top bar with `HotfixCoder.com` branding and separated `Settings`, `View Logs`, and `Copy Chat` buttons, plus `Shortcuts` modal and `Made with love by James Rolfsen` LinkedIn footer link.
+- Added tabbed `SettingsModal`, searchable `LogsModal` with `Export Logs`, cleaner `ModePickerModal`, universal modal `Close` + backdrop click-to-dismiss, `COLUMN_WIDTH = 108`, collapsed `ThoughtGroup`, per-block `CodeBlockCard` copy, and reordered `TurnFooter` with clickable `Trace: <id>`.
+- Wired live mid-turn steering echo and fast `<10s` turn abort handling in `InterfaceApp`.
+
 ## [0.5.0a0] - 2026-12-08
 
 ### Added

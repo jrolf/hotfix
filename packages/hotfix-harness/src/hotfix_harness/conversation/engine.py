@@ -26,9 +26,24 @@ workspace_changed {cwd, previousCwd, sessionId} the conversation moved to anothe
                                                 set_workspace and /cd); same session id and memory
 ```
 
-Clients render these; they never hold conversation state of their own.
+Every event the engine fans out also carries an identity block, stamped once by the
+engine before any listener sees it:
+
+```text
+event_id    16-character ThoughtFlow EventStamp; sorts by wall-clock time
+ts          float Unix time, for ordering inside one second
+local_time  "YYYY-MM-DD HH:MM:SS" in the machine's local zone
+session_id  the conversation the event belongs to
+turn_index  the turn in progress (0 before the first turn)
+```
+
+Clients render these; they never hold conversation state of their own. The same stamped
+records are appended to ``<session id>.events.jsonl`` (see ``store.append_events``), which
+is what makes a single stamp enough to point another agent at one moment in one
+conversation.
 """
 
+import json
 import os
 import sys
 import threading
@@ -77,6 +92,38 @@ HELP_TEXT = "\n".join([
 ])
 
 
+def _runtime_identity():
+    """Return the harness-side facts every export and Settings screen shows.
+
+    Every value is read from the loaded modules rather than restated here, so the
+    numbers can never disagree with what is actually running. Client-side facts (the
+    coder's version, Textual's version) are deliberately absent: this package must not
+    import a package that depends on it, so the client passes its own facts in
+    (``export_metadata_bundle(client_versions=...)``) instead.
+    """
+    facts = {
+        "python": "%s %s" % (sys.implementation.name, ".".join(str(part) for part in sys.version_info[:3])),
+        "platform": sys.platform,
+    }
+    try:
+        from hotfix_harness import HARNESS_GENERATION, HARNESS_ID, __version__ as harness_version
+
+        facts["harness_version"] = str(harness_version)
+        facts["harness_generation"] = str(HARNESS_GENERATION)
+        facts["harness_id"] = str(HARNESS_ID)
+    except Exception:  # pragma: no cover - the harness is this package
+        facts["harness_version"] = ""
+        facts["harness_generation"] = ""
+        facts["harness_id"] = ""
+    try:
+        import thoughtflow
+
+        facts["thoughtflow_version"] = str(getattr(thoughtflow, "__version__", "") or "")
+    except Exception:  # pragma: no cover - defensive
+        facts["thoughtflow_version"] = ""
+    return facts
+
+
 class SessionEngine:
     """Drive one ``StrategistSession`` conversation for any client.
 
@@ -110,6 +157,12 @@ class SessionEngine:
         self._queue = []
         self._idle = threading.Event()
         self._idle.set()
+        # The event log is appended from the turn worker and from specialist threads, so
+        # one lock serializes the writes. ``_reasoning`` holds this turn's thinking deltas
+        # until the turn boundary coalesces them into a single log record.
+        self._log_lock = threading.Lock()
+        self._reasoning = []
+        self._turn_index = 0
 
         # Abort needs a cancel event shared by the Strategist and every specialist.
         if session.cancel_event is None:
@@ -135,22 +188,112 @@ class SessionEngine:
             self.listeners.remove(fn)
 
     def _dispatch(self, event):
-        """Fan one event out to every listener; a failing listener never breaks a turn."""
-        self._fanout_event(event)
-        typ = event.get("type")
+        """Stamp one event with its identity block, fan it out, and log it.
+
+        Every listener sees the same stamped record, so the ``event_id`` a person reads
+        in the interface is the same string that indexes the event log. The legacy
+        ``tfc_*`` mirror shares that identity on purpose: it is the same event under an
+        older name, and giving it a second stamp would make one moment look like two.
+        """
+        stamped = self._identity(event)
+        self._fanout_event(stamped)
+        typ = stamped.get("type")
         if (
             isinstance(typ, str)
             and typ.startswith("hotfix_")
             and typ != "hotfix_user_message"
-            and not event.get("_mirrored_legacy")
+            and not stamped.get("_mirrored_legacy")
         ):
-            legacy = dict(event)
+            legacy = dict(stamped)
             legacy["type"] = "tfc_" + typ[len("hotfix_") :]
             legacy["_legacy_alias"] = True
             self._fanout_event(legacy)
+        self._record_event(stamped)
+
+    def _identity(self, event):
+        """Return ``event`` stamped with ``event_id``, ``ts``, ``local_time``, and turn context.
+
+        A caller that already stamped an event keeps its stamp (see
+        ``store.stamp_event``), which is what lets a log-only record carry the identity
+        of the moment it describes instead of inventing a second one.
+        """
+        return store.stamp_event(
+            event,
+            session_id=str(getattr(self.session, "session_id", "") or ""),
+            turn_index=self._turn_index,
+        )
+
+    def _record_event(self, event):
+        """Append one stamped event to the session log, dropping the parts that would drown it.
+
+        Streaming ``message_update`` deltas are fanned out but not persisted: a turn emits
+        thousands of them and the same text is already in the turn result. Reasoning is
+        captured once per turn as a coalesced record instead (see ``_flush_reasoning``),
+        which is the forensic value without the volume. ``tfc_*`` records are skipped as
+        well, because every one of them is the same moment as a ``hotfix_*`` record under
+        an older name (the engine's own mirror, or a session emitter's). A logging failure
+        never breaks a turn, because a conversation matters more than its log.
+        """
+        if not self.sessions_dir or event.get("_legacy_alias"):
+            return
+        typ = str(event.get("type") or "")
+        if typ == "message_update" or typ.startswith("tfc_"):
+            return
+        try:
+            with self._log_lock:
+                store.append_events(
+                    self.sessions_dir,
+                    self.session.cwd,
+                    self.session.session_id,
+                    [event],
+                )
+        except (OSError, TypeError, ValueError) as exc:
+            sys.stderr.write("hotfix: event log write failed: %s\n" % exc)
+
+    def _collect_reasoning(self, event):
+        """Remember a strategist reasoning delta so the turn can log its thinking at once."""
+        if int(event.get("hop") or 0) != 0:
+            return
+        if str(event.get("channel") or "") != "thinking":
+            return
+        delta = str(event.get("delta") or "")
+        if delta:
+            self._reasoning.append(delta)
+
+    def _flush_reasoning(self):
+        """Write this turn's thinking to the log as one stamped record, then clear it.
+
+        Log only, never fanned out: clients already draw reasoning from the live deltas,
+        and inventing a new event type for them would mean every client had to learn to
+        ignore it. The record is what lets another agent read what the strategist actually
+        considered at a given ``event_id`` instead of only what it said.
+        """
+        text = "".join(self._reasoning)
+        self._reasoning = []
+        if not text.strip() or not self.sessions_dir:
+            return None
+        record = self._identity({
+            "type": "hotfix_reasoning",
+            "hop": 0,
+            "chars": len(text),
+            "text": text,
+        })
+        try:
+            with self._log_lock:
+                store.append_events(
+                    self.sessions_dir,
+                    self.session.cwd,
+                    self.session.session_id,
+                    [record],
+                )
+        except (OSError, TypeError, ValueError) as exc:
+            sys.stderr.write("hotfix: reasoning log write failed: %s\n" % exc)
+        return record
 
     def _fanout_event(self, event):
         """Deliver one event record to all listeners."""
+        if str(event.get("type") or "") == "message_update":
+            self._collect_reasoning(event)
         for fn in list(self.listeners):
             try:
                 fn(event)
@@ -174,12 +317,22 @@ class SessionEngine:
         message = self._apply_plan_approval(message)
         with self._lock:
             if self._running:
-                self._queue.append(message)
-                queued = list(self._queue)
+                if getattr(self.session, "profile", "") == "interactive" and hasattr(self.session, "push_steering"):
+                    self.session.push_steering(message)
+                    steered = True
+                    queued = None
+                else:
+                    self._queue.append(message)
+                    queued = list(self._queue)
+                    steered = False
             else:
                 self._running = True
                 self._idle.clear()
                 queued = None
+                steered = False
+        if steered:
+            self._dispatch({"type": "steering_queued", "text": message})
+            return {"steered": True, "text": message}
         if queued is not None:
             self._dispatch({"type": "queue_update", "steering": queued, "followUp": []})
             return {"queued": True, "queue": queued}
@@ -216,6 +369,10 @@ class SessionEngine:
             self._run_one(current)
             with self._lock:
                 aborted = self.session.cancel_event.is_set()
+                if not aborted and hasattr(self.session, "drain_steering"):
+                    leftover = self.session.drain_steering()
+                    if leftover:
+                        self._queue.extend(leftover)
                 if self._queue and not aborted:
                     current = self._queue.pop(0)
                 else:
@@ -229,6 +386,11 @@ class SessionEngine:
         if hasattr(self.session, "intercept_pending_answer"):
             message = self.session.intercept_pending_answer(message)
         cost_before = self.session.aggregate_metrics()["total_cost_usd"]
+        started_at = time.monotonic()
+        # Every event of this turn reports the same 1-based ``turn_index``, from the person's
+        # message through the turn result, so one number identifies the turn in the log.
+        self._turn_index = self.turns + 1
+        self._reasoning = []
         self._dispatch({"type": "hotfix_user_message", "text": message})
 
         error = ""
@@ -246,6 +408,9 @@ class SessionEngine:
         result["turn_cost_usd"] = max(0.0, float(cost_after) - float(cost_before))
         self.last_result = result
         self.save()
+        # The thinking record lands before the turn result so a log read top to bottom
+        # shows what the strategist considered, then what it concluded.
+        self._flush_reasoning()
 
         self._dispatch({
             "type": "hotfix_turn_result",
@@ -257,6 +422,9 @@ class SessionEngine:
             "changed_files": list(result.get("changed_files") or []),
             "metrics": result.get("metrics") or {},
             "turn_cost_usd": result["turn_cost_usd"],
+            # Wall time for the turn. Carried on the event so a redrawn session can print the
+            # same elapsed figure the live footer showed, without storing a second place.
+            "elapsed_s": int(time.monotonic() - started_at),
         })
         # A turn that asked to move workspaces moves here, after its reply is saved and
         # dispatched, so that turn is complete in the transcript before the new workspace
@@ -455,6 +623,112 @@ class SessionEngine:
             heading = "YOU" if message["role"] == "user" else "HOTFIX"
             sections.append("## %s\n\n%s" % (heading, str(message["content"]).strip()))
         return "\n\n".join(sections) + ("\n" if sections else "")
+
+    def log_events(self, limit=None):
+        """Return this session's stamped event log, oldest first (empty without persistence).
+
+        The log is read from disk rather than kept in memory on purpose: what a person
+        exports or searches must be the same record a later run or another agent reads.
+        """
+        if not self.sessions_dir:
+            return []
+        return store.load_events(
+            self.sessions_dir,
+            self.session.cwd,
+            self.session.session_id,
+            limit=limit,
+        )
+
+    def events_log_path(self):
+        """Return the path of this session's event log, or ``""`` when persistence is off."""
+        if not self.sessions_dir:
+            return ""
+        return store.events_log_path(self.sessions_dir, self.session.cwd, self.session.session_id)
+
+    def turn_event(self, turn_index):
+        """Return the logged ``hotfix_turn_result`` event for ``turn_index``, or ``None``.
+
+        This is what the interface reads back to print the stamp under a finished reply,
+        including after a resume when the footer is redrawn from history: the log, not a
+        widget, remembers which stamp belongs to which turn.
+        """
+        wanted = int(turn_index or 0)
+        if wanted <= 0:
+            return None
+        for event in self.log_events():
+            if event.get("type") != "hotfix_turn_result":
+                continue
+            if int(event.get("turn_index") or 0) == wanted:
+                return event
+        return None
+
+    def export_metadata_bundle(self, client_versions=None):
+        """Return one JSON-serializable bundle of everything this run knows about itself.
+
+        This is the "copy the whole thing" surface: versions, session identity, the live
+        configuration with credentials redacted, aggregate metrics, the full ThoughtFlow
+        ``MEMORY`` payload, and the stamped event log. ``transcript_markdown`` stays the
+        human reading copy; this is the machine copy an agent or a bug report can consume.
+
+        ``client_versions`` is an optional dict of facts only the calling client knows
+        (the coder's version, Textual's version). The harness cannot import the coder,
+        because the coder depends on the harness, so the client supplies them here.
+
+        Example::
+
+            bundle = engine.export_metadata_bundle()
+            bundle["format"]              # "hotfix-export/1"
+            bundle["events"][-1]["event_id"]   # the newest stamp in the session
+        """
+        identity = _runtime_identity()
+        for key, value in dict(client_versions or {}).items():
+            if value:
+                identity[str(key)] = str(value)
+        config = dict(self.session.config or {})
+        try:
+            memory = json.loads(self.session.memory.to_json())
+        except Exception as exc:  # pragma: no cover - a broken memory must not break export
+            memory = {"error": "%s: %s" % (type(exc).__name__, exc)}
+        try:
+            aggregate = self.session.aggregate_metrics()
+        except Exception as exc:  # pragma: no cover - defensive
+            aggregate = {"error": "%s: %s" % (type(exc).__name__, exc)}
+        state = self.state()
+        return {
+            "format": store.METADATA_EXPORT_FORMAT,
+            "exported_at": store.local_time(),
+            "exported_at_unix": time.time(),
+            "versions": identity,
+            "session": {
+                "session_id": str(self.session.session_id or ""),
+                "cwd": str(self.session.cwd or ""),
+                "title": state.get("title") or "",
+                "mode": str(self.session.mode or ""),
+                "profile": str(getattr(self.session, "profile", "") or ""),
+                "turns": int(self.turns),
+                "created_at": float(self.created_at),
+                "suspended": bool(state.get("suspended")),
+                "plan_pending": state.get("planPending") or "",
+                "config": store.redact_secrets(config),
+                "record_path": self._record_path_hint(),
+                "events_path": self.events_log_path(),
+            },
+            "metrics": store.redact_secrets(aggregate),
+            "last_result": store.redact_secrets(dict(self.last_result or {})),
+            "memory": memory,
+            "events": self.log_events(),
+        }
+
+    def export_metadata_json(self, indent=2, client_versions=None):
+        """Return :meth:`export_metadata_bundle` as a JSON string ready for a clipboard."""
+        bundle = self.export_metadata_bundle(client_versions=client_versions)
+        return json.dumps(bundle, indent=indent, sort_keys=True, default=str)
+
+    def _record_path_hint(self):
+        """Return the session record path when persistence is on, else ``""``."""
+        if not self.sessions_dir:
+            return ""
+        return store.session_record_path(self.sessions_dir, self.session.cwd, self.session.session_id)
 
     def set_thinking_level(self, level, persist=None):
         """Switch the default thinking effort level, persist when enabled, and emit ``thinking_level_changed``.

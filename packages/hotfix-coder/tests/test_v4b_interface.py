@@ -28,6 +28,8 @@ from test_v4b_conversation import (
     _make_session,
 )
 from hotfix_harness.conversation import SessionEngine
+from hotfix_harness import HARNESS_GENERATION
+from hotfix_coder import __version__
 from hotfix_harness.llm_factory import resolve_model_spec
 
 try:
@@ -107,11 +109,14 @@ class InterfaceTests(unittest.TestCase):
             self.assertIsInstance(app.focused, Composer)
             self.assertEqual(app.screen.styles.background.hex.lower(), PALETTE["canvas"])
             meta = str(app.query_one("#meta").content)
-            status = str(app.query_one("#status").content)
+            # The model and the cost stay in the top bar; the thinking level moved down to
+            # the bottom strip beside the mode chip so both settings sit where they change.
             self.assertIn("glm-5.3", meta)
-            self.assertIn("think:", meta)
+            self.assertNotIn("think:", meta)
             self.assertNotIn("AGENT", meta)
-            self.assertIn("AGENT", status)
+            self.assertEqual(app.query_one("#mode-chip", Button).label, "agent")
+            self.assertIn("think:", str(app.query_one("#think-chip", Button).label))
+            self.assertIn("HotfixCoder.com", str(app.query_one("#brand").content))
 
         self.run_app(scenario)
 
@@ -163,7 +168,8 @@ class InterfaceTests(unittest.TestCase):
             self.assertEqual(seen, ["plan", "auto", "ask", "agent"])
             await pilot.press("shift+tab")
             self.assertEqual(engine.session.mode, "plan")
-            self.assertIn("PLAN", str(app.query_one("#status").content))
+            # The mode chip is the badge now, so the mode name lives there, not in the text.
+            self.assertEqual(app.query_one("#mode-chip", Button).label, "plan")
 
             await say(pilot, engine, "Plan the RATE change to 2")
             self.assertEqual(len(app.query(".plan")), 1)
@@ -287,7 +293,7 @@ class InterfaceTests(unittest.TestCase):
 
             await say(pilot, engine, "/thinking high")
             self.assertEqual(engine.session.config["default_thinking_level"], "high")
-            self.assertIn("think: high", str(app.query_one("#meta").content))
+            self.assertIn("think: high", str(app.query_one("#think-chip", Button).label))
             spec_high = resolve_model_spec(engine.session.config, role="strategist")
             self.assertEqual(spec_high["thinking"], "high")
 
@@ -331,12 +337,18 @@ class InterfaceTests(unittest.TestCase):
             app.copy_to_clipboard = lambda text: copied.append(text)
             await say(pilot, engine, "What does calc.py do?")
             links = list(app.query(CopyLink))
-            # One per message (YOU, TFC) plus the top-bar "copy chat".
-            self.assertEqual(len(links), 3)
+            # The person's header, the agent's header, the agent's footer (so a long reply can
+            # be copied from where the reading ends), and the top-bar "copy chat".
             for link in links:
                 link.on_click(type("E", (), {"stop": lambda self: None})())
-            self.assertEqual(len(copied), 3)
+            await pilot.click("#copychat")
+            await pilot.pause(0.1)
+            self.assertGreaterEqual(len(copied), 4)
             self.assertIn("What does calc.py do?", copied)
+            # The header and the footer copy the same reply text, which is what makes the
+            # bottom control an addition rather than a different action.
+            reply = app.query(AgentTurn).first().raw_text()
+            self.assertEqual([text for text in copied if text == reply].__len__(), 2)
             chat = [text for text in copied if text.startswith("## YOU")][0]
             self.assertIn("## HOTFIX", chat)
             self.assertEqual(chat, engine.transcript_markdown())

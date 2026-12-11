@@ -562,3 +562,49 @@ def make_manage_harness_version_tool(session, suspend_fn=None):
         },
         fn=_run_manage_version,
     )
+
+
+def make_lookup_trace_tool(session):
+    """Build ``lookup_trace`` (`concurrent_safe = True`) so the agent can inspect its own traces."""
+
+    def _run_lookup_trace(trace_id="", include_turn=True):
+        from hotfix_harness.conversation.store import default_sessions_dir, find_trace
+
+        sessions_dir = str(
+            (getattr(session, "config", None) or {}).get("sessions_dir") or default_sessions_dir()
+        )
+        result = find_trace(
+            sessions_dir,
+            trace_id,
+            current_session_id=getattr(session, "session_id", None),
+            cwd=getattr(session, "cwd", None),
+        )
+        if not include_turn and isinstance(result, dict):
+            result.pop("turn_events", None)
+        return json.dumps(result, indent=2, sort_keys=True, default=str)
+
+    tool = TOOL(
+        name="lookup_trace",
+        description=(
+            "Look up a 16-character Hotfix event/trace ID (such as the Trace ID shown in a turn footer) "
+            "across recent session event logs and return the matched event and surrounding turn context "
+            "(user prompt, thoughts, tool calls, metrics, and reply) for self-analysis."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "trace_id": {
+                    "type": "string",
+                    "description": "The 16-character event/trace ID (or unique prefix) to look up.",
+                },
+                "include_turn": {
+                    "type": "boolean",
+                    "description": "Include all events from the matching turn (default true).",
+                },
+            },
+            "required": ["trace_id"],
+        },
+        fn=_run_lookup_trace,
+    )
+    tool.concurrent_safe = True
+    return tool

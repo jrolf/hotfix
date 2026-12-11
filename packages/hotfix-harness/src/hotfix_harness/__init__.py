@@ -10,7 +10,7 @@ from hotfix_harness.session_factory import build_session
 # lowercase form of ``HARNESS_GENERATION`` by convention. Every other surface
 # (Zone 2 identity block, introspect_self, the TUI top bar, ``hotfix --version``)
 # reads these names instead of restating a version string of its own.
-__version__ = "0.12.0"
+__version__ = "0.14.0"
 HARNESS_GENERATION = "HFX-V7A"
 HARNESS_ID = "hfx-v7a"
 __all__ = [

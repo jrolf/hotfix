@@ -153,3 +153,71 @@ def first_prose_lines(body, limit=12):
     """
     lines = str(body or "").splitlines()
     return "\n".join(lines[:limit])
+
+
+_FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})\s*([\w+#.-]*)\s*$")
+
+
+def split_markdown_fences(markdown):
+    """Return the reply as alternating prose and code parts, so code can own a copy button.
+
+    A part is ``{"kind": "prose", "text": str}`` or
+    ``{"kind": "code", "lang": str, "code": str}``. Prose parts keep their
+    Markdown unchanged, so a reply with no fences round-trips to one prose
+    part and renders exactly as before. An unterminated fence (a reply that
+    is still streaming) runs to the end of the text, which is what a reader
+    expects: the code block has started and everything after it is code.
+
+    Example::
+
+        split_markdown_fences("Set RATE.\\n\\n```python\\nRATE = 2\\n```\\n")
+        [{"kind": "prose", "text": "Set RATE."},
+         {"kind": "code", "lang": "python", "code": "RATE = 2\\n"}]
+    """
+    text = str(markdown or "")
+    parts = []
+    prose = []
+    code = None
+    lang = ""
+    fence = ""
+
+    def flush_prose():
+        """Append the accumulated prose as one part, then start a fresh buffer."""
+        body = "".join(prose).strip()
+        prose.clear()
+        if body:
+            parts.append({"kind": "prose", "text": body})
+
+    for line in text.splitlines(keepends=True):
+        if code is None:
+            opening = _FENCE_OPEN_RE.match(line.rstrip("\n"))
+            if opening is not None:
+                flush_prose()
+                fence = opening.group(1)
+                lang = (opening.group(2) or "").strip()
+                code = []
+                continue
+            prose.append(line)
+            continue
+        # Inside a fence: an unindented marker of the same character and at least the
+        # opener's length closes it, exactly as CommonMark specifies.
+        closing = _FENCE_OPEN_RE.match(line.rstrip("\n"))
+        if closing is not None and closing.group(1)[0] == fence[0] and len(closing.group(1)) >= len(fence):
+            parts.append({"kind": "code", "lang": lang, "code": "".join(code)})
+            code = None
+            lang = ""
+            fence = ""
+            continue
+        code.append(line)
+    if code is not None:
+        parts.append({"kind": "code", "lang": lang, "code": "".join(code)})
+    flush_prose()
+    return parts
+
+
+def markdown_has_code(markdown):
+    """Return True when ``markdown`` contains at least one fenced code block."""
+    for part in split_markdown_fences(markdown):
+        if part["kind"] == "code":
+            return True
+    return False

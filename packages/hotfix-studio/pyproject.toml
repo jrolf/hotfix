@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hotfix-studio"
-version = "0.7.0"
+version = "0.14.0"
 description = "Zero-Electron browser IDE, 4-Zone Context MMU inspector, and multi-harness scratch worktree Arena powered by hotfix-harness."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -37,7 +37,7 @@ classifiers = [
     "Topic :: Text Editors :: Integrated Development Environments (IDE)",
 ]
 dependencies = [
-    "hotfix-harness>=0.7.0",
+    "hotfix-harness>=0.14.0",
 ]
 
 [project.urls]

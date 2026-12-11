@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from thoughtflow import DECIDE, MEMORY, TOOL
@@ -17,6 +18,7 @@ from hotfix_harness.config import (
     eval_enforced,
     is_project_meta_path,
     is_unscoped_home_cwd,
+    is_writable_workspace,
     project_hotfix_dir,
     project_legacy_tfc_dir,
     project_tfc_dir,
@@ -2208,6 +2210,8 @@ class StrategistSession:
         self.emit_event = emit_event
         self.cancel_event = cancel_event
         self.stream_events = bool(stream_events)
+        self._steering_lock = threading.Lock()
+        self._steering_queue = []
 
         orch_cfg = (self.team_config.get("orchestrator") or {}) if self.team_config else {}
         self.routing = dict(
@@ -2573,15 +2577,19 @@ class StrategistSession:
             # reports the absolute scratch path instead of an invented ``.hotfix/`` relative
             # to a folder that is not a project.
             rel_path = (
-                abs_path if is_unscoped_home_cwd(self.cwd) else os.path.join(".hotfix", "plans", plan_name)
+                abs_path
+                if (is_unscoped_home_cwd(self.cwd) or not is_writable_workspace(self.cwd))
+                else os.path.join(".hotfix", "plans", plan_name)
             )
             with open(abs_path, "w", encoding="utf-8") as handle:
                 handle.write(markdown)
-            if not is_unscoped_home_cwd(self.cwd):
+            # The legacy mirror is only written where the workspace can actually hold it.
+            # For a home launch or a read-only directory there is no project tree, so the
+            # mirror is skipped rather than joined onto a path that cannot be created.
+            if is_writable_workspace(self.cwd) and not is_unscoped_home_cwd(self.cwd):
                 legacy_dir = os.path.join(project_legacy_tfc_dir(self.cwd), "plans")
                 os.makedirs(legacy_dir, exist_ok=True)
-                legacy_rel = os.path.join(".tfc", "plans", plan_name)
-                with open(os.path.join(self.cwd, legacy_rel), "w", encoding="utf-8") as handle:
+                with open(os.path.join(legacy_dir, plan_name), "w", encoding="utf-8") as handle:
                     handle.write(markdown)
 
             plan_title = str(title or "").strip() or "Untitled plan"
@@ -2591,7 +2599,11 @@ class StrategistSession:
                     "path": rel_path,
                     "title": plan_title,
                     "markdown": markdown,
-                    "_mirrored_legacy": True,
+                    # The legacy mirror exists only in a writable project tree; the flag
+                    # says so instead of claiming a file that was never written.
+                    "_mirrored_legacy": bool(
+                        is_writable_workspace(self.cwd) and not is_unscoped_home_cwd(self.cwd)
+                    ),
                 }
                 self.emit_event(plan_ev)
                 legacy_ev = {
@@ -2812,11 +2824,16 @@ class StrategistSession:
                 make_manage_mcp_tool,
                 make_manage_workspace_trust_tool,
             )
-            from hotfix_harness.tools.introspect import make_introspect_self_tool, make_manage_harness_version_tool
+            from hotfix_harness.tools.introspect import (
+                make_introspect_self_tool,
+                make_lookup_trace_tool,
+                make_manage_harness_version_tool,
+            )
             from hotfix_harness.tools.mcp_router import make_mcp_search_tools_tool, make_mcp_status_tool
 
             tools.extend(self._build_interactive_read_tools(_suspend_for_answer))
             tools.append(make_introspect_self_tool(self))
+            tools.append(make_lookup_trace_tool(self))
             tools.append(make_manage_harness_version_tool(self, suspend_fn=_suspend_for_answer))
             tools.append(make_mcp_status_tool(self.mcp_manager))
             tools.append(make_mcp_search_tools_tool(self.mcp_manager))
@@ -2966,17 +2983,24 @@ class StrategistSession:
         ]
 
     def _workspace_kind(self):
-        """Return ``git repo``, ``directory``, or ``home`` for the current working directory.
+        """Return a plain description of where the session is: ``git repo``, ``directory``, ``home``.
 
         This is what a person would say if asked where the session is. The old Zone 2 line
         printed the internal router label (``Turn Complexity Route: conversation``) on every
         interactive turn, which told the model nothing about the workspace and read like a
         decision it should act on.
+
+        A directory that cannot hold state (``/``, a read-only mount) is reported as
+        ``read-only directory``. The session still works there, but its traces and plans
+        live under the Hotfix home, and the model should know that before it tries to
+        write anything next to the files it is reading.
         """
         if is_unscoped_home_cwd(self.cwd):
             return "home"
         if os.path.isdir(os.path.join(self.cwd, ".git")):
             return "git repo"
+        if not is_writable_workspace(self.cwd):
+            return "read-only directory"
         return "directory"
 
     def _build_zone2_strategist_context(self, route_hint):
@@ -3654,6 +3678,21 @@ class StrategistSession:
             "capabilities_ledger": read_capabilities_ledger(project_tfc_dir(self.cwd), limit=15),
         }
 
+    def push_steering(self, text):
+        """Queue a live steering message to be injected before the Strategist's next step."""
+        msg = str(text or "").strip()
+        if not msg:
+            return
+        with self._steering_lock:
+            self._steering_queue.append(msg)
+
+    def drain_steering(self):
+        """Return and clear all pending live steering messages."""
+        with self._steering_lock:
+            items = list(self._steering_queue)
+            self._steering_queue.clear()
+        return items
+
     def _make_hop0_agent(self, llm, model_spec, tools, role_spec, zone2_text, max_iters):
         """Build the ``Hop 0`` Strategist ``MMUAgent`` shared by both turn loops."""
         return MMUAgent(
@@ -3682,6 +3721,7 @@ class StrategistSession:
             allow=[t.name for t in tools],
             policy_engine=self.policy_engine,
             hook_bus=self.hook_bus,
+            drain_steering_fn=self.drain_steering,
         )
 
     def _fold_strategist_stats(self, agent):
@@ -4076,6 +4116,7 @@ class StrategistSession:
         role_spec = {
             "role": "strategist",
             "hop": 0,
+            "interactive": self.profile == "interactive",
             "disposition": (
                 orch_prompt
                 or load_role_disposition("strategist", cwd=self.cwd, home_dir=self.home_dir, zone1_frozen=True)

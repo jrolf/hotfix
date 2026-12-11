@@ -2,6 +2,21 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [0.14.0] - 2026-12-11
+
+### Added
+
+- **Zero-Friction Install & Step-0 Onboarding (`hotfix-coder`, `site/`, `scripts/release.py`)**: Added `SetupModal` quick wins (`Open openrouter.ai/keys`, cross-platform clipboard `sk-or-` paste/auto-detect, smart default OpenRouter model), `hotfix update` and `hotfix doctor` CLI subcommands, `site/` static website + `install.sh` / `install.ps1` zero-prerequisite `uv` + Python 3.12 bootstrappers, `scripts/deploy_site.py` S3 + CloudFront deployer, and scoped `scripts/release.py` README checks to source/package directories.
+- **Synchronized Workspace Release (`hotfix-harness`, `hotfix-studio`)**: Aligned package versions to `0.14.0` alongside `hotfix-coder`.
+
+## [0.13.0] - 2026-12-10
+
+### Added
+
+- **HFX-V7A Harness & Interactive Responsiveness (`hotfix-harness`)**: Added `EventStamp` 16-character event IDs with `<session_id>.events.jsonl` persistence and secret-redacted metadata export bundles, `find_trace` + Depth-0 `lookup_trace` self-inspection tool, interactive-only upfront acknowledgement and soft wall-clock timebox calibration (`eval` profile untouched), fast `<10s` abort via `TurnCancelled` polling with preserved partial memory, and live mid-turn user steering.
+- **HotfixCoder.com TUI Polish (`hotfix-coder`)**: Updated minimalist single-row top bar (`HotfixCoder.com` + icon `Settings`, `View Logs`, and `Copy Chat` buttons), `SettingsModal` (`Environment`, `Model`, `API Keys`, `Preferences`), `LogsModal` with prominent `Export Logs`, `ShortcutsModal`, aligned `ModePickerModal`, universal modal `Close` + backdrop click-to-dismiss, `COLUMN_WIDTH = 108`, reordered `TurnFooter` with clickable `Trace: <id>`, and right-aligned attribution footer.
+- **Synchronized Workspace Release (`hotfix-studio`)**: Aligned package version to `0.13.0` alongside `hotfix-harness` and `hotfix-coder`.
+
 ## [0.5.0a0] - 2026-12-08
 
 ### Added

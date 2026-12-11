@@ -35,6 +35,10 @@ class StageDeadlineReached(TimeoutError):
     """Raised before an LLM call when the caller's V4a stage deadline has already passed."""
 
 
+class TurnCancelled(RuntimeError):
+    """Raised when the user's cancel_event interrupts an active LLM call or stream."""
+
+
 def per_call_ceiling(remaining_s, has_draft, policy=None, prior_aborts=0):
     """Return the V4a per-call wall ceiling in seconds (Slice B).
 
@@ -172,7 +176,12 @@ class ResilientTimeoutLLM:
         self._has_draft_fn = None
         self._prior_aborts_fn = None
         self._ceiling_policy = None
+        self._cancel_event = None
         self.last_call_ceiling_s = None
+
+    def bind_cancel_event(self, cancel_event=None):
+        """Bind a threading.Event so ``_run_with_deadline`` and streams abort promptly on cancel."""
+        self._cancel_event = cancel_event
 
     def bind_sticky_user(self, sticky_user_id):
         """Attach a sticky replica-routing ``user`` key to ``self._inner.default_params`` when supported."""
@@ -280,6 +289,8 @@ class ResilientTimeoutLLM:
         self.last_call_ceiling_s = eff_timeout_s if self._ceiling_policy is not None else None
         attempt = 0
         while True:
+            if self._cancel_event is not None and self._cancel_event.is_set():
+                raise TurnCancelled("LLM %s call cancelled by user." % op_label)
             box = {"resp": None, "err": None}
 
             def _worker():
@@ -290,7 +301,17 @@ class ResilientTimeoutLLM:
 
             worker = threading.Thread(target=_worker, daemon=True)
             worker.start()
-            worker.join(timeout=float(eff_timeout_s))
+            if self._cancel_event is None:
+                worker.join(timeout=float(eff_timeout_s))
+            else:
+                waited = 0.0
+                limit_s = float(eff_timeout_s)
+                while worker.is_alive() and waited < limit_s:
+                    if self._cancel_event.is_set():
+                        raise TurnCancelled("LLM %s call cancelled by user." % op_label)
+                    step_s = min(0.25, max(0.01, limit_s - waited))
+                    worker.join(timeout=step_s)
+                    waited += step_s
             if not worker.is_alive():
                 if box["err"] is None:
                     return box["resp"]
@@ -342,7 +363,11 @@ class ResilientTimeoutLLM:
                 if rem_now <= 2.0:
                     raise last_err
                 sleep_s = min(sleep_s, max(0.5, rem_now - 2.0))
-            time.sleep(sleep_s)
+            sleep_until = time.monotonic() + float(sleep_s)
+            while time.monotonic() < sleep_until:
+                if self._cancel_event is not None and self._cancel_event.is_set():
+                    raise TurnCancelled("LLM %s retry cancelled by user." % op_label)
+                time.sleep(min(0.25, max(0.0, sleep_until - time.monotonic())))
             attempt += 1
             eff_timeout_s, eff_retries = self._effective_budget()
 
@@ -359,6 +384,8 @@ class ResilientTimeoutLLM:
             if kwargs.get("stream") and not isinstance(res, dict) and hasattr(res, "__iter__"):
                 done_ev = None
                 for ev in res:
+                    if self._cancel_event is not None and self._cancel_event.is_set():
+                        raise TurnCancelled("LLM stream cancelled by user.")
                     if callable(on_stream_event):
                         on_stream_event(ev)
                     if isinstance(ev, dict) and ev.get("type") == "done":

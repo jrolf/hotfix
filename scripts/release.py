@@ -43,6 +43,11 @@ def read_workspace_version(root):
 def set_workspace_version(root, new_version):
     """Synchronize `new_version` across all three `pyproject.toml` and `__init__.py` files."""
     builder._apply_version_override(root, new_version)
+    version_json = root / "site" / "version.json"
+    if version_json.is_file():
+        payload = json.loads(version_json.read_text(encoding="utf-8"))
+        payload["version"] = str(new_version)
+        version_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
 def check_changelogs_for_version(root, version_str):
@@ -65,6 +70,18 @@ def check_changelogs_for_version(root, version_str):
     return problems
 
 
+def _requires_readme(rel_dir):
+    """Return True when ``rel_dir`` is a source or package directory that must contain ``README.md``.
+
+    Excludes test suites, playtest fixtures, and built-in skill directories so
+    automated releases do not fail on leaf test/skill asset folders.
+    """
+    parts = [part.lower() for part in rel_dir.parts]
+    if any(part in ("tests", "playtests", "playtest", "skills", "skills_builtin", "skill") for part in parts):
+        return False
+    return True
+
+
 def run_sanitization_audit(root):
     """Scan the repository tree for forbidden personal paths, YAML files, secrets, or missing READMEs."""
     problems = []
@@ -75,8 +92,9 @@ def run_sanitization_audit(root):
             if d not in (".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", "dist", "build", ".hotfix", ".tfc")
             and not d.endswith(".egg-info")
         ]
-        if "README.md" not in filenames:
-            problems.append("Missing README.md in %s" % Path(dirpath).relative_to(root))
+        rel_dir = Path(dirpath).relative_to(root)
+        if _requires_readme(rel_dir) and "README.md" not in filenames:
+            problems.append("Missing README.md in %s" % rel_dir)
         for fn in filenames:
             if fn == ".DS_Store" or fn.endswith(".pyc"):
                 continue

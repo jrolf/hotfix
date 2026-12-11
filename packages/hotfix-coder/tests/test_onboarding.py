@@ -336,6 +336,63 @@ class OnboardingCoreTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_clipboard_detection_smart_default_and_update_doctor(self):
+        self.assertEqual(
+            onboarding.detect_clipboard_openrouter_key(read_fn=lambda: "sk-or-v1-abc123456789"),
+            "sk-or-v1-abc123456789",
+        )
+        self.assertEqual(
+            onboarding.detect_clipboard_openrouter_key(read_fn=lambda: "sk-or-v1-bad\nsecond-line"),
+            "",
+        )
+        self.assertEqual(
+            onboarding.detect_clipboard_openrouter_key(read_fn=lambda: "not-a-key"),
+            "",
+        )
+        models = [{"id": "openai/gpt-5"}, {"id": "deepseek/deepseek-v4.1-flash-1017"}]
+        self.assertEqual(
+            onboarding.recommended_openrouter_model(models),
+            "deepseek/deepseek-v4.1-flash-1017",
+        )
+        self.assertEqual(
+            onboarding.detect_install_method(executable_path="/Users/demo/.local/share/uv/tools/hotfix-coder/bin/python"),
+            "uv",
+        )
+
+        called = {}
+
+        def fake_run(cmd, **kwargs):
+            called["cmd"] = cmd
+            return mock.Mock(returncode=0, stdout="Upgraded hotfix-coder", stderr="")
+
+        out_buf = io.StringIO()
+        with mock.patch("hotfix_coder.onboarding.detect_install_method", return_value="uv"):
+            with mock.patch("hotfix_coder.onboarding.shutil.which", return_value="/usr/local/bin/uv"):
+                rc = onboarding.run_cli_update(out=out_buf, run_cmd=fake_run, current_version="0.13.0")
+        self.assertEqual(rc, 0)
+        self.assertEqual(called["cmd"], ["/usr/local/bin/uv", "tool", "upgrade", "hotfix-coder"])
+
+        doc_out = io.StringIO()
+        rc_fail = onboarding.run_cli_doctor(
+            config={"default_provider": "openrouter", "default_model": "deepseek/deepseek-v4.1-flash-1017"},
+            home_dir=self._home.name,
+            out=doc_out,
+            current_version="0.13.0",
+        )
+        self.assertEqual(rc_fail, 1)
+        self.assertIn("[FAIL] Active model", doc_out.getvalue())
+
+        set_secret("OPENROUTER_API_KEY", "sk-or-doctor-valid-123", home_dir=self._home.name)
+        doc_ok_out = io.StringIO()
+        rc_ok = onboarding.run_cli_doctor(
+            config={"default_provider": "openrouter", "default_model": "deepseek/deepseek-v4.1-flash-1017"},
+            home_dir=self._home.name,
+            out=doc_ok_out,
+            current_version="0.13.0",
+        )
+        self.assertEqual(rc_ok, 0)
+        self.assertIn("[OK] Active model", doc_ok_out.getvalue())
+
 
 class FullStackOnboardingTests(unittest.TestCase):
     """End-to-end Textual TUI, REPL, and CLI tests once ``hotfix_harness`` imports cleanly."""
@@ -405,12 +462,8 @@ class FullStackOnboardingTests(unittest.TestCase):
                 app = InterfaceApp(engine, enforce_readiness=True)
             async with app.run_test(size=(130, 46)) as pilot:
                 await pilot.pause()
-                # 1. Brand shows the generation badge, never "rness", and meta shows "setup needed".
-                from hotfix_harness import HARNESS_GENERATION
-
                 brand_text = str(app.query_one("#brand").content)
-                self.assertIn(HARNESS_GENERATION, brand_text)
-                self.assertNotIn("rness", brand_text)
+                self.assertIn("HotfixCoder.com", brand_text)
                 self.assertIn("setup needed", str(app.query_one("#meta").content))
 
                 # 2. Sending "hi there" while unconfigured opens SetupModal and holds "hi there".
@@ -555,6 +608,55 @@ class FullStackOnboardingTests(unittest.TestCase):
                 )
         self.assertIn("Hello! Ready to help.", repl_out.getvalue())
         self.assertNotIn("sk-or-repl-key-7777", repl_out.getvalue())
+
+    def test_tui_setup_modal_clipboard_and_browser_quick_wins(self):
+        from hotfix_coder.interface import InterfaceApp, SetupModal
+        from textual.widgets import Button, Input
+
+        engine = self._build_scripted_engine()
+        clip_key = "sk-or-v1-clipboard-fast-999"
+
+        async def scenario():
+            with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+                app = InterfaceApp(engine, enforce_readiness=True)
+            async with app.run_test(size=(130, 46)) as pilot:
+                await pilot.pause()
+                with mock.patch("hotfix_coder.interface.detect_clipboard_openrouter_key", return_value=clip_key):
+                    with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+                        await pilot.press(*"hi there")
+                        await pilot.press("enter")
+                        await pilot.pause(0.2)
+                self.assertIsInstance(app.screen, SetupModal)
+
+                # 1. Open openrouter.ai/keys button invokes webbrowser.open cleanly.
+                with mock.patch("hotfix_coder.interface.webbrowser.open", return_value=True) as open_mock:
+                    app.screen.query_one("#setup-or-open-url", Button).press()
+                    await pilot.pause(0.1)
+                open_mock.assert_called_once_with("https://openrouter.ai/keys")
+
+                # 2. Paste from Clipboard fills the masked input without echoing plaintext in status.
+                with mock.patch("hotfix_coder.interface.read_clipboard_text", return_value=clip_key):
+                    app.screen.query_one("#setup-or-paste", Button).press()
+                    await pilot.pause(0.1)
+                self.assertEqual(app.screen.query_one("#setup-or-key", Input).value, clip_key)
+
+                # 3. One-click Use sk-or-... from Clipboard verifies, saves, and sends the held prompt.
+                with mock.patch(
+                    "hotfix_coder.interface.verify_provider_connection",
+                    return_value={"ok": True, "message": "Verified", "models": [], "network_error": False, "auth_required": False},
+                ):
+                    app.screen.query_one("#setup-or-use-clipboard", Button).press()
+                    await pilot.pause(0.15)
+                    deadline = time.monotonic() + 10.0
+                    while engine.is_running() and time.monotonic() < deadline:
+                        await pilot.pause(0.05)
+                    await pilot.pause(0.3)
+
+                self.assertEqual(get_secret("OPENROUTER_API_KEY", home_dir=self._home.name, check_keychain=False), clip_key)
+                visible = engine.visible_messages()
+                self.assertTrue(any("Hello! Ready to help." in msg["content"] for msg in visible))
+
+        asyncio.run(scenario())
 
 
 if __name__ == "__main__":

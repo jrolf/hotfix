@@ -25,6 +25,7 @@ DRAFT_GATE_ALLOWED_TOOLS = frozenset({
     "write_contract",
     "ask_user",
     "introspect_self",
+    "lookup_trace",
 })
 
 PACING_REMINDER_NOTICE = (

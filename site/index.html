@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hotfix Coder - One-Command Terminal Coding Agent</title>
+  <style>
+    :root {
+      --paper: #f7f4ec;
+      --paper-card: #efeadd;
+      --ink: #1e2430;
+      --muted: #5a6270;
+      --slate: #223047;
+      --accent: #1d5fa7;
+      --ok: #1d6f42;
+      --border: #d8d1c1;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--paper);
+      color: var(--ink);
+      line-height: 1.55;
+    }
+    main {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 56px 24px 72px;
+    }
+    .badge {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px;
+      color: var(--accent);
+      border: 1px solid var(--border);
+      background: var(--paper-card);
+      padding: 4px 10px;
+      border-radius: 6px;
+    }
+    h1 {
+      font-size: 38px;
+      line-height: 1.15;
+      margin: 16px 0 12px;
+      letter-spacing: -0.02em;
+    }
+    .lead {
+      font-size: 18px;
+      color: var(--muted);
+      margin: 0 0 32px;
+    }
+    .card {
+      background: var(--paper-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+      margin-bottom: 28px;
+    }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .tab {
+      border: 1px solid var(--border);
+      background: var(--paper);
+      color: var(--ink);
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab.active {
+      background: var(--slate);
+      color: #fff;
+      border-color: var(--slate);
+    }
+    .cmd-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: #171d28;
+      color: #f3efe6;
+      padding: 14px 16px;
+      border-radius: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 14px;
+      overflow-x: auto;
+    }
+    .copy-btn {
+      background: var(--accent);
+      color: #fff;
+      border: 0;
+      border-radius: 6px;
+      padding: 7px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin: 28px 0;
+    }
+    .step {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      background: #fbf9f4;
+    }
+    .step strong {
+      display: block;
+      margin-bottom: 6px;
+      color: var(--slate);
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.92em;
+    }
+    footer {
+      margin-top: 40px;
+      font-size: 13px;
+      color: var(--muted);
+      display: flex;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+    footer a { color: var(--accent); text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <main>
+    <span class="badge">Hotfix Coder · v0.14.0</span>
+    <h1>Install Hotfix Coder in one command.</h1>
+    <p class="lead">Zero Python prerequisites. Installs an isolated Python 3.12 runtime automatically and launches straight into guided OpenRouter or local model setup.</p>
+
+    <section class="card" aria-label="Install Hotfix Coder">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-cmd="curl -fsSL https://hotfixcoder.com/install.sh | sh">macOS / Linux</button>
+        <button class="tab" data-cmd="irm https://hotfixcoder.com/install.ps1 | iex">Windows (PowerShell)</button>
+        <button class="tab" data-cmd="uv tool install --python 3.12 hotfix-coder">uv tool</button>
+        <button class="tab" data-cmd="brew install jrolf/tap/hotfix">Homebrew</button>
+      </div>
+      <div class="cmd-row">
+        <code id="install-cmd">curl -fsSL https://hotfixcoder.com/install.sh | sh</code>
+        <button class="copy-btn" id="copy-btn" type="button">Copy</button>
+      </div>
+    </section>
+
+    <section class="steps">
+      <div class="step">
+        <strong>1. Install</strong>
+        Run the command above. It bootstraps <code>uv</code> and Python 3.12 without touching system Python.
+      </div>
+      <div class="step">
+        <strong>2. Run <code>hotfix</code></strong>
+        Launch the full-screen Slate &amp; Warm Paper TUI, or run <code>hotfix doctor</code> to verify your setup.
+      </div>
+      <div class="step">
+        <strong>3. Connect a Model</strong>
+        Click <em>Open openrouter.ai/keys</em> and <em>Paste from Clipboard</em>, or connect a local MLX / vLLM / Ollama server.
+      </div>
+    </section>
+
+    <footer>
+      <a href="https://pypi.org/project/hotfix-coder/">PyPI</a>
+      <a href="https://github.com/jrolf/hotfix">GitHub</a>
+      <a href="/install.sh">install.sh</a>
+      <a href="/install.ps1">install.ps1</a>
+      <a href="/version.json">version.json</a>
+    </footer>
+  </main>
+
+  <script>
+    const tabs = document.querySelectorAll(".tab");
+    const cmdEl = document.getElementById("install-cmd");
+    const copyBtn = document.getElementById("copy-btn");
+
+    tabs.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        tabs.forEach((t) => t.classList.remove("active"));
+        btn.classList.add("active");
+        cmdEl.textContent = btn.dataset.cmd;
+        copyBtn.textContent = "Copy";
+      });
+    });
+
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(cmdEl.textContent);
+        copyBtn.textContent = "Copied!";
+        setTimeout(() => { copyBtn.textContent = "Copy"; }, 1800);
+      } catch (_err) {
+        copyBtn.textContent = "Select & Copy";
+      }
+    });
+  </script>
+</body>
+</html>
