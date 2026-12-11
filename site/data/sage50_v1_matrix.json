@@ -1,0 +1,3124 @@
+{
+  "cells": [
+    {
+      "run_id": "sage50_v2_codex_deepseek_v4_1_flash_1017",
+      "harness": "codex",
+      "model": "deepseek-v4.1-flash-1017",
+      "ap": 47.742,
+      "pass": 24,
+      "judge": 47.57,
+      "exc": 43.11,
+      "econ": 30.12,
+      "wall_s": 7281.32,
+      "mean_wall_s": 145.6264,
+      "cost_usd": 0.711317,
+      "cache_pct": 91.45207458084954,
+      "loc_ap": 44.82916666666667,
+      "doc_ap": 50.43076923076923,
+      "loc_pass": 13,
+      "doc_pass": 11,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 10,
+          "ap": 70.34545454545453
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 6.57
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 78.8
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 16.125
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 56.69999999999999
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 5,
+          "ap": 56.61250000000001
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_codex_ergo_1_0",
+      "harness": "codex",
+      "model": "ergo-1.0",
+      "ap": 26.708000000000002,
+      "pass": 13,
+      "judge": 27.18,
+      "exc": 26.25,
+      "econ": 7.85,
+      "wall_s": 8138.29,
+      "mean_wall_s": 162.7658,
+      "cost_usd": 8.202742,
+      "cache_pct": 92.15772909627097,
+      "loc_ap": 40.90833333333333,
+      "doc_ap": 13.600000000000001,
+      "loc_pass": 11,
+      "doc_pass": 2,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 7,
+          "ap": 54.036363636363646
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 14.439999999999998
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 80.99999999999999
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 0,
+          "ap": 11.185714285714285
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 2,
+          "ap": 19.525
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 10.200000000000001
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_codex_inkling_2_mini",
+      "harness": "codex",
+      "model": "inkling-2-mini",
+      "ap": 26.011999999999997,
+      "pass": 10,
+      "judge": 30.02,
+      "exc": 27.99,
+      "econ": 17.96,
+      "wall_s": 8653.24,
+      "mean_wall_s": 173.0648,
+      "cost_usd": 1.286385,
+      "cache_pct": 85.08225099542763,
+      "loc_ap": 37.733333333333334,
+      "doc_ap": 15.192307692307692,
+      "loc_pass": 5,
+      "doc_pass": 5,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 2,
+          "ap": 37.81818181818182
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 25.229999999999997
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 79.10000000000001
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 0.0
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 3,
+          "ap": 17.72142857142857
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 2,
+          "ap": 18.362499999999997
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_codex_qwen3_8_27b",
+      "harness": "codex",
+      "model": "qwen3.8-27b",
+      "ap": 37.732,
+      "pass": 20,
+      "judge": 36.22,
+      "exc": 37.2,
+      "econ": 13.64,
+      "wall_s": 16155.29,
+      "mean_wall_s": 323.10580000000004,
+      "cost_usd": 5.029056,
+      "cache_pct": 95.46097688391349,
+      "loc_ap": 37.449999999999996,
+      "doc_ap": 37.9923076923077,
+      "loc_pass": 9,
+      "doc_pass": 11,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 9,
+          "ap": 51.83571428571428
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 6.525
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 2,
+          "ap": 29.5
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 7,
+          "ap": 55.07272727272727
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 12.9
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 2,
+          "ap": 54.666666666666664
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_codex_qwen4_35b_a3b",
+      "harness": "codex",
+      "model": "qwen4-35b-a3b",
+      "ap": 43.196000000000005,
+      "pass": 22,
+      "judge": 42.66,
+      "exc": 41.07,
+      "econ": 36.38,
+      "wall_s": 7813.09,
+      "mean_wall_s": 156.2618,
+      "cost_usd": 0.504454,
+      "cache_pct": 91.13410589164508,
+      "loc_ap": 41.3375,
+      "doc_ap": 44.91153846153846,
+      "loc_pass": 9,
+      "doc_pass": 13,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 4,
+          "ap": 45.90909090909091
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 2,
+          "ap": 25.28
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 78.10000000000001
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 18.675
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 8,
+          "ap": 48.91428571428571
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 5,
+          "ap": 51.025000000000006
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_deepseek_deepseek_v4_1_flash_1017",
+      "harness": "deepseek-harness",
+      "model": "deepseek-v4.1-flash-1017",
+      "ap": 38.888000000000005,
+      "pass": 22,
+      "judge": 35.48,
+      "exc": 31.34,
+      "econ": 20.38,
+      "wall_s": 10100.46,
+      "mean_wall_s": 202.0092,
+      "cost_usd": 0.354458,
+      "cache_pct": 94.73642243379311,
+      "loc_ap": 41.825,
+      "doc_ap": 36.176923076923075,
+      "loc_pass": 12,
+      "doc_pass": 10,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 10,
+          "ap": 67.72727272727273
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 12.819999999999999
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 1,
+          "ap": 43.53333333333333
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 0.0
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 42.49285714285714
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 43.212500000000006
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_deepseek_ergo_1_0",
+      "harness": "deepseek-harness",
+      "model": "ergo-1.0",
+      "ap": 36.338,
+      "pass": 22,
+      "judge": 31.23,
+      "exc": 24.35,
+      "econ": 8.04,
+      "wall_s": 10549.54,
+      "mean_wall_s": 210.9908,
+      "cost_usd": 4.47021,
+      "cache_pct": 92.96536641719389,
+      "loc_ap": 47.78333333333333,
+      "doc_ap": 25.773076923076925,
+      "loc_pass": 14,
+      "doc_pass": 8,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "SciCode": {
+          "n": 10,
+          "pass": 2,
+          "ap": 21.259999999999998
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 9,
+          "ap": 62.23636363636363
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 83.19999999999999
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 0.0
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 5,
+          "ap": 31.25714285714286
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 29.062499999999996
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_deepseek_inkling_2_mini",
+      "harness": "deepseek-harness",
+      "model": "inkling-2-mini",
+      "ap": 19.02,
+      "pass": 9,
+      "judge": 19.7,
+      "exc": 11.1,
+      "econ": 9.05,
+      "wall_s": 6496.39,
+      "mean_wall_s": 129.92780000000002,
+      "cost_usd": 0.642639,
+      "cache_pct": 86.7517825825397,
+      "loc_ap": 27.083333333333332,
+      "doc_ap": 11.576923076923077,
+      "loc_pass": 5,
+      "doc_pass": 4,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 0.0
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 3,
+          "ap": 16.071428571428573
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 1,
+          "ap": 9.5
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 3,
+          "ap": 42.35454545454545
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 2.4
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 2,
+          "ap": 53.36666666666667
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_deepseek_qwen3_8_27b",
+      "harness": "deepseek-harness",
+      "model": "qwen3.8-27b",
+      "ap": 21.375999999999998,
+      "pass": 8,
+      "judge": 24.96,
+      "exc": 13.8,
+      "econ": 5.77,
+      "wall_s": 7843.08,
+      "mean_wall_s": 156.8616,
+      "cost_usd": 2.808319,
+      "cache_pct": 94.59705821796977,
+      "loc_ap": 26.570833333333336,
+      "doc_ap": 16.58076923076923,
+      "loc_pass": 5,
+      "doc_pass": 3,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 11.775
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 3,
+          "ap": 22.071428571428573
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 0,
+          "ap": 9.375
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 3,
+          "ap": 40.690909090909095
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 10.540000000000001
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 1,
+          "ap": 28.233333333333334
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_deepseek_qwen4_35b_a3b",
+      "harness": "deepseek-harness",
+      "model": "qwen4-35b-a3b",
+      "ap": 34.596,
+      "pass": 15,
+      "judge": 37.66,
+      "exc": 25.82,
+      "econ": 21.72,
+      "wall_s": 7417.37,
+      "mean_wall_s": 148.3474,
+      "cost_usd": 0.323625,
+      "cache_pct": 89.65791042298096,
+      "loc_ap": 39.59166666666667,
+      "doc_ap": 29.984615384615385,
+      "loc_pass": 7,
+      "doc_pass": 8,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 2,
+          "ap": 37.845454545454544
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 2,
+          "ap": 28.48999999999999
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 83.0
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 0.0
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 5,
+          "ap": 34.08571428571428
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 37.800000000000004
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_hfx-v5a_qwen4_35b_a3b",
+      "harness": "hfx-v5a",
+      "model": "qwen4-35b-a3b",
+      "ap": 40.084,
+      "pass": 17,
+      "judge": 44.14,
+      "exc": 37.61,
+      "econ": 29.64,
+      "wall_s": 7689.13,
+      "mean_wall_s": 153.7826,
+      "cost_usd": 0.906325,
+      "cache_pct": 63.4579083493067,
+      "loc_ap": 41.479166666666664,
+      "doc_ap": 38.79615384615385,
+      "loc_pass": 7,
+      "doc_pass": 10,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 3,
+          "ap": 41.372727272727275
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 29.53
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 81.7
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 45.87857142857144
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 40.39999999999999
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 10.8
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_hfx-v5b_qwen4_35b_a3b",
+      "harness": "hfx-v5b",
+      "model": "qwen4-35b-a3b",
+      "ap": 39.734,
+      "pass": 16,
+      "judge": 44.89,
+      "exc": 39.67,
+      "econ": 30.65,
+      "wall_s": 9460.78,
+      "mean_wall_s": 189.21560000000002,
+      "cost_usd": 0.686268,
+      "cache_pct": 81.762595122193,
+      "loc_ap": 39.454166666666666,
+      "doc_ap": 39.99230769230769,
+      "loc_pass": 7,
+      "doc_pass": 9,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 2,
+          "ap": 37.13636363636363
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 2,
+          "ap": 30.380000000000003
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 78.2
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 17.475
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 44.52857142857143
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 43.3125
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_hfx-v5c_deepseek_v4_1_flash_1017",
+      "harness": "hfx-v5c",
+      "model": "deepseek-v4.1-flash-1017",
+      "ap": 42.2,
+      "pass": 19,
+      "judge": 45.0,
+      "exc": 37.67,
+      "econ": 25.62,
+      "wall_s": 11567.91,
+      "mean_wall_s": 231.3582,
+      "cost_usd": 0.600835,
+      "cache_pct": 91.61652778232823,
+      "loc_ap": 43.8375,
+      "doc_ap": 40.68846153846154,
+      "loc_pass": 9,
+      "doc_pass": 10,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 8.4
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 47.1857142857143
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 45.4625
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 29.259999999999998
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 5,
+          "ap": 47.47272727272727
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 79.10000000000001
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_hfx-v5c_ergo_1_0",
+      "harness": "hfx-v5c",
+      "model": "ergo-1.0",
+      "ap": 41.536,
+      "pass": 17,
+      "judge": 46.56,
+      "exc": 38.74,
+      "econ": 14.18,
+      "wall_s": 7618.88,
+      "mean_wall_s": 152.3776,
+      "cost_usd": 7.073257,
+      "cache_pct": 88.1172732581734,
+      "loc_ap": 41.3375,
+      "doc_ap": 41.71923076923077,
+      "loc_pass": 6,
+      "doc_pass": 11,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 2,
+          "ap": 36.86363636363637
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 35.019999999999996
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 78.8
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 1,
+          "ap": 18.325
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 46.00714285714287
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 45.9125
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_hfx-v5c_inkling_2_mini",
+      "harness": "hfx-v5c",
+      "model": "inkling-2-mini",
+      "ap": 33.468,
+      "pass": 12,
+      "judge": 39.78,
+      "exc": 32.34,
+      "econ": 23.01,
+      "wall_s": 6437.91,
+      "mean_wall_s": 128.7582,
+      "cost_usd": 0.862811,
+      "cache_pct": 75.10247243126689,
+      "loc_ap": 34.27916666666667,
+      "doc_ap": 32.71923076923077,
+      "loc_pass": 4,
+      "doc_pass": 8,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 5,
+          "ap": 38.97142857142858
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 0.0
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 38.1375
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 2,
+          "ap": 37.845454545454544
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 20.759999999999998
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 2,
+          "ap": 66.26666666666667
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_hfx-v5c_qwen3_8_27b",
+      "harness": "hfx-v5c",
+      "model": "qwen3.8-27b",
+      "ap": 33.978,
+      "pass": 12,
+      "judge": 40.63,
+      "exc": 27.25,
+      "econ": 9.68,
+      "wall_s": 11500.47,
+      "mean_wall_s": 230.0094,
+      "cost_usd": 4.416716,
+      "cache_pct": 87.55793474096645,
+      "loc_ap": 37.50833333333333,
+      "doc_ap": 30.71923076923077,
+      "loc_pass": 5,
+      "doc_pass": 7,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 2,
+          "ap": 38.17272727272727
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 24.21
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 79.39999999999999
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 10.575
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 4,
+          "ap": 30.928571428571423
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 40.425
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_hfx-v5c_r1_qwen4_35b_a3b",
+      "harness": "hfx-v5c",
+      "model": "qwen4-35b-a3b",
+      "ap": 41.746,
+      "pass": 17,
+      "judge": 46.91,
+      "exc": 40.28,
+      "econ": 31.29,
+      "wall_s": 8455.94,
+      "mean_wall_s": 169.11880000000002,
+      "cost_usd": 0.669004,
+      "cache_pct": 83.71876324771311,
+      "loc_ap": 39.4625,
+      "doc_ap": 43.853846153846156,
+      "loc_pass": 6,
+      "doc_pass": 11,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 1,
+          "ap": 32.51818181818182
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 2,
+          "ap": 34.67
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 80.89999999999999
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 27.375
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 43.521428571428565
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 5,
+          "ap": 52.675
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_hfx-v5d_r1_qwen4_35b_a3b",
+      "harness": "hfx-v5d",
+      "model": "qwen4-35b-a3b",
+      "ap": 39.066,
+      "pass": 15,
+      "judge": 45.11,
+      "exc": 38.62,
+      "econ": 29.57,
+      "wall_s": 10241.12,
+      "mean_wall_s": 204.82240000000002,
+      "cost_usd": 0.673404,
+      "cache_pct": 82.88119639319795,
+      "loc_ap": 39.574999999999996,
+      "doc_ap": 38.59615384615385,
+      "loc_pass": 6,
+      "doc_pass": 9,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 3,
+          "ap": 40.71818181818182
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 25.38
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 82.7
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 24.825000000000003
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 5,
+          "ap": 38.00714285714285
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 46.5125
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_hfx-v5e_r1_qwen4_35b_a3b",
+      "harness": "hfx-v5e",
+      "model": "qwen4-35b-a3b",
+      "ap": 37.576,
+      "pass": 14,
+      "judge": 43.96,
+      "exc": 38.26,
+      "econ": 29.51,
+      "wall_s": 9020.0,
+      "mean_wall_s": 180.4,
+      "cost_usd": 0.638285,
+      "cache_pct": 86.00246582746651,
+      "loc_ap": 38.262499999999996,
+      "doc_ap": 36.94230769230769,
+      "loc_pass": 6,
+      "doc_pass": 8,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 3,
+          "ap": 42.027272727272724
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 22.65
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 76.5
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 17.175
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 5,
+          "ap": 39.721428571428575
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 41.9625
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_hfx-v6a_r1_qwen4_35b_a3b",
+      "harness": "hfx-v6a",
+      "model": "qwen4-35b-a3b",
+      "ap": 1.4580000000000002,
+      "pass": 0,
+      "judge": 2.43,
+      "exc": 1.51,
+      "econ": 2.72,
+      "wall_s": 7068.01,
+      "mean_wall_s": 141.3602,
+      "cost_usd": 0.556745,
+      "cache_pct": 63.217562206861665,
+      "loc_ap": 0.0,
+      "doc_ap": 2.803846153846154,
+      "loc_pass": 0,
+      "doc_pass": 0,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 0,
+          "ap": 0.0
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 0.0
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 0,
+          "ap": 0.0
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 6.3
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 0,
+          "ap": 3.4071428571428575
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 0,
+          "ap": 0.0
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_hfx-v7a_deepseek_v4_1_flash_1017",
+      "harness": "hfx-v7a",
+      "model": "deepseek-v4.1-flash-1017",
+      "ap": 42.324,
+      "pass": 18,
+      "judge": 46.54,
+      "exc": 35.24,
+      "econ": 21.73,
+      "wall_s": 11568.42,
+      "mean_wall_s": 231.3684,
+      "cost_usd": 0.541582,
+      "cache_pct": 91.470561669925,
+      "loc_ap": 40.52916666666667,
+      "doc_ap": 43.98076923076923,
+      "loc_pass": 7,
+      "doc_pass": 11,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 15.075
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 7,
+          "ap": 51.15714285714285
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 45.875
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 24.209999999999997
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 4,
+          "ap": 43.20909090909092
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 85.10000000000001
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_hfx-v7a_ergo_1_0",
+      "harness": "hfx-v7a",
+      "model": "ergo-1.0",
+      "ap": 44.496,
+      "pass": 18,
+      "judge": 50.16,
+      "exc": 39.97,
+      "econ": 14.03,
+      "wall_s": 7561.48,
+      "mean_wall_s": 151.2296,
+      "cost_usd": 6.891982,
+      "cache_pct": 87.35605714906686,
+      "loc_ap": 43.387499999999996,
+      "doc_ap": 45.51923076923077,
+      "loc_pass": 6,
+      "doc_pass": 12,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 3,
+          "ap": 42.300000000000004
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 33.06
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 81.8
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 1,
+          "ap": 20.05
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 8,
+          "ap": 55.707142857142856
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 40.425
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_hfx-v7a_inkling_2_mini",
+      "harness": "hfx-v7a",
+      "model": "inkling-2-mini",
+      "ap": 35.19,
+      "pass": 12,
+      "judge": 42.65,
+      "exc": 34.24,
+      "econ": 25.0,
+      "wall_s": 4783.33,
+      "mean_wall_s": 95.6666,
+      "cost_usd": 0.802465,
+      "cache_pct": 82.765439922208,
+      "loc_ap": 33.7,
+      "doc_ap": 36.565384615384616,
+      "loc_pass": 3,
+      "doc_pass": 9,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 2,
+          "ap": 37.02727272727273
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 23.64
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 1,
+          "ap": 55.03333333333334
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 10.65
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 41.699999999999996
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 40.537499999999994
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_hfx-v7a_qwen3_8_27b",
+      "harness": "hfx-v7a",
+      "model": "qwen3.8-27b",
+      "ap": 38.476,
+      "pass": 17,
+      "judge": 41.46,
+      "exc": 37.54,
+      "econ": 14.94,
+      "wall_s": 10801.62,
+      "mean_wall_s": 216.03240000000002,
+      "cost_usd": 4.424737,
+      "cache_pct": 86.45133604360349,
+      "loc_ap": 37.979166666666664,
+      "doc_ap": 38.934615384615384,
+      "loc_pass": 7,
+      "doc_pass": 10,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 4,
+          "ap": 44.81818181818182
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 26.439999999999998
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 2,
+          "ap": 51.36666666666667
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 7.8
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 42.0642857142857
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 49.025000000000006
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_hfx-v7a_r1_qwen4_35b_a3b",
+      "harness": "hfx-v7a",
+      "model": "qwen4-35b-a3b",
+      "ap": 38.391999999999996,
+      "pass": 14,
+      "judge": 45.32,
+      "exc": 40.6,
+      "econ": 34.28,
+      "wall_s": 6313.07,
+      "mean_wall_s": 126.2614,
+      "cost_usd": 0.382134,
+      "cache_pct": 86.12112846860595,
+      "loc_ap": 33.25,
+      "doc_ap": 43.138461538461534,
+      "loc_pass": 3,
+      "doc_pass": 11,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 1,
+          "ap": 33.03636363636364
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 24.15
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 2,
+          "ap": 64.36666666666666
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 26.925
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 42.36428571428571
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 5,
+          "ap": 52.59999999999999
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_miniswe_deepseek_v4_1_flash_1017",
+      "harness": "mini-swe-agent",
+      "model": "deepseek-v4.1-flash-1017",
+      "ap": 51.906000000000006,
+      "pass": 30,
+      "judge": 46.51,
+      "exc": 47.28,
+      "econ": 38.1,
+      "wall_s": 10825.76,
+      "mean_wall_s": 216.5152,
+      "cost_usd": 0.291397,
+      "cache_pct": 94.72919475662249,
+      "loc_ap": 51.56666666666666,
+      "doc_ap": 52.21923076923077,
+      "loc_pass": 16,
+      "doc_pass": 14,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "T-Bench": {
+          "n": 4,
+          "pass": 1,
+          "ap": 41.425000000000004
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 8,
+          "ap": 55.471428571428575
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 5,
+          "ap": 51.925
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 11,
+          "ap": 72.1
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 3,
+          "ap": 28.5
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 2,
+          "ap": 53.166666666666664
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_miniswe_ergo_1_0",
+      "harness": "mini-swe-agent",
+      "model": "ergo-1.0",
+      "ap": 32.66,
+      "pass": 13,
+      "judge": 37.1,
+      "exc": 18.93,
+      "econ": 5.99,
+      "wall_s": 12511.27,
+      "mean_wall_s": 250.2254,
+      "cost_usd": 6.774305,
+      "cache_pct": 92.96315225416807,
+      "loc_ap": 44.31666666666666,
+      "doc_ap": 21.9,
+      "loc_pass": 7,
+      "doc_pass": 6,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 4,
+          "ap": 48.77272727272727
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 28.05
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 82.2
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 0.0
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 4,
+          "ap": 27.007142857142856
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 2,
+          "ap": 23.9125
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_miniswe_inkling_2_mini",
+      "harness": "mini-swe-agent",
+      "model": "inkling-2-mini",
+      "ap": 31.072000000000003,
+      "pass": 11,
+      "judge": 37.12,
+      "exc": 25.38,
+      "econ": 15.89,
+      "wall_s": 10750.2,
+      "mean_wall_s": 215.00400000000002,
+      "cost_usd": 0.82244,
+      "cache_pct": 82.47411797755215,
+      "loc_ap": 39.7,
+      "doc_ap": 23.10769230769231,
+      "loc_pass": 6,
+      "doc_pass": 5,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 3,
+          "ap": 40.03636363636363
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 26.820000000000004
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 81.4
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 26.999999999999996
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 3,
+          "ap": 20.50714285714286
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 2,
+          "ap": 25.712500000000002
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_miniswe_qwen3_8_27b",
+      "harness": "mini-swe-agent",
+      "model": "qwen3.8-27b",
+      "ap": 35.992,
+      "pass": 14,
+      "judge": 41.32,
+      "exc": 31.49,
+      "econ": 11.28,
+      "wall_s": 12817.5,
+      "mean_wall_s": 256.35,
+      "cost_usd": 2.536131,
+      "cache_pct": 94.99468154321755,
+      "loc_ap": 40.1875,
+      "doc_ap": 32.11923076923077,
+      "loc_pass": 6,
+      "doc_pass": 8,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 4,
+          "ap": 26.450000000000006
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 33.6
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 41.300000000000004
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 4,
+          "ap": 44.872727272727275
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 26.459999999999997
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 2,
+          "ap": 68.76666666666667
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_miniswe_qwen4_35b_a3b",
+      "harness": "mini-swe-agent",
+      "model": "qwen4-35b-a3b",
+      "ap": 42.248000000000005,
+      "pass": 16,
+      "judge": 49.08,
+      "exc": 42.43,
+      "econ": 34.39,
+      "wall_s": 10376.1,
+      "mean_wall_s": 207.52200000000002,
+      "cost_usd": 0.296991,
+      "cache_pct": 91.0044446237754,
+      "loc_ap": 39.8875,
+      "doc_ap": 44.426923076923075,
+      "loc_pass": 6,
+      "doc_pass": 10,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 3,
+          "ap": 39.49090909090909
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 27.659999999999997
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 82.10000000000001
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 22.575
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 5,
+          "ap": 43.68571428571429
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 5,
+          "ap": 56.64999999999999
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_opencode_deepseek_v4_1_flash_1017",
+      "harness": "opencode",
+      "model": "deepseek-v4.1-flash-1017",
+      "ap": 55.501999999999995,
+      "pass": 34,
+      "judge": 47.17,
+      "exc": 53.85,
+      "econ": 46.66,
+      "wall_s": 9209.21,
+      "mean_wall_s": 184.18419999999998,
+      "cost_usd": 0.355336,
+      "cache_pct": 94.6647002793874,
+      "loc_ap": 50.89166666666667,
+      "doc_ap": 59.75769230769231,
+      "loc_pass": 16,
+      "doc_pass": 18,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 11,
+          "ap": 69.37272727272726
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 2,
+          "ap": 23.42
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 74.7
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 0.0
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 12,
+          "ap": 74.0142857142857
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 6,
+          "ap": 64.6875
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_opencode_ergo_1_0",
+      "harness": "opencode",
+      "model": "ergo-1.0",
+      "ap": 39.135999999999996,
+      "pass": 23,
+      "judge": 34.56,
+      "exc": 38.81,
+      "econ": 14.59,
+      "wall_s": 9738.52,
+      "mean_wall_s": 194.7704,
+      "cost_usd": 6.018928,
+      "cache_pct": 89.81154272082495,
+      "loc_ap": 38.57083333333333,
+      "doc_ap": 39.6576923076923,
+      "loc_pass": 11,
+      "doc_pass": 12,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 2.55
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 9,
+          "ap": 56.12142857142857
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 29.4
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 11.169999999999998
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 9,
+          "ap": 62.781818181818174
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 1,
+          "ap": 41.13333333333333
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_opencode_inkling_2_mini",
+      "harness": "opencode",
+      "model": "inkling-2-mini",
+      "ap": 32.058,
+      "pass": 15,
+      "judge": 33.43,
+      "exc": 33.89,
+      "econ": 28.33,
+      "wall_s": 4998.55,
+      "mean_wall_s": 99.971,
+      "cost_usd": 0.75666,
+      "cache_pct": 83.35659652440587,
+      "loc_ap": 32.07083333333333,
+      "doc_ap": 32.04615384615384,
+      "loc_pass": 5,
+      "doc_pass": 10,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 2,
+          "ap": 36.345454545454544
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 14.070000000000002
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 76.39999999999999
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 4.5
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 37.050000000000004
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 37.0625
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_opencode_qwen3_8_27b",
+      "harness": "opencode",
+      "model": "qwen3.8-27b",
+      "ap": 23.162,
+      "pass": 13,
+      "judge": 21.27,
+      "exc": 21.86,
+      "econ": 10.42,
+      "wall_s": 8311.87,
+      "mean_wall_s": 166.2374,
+      "cost_usd": 2.082443,
+      "cache_pct": 92.43696518696508,
+      "loc_ap": 26.766666666666666,
+      "doc_ap": 19.834615384615386,
+      "loc_pass": 7,
+      "doc_pass": 6,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 0.0
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 3,
+          "ap": 19.135714285714283
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 30.975
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 7,
+          "ap": 54.11818181818182
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 4.71
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 0,
+          "ap": 0.0
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_opencode_qwen4_35b_a3b",
+      "harness": "opencode",
+      "model": "qwen4-35b-a3b",
+      "ap": 26.978,
+      "pass": 7,
+      "judge": 35.63,
+      "exc": 24.89,
+      "econ": 16.69,
+      "wall_s": 6771.46,
+      "mean_wall_s": 135.4292,
+      "cost_usd": 0.426801,
+      "cache_pct": 90.39014293862105,
+      "loc_ap": 26.316666666666666,
+      "doc_ap": 27.588461538461537,
+      "loc_pass": 4,
+      "doc_pass": 3,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 2,
+          "ap": 35.06363636363636
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 8.61
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 2,
+          "ap": 53.26666666666667
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 7.875
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 1,
+          "ap": 31.571428571428566
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 2,
+          "ap": 30.474999999999998
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_pi_deepseek_v4_1_flash_1017",
+      "harness": "pi",
+      "model": "deepseek-v4.1-flash-1017",
+      "ap": 58.391999999999996,
+      "pass": 36,
+      "judge": 49.32,
+      "exc": 55.17,
+      "econ": 47.08,
+      "wall_s": 10018.38,
+      "mean_wall_s": 200.36759999999998,
+      "cost_usd": 0.348646,
+      "cache_pct": 93.66330492291638,
+      "loc_ap": 52.99583333333334,
+      "doc_ap": 63.37307692307692,
+      "loc_pass": 17,
+      "doc_pass": 19,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 11,
+          "ap": 69.50909090909092
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 3,
+          "ap": 26.580000000000002
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 80.5
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 8.475
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 12,
+          "ap": 74.18571428571428
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 7,
+          "ap": 71.9
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_pi_ergo_1_0",
+      "harness": "pi",
+      "model": "ergo-1.0",
+      "ap": 36.676,
+      "pass": 20,
+      "judge": 34.46,
+      "exc": 35.42,
+      "econ": 13.11,
+      "wall_s": 9125.43,
+      "mean_wall_s": 182.5086,
+      "cost_usd": 4.68866,
+      "cache_pct": 92.482952529051,
+      "loc_ap": 36.4,
+      "doc_ap": 36.93076923076923,
+      "loc_pass": 9,
+      "doc_pass": 11,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 0.0
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 8,
+          "ap": 50.82142857142857
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 31.0875
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 7,
+          "ap": 56.05454545454545
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 17.169999999999998
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 1,
+          "ap": 28.433333333333334
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_pi_inkling_2_mini",
+      "harness": "pi",
+      "model": "inkling-2-mini",
+      "ap": 33.254,
+      "pass": 13,
+      "judge": 38.09,
+      "exc": 34.09,
+      "econ": 39.66,
+      "wall_s": 3695.33,
+      "mean_wall_s": 73.9066,
+      "cost_usd": 0.414105,
+      "cache_pct": 87.33702920678557,
+      "loc_ap": 28.454166666666666,
+      "doc_ap": 37.684615384615384,
+      "loc_pass": 4,
+      "doc_pass": 9,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 2,
+          "ap": 33.56363636363637
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 13.469999999999999
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 2,
+          "ap": 59.666666666666664
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 18.6
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 42.300000000000004
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 39.14999999999999
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_pi_qwen3_8_27b",
+      "harness": "pi",
+      "model": "qwen3.8-27b",
+      "ap": 27.548000000000002,
+      "pass": 13,
+      "judge": 28.58,
+      "exc": 25.46,
+      "econ": 14.94,
+      "wall_s": 8773.22,
+      "mean_wall_s": 175.46439999999998,
+      "cost_usd": 1.792205,
+      "cache_pct": 95.34820424938573,
+      "loc_ap": 23.608333333333334,
+      "doc_ap": 31.184615384615388,
+      "loc_pass": 5,
+      "doc_pass": 8,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 2,
+          "ap": 25.3
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 12.64
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 2,
+          "ap": 53.96666666666667
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 0.0
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 4,
+          "ap": 36.67142857142857
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 37.175
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_pi_qwen4_35b_a3b",
+      "harness": "pi",
+      "model": "qwen4-35b-a3b",
+      "ap": 42.174,
+      "pass": 15,
+      "judge": 50.29,
+      "exc": 40.48,
+      "econ": 35.23,
+      "wall_s": 7174.54,
+      "mean_wall_s": 143.4908,
+      "cost_usd": 0.368631,
+      "cache_pct": 87.38645369683506,
+      "loc_ap": 36.19583333333333,
+      "doc_ap": 47.69230769230769,
+      "loc_pass": 5,
+      "doc_pass": 10,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 1,
+          "ap": 34.45454545454546
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 27.1
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 72.89999999999999
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 6.45
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 57.3
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 51.49999999999999
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_qwencode_deepseek_v4_1_flash_1017",
+      "harness": "qwen-code",
+      "model": "deepseek-v4.1-flash-1017",
+      "ap": 45.97,
+      "pass": 23,
+      "judge": 45.95,
+      "exc": 41.73,
+      "econ": 26.22,
+      "wall_s": 18715.04,
+      "mean_wall_s": 374.30080000000004,
+      "cost_usd": 0.589397,
+      "cache_pct": 93.29455387496206,
+      "loc_ap": 43.487500000000004,
+      "doc_ap": 48.26153846153846,
+      "loc_pass": 12,
+      "doc_pass": 11,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 8,
+          "ap": 57.34545454545455
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 2,
+          "ap": 24.950000000000003
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 2,
+          "ap": 54.46666666666666
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 1,
+          "ap": 39.4
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 51.642857142857146
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 46.775000000000006
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_qwencode_ergo_1_0",
+      "harness": "qwen-code",
+      "model": "ergo-1.0",
+      "ap": 34.518,
+      "pass": 15,
+      "judge": 37.53,
+      "exc": 33.07,
+      "econ": 8.34,
+      "wall_s": 19474.88,
+      "mean_wall_s": 389.49760000000003,
+      "cost_usd": 10.268866,
+      "cache_pct": 90.48529117644178,
+      "loc_ap": 40.53333333333334,
+      "doc_ap": 28.965384615384615,
+      "loc_pass": 8,
+      "doc_pass": 7,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "T-Bench": {
+          "n": 4,
+          "pass": 1,
+          "ap": 18.475
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 3,
+          "ap": 26.057142857142853
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 39.3
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 5,
+          "ap": 47.00909090909091
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 20.580000000000002
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 83.30000000000001
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_qwencode_inkling_2_mini",
+      "harness": "qwen-code",
+      "model": "inkling-2-mini",
+      "ap": 25.496,
+      "pass": 10,
+      "judge": 29.16,
+      "exc": 26.71,
+      "econ": 18.07,
+      "wall_s": 17263.66,
+      "mean_wall_s": 345.2732,
+      "cost_usd": 1.109701,
+      "cache_pct": 89.41150162212898,
+      "loc_ap": 39.104166666666664,
+      "doc_ap": 12.934615384615386,
+      "loc_pass": 7,
+      "doc_pass": 3,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 3,
+          "ap": 40.554545454545455
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 25.18
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 80.2
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 8.7
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 2,
+          "ap": 13.814285714285713
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 1,
+          "ap": 13.5125
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_qwencode_qwen3_8_27b",
+      "harness": "qwen-code",
+      "model": "qwen3.8-27b",
+      "ap": 27.971999999999998,
+      "pass": 9,
+      "judge": 34.62,
+      "exc": 28.83,
+      "econ": 7.18,
+      "wall_s": 23302.56,
+      "mean_wall_s": 466.05120000000005,
+      "cost_usd": 4.512334,
+      "cache_pct": 93.30295042498398,
+      "loc_ap": 38.37916666666667,
+      "doc_ap": 18.365384615384617,
+      "loc_pass": 7,
+      "doc_pass": 2,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 24.0
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 2,
+          "ap": 18.935714285714283
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 0,
+          "ap": 14.55
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 4,
+          "ap": 43.345454545454544
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 21.06
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 77.89999999999999
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_qwencode_qwen4_35b_a3b",
+      "harness": "qwen-code",
+      "model": "qwen4-35b-a3b",
+      "ap": 38.955999999999996,
+      "pass": 14,
+      "judge": 46.26,
+      "exc": 36.32,
+      "econ": 26.43,
+      "wall_s": 16421.02,
+      "mean_wall_s": 328.42040000000003,
+      "cost_usd": 0.617762,
+      "cache_pct": 88.57415789782121,
+      "loc_ap": 38.4375,
+      "doc_ap": 39.434615384615384,
+      "loc_pass": 6,
+      "doc_pass": 8,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 2,
+          "ap": 36.48181818181818
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 28.089999999999996
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 80.10000000000001
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 10.65
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 4,
+          "ap": 44.49285714285714
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 44.975
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_tfcv4b_deepseek_v4_1_flash_1017",
+      "harness": "tfc-v4b",
+      "model": "deepseek-v4.1-flash-1017",
+      "ap": 47.906000000000006,
+      "pass": 28,
+      "judge": 42.51,
+      "exc": 46.76,
+      "econ": 26.93,
+      "wall_s": 18004.13,
+      "mean_wall_s": 360.0826,
+      "cost_usd": 0.715554,
+      "cache_pct": 94.44732999837292,
+      "loc_ap": 37.56666666666667,
+      "doc_ap": 57.45,
+      "loc_pass": 10,
+      "doc_pass": 18,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 6,
+          "ap": 47.1
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 13.66
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 82.3
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 16.2
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 13,
+          "ap": 74.87857142857142
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 5,
+          "ap": 47.575
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_tfcv4b_ergo_1_0",
+      "harness": "tfc-v4b",
+      "model": "ergo-1.0",
+      "ap": 37.426,
+      "pass": 20,
+      "judge": 35.71,
+      "exc": 37.86,
+      "econ": 8.78,
+      "wall_s": 18951.45,
+      "mean_wall_s": 379.029,
+      "cost_usd": 9.621524,
+      "cache_pct": 91.4489743119128,
+      "loc_ap": 41.4,
+      "doc_ap": 33.7576923076923,
+      "loc_pass": 9,
+      "doc_pass": 11,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 21.07
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 5,
+          "ap": 48.83636363636364
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 81.89999999999999
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 1,
+          "ap": 18.775
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 35.785714285714285
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 37.7
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_tfcv4b_inkling_2_mini",
+      "harness": "tfc-v4b",
+      "model": "inkling-2-mini",
+      "ap": 26.658,
+      "pass": 12,
+      "judge": 28.43,
+      "exc": 28.77,
+      "econ": 16.66,
+      "wall_s": 9940.06,
+      "mean_wall_s": 198.8012,
+      "cost_usd": 1.266484,
+      "cache_pct": 83.82640104460435,
+      "loc_ap": 33.78333333333333,
+      "doc_ap": 20.08076923076923,
+      "loc_pass": 5,
+      "doc_pass": 7,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 2,
+          "ap": 38.009090909090915
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 16.890000000000004
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 74.60000000000001
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 4,
+          "ap": 21.54285714285714
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 0.525
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 27.3
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_tfcv4b_qwen3_8_27b",
+      "harness": "tfc-v4b",
+      "model": "qwen3.8-27b",
+      "ap": 30.59,
+      "pass": 13,
+      "judge": 33.65,
+      "exc": 30.68,
+      "econ": 7.96,
+      "wall_s": 18450.32,
+      "mean_wall_s": 369.0064,
+      "cost_usd": 7.048205,
+      "cache_pct": 90.75859610573234,
+      "loc_ap": 31.116666666666664,
+      "doc_ap": 30.103846153846156,
+      "loc_pass": 4,
+      "doc_pass": 9,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 35.378571428571426
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 7.275
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 32.2875
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 3,
+          "ap": 41.37272727272727
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 20.310000000000002
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 1,
+          "ap": 29.53333333333333
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_tfcv4b_qwen4_35b_a3b",
+      "harness": "tfc-v4b",
+      "model": "qwen4-35b-a3b",
+      "ap": 38.708,
+      "pass": 16,
+      "judge": 43.18,
+      "exc": 39.5,
+      "econ": 28.24,
+      "wall_s": 10053.97,
+      "mean_wall_s": 201.0794,
+      "cost_usd": 0.644547,
+      "cache_pct": 82.37990610543564,
+      "loc_ap": 36.19583333333333,
+      "doc_ap": 41.026923076923076,
+      "loc_pass": 5,
+      "doc_pass": 11,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 1,
+          "ap": 33.336363636363636
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 25.630000000000003
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 81.9
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 20.625
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 41.357142857142854
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 5,
+          "ap": 50.650000000000006
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_tfcv4c_deepseek_v4_1_flash_1017",
+      "harness": "tfc-v4c",
+      "model": "deepseek-v4.1-flash-1017",
+      "ap": 48.888000000000005,
+      "pass": 27,
+      "judge": 45.48,
+      "exc": 47.05,
+      "econ": 26.51,
+      "wall_s": 18729.64,
+      "mean_wall_s": 374.5928,
+      "cost_usd": 0.894227,
+      "cache_pct": 90.71370400030494,
+      "loc_ap": 47.2125,
+      "doc_ap": 50.434615384615384,
+      "loc_pass": 12,
+      "doc_pass": 15,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 6.9
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 11,
+          "ap": 67.25714285714285
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 42.7625
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 9,
+          "ap": 62.78181818181818
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 18.99
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 84.2
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_tfcv4c_ergo_1_0",
+      "harness": "tfc-v4c",
+      "model": "ergo-1.0",
+      "ap": 41.008,
+      "pass": 20,
+      "judge": 41.68,
+      "exc": 38.56,
+      "econ": 9.01,
+      "wall_s": 17752.21,
+      "mean_wall_s": 355.0442,
+      "cost_usd": 12.332524,
+      "cache_pct": 81.43287637386496,
+      "loc_ap": 42.325,
+      "doc_ap": 39.79230769230769,
+      "loc_pass": 9,
+      "doc_pass": 11,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 5,
+          "ap": 50.690909090909095
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 22.000000000000004
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 79.4
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 7.2
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 7,
+          "ap": 47.87857142857143
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 41.93750000000001
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_tfcv4c_inkling_2_mini",
+      "harness": "tfc-v4c",
+      "model": "inkling-2-mini",
+      "ap": 32.318000000000005,
+      "pass": 13,
+      "judge": 36.53,
+      "exc": 34.34,
+      "econ": 17.42,
+      "wall_s": 11296.12,
+      "mean_wall_s": 225.9224,
+      "cost_usd": 2.118513,
+      "cache_pct": 70.54669889465251,
+      "loc_ap": 36.295833333333334,
+      "doc_ap": 28.646153846153844,
+      "loc_pass": 5,
+      "doc_pass": 8,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 2,
+          "ap": 39.127272727272725
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 21.779999999999998
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 74.3
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 5.4
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 4,
+          "ap": 29.685714285714287
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 4,
+          "ap": 38.45
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_tfcv4c_qwen3_8_27b",
+      "harness": "tfc-v4c",
+      "model": "qwen3.8-27b",
+      "ap": 34.414,
+      "pass": 14,
+      "judge": 38.69,
+      "exc": 31.79,
+      "econ": 8.73,
+      "wall_s": 17555.16,
+      "mean_wall_s": 351.1032,
+      "cost_usd": 7.788603,
+      "cache_pct": 82.7833424257797,
+      "loc_ap": 36.550000000000004,
+      "doc_ap": 32.44230769230769,
+      "loc_pass": 6,
+      "doc_pass": 8,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 4,
+          "ap": 46.18181818181818
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 19.23
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 2,
+          "ap": 58.96666666666667
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 2.85
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 6,
+          "ap": 42.83571428571429
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 2,
+          "ap": 29.05
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_tfcv4c_qwen4_35b_a3b",
+      "harness": "tfc-v4c",
+      "model": "qwen4-35b-a3b",
+      "ap": 38.728,
+      "pass": 17,
+      "judge": 41.88,
+      "exc": 40.39,
+      "econ": 29.48,
+      "wall_s": 12234.07,
+      "mean_wall_s": 244.6814,
+      "cost_usd": 0.793743,
+      "cache_pct": 76.96298042914407,
+      "loc_ap": 39.92916666666667,
+      "doc_ap": 37.61923076923077,
+      "loc_pass": 7,
+      "doc_pass": 10,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 4,
+          "ap": 45.11818181818182
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 27.759999999999998
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 2,
+          "ap": 61.46666666666666
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 15.975
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 7,
+          "ap": 41.707142857142856
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 41.2875
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_zcode_deepseek_v4_1_flash_1017",
+      "harness": "zcode",
+      "model": "deepseek-v4.1-flash-1017",
+      "ap": 53.928000000000004,
+      "pass": 30,
+      "judge": 49.88,
+      "exc": 49.58,
+      "econ": 30.48,
+      "wall_s": 18362.13,
+      "mean_wall_s": 367.24260000000004,
+      "cost_usd": 0.600518,
+      "cache_pct": 95.18404197467312,
+      "loc_ap": 52.12083333333334,
+      "doc_ap": 55.59615384615385,
+      "loc_pass": 17,
+      "doc_pass": 13,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 11,
+          "ap": 69.94545454545454
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 3,
+          "ap": 23.130000000000003
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 83.39999999999999
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 32.7
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 8,
+          "ap": 62.714285714285715
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 5,
+          "ap": 54.58749999999999
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_zcode_ergo_1_0",
+      "harness": "zcode",
+      "model": "ergo-1.0",
+      "ap": 43.958,
+      "pass": 22,
+      "judge": 43.93,
+      "exc": 41.88,
+      "econ": 9.85,
+      "wall_s": 18835.63,
+      "mean_wall_s": 376.7126,
+      "cost_usd": 9.507083,
+      "cache_pct": 92.0416046945856,
+      "loc_ap": 49.24166666666667,
+      "doc_ap": 39.080769230769235,
+      "loc_pass": 13,
+      "doc_pass": 9,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 23.35
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 9,
+          "ap": 64.14545454545454
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 80.9
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 12.3
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 7,
+          "ap": 51.09285714285714
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 2,
+          "ap": 31.45
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_zcode_inkling_2_mini",
+      "harness": "zcode",
+      "model": "inkling-2-mini",
+      "ap": 28.71,
+      "pass": 12,
+      "judge": 31.85,
+      "exc": 29.78,
+      "econ": 14.23,
+      "wall_s": 17155.88,
+      "mean_wall_s": 343.11760000000004,
+      "cost_usd": 1.170705,
+      "cache_pct": 81.47333241071523,
+      "loc_ap": 35.7875,
+      "doc_ap": 22.176923076923078,
+      "loc_pass": 6,
+      "doc_pass": 6,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 2,
+          "ap": 37.51818181818182
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 1,
+          "ap": 21.07
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 78.50000000000001
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 6.6
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 3,
+          "ap": 20.74285714285714
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 32.475
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_zcode_qwen3_8_27b",
+      "harness": "zcode",
+      "model": "qwen3.8-27b",
+      "ap": 37.71,
+      "pass": 18,
+      "judge": 38.85,
+      "exc": 37.74,
+      "econ": 13.16,
+      "wall_s": 19026.47,
+      "mean_wall_s": 380.5294,
+      "cost_usd": 3.572668,
+      "cache_pct": 94.64943797090551,
+      "loc_ap": 40.708333333333336,
+      "doc_ap": 34.94230769230769,
+      "loc_pass": 8,
+      "doc_pass": 10,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 4.125
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 7,
+          "ap": 44.98571428571428
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 3,
+          "ap": 32.775
+        },
+        "BCB": {
+          "n": 11,
+          "pass": 5,
+          "ap": 47.30909090909092
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 20.4
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 84.2
+        }
+      }
+    },
+    {
+      "run_id": "sage50_v2_zcode_qwen4_35b_a3b",
+      "harness": "zcode",
+      "model": "qwen4-35b-a3b",
+      "ap": 36.312,
+      "pass": 12,
+      "judge": 44.52,
+      "exc": 33.69,
+      "econ": 19.42,
+      "wall_s": 16347.29,
+      "mean_wall_s": 326.9458,
+      "cost_usd": 0.763781,
+      "cache_pct": 85.07291932723321,
+      "loc_ap": 40.979166666666664,
+      "doc_ap": 32.003846153846155,
+      "loc_pass": 7,
+      "doc_pass": 5,
+      "loc_wall_s": 0.0,
+      "doc_wall_s": 0.0,
+      "families": {
+        "BCB": {
+          "n": 11,
+          "pass": 4,
+          "ap": 45.47272727272727
+        },
+        "SciCode": {
+          "n": 10,
+          "pass": 0,
+          "ap": 24.389999999999997
+        },
+        "LCB": {
+          "n": 3,
+          "pass": 3,
+          "ap": 79.8
+        },
+        "T-Bench": {
+          "n": 4,
+          "pass": 0,
+          "ap": 7.875
+        },
+        "SWE-Verified": {
+          "n": 14,
+          "pass": 3,
+          "ap": 40.17857142857143
+        },
+        "SWE-Poly": {
+          "n": 8,
+          "pass": 2,
+          "ap": 29.762500000000003
+        }
+      }
+    }
+  ]
+}

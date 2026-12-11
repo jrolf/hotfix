@@ -30,6 +30,9 @@
 //     pendingUi            { requestId: extension_ui_request } dialogs Pi is blocked on
 //     notices              recent notices (also appended into `items` as kind "notice")
 //     terminal             { requestId: {command, output, done, exitCode} } direct bash runs
+//     decisions, plans, turnResults, failures, meta
+//                          hotfix_decision / hotfix_plan / hotfix_turn_result /
+//                          turn_failure, plus mode, model, thinking, theme, harness_switch
 
 export function newAgent(summary) {
   return {
@@ -49,6 +52,11 @@ export function newAgent(summary) {
     pendingUi: {},
     uiStatus: {},
     terminal: {},
+    decisions: [],
+    plans: [],
+    turnResults: [],
+    failures: [],
+    meta: { mode: "", model: "", thinking: "", theme: "", harnessSwitch: null },
     compacting: false,
     retry: null,
     exit: null,
@@ -470,7 +478,8 @@ export function applyEvent(agent, event, now = Date.now()) {
       break;
 
     case "thinking_level_changed":
-      agent.pi = Object.assign({}, agent.pi || {}, { thinkingLevel: event.level });
+      agent.pi = Object.assign({}, agent.pi || {}, { thinkingLevel: event.level || event.thinking_level });
+      agent.meta.thinking = event.level || event.thinking_level || "";
       break;
 
     case "compaction_start":
@@ -545,6 +554,57 @@ export function applyEvent(agent, event, now = Date.now()) {
     case "tfc_verifier_gate":
     case "hotfix_verifier_gate":
       agent.tfc.verifierGates.push(Object.assign({}, event));
+      break;
+
+    case "hotfix_decision":
+      agent.decisions.push(Object.assign({}, event));
+      addItem(agent, {
+        kind: "custom",
+        customType: "decision",
+        text: event.summary || event.reason || event.decision || "",
+      });
+      break;
+
+    case "hotfix_plan":
+    case "tfc_plan":
+      agent.plans.push(Object.assign({}, event));
+      addItem(agent, {
+        kind: "custom",
+        customType: "plan",
+        text: event.markdown || event.title || "",
+      });
+      break;
+
+    case "hotfix_turn_result":
+      agent.turnResults.push(Object.assign({}, event));
+      break;
+
+    case "hotfix_user_message":
+      addItem(agent, { kind: "user", text: event.text || event.message || "", images: 0, timestamp: now });
+      break;
+
+    case "mode_changed":
+      agent.meta.mode = event.mode || "";
+      break;
+
+    case "model_changed":
+      agent.meta.model = event.model || event.model_id || "";
+      break;
+
+    case "theme_changed":
+      agent.meta.theme = event.theme || event.theme_id || "";
+      break;
+
+    case "harness_switch":
+      agent.meta.harnessSwitch = {
+        target: event.target || "",
+        sessionId: event.sessionId || "",
+      };
+      addNotice(agent, "info", "Switched Hotfix runtime" + (event.target ? " to " + event.target : "") + ".");
+      break;
+
+    case "turn_failure":
+      agent.failures.push(Object.assign({}, event.failure || event));
       break;
 
     default:

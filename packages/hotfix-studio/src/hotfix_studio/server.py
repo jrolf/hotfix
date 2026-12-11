@@ -11,7 +11,16 @@ import sys
 import threading
 from urllib.parse import parse_qs, urlparse
 
-from hotfix_studio import arena, catalog, control_room, gateway, session_hub, terminal_mgr, vault_bridge, workspace_fs
+from hotfix_harness.onboarding import (
+    activate_openrouter_key,
+    list_local_provider_options,
+    save_custom_local_provider,
+    verify_provider_connection,
+)
+from hotfix_harness.conversation.themes import theme_catalog
+from hotfix_harness.sovereignty.credentials import save_credential
+
+from hotfix_studio import arena, catalog, control_room, editor_ops, gateway, session_hub, terminal_mgr, vault_bridge, workspace_fs
 
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -33,7 +42,42 @@ class IDEState:
         self._lock = threading.Lock()
         self.workspace_dir = str(Path(initial_workspace).expanduser().resolve())
         self.terminal.set_workspace(self.workspace_dir)
+        self.oauth = {"running": False, "configured": False, "message": "", "auth_url": ""}
         vault_bridge.record_recent_workspace(self.workspace_dir)
+
+    def start_openrouter_oauth(self):
+        """Begin a localhost OpenRouter PKCE flow. The key is saved by the harness helper.
+
+        The returned dict never contains the API key. A second call while a
+        flow is already waiting returns the same status instead of binding
+        another port.
+        """
+        from hotfix_harness.onboarding import run_openrouter_oauth_flow
+
+        if self.oauth.get("running"):
+            return {"ok": True, **self.oauth}
+
+        self.oauth = {
+            "running": True,
+            "configured": False,
+            "message": "Waiting for OpenRouter.",
+            "auth_url": "",
+        }
+
+        def _on_status(url):
+            self.oauth["auth_url"] = str(url or "")
+            self.oauth["message"] = "Finish sign-in in the browser."
+
+        def _worker():
+            result = run_openrouter_oauth_flow(on_status=_on_status, timeout=180, open_browser=True)
+            self.oauth["running"] = False
+            self.oauth["configured"] = bool(result.get("configured"))
+            self.oauth["message"] = str(result.get("message") or "")
+            self.oauth["provider"] = result.get("provider") or ""
+            self.oauth["model"] = result.get("model") or ""
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"ok": True, **self.oauth}
 
     def set_workspace(self, new_workspace):
         resolved = Path(new_workspace).expanduser().resolve()
@@ -202,6 +246,59 @@ def make_handler_class(ide_state):
                 if path == "/api/models":
                     self._send_json(200, {"ok": True, "catalog": catalog.build_public_catalog(probe_local=False)})
                     return
+                if path == "/api/themes":
+                    self._send_json(200, {"ok": True, "themes": theme_catalog()})
+                    return
+                if path == "/api/diagnostics":
+                    self._send_json(200, {"ok": True, "diagnostics": diagnostics_payload(ide_state.workspace_dir)})
+                    return
+                if path == "/api/sessions/events":
+                    query = (qs.get("q") or [""])[0].lower()
+                    kind = (qs.get("type") or [""])[0].lower()
+                    try:
+                        limit = int((qs.get("limit") or ["80"])[0])
+                    except ValueError:
+                        limit = 80
+                    rows = list(reversed(ide_state.event_bus.recent(500)))
+                    matched = []
+                    for event in rows:
+                        blob = json.dumps(event, default=str).lower()
+                        event_type = str(event.get("type") or "")
+                        if kind and kind not in event_type.lower() and kind not in blob:
+                            continue
+                        if query and query not in blob:
+                            continue
+                        matched.append(event)
+                        if len(matched) >= max(1, min(200, limit)):
+                            break
+                    self._send_json(200, {"ok": True, "events": matched})
+                    return
+                if path == "/api/workspace/search":
+                    hits = workspace_fs.search_workspace(
+                        ide_state.workspace_dir,
+                        (qs.get("q") or [""])[0],
+                        max_hits=(qs.get("limit") or ["80"])[0],
+                    )
+                    self._send_json(200, {"ok": True, "hits": hits})
+                    return
+                if path == "/api/workspace/symbols":
+                    symbols = workspace_fs.workspace_symbols(
+                        ide_state.workspace_dir,
+                        query=(qs.get("q") or [""])[0],
+                    )
+                    self._send_json(200, {"ok": True, "symbols": symbols})
+                    return
+                if path == "/api/git/causal_diff":
+                    graph, gates = _latest_graph(ide_state.event_bus)
+                    data = workspace_fs.causal_diff(ide_state.workspace_dir, work_graph=graph, verifier_gates=gates)
+                    self._send_json(200, {"ok": True, **data})
+                    return
+                if path == "/api/checkpoints/list":
+                    self._send_json(200, {"ok": True, "checkpoints": workspace_fs.list_checkpoints(ide_state.workspace_dir)})
+                    return
+                if path == "/api/onboarding/oauth/status":
+                    self._send_json(200, {"ok": True, **ide_state.oauth})
+                    return
                 self._serve_static(path)
             except FileNotFoundError as exc:
                 self._send_json(404, {"ok": False, "error": str(exc)})
@@ -271,8 +368,67 @@ def make_handler_class(ide_state):
                     return
 
                 if path == "/api/checkpoints/create":
-                    cp = workspace_fs.create_checkpoint(ws, label=body.get("label") or "turn")
-                    self._send_json(200, {"ok": True, "checkpoint_id": cp})
+                    label = body.get("label") or "manual"
+                    cp = workspace_fs.create_checkpoint(ws, label=label)
+                    timeline = workspace_fs.record_checkpoint(ws, cp, label=label) if cp else workspace_fs.list_checkpoints(ws)
+                    self._send_json(200, {"ok": True, "checkpoint_id": cp, "checkpoints": timeline})
+                    return
+
+                if path == "/api/onboarding/probe":
+                    options = list_local_provider_options(probe=True, cwd=ws)
+                    public = []
+                    for opt in options:
+                        public.append({
+                            "id": opt.get("provider") or opt.get("id"),
+                            "name": opt.get("name"),
+                            "base_url": opt.get("base_url"),
+                            "ready": bool(opt.get("ready")),
+                            "reachable": bool(opt.get("reachable")),
+                            "default_model": opt.get("default_model") or "",
+                            "detected_models": list(opt.get("detected_models") or [])[:8],
+                        })
+                    self._send_json(200, {"ok": True, "local": public})
+                    return
+
+                if path == "/api/onboarding/verify":
+                    result = verify_provider_connection(
+                        body.get("provider_id") or body.get("provider") or "",
+                        base_url=body.get("base_url") or "",
+                        api_key=body.get("api_key") or "",
+                    )
+                    saved = None
+                    if result.get("ok") and body.get("save"):
+                        saved = _persist_verified_connection(body, result)
+                    public = dict(result)
+                    self._send_json(200, {"ok": True, "verification": public, "saved": saved})
+                    return
+
+                if path == "/api/onboarding/oauth/start":
+                    self._send_json(200, ide_state.start_openrouter_oauth())
+                    return
+
+                if path == "/api/editor/inline_transform":
+                    proposal = editor_ops.propose_inline_transform(
+                        ws,
+                        body.get("path"),
+                        body.get("instruction"),
+                        body.get("start_line") or 1,
+                        body.get("end_line") or body.get("start_line") or 1,
+                        endpoint_id=body.get("endpoint_id") or "",
+                        model_id=body.get("model_id") or "",
+                    )
+                    self._send_json(200, proposal)
+                    return
+
+                if path == "/api/git/apply_hunk":
+                    res = workspace_fs.apply_hunk(
+                        ws,
+                        body.get("path"),
+                        body.get("start_line") or 1,
+                        body.get("end_line") or body.get("start_line") or 1,
+                        body.get("replacement") if body.get("replacement") is not None else "",
+                    )
+                    self._send_json(200, {**res, "git": workspace_fs.get_git_status(ws)})
                     return
 
                 if path == "/api/arena/create":
@@ -437,6 +593,118 @@ def create_server(workspace_dir, port=8765, host="127.0.0.1"):
     handler_cls = make_handler_class(state)
     httpd = ThreadingHTTPServer((host, int(port)), handler_cls)
     return httpd, state
+
+
+def _latest_graph(event_bus):
+    """Pull the newest work graph and verifier gates out of the SSE history."""
+    graph = None
+    gates = []
+    for event in reversed(event_bus.recent(400)):
+        data = event.get("data") or {}
+        inner = data.get("event") if isinstance(data.get("event"), dict) else data
+        etype = str(inner.get("type") or event.get("type") or "")
+        if graph is None and etype in ("hotfix_work_graph", "tfc_work_graph") and inner.get("graph"):
+            graph = inner.get("graph")
+        if etype in ("hotfix_verifier_gate", "tfc_verifier_gate"):
+            gates.append(inner)
+    return graph, gates
+
+
+def _persist_verified_connection(body, verification):
+    """Save a connection the live handshake already accepted. Never returns the key."""
+    provider = str(body.get("provider_id") or body.get("provider") or "").strip()
+    base_url = str(body.get("base_url") or "").strip()
+    api_key = str(body.get("api_key") or "")
+    model_id = str(body.get("model_id") or "default").strip() or "default"
+    if provider == "openrouter" or "openrouter.ai" in base_url:
+        if api_key:
+            activate_openrouter_key(api_key, config={"default_provider": "openrouter", "default_model": model_id})
+        return {"provider": "openrouter", "model": model_id}
+    if base_url:
+        slot = str(body.get("api_key_slot") or "").strip()
+        if api_key and slot:
+            save_credential(slot, api_key)
+        saved = save_custom_local_provider(
+            provider or "local-custom",
+            base_url,
+            model_id,
+            name=str(body.get("name") or ""),
+            api_key_slot=slot,
+        )
+        return saved
+    return {"provider": provider, "models": verification.get("models") or []}
+
+
+def diagnostics_payload(workspace_dir):
+    """Versions and source roots for the Settings environment tab. No secrets."""
+    import sys
+
+    from hotfix_harness import __version__ as harness_version
+    from hotfix_harness.tools.common import coder_package_root, harness_package_root, studio_package_root
+    from hotfix_studio import __version__ as studio_version
+
+    thoughtflow_version = ""
+    try:
+        import thoughtflow
+
+        thoughtflow_version = str(getattr(thoughtflow, "__version__", "") or "")
+    except Exception:
+        thoughtflow_version = ""
+    return {
+        "python": sys.version.split()[0],
+        "studio_version": studio_version,
+        "harness_version": harness_version,
+        "thoughtflow_version": thoughtflow_version,
+        "workspace_dir": str(workspace_dir),
+        "self_root": harness_package_root(),
+        "coder_root": coder_package_root() or "",
+        "studio_root": studio_package_root() or "",
+    }
+
+
+def doctor_report(workspace_dir="."):
+    """Read-only health lines for ``hotfix-studio --doctor``.
+
+    A missing local model server is a warning, not a failure. Python below
+    3.12 is a failure. Secret values are never printed.
+    """
+    import sys
+
+    lines = []
+    ok = True
+    if sys.version_info < (3, 12):
+        lines.append("[FAIL] Python %s is older than 3.12." % sys.version.split()[0])
+        ok = False
+    else:
+        lines.append("[OK] Python %s." % sys.version.split()[0])
+    facts = diagnostics_payload(workspace_dir)
+    lines.append("[OK] hotfix-studio %s, hotfix-harness %s." % (facts["studio_version"], facts["harness_version"]))
+    if facts["studio_root"]:
+        lines.append("[OK] @studio/ %s" % facts["studio_root"])
+    else:
+        lines.append("[WARN] hotfix_studio package root was not found.")
+    try:
+        import socket
+
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        sock.close()
+        lines.append("[OK] Loopback bind is available.")
+    except OSError as exc:
+        lines.append("[FAIL] Cannot bind 127.0.0.1 (%s)." % exc)
+        ok = False
+    room = control_room.snapshot()
+    mlx = room.get("mlx_local") or {}
+    if mlx.get("reachable"):
+        lines.append("[OK] Local MLX on port %s (%s)." % (mlx.get("port"), mlx.get("model") or "no model name"))
+    else:
+        lines.append("[WARN] No MLX server on the configured local port. That is fine if you use a cloud key.")
+    for row in room.get("credentials") or []:
+        if row.get("found"):
+            lines.append("[OK] %s is set (%s)." % (row.get("name"), row.get("source") or "stored"))
+        else:
+            lines.append("[WARN] %s is not set." % row.get("name"))
+    return {"ok": ok, "lines": lines}
 
 
 def self_check(workspace_dir="."):

@@ -9,7 +9,13 @@ import subprocess
 from thoughtflow import TOOL
 
 from hotfix_harness.index.symbols import HIDDEN_HARNESS_META_FILES, SKIP_DIRS, SOURCE_EXTENSIONS, extract_code_outline
-from hotfix_harness.tools.common import ToolError, check_abort, finalize_tool_output, resolve_workspace_path
+from hotfix_harness.tools.common import (
+    EXTERNAL_READ_PREFIXES,
+    ToolError,
+    check_abort,
+    finalize_tool_output,
+    resolve_workspace_path,
+)
 from hotfix_harness.tools.toolchain import ensure_recon_toolchain
 
 
@@ -201,7 +207,7 @@ def make_ast_search_tool(runtime_ctx):
             if not os.path.exists(abs_target):
                 return "Error: path not found: %s" % path
             cap = max(1, min(200, int(max_hits or 60)))
-            is_self = str(rel_label).startswith(("@self", "@coder", "@forge", "~/.hotfix"))
+            is_self = str(rel_label).startswith(EXTERNAL_READ_PREFIXES)
             if is_self:
                 root_real = abs_target if os.path.isdir(abs_target) else os.path.dirname(abs_target)
                 rel_prefix = rel_label if os.path.isdir(abs_target) else os.path.dirname(rel_label)

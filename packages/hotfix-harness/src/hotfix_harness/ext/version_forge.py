@@ -28,7 +28,7 @@ import tempfile
 from hotfix_harness import __version__
 from hotfix_harness.config import hotfix_home, project_root, save_user_settings
 from hotfix_harness.ext.evolution import CONSTITUTIONAL_FROZEN_PATHS, check_constitutional_guard
-from hotfix_harness.tools.common import coder_package_root, harness_package_root
+from hotfix_harness.tools.common import coder_package_root, harness_package_root, studio_package_root
 
 _VERSION_SLUG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,48}$")
 _HASHABLE_EXTS = (".py", ".md", ".json")
@@ -279,6 +279,17 @@ def fork_harness_version(
         if coder_pkg_src:
             shutil.copytree(coder_pkg_src, os.path.join(stage_src_root, "hotfix_coder"), ignore=_ignore_copy_junk)
 
+        # Studio is optional the same way the terminal interface is. A harness-only
+        # process has nothing to copy, and a Studio session forges the browser IDE
+        # beside the engine so test/activate can import both trees.
+        sibling_studio = os.path.join(monorepo_pkgs, "hotfix-studio", "src", "hotfix_studio")
+        live_studio = studio_package_root()
+        studio_pkg_src = live_studio if live_studio and os.path.isdir(live_studio) else ""
+        if not studio_pkg_src and os.path.isdir(sibling_studio):
+            studio_pkg_src = sibling_studio
+        if studio_pkg_src:
+            shutil.copytree(studio_pkg_src, os.path.join(stage_src_root, "hotfix_studio"), ignore=_ignore_copy_junk)
+
         dest_src_root = os.path.join(dest_dir, "src")
         bin_path = os.path.join(dest_dir, "bin", "hotfix")
         harness_bin_path = os.path.join(dest_dir, "bin", "hotfix-harness")
@@ -303,6 +314,7 @@ def fork_harness_version(
             "verified": False,
             "last_test": None,
             "coder_source_root": coder_pkg_src,
+            "studio_source_root": studio_pkg_src,
         }
         stage_manifest_path = os.path.join(stage_dir, "manifest.json")
         with open(stage_manifest_path, "w", encoding="utf-8") as handle:
@@ -424,6 +436,25 @@ def test_harness_version(
     else:
         sc_proc_note = ""
 
+    # Studio is imported only when the forge copied it. A harness-only fork
+    # has no hotfix_studio directory and skips this check.
+    studio_ok = True
+    studio_dir = os.path.join(src_path, "hotfix_studio")
+    if os.path.isdir(studio_dir):
+        studio_proc = subprocess.run(
+            [sys.executable, "-c", "import hotfix_studio"],
+            cwd=dest_dir,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        studio_ok = studio_proc.returncode == 0
+        if not studio_ok:
+            coder_ok = False
+            note = (studio_proc.stderr or studio_proc.stdout or "").strip()[:500]
+            sc_proc_note = (sc_proc_note + " " + note).strip()
+
     tests_ok = True
     test_tail = ""
     tests_dir = os.path.join(dest_dir, "tests")
@@ -448,6 +479,7 @@ def test_harness_version(
         "constitutional_violations": [],
         "self_check_ok": self_check_ok,
         "coder_import_ok": coder_ok,
+        "studio_import_ok": studio_ok,
         "self_check_output": sc_proc_note or (sc_proc.stdout or sc_proc.stderr or "").strip()[:500],
         "tests_ok": tests_ok,
         "test_output": test_tail,

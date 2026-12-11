@@ -3,207 +3,216 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Hotfix Coder - One-Command Terminal Coding Agent</title>
-  <style>
-    :root {
-      --paper: #f7f4ec;
-      --paper-card: #efeadd;
-      --ink: #1e2430;
-      --muted: #5a6270;
-      --slate: #223047;
-      --accent: #1d5fa7;
-      --ok: #1d6f42;
-      --border: #d8d1c1;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: var(--paper);
-      color: var(--ink);
-      line-height: 1.55;
-    }
-    main {
-      max-width: 780px;
-      margin: 0 auto;
-      padding: 56px 24px 72px;
-    }
-    .badge {
-      display: inline-block;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 13px;
-      color: var(--accent);
-      border: 1px solid var(--border);
-      background: var(--paper-card);
-      padding: 4px 10px;
-      border-radius: 6px;
-    }
-    h1 {
-      font-size: 38px;
-      line-height: 1.15;
-      margin: 16px 0 12px;
-      letter-spacing: -0.02em;
-    }
-    .lead {
-      font-size: 18px;
-      color: var(--muted);
-      margin: 0 0 32px;
-    }
-    .card {
-      background: var(--paper-card);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 20px;
-      margin-bottom: 28px;
-    }
-    .tabs {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-bottom: 14px;
-    }
-    .tab {
-      border: 1px solid var(--border);
-      background: var(--paper);
-      color: var(--ink);
-      padding: 6px 12px;
-      border-radius: 6px;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .tab.active {
-      background: var(--slate);
-      color: #fff;
-      border-color: var(--slate);
-    }
-    .cmd-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      background: #171d28;
-      color: #f3efe6;
-      padding: 14px 16px;
-      border-radius: 8px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 14px;
-      overflow-x: auto;
-    }
-    .copy-btn {
-      background: var(--accent);
-      color: #fff;
-      border: 0;
-      border-radius: 6px;
-      padding: 7px 12px;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .steps {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-      gap: 14px;
-      margin: 28px 0;
-    }
-    .step {
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 16px;
-      background: #fbf9f4;
-    }
-    .step strong {
-      display: block;
-      margin-bottom: 6px;
-      color: var(--slate);
-    }
-    code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 0.92em;
-    }
-    footer {
-      margin-top: 40px;
-      font-size: 13px;
-      color: var(--muted);
-      display: flex;
-      gap: 18px;
-      flex-wrap: wrap;
-    }
-    .lead a, footer a { color: var(--accent); text-decoration: none; }
-    .lead a:hover, footer a:hover { text-decoration: underline; }
-  </style>
+  <title>🔥 Hotfix Coder | Frontier Harness for Local &amp; Sovereign Engineering</title>
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <main>
-    <span class="badge">Hotfix Coder · v0.14.1</span>
-    <h1>Install Hotfix Coder in one command.</h1>
-    <p class="lead">Zero Python prerequisites. Installs an isolated Python 3.12 runtime automatically and launches straight into guided OpenRouter or local model setup.</p>
-
-    <section class="card" aria-label="Install Hotfix Coder">
-      <div class="tabs" role="tablist">
-        <button class="tab active" data-cmd="curl -fsSL https://hotfixcoder.com/install.sh | sh">macOS / Linux</button>
-        <button class="tab" data-cmd="irm https://hotfixcoder.com/install.ps1 | iex">Windows (PowerShell)</button>
-        <button class="tab" data-cmd="uv tool install --python 3.12 hotfix-coder">uv tool</button>
-        <button class="tab" data-cmd="brew install jrolf/tap/hotfix">Homebrew</button>
+  <div class="frame">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="index.html">🔥 Hotfix Coder</a>
+        <nav class="nav-links" aria-label="Primary">
+          <a class="active" href="index.html" aria-current="page">Overview</a>
+          <a href="benchmarks.html">Benchmarks<span class="nav-detail"> &amp; CSV</span></a>
+          <a href="architecture.html"><span class="nav-detail">Self-Evolving </span>Kernel</a>
+          <a href="docs.html">CLI<span class="nav-detail"> &amp; Models</span></a>
+        </nav>
+        <div class="nav-end">
+          <a class="trust-chip" href="https://github.com/jrolf/hotfix" target="_blank" rel="noreferrer">GitHub · MIT</a>
+          <a class="trust-chip" href="https://pypi.org/project/hotfix-coder/" target="_blank" rel="noreferrer">PyPI v0.14.2</a>
+        </div>
       </div>
-      <div class="cmd-row">
-        <code id="install-cmd">curl -fsSL https://hotfixcoder.com/install.sh | sh</code>
-        <button class="copy-btn" id="copy-btn" type="button">Copy</button>
+    </header>
+
+    <section class="hero">
+      <div class="hero-main">
+        <span class="eyebrow">PRECISION CODING AGENT<span> · ZERO BLOAT · PURE PYTHON</span></span>
+        <h1>The frontier harness for local &amp; sovereign engineering.</h1>
+        <p class="lead">
+          A pure-Python coding agent built for local and small models. Start with MLX on Apple Silicon or connect to OpenRouter when you need the cloud.
+        </p>
+
+        <div class="install-box" role="group" aria-label="One-command installer">
+          <div class="tab-row" role="group" aria-label="Installation method">
+            <button class="tab" type="button" aria-pressed="true" data-cmd="curl -fsSL https://hotfixcoder.com/install.sh | sh">macOS / Linux</button>
+            <button class="tab" type="button" aria-pressed="false" data-cmd="irm https://hotfixcoder.com/install.ps1 | iex">Windows</button>
+            <button class="tab" type="button" aria-pressed="false" data-cmd="uv tool install --python 3.12 hotfix-coder">uv tool</button>
+            <button class="tab" type="button" aria-pressed="false" data-cmd="brew install jrolf/tap/hotfix">Homebrew</button>
+          </div>
+          <div class="cmd-bar">
+            <span class="cmd-label">Install command</span>
+            <code id="install-cmd" aria-live="polite">curl -fsSL https://hotfixcoder.com/install.sh | sh</code>
+            <button class="copy-btn" id="copy-btn" type="button" aria-live="polite">Copy</button>
+          </div>
+        </div>
+
+        <div class="trust-strip">
+          <a href="https://github.com/jrolf/hotfix" target="_blank" rel="noreferrer">GitHub &rarr;</a>
+          <a href="https://pypi.org/project/hotfix-coder/" target="_blank" rel="noreferrer">PyPI &rarr;</a>
+          <span>MIT License</span>
+        </div>
+        <p class="install-note">After installing, run <code>hotfix</code> for the terminal or <code>hotfix studio</code> for the browser IDE. On a headless machine, install with <code>--without-studio</code>.</p>
+      </div>
+
+      <div class="hero-stats">
+        <div class="stat">
+          <span class="stat-k">Small &amp; Mid-Model Lift</span>
+          <span class="stat-v">#1 of 11 Harnesses</span>
+          <span class="stat-s">Leads ergo-1.0, qwen3.8-27b &amp; inkling-2-mini</span>
+        </div>
+        <div class="stat">
+          <span class="stat-k">Wall-Time Speed</span>
+          <span class="stat-v">2.19x Faster</span>
+          <span class="stat-s">Than zcode: 11.40h vs 24.92h across 250 trials</span>
+        </div>
+        <div class="stat">
+          <span class="stat-k">Runtime Footprint</span>
+          <span class="stat-v">40 MB · 2 Deps</span>
+          <span class="stat-s">thoughtflow + numpy only (AWS Lambda ready)</span>
+        </div>
+        <div class="stat">
+          <span class="stat-k">Containerized Repos</span>
+          <span class="stat-v">74.5 MB Docker</span>
+          <span class="stat-s">python:3.12-slim clean install in 20.29s</span>
+        </div>
       </div>
     </section>
 
-    <section class="steps">
-      <div class="step">
-        <strong>1. Install</strong>
-        Run the command above. It bootstraps <code>uv</code> and Python 3.12 without touching system Python.
+    <section class="band">
+      <div class="band-head">
+        <div>
+          <span class="band-num">01 // THREE ENVIRONMENTS</span>
+          <h2>Terminal speed, Studio craft, embeddable kernel.</h2>
+        </div>
       </div>
-      <div class="step">
-        <strong>2. Run <code>hotfix</code></strong>
-        Launch the full-screen Slate &amp; Warm Paper TUI, or run <code>hotfix doctor</code> to verify your setup.
-      </div>
-      <div class="step">
-        <strong>3. Connect a Model</strong>
-        Click <em>Open openrouter.ai/keys</em> and <em>Paste from Clipboard</em>, or connect a local MLX / vLLM / Ollama server.
+      <div class="cols-3">
+        <div class="cell">
+          <span class="cell-tag">LIGHTWEIGHT TERMINAL</span>
+          <h3>🔥 Hotfix Coder</h3>
+          <p>A fast, lightweight terminal coding environment (<code>hotfix</code> / <code>hfx</code>) with a full-screen TUI, Rich REPL, and guided MLX or OpenRouter setup.</p>
+          <div class="cell-links"><a href="https://pypi.org/project/hotfix-coder/" target="_blank" rel="noreferrer">PyPI &rarr;</a><a href="docs.html">CLI Docs &rarr;</a></div>
+        </div>
+        <div class="cell">
+          <span class="cell-tag">PREMIUM VISUAL ENVIRONMENT</span>
+          <h3>🔥 Hotfix Studio</h3>
+          <p>The premium browser-based coding environment (<code>hotfix studio</code>) with a 4-panel workbench, live diffing, and side-by-side scratch worktree Arena.</p>
+          <div class="cell-links"><a href="https://pypi.org/project/hotfix-studio/" target="_blank" rel="noreferrer">PyPI &rarr;</a><a href="architecture.html">Explore Studio &rarr;</a></div>
+        </div>
+        <div class="cell">
+          <span class="cell-tag">EMBEDDABLE ENGINE</span>
+          <h3>🔥 Hotfix Harness</h3>
+          <p>Pure-Python kernel (<code>thoughtflow</code> + <code>numpy</code> only). Light enough for Docker sandboxes and AWS Lambda serverless instances.</p>
+          <div class="cell-links"><a href="https://pypi.org/project/hotfix-harness/" target="_blank" rel="noreferrer">PyPI &rarr;</a><a href="architecture.html">Footprint &rarr;</a></div>
+        </div>
       </div>
     </section>
 
-    <p class="lead"><a href="https://github.com/jrolf/hotfix">View the source on GitHub</a>. The three libraries live in one repository: <a href="https://github.com/jrolf/hotfix/tree/main/packages/hotfix-coder">hotfix-coder</a>, <a href="https://github.com/jrolf/hotfix/tree/main/packages/hotfix-harness">hotfix-harness</a>, and <a href="https://github.com/jrolf/hotfix/tree/main/packages/hotfix-studio">hotfix-studio</a>.</p>
+    <section class="band">
+      <div class="band-head">
+        <div>
+          <span class="band-num">02 // SELF-EVOLVING BASELINE</span>
+          <h2>Built in pure Python to read, modify, and version itself.</h2>
+        </div>
+      </div>
+      <div class="cols-3">
+        <div class="cell">
+          <span class="cell-tag">BEYOND PI</span>
+          <h3>Stronger Python Baseline</h3>
+          <p>Like Pi, Hotfix is built to be customized. Hotfix uses readable Python rather than TypeScript, so you can modify and version the harness itself.</p>
+        </div>
+        <div class="cell">
+          <span class="cell-tag">SOVEREIGN SILICON</span>
+          <h3>MLX &amp; Local-First</h3>
+          <p>Pre-tuned for Qwen 3.8 and Qwen 4 on Apple Silicon MLX, vLLM, SGLang, llama.cpp, and Ollama. OpenRouter is available when you want cloud scale.</p>
+        </div>
+        <div class="cell">
+          <span class="cell-tag">TRANSPARENCY</span>
+          <h3>Zero Black Boxes</h3>
+          <p>MIT licensed. Every line of the harness, TUI, and Studio is inspectable on GitHub and published cleanly to PyPI.</p>
+        </div>
+      </div>
+    </section>
 
-    <p class="lead">To remove the program and keep chats and keys, run the <a href="/uninstall.sh">uninstall script</a> with <code>--yes</code>. Add <code>--purge</code> to delete <code>~/.hotfix</code> so the next install starts clean. <code>uv</code> and Python stay installed.</p>
+    <section class="band">
+      <div class="band-head">
+        <div>
+          <span class="band-num">03 // VERIFIED PERFORMANCE</span>
+          <h2>Faster runs, lower spend, built for real containerized repos.</h2>
+        </div>
+        <a href="benchmarks.html">Interactive Matrix &amp; CSV Download &rarr;</a>
+      </div>
+      <div class="table-wrap table-cards">
+        <table>
+          <thead><tr><th>Harness</th><th>Wall Time (250 trials)</th><th>Pooled Spend</th><th>#1 Model Wins (of 5)</th><th>Runtime</th></tr></thead>
+          <tbody>
+            <tr class="hl"><td data-label="Harness"><code>hotfix (hfx-v7a)</code></td><td data-label="Wall time">11.40h</td><td data-label="Pooled spend">$13.04</td><td data-label="#1 model wins">3 / 5 (ergo, qwen3.8, inkling)</td><td data-label="Runtime">Pure Python (2 deps)</td></tr>
+            <tr><td data-label="Harness"><code>zcode</code></td><td data-label="Wall time">24.92h</td><td data-label="Pooled spend">$15.61</td><td data-label="#1 model wins">0 / 5</td><td data-label="Runtime">Node / TS</td></tr>
+            <tr><td data-label="Harness"><code>pi</code></td><td data-label="Wall time">10.77h</td><td data-label="Pooled spend">$7.61</td><td data-label="#1 model wins">1 / 5 (deepseek-v4.1-flash)</td><td data-label="Runtime">Node / TS</td></tr>
+            <tr><td data-label="Harness"><code>codex</code></td><td data-label="Wall time">13.34h</td><td data-label="Pooled spend">$15.73</td><td data-label="#1 model wins">1 / 5 (qwen4-35b-a3b)</td><td data-label="Runtime">Rust / Node</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
 
-    <footer>
-      <a href="https://pypi.org/project/hotfix-coder/">PyPI</a>
-      <a href="https://github.com/jrolf/hotfix">Source on GitHub</a>
-      <a href="/install.sh">install.sh</a>
-      <a href="/install.ps1">install.ps1</a>
-      <a href="/uninstall.sh">uninstall.sh</a>
-      <a href="/uninstall.ps1">uninstall.ps1</a>
-      <a href="/version.json">version.json</a>
+    <footer class="foot">
+      <div>🔥 Hotfix Coder · MIT License · <a href="https://github.com/jrolf/hotfix" target="_blank" rel="noreferrer">GitHub</a> · <a href="https://pypi.org/project/hotfix-coder/" target="_blank" rel="noreferrer">PyPI</a></div>
+      <div class="foot-links">
+        <a href="benchmarks.html">Benchmarks</a>
+        <a href="architecture.html">Architecture</a>
+        <a href="docs.html">CLI &amp; Models</a>
+        <a href="/install.sh">install.sh</a>
+        <a href="/uninstall.sh">uninstall.sh</a>
+        <a href="/version.json">version.json</a>
+      </div>
     </footer>
-  </main>
+  </div>
 
   <script>
     const tabs = document.querySelectorAll(".tab");
     const cmdEl = document.getElementById("install-cmd");
     const copyBtn = document.getElementById("copy-btn");
-
+    let copyReset;
+    // Break at URL path separators when space is tight, but keep the protocol
+    // and pipe target intact. These elements do not change the copied text.
+    function showCommand(command) {
+      const [body, pipe] = command.split(/(?= \| )/);
+      cmdEl.textContent = "";
+      body.split(/(?<=[^:/]\/)(?!\/)/).forEach((piece, index) => {
+        if (index > 0) cmdEl.append(document.createElement("wbr"));
+        cmdEl.append(piece);
+      });
+      if (pipe) {
+        cmdEl.append(" ");
+        const pipeTarget = document.createElement("span");
+        pipeTarget.textContent = pipe.slice(1);
+        cmdEl.append(pipeTarget);
+      }
+    }
+    showCommand(cmdEl.textContent);
     tabs.forEach((btn) => {
       btn.addEventListener("click", () => {
-        tabs.forEach((t) => t.classList.remove("active"));
-        btn.classList.add("active");
-        cmdEl.textContent = btn.dataset.cmd;
+        tabs.forEach((tab) => {
+          tab.setAttribute("aria-pressed", String(tab === btn));
+        });
+        showCommand(btn.dataset.cmd);
+        clearTimeout(copyReset);
         copyBtn.textContent = "Copy";
       });
     });
-
     copyBtn.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(cmdEl.textContent);
-        copyBtn.textContent = "Copied!";
-        setTimeout(() => { copyBtn.textContent = "Copy"; }, 1800);
-      } catch (_err) {
-        copyBtn.textContent = "Select & Copy";
+        copyBtn.textContent = "Copied";
+        clearTimeout(copyReset);
+        copyReset = setTimeout(() => { copyBtn.textContent = "Copy"; }, 1800);
+      } catch (_) {
+        // If clipboard access is blocked, select the command for manual copy.
+        const range = document.createRange();
+        range.selectNodeContents(cmdEl);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        copyBtn.textContent = "Selected";
       }
     });
   </script>

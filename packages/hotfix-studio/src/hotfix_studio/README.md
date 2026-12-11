@@ -6,7 +6,8 @@ Hotfix Studio is a loopback-only browser IDE daemon. The package serves static a
 
 | Module | Role |
 | --- | --- |
-| [`cli.py`](cli.py) | `hotfix-studio` entry: bind loopback, open browser, `--self-check` JSON health. |
+| [`cli.py`](cli.py) | `hotfix-studio` entry: bind loopback, open browser, `--self-check`, and `--doctor`. |
+| [`editor_ops.py`](editor_ops.py) | Cmd+K inline rewrite. Returns a diff and does not write the file. |
 | [`server.py`](server.py) | Threading HTTP server, CSRF `hfx_*` tokens, `/api/*` routes. |
 | [`session_hub.py`](session_hub.py) | Hotfix / Pi JSONL, ACP, and task drivers plus Arena slot hubs. |
 | [`gateway.py`](gateway.py) | Loopback LLM proxy with budget guard and SSE telemetry. |

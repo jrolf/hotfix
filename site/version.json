@@ -1,6 +1,6 @@
 {
   "name": "hotfix-coder",
-  "version": "0.14.1",
+  "version": "0.14.2",
   "python": ">=3.12",
   "install": {
     "unix": "curl -fsSL https://hotfixcoder.com/install.sh | sh",

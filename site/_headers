@@ -14,6 +14,14 @@
   Content-Type: text/plain; charset=utf-8
   Cache-Control: public, max-age=300
 
+/data/sage50_v1_matrix.csv
+  Content-Type: text/csv; charset=utf-8
+  Cache-Control: public, max-age=300
+
+/data/sage50_v1_matrix.json
+  Content-Type: application/json; charset=utf-8
+  Cache-Control: public, max-age=300
+
 /version.json
   Content-Type: application/json; charset=utf-8
   Cache-Control: public, max-age=300

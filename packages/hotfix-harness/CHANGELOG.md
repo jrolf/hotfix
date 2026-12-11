@@ -1,5 +1,12 @@
 # Changelog (`hotfix-harness`)
 
+## [0.14.2] - 2026-12-11
+
+### Added
+
+- Shared model handshake helpers (`verify_provider_connection`, local probes, OpenRouter PKCE, and `classify_turn_failure`) now live in `hotfix_harness.onboarding` so Studio and Coder use one implementation.
+- `@studio/` is a read-only package alias next to `@self/` and `@coder/`. The version forge copies `hotfix_studio` into a fork and imports it on test. `theme_catalog()` exposes the twelve conversation palettes for the browser.
+
 ## [0.14.0] - 2026-12-11
 
 ### Added

@@ -2,6 +2,14 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [0.14.2] - 2026-12-11
+
+### Added
+
+- **Studio by default (`hotfix-coder` 0.14.2)**: a standard install includes Hotfix Studio. `hotfix studio` opens the browser IDE. Headless machines pass `--without-studio` to the installer.
+- **Shared onboarding handshake & `@studio/` (`hotfix-harness` 0.14.2)**: moved provider verification, local probes, OpenRouter PKCE, and turn-failure classification into `hotfix_harness.onboarding` (re-exported by `hotfix_coder.onboarding`), added `@studio/` read-only package alias, and exposed `theme_catalog()`.
+- **Studio parity UI & CodeMirror 6 (`hotfix-studio` 0.14.2)**: added Connect Model, tabbed Settings drawer, CodeMirror 6 editor, causal diff review, checkpoint timeline, and `hotfix-studio --doctor`.
+
 ## [0.14.1] - 2026-12-11
 
 ### Added

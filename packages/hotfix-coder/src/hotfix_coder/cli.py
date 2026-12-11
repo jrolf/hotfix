@@ -71,7 +71,10 @@ def _dispatch_studio(rest):
     try:
         from hotfix_studio.cli import main as studio_main
     except ImportError:
-        sys.stderr.write('Install studio support: pip install "hotfix-coder[studio]"\n')
+        sys.stderr.write(
+            "Hotfix Studio is not installed (likely opted out with --without-studio). "
+            "Install it with: pip install hotfix-studio\n"
+        )
         return 1
     return studio_main(rest)
 

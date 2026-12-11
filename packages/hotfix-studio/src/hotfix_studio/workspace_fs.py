@@ -1,5 +1,7 @@
 """Path-jailed workspace filesystem, git helpers, and checkpoints."""
 
+import difflib
+import json
 import os
 from pathlib import Path
 import re
@@ -96,17 +98,46 @@ def list_file_tree(workspace_dir, max_entries=1200):
     }
 
 
+_PY_SYMBOL_RE = re.compile(r"^\s*(async\s+def|def|class)\s+([A-Za-z_][A-Za-z0-9_]*)")
+_JS_SYMBOL_RE = re.compile(
+    r"^\s*(?:export\s+)?(?:async\s+)?(?:function\*?|class)\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
+_GO_SYMBOL_RE = re.compile(r"^func\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_]*)")
+_RS_SYMBOL_RE = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:fn|struct|enum|trait)\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
+_SYMBOL_BY_EXT = {
+    ".js": _JS_SYMBOL_RE,
+    ".jsx": _JS_SYMBOL_RE,
+    ".ts": _JS_SYMBOL_RE,
+    ".tsx": _JS_SYMBOL_RE,
+    ".mjs": _JS_SYMBOL_RE,
+    ".go": _GO_SYMBOL_RE,
+    ".rs": _RS_SYMBOL_RE,
+}
+_SOURCE_EXTENSIONS = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".go", ".rs", ".md", ".css", ".html", ".json"}
+
+
 def extract_outline(rel_path, content):
+    """Return symbol rows ``{kind, name, line}`` for one source file.
+
+    Python keeps ``fn`` / ``class``. Other languages report ``symbol``. The
+    scan stops at 120 symbols so a generated file cannot flood the outline.
+    """
     symbols = []
     ext = Path(rel_path).suffix.lower()
     lines = str(content or "").splitlines()
-    py_re = re.compile(r"^\s*(async\s+def|def|class)\s+([A-Za-z_][A-Za-z0-9_]*)")
+    pattern = _SYMBOL_BY_EXT.get(ext)
     for line_no, line in enumerate(lines[:3000], start=1):
         if ext == ".py":
-            m = py_re.match(line)
-            if m:
-                kind = "class" if m.group(1) == "class" else "fn"
-                symbols.append({"kind": kind, "name": m.group(2), "line": line_no})
+            match = _PY_SYMBOL_RE.match(line)
+            if match:
+                kind = "class" if match.group(1) == "class" else "fn"
+                symbols.append({"kind": kind, "name": match.group(2), "line": line_no, "path": rel_path})
+        elif pattern is not None:
+            match = pattern.match(line)
+            if match:
+                symbols.append({"kind": "symbol", "name": match.group(1), "line": line_no, "path": rel_path})
         if len(symbols) >= 120:
             break
     return symbols
@@ -330,3 +361,280 @@ def create_scratch_sandbox():
     _run_git(ws, ["add", "."])
     _run_git(ws, ["commit", "-q", "-m", "Initial scratch sandbox"])
     return str(ws.resolve())
+
+
+def _checkpoint_store_path():
+    """Return the Studio checkpoint ledger under the Hotfix home.
+
+    The ledger is not inside the workspace, so a snapshot of the user's repo
+    does not record the IDE's own timeline.
+    """
+    from hotfix_harness.config import hotfix_home
+
+    folder = os.path.join(hotfix_home(), "studio")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    return os.path.join(folder, "checkpoints.json")
+
+
+def _load_checkpoint_ledger():
+    path = _checkpoint_store_path()
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_checkpoint_ledger(ledger):
+    path = _checkpoint_store_path()
+    temp = path + ".tmp"
+    with open(temp, "w", encoding="utf-8") as handle:
+        json.dump(ledger, handle, indent=2)
+    os.replace(temp, path)
+
+
+def record_checkpoint(workspace_dir, checkpoint_id, label="turn"):
+    """Append one checkpoint id to the timeline for ``workspace_dir``.
+
+    Empty ids (a folder that is not a git repo) are ignored. The list is
+    capped at 40 entries, oldest dropped first, so the scrubber stays short.
+    """
+    clean_id = str(checkpoint_id or "").strip()
+    if not clean_id:
+        return []
+    key = os.path.realpath(os.path.abspath(workspace_dir))
+    ledger = _load_checkpoint_ledger()
+    rows = list(ledger.get(key) or [])
+    rows.append({
+        "id": clean_id,
+        "label": str(label or "turn"),
+        "ts": time.time(),
+    })
+    ledger[key] = rows[-40:]
+    _save_checkpoint_ledger(ledger)
+    return list_checkpoints(workspace_dir)
+
+
+def list_checkpoints(workspace_dir):
+    """Return the recorded checkpoint timeline for ``workspace_dir``, oldest first."""
+    key = os.path.realpath(os.path.abspath(workspace_dir))
+    rows = _load_checkpoint_ledger().get(key) or []
+    return [row for row in rows if isinstance(row, dict) and row.get("id")]
+
+
+def search_workspace(workspace_dir, query, max_hits=80):
+    """Search text files inside the workspace jail.
+
+    ``query`` is a literal substring unless it begins with ``re:``, in which
+    case the remainder is a Python regular expression. Binary files and the
+    usual dependency directories are skipped. Each hit is ``path``, ``line``,
+    and a short ``text`` preview.
+    """
+    needle = str(query or "")
+    if not needle.strip():
+        return []
+    use_regex = needle.startswith("re:")
+    pattern = None
+    if use_regex:
+        try:
+            pattern = re.compile(needle[3:])
+        except re.error as exc:
+            raise ValueError("Invalid search pattern: %s" % exc)
+    root = Path(workspace_dir).expanduser().resolve()
+    hits = []
+    cap = max(1, min(200, int(max_hits or 80)))
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [name for name in dirnames if name not in IGNORE_DIRS and not name.startswith(".")]
+        for name in filenames:
+            if len(hits) >= cap:
+                return hits
+            ext = Path(name).suffix.lower()
+            if ext and ext not in _SOURCE_EXTENSIONS and ext not in (".txt", ".toml", ".ini", ".cfg"):
+                continue
+            full = Path(dirpath) / name
+            try:
+                if full.stat().st_size > 400_000:
+                    continue
+                raw = full.read_bytes()
+            except OSError:
+                continue
+            if b"\x00" in raw[:1024]:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            rel = full.relative_to(root).as_posix()
+            for line_no, line in enumerate(text.splitlines(), start=1):
+                matched = pattern.search(line) if pattern is not None else (needle in line)
+                if not matched:
+                    continue
+                hits.append({"path": rel, "line": line_no, "text": line.strip()[:240]})
+                if len(hits) >= cap:
+                    return hits
+    return hits
+
+
+def workspace_symbols(workspace_dir, query="", max_hits=200):
+    """Return symbol rows across the workspace, optionally filtered by ``query``."""
+    root = Path(workspace_dir).expanduser().resolve()
+    needle = str(query or "").strip().lower()
+    rows = []
+    cap = max(1, min(400, int(max_hits or 200)))
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [name for name in dirnames if name not in IGNORE_DIRS and not name.startswith(".")]
+        for name in filenames:
+            if len(rows) >= cap:
+                return rows
+            if Path(name).suffix.lower() not in _SYMBOL_BY_EXT and not name.endswith(".py"):
+                continue
+            full = Path(dirpath) / name
+            try:
+                if full.stat().st_size > MAX_FILE_BYTES:
+                    continue
+                text = full.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            rel = full.relative_to(root).as_posix()
+            for symbol in extract_outline(rel, text):
+                if needle and needle not in symbol["name"].lower() and needle not in rel.lower():
+                    continue
+                rows.append(symbol)
+                if len(rows) >= cap:
+                    return rows
+    return rows
+
+
+def replace_line_range(workspace_dir, rel_path, start_line, end_line, replacement):
+    """Replace inclusive 1-based lines and return the new file text.
+
+    ``end_line`` may equal ``start_line`` for a single line. A replacement
+    that is empty deletes the range. When ``end_line`` is less than
+    ``start_line``, nothing is deleted and the replacement is inserted
+    before ``start_line``. That is how a rejected deletion hunk puts the
+    old lines back. The write is the caller's job when the person has not
+    accepted the hunk yet; this function only computes text.
+    """
+    doc = read_file(workspace_dir, rel_path)
+    lines = doc["content"].splitlines()
+    start = max(1, int(start_line or 1))
+    end = int(end_line if end_line is not None else start)
+    if start > len(lines) + 1:
+        raise ValueError("start_line is past the end of the file.")
+    new_lines = str(replacement if replacement is not None else "").splitlines()
+    # end_line < start_line means "insert before start_line". A pure deletion
+    # hunk in a unified diff has a zero-width new range, and rejecting it has
+    # to put the old lines back without deleting the line that follows.
+    if end < start:
+        merged = lines[: start - 1] + new_lines + lines[start - 1 :]
+    else:
+        end = max(start, end)
+        merged = lines[: start - 1] + new_lines + lines[end:]
+    text = "\n".join(merged)
+    if doc["content"].endswith("\n") or text:
+        text = text + "\n"
+    return text
+
+
+def unified_diff_text(rel_path, before, after):
+    """Return a unified diff between two texts for ``rel_path``."""
+    before_lines = str(before or "").splitlines(keepends=True)
+    after_lines = str(after or "").splitlines(keepends=True)
+    diff = difflib.unified_diff(
+        before_lines,
+        after_lines,
+        fromfile="a/" + rel_path,
+        tofile="b/" + rel_path,
+    )
+    return "".join(diff)
+
+
+def apply_hunk(workspace_dir, rel_path, start_line, end_line, replacement):
+    """Write an accepted line-range replacement and return the saved file row."""
+    if not rel_path:
+        raise ValueError("path is required.")
+    new_text = replace_line_range(workspace_dir, rel_path, start_line, end_line, replacement)
+    return write_file(workspace_dir, rel_path, new_text)
+
+
+def _graph_file_order(work_graph):
+    """Return file paths in work-graph node order, plus the nodes themselves."""
+    nodes = []
+    if isinstance(work_graph, dict):
+        nodes = work_graph.get("nodes") or work_graph.get("tasks") or []
+    elif isinstance(work_graph, list):
+        nodes = work_graph
+    ordered = []
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        for key in ("files", "paths", "allowed_paths", "outputs"):
+            values = node.get(key) or []
+            if isinstance(values, str):
+                values = [values]
+            for item in values:
+                path = str(item or "").strip()
+                if path and path not in ordered:
+                    ordered.append(path)
+    return ordered, [node for node in nodes if isinstance(node, dict)]
+
+
+def _node_for_path(path, nodes):
+    """Return the first graph node whose file list contains ``path``."""
+    for node in nodes:
+        blob = []
+        for key in ("files", "paths", "allowed_paths", "outputs"):
+            values = node.get(key) or []
+            if isinstance(values, str):
+                values = [values]
+            blob.extend(str(item) for item in values)
+        if path in blob:
+            return node
+    return None
+
+
+def causal_diff(workspace_dir, work_graph=None, verifier_gates=None):
+    """Return per-file diffs ordered by the work graph when one is present.
+
+    Without a graph the order is alphabetical, which is the same list git
+    status already has after a sort. Each row carries the matching task id
+    and the latest verifier gate whose path or task id lines up, so the diff
+    header can show the proof without a second request.
+    """
+    status = get_git_status(workspace_dir)
+    changed = [item.get("path") for item in (status.get("files") or []) if item.get("path")]
+    graph_order, nodes = _graph_file_order(work_graph)
+    ordered = []
+    for path in graph_order:
+        if path in changed and path not in ordered:
+            ordered.append(path)
+    for path in sorted(changed):
+        if path not in ordered:
+            ordered.append(path)
+    gates = verifier_gates if isinstance(verifier_gates, list) else []
+    files = []
+    for path in ordered:
+        diff = get_file_diff(workspace_dir, path)
+        node = _node_for_path(path, nodes)
+        task_id = ""
+        rationale = ""
+        if node:
+            task_id = str(node.get("id") or node.get("task_id") or "")
+            rationale = str(node.get("rationale") or node.get("summary") or node.get("title") or "")
+        proof = None
+        for gate in gates:
+            if not isinstance(gate, dict):
+                continue
+            gate_path = str(gate.get("path") or "")
+            gate_task = str(gate.get("task_id") or gate.get("node_id") or "")
+            if (gate_path and gate_path == path) or (task_id and gate_task == task_id):
+                proof = gate
+        files.append({
+            "path": path,
+            "diff": diff.get("diff") or "",
+            "task_id": task_id,
+            "rationale": rationale,
+            "verifier": proof,
+        })
+    mode = "causal" if graph_order else "alpha"
+    return {"order": mode, "files": files}

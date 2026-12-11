@@ -10,7 +10,13 @@ import time
 from thoughtflow import TOOL
 
 from hotfix_harness.index.symbols import HIDDEN_HARNESS_META_FILES, SKIP_DIRS, build_repo_map, format_repo_map
-from hotfix_harness.tools.common import ToolError, check_abort, finalize_tool_output, resolve_workspace_path
+from hotfix_harness.tools.common import (
+    EXTERNAL_READ_PREFIXES,
+    ToolError,
+    check_abort,
+    finalize_tool_output,
+    resolve_workspace_path,
+)
 
 
 # Home-directory folders that are huge, slow, and never code. A search rooted at the home
@@ -94,7 +100,7 @@ def make_grep_tool(runtime_ctx):
             cap = max(1, min(300, int(max_hits or 80)))
             ctx_n = max(0, min(5, int(context_lines or 0)))
 
-            is_self = str(rel_label).startswith(("@self", "@coder", "@forge", "~/.hotfix"))
+            is_self = str(rel_label).startswith(EXTERNAL_READ_PREFIXES)
             if is_self:
                 base_root = abs_target if os.path.isdir(abs_target) else os.path.dirname(abs_target)
                 rel_prefix = rel_label if os.path.isdir(abs_target) else os.path.dirname(rel_label)
@@ -280,7 +286,7 @@ def make_find_tool(runtime_ctx):
             )
             cap = max(1, min(500, int(max_results or 120)))
             results = []
-            is_self = str(rel_root).startswith(("@self", "@coder", "@forge", "~/.hotfix"))
+            is_self = str(rel_root).startswith(EXTERNAL_READ_PREFIXES)
             root_real = abs_target if is_self else os.path.realpath(runtime_ctx["cwd"])
 
             skip = _skip_dirs_for(os.path.realpath(abs_target)) | {".hotfix", ".tfc"}
@@ -372,9 +378,8 @@ def make_repo_map_tool(runtime_ctx):
         """Rank repository modules and symbols relevant to ``query``."""
         try:
             check_abort(runtime_ctx)
-            # ``@self/`` and ``@coder/`` reads are allowed so the agent can map its own engine
-            # and interface without a specialist, which is what a "where is X handled" question
-            # about its own harness needs.
+            # ``@self/``, ``@coder/``, and ``@studio/`` reads are allowed so the agent can map
+            # its own engine, terminal interface, and browser IDE without a specialist.
             abs_target, _ = resolve_workspace_path(
                 runtime_ctx["cwd"],
                 path or ".",
@@ -487,8 +492,8 @@ def make_repo_outline_tool(runtime_ctx):
             check_abort(runtime_ctx)
             from hotfix_harness.config import is_unscoped_home_cwd
 
-            # ``@self/``, ``@coder/``, and ``@forge/`` reads make the harness legible to itself
-            # from any working directory, which is the whole point of a self-aware agent.
+            # ``@self/``, ``@coder/``, ``@studio/``, and ``@forge/`` reads make the harness
+            # legible to itself from any working directory.
             abs_target, rel_root = resolve_workspace_path(
                 runtime_ctx["cwd"],
                 path or ".",
@@ -585,14 +590,14 @@ def make_repo_outline_tool(runtime_ctx):
         description=(
             "Return a compact <1,500-token architectural outline: a 2-level directory tree, top-level "
             "entrypoints/symbols, and git status. Given a file path (including '@self/<module>.py', "
-            "'@coder/<module>.py', or '@forge/<version>/...'), outline that file's symbols and head "
+            "'@coder/<module>.py', '@studio/<module>.py', or '@forge/<version>/...'), outline that file's symbols and head "
             "instead of its parent directory. Delegate to 'scout' via delegate_task whenever you need to "
             "read raw source code or grep across many files."
         ),
         parameters={
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "Directory, file, or '@self/'/'@coder/'/'@forge/' path (default '.')."},
+                "path": {"type": "string", "description": "Directory, file, or '@self/'/'@coder/'/'@studio/'/'@forge/' path (default '.')."},
                 "query": {"type": "string", "description": "Optional focus query to rank relevant modules."},
             },
         },

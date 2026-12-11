@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Benchmarks &amp; CSV | 🔥 Hotfix Coder</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="frame">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="index.html">🔥 Hotfix Coder</a>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="index.html">Overview</a>
+          <a class="active" href="benchmarks.html" aria-current="page">Benchmarks<span class="nav-detail"> &amp; CSV</span></a>
+          <a href="architecture.html"><span class="nav-detail">Self-Evolving </span>Kernel</a>
+          <a href="docs.html">CLI<span class="nav-detail"> &amp; Models</span></a>
+        </nav>
+        <div class="nav-end">
+          <a class="trust-chip" href="https://github.com/jrolf/hotfix" target="_blank" rel="noreferrer">GitHub · MIT</a>
+          <a class="trust-chip" href="https://pypi.org/project/hotfix-coder/" target="_blank" rel="noreferrer">PyPI v0.14.2</a>
+        </div>
+      </div>
+    </header>
+
+    <section class="band">
+      <div class="band-head">
+        <div>
+          <span class="band-num">EVAL MATRIX // 11 HARNESSES x 5 MODELS</span>
+          <h2>Filter by model, sort by speed or cost, download raw CSV</h2>
+        </div>
+        <a class="btn-dl" href="data/sage50_v1_matrix.csv" download="sage50_v1_matrix.csv">Download Full CSV (60 Cells)</a>
+      </div>
+      <div class="controls">
+        <div>
+          <label for="model-filter">Model: </label>
+          <select id="model-filter">
+            <option value="all">All 5 Models (250 trials/harness)</option>
+            <option value="qwen4-35b-a3b">qwen4-35b-a3b</option>
+            <option value="deepseek-v4.1-flash-1017">deepseek-v4.1-flash-1017</option>
+            <option value="ergo-1.0">ergo-1.0</option>
+            <option value="qwen3.8-27b">qwen3.8-27b</option>
+            <option value="inkling-2-mini">inkling-2-mini</option>
+          </select>
+          <label for="sort-by">Sort by: </label>
+          <select id="sort-by">
+            <option value="pass">Strict Pass Count</option>
+            <option value="speed">Fastest Wall Time</option>
+            <option value="cost">Lowest Spend ($)</option>
+          </select>
+        </div>
+        <span style="font-family:var(--mono);font-size:12px;color:var(--muted)">600s timeout · 60 max turns</span>
+      </div>
+      <div class="table-wrap table-cards">
+        <table>
+          <thead><tr><th>Harness</th><th>Slice</th><th>Strict Pass</th><th>Wall Time</th><th>API Spend</th><th>Cost / Pass</th></tr></thead>
+          <tbody id="bench-tbody"><tr><td colspan="6">Loading matrix...</td></tr></tbody>
+        </table>
+      </div>
+      <div class="gate-box">
+        <div>
+          <strong>Want the complete trial-level logs &amp; rubric traces?</strong>
+          <div style="font-size:13.5px;color:var(--muted)">Enter your email to receive the full dataset archive and future benchmark releases.</div>
+          <div id="dataset-gate-msg" style="display:none;margin-top:6px;font-family:var(--mono);font-size:12px;color:var(--fire)"></div>
+        </div>
+        <form id="dataset-gate-form">
+          <input type="email" placeholder="you@company.com" required>
+          <button class="btn-dl" type="submit">Send Dataset</button>
+        </form>
+      </div>
+    </section>
+
+    <footer class="foot">
+      <div>🔥 Hotfix Coder · MIT License · <a href="https://github.com/jrolf/hotfix" target="_blank" rel="noreferrer">GitHub</a></div>
+      <div class="foot-links"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="docs.html">CLI &amp; Models</a></div>
+    </footer>
+  </div>
+  <script src="data/benchmarks-ui.js"></script>
+</body>
+</html>

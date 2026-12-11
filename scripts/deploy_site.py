@@ -16,6 +16,13 @@ DEFAULT_DISTRIBUTION_ID = "E2RBLODNTGJRQF"
 DEFAULT_CERT_ARN = "arn:aws:acm:us-east-1:590183695003:certificate/a626eddc-96f4-44ab-8f08-a3b38fd890e0"
 SITE_FILES = (
     ("index.html", "text/html; charset=utf-8", "public, max-age=300"),
+    ("benchmarks.html", "text/html; charset=utf-8", "public, max-age=300"),
+    ("architecture.html", "text/html; charset=utf-8", "public, max-age=300"),
+    ("docs.html", "text/html; charset=utf-8", "public, max-age=300"),
+    ("styles.css", "text/css; charset=utf-8", "public, max-age=300"),
+    ("data/benchmarks-ui.js", "application/javascript; charset=utf-8", "public, max-age=300"),
+    ("data/sage50_v1_matrix.json", "application/json; charset=utf-8", "public, max-age=300"),
+    ("data/sage50_v1_matrix.csv", "text/csv; charset=utf-8", "public, max-age=300"),
     ("install.sh", "text/plain; charset=utf-8", "public, max-age=300"),
     ("install.ps1", "text/plain; charset=utf-8", "public, max-age=300"),
     ("uninstall.sh", "text/plain; charset=utf-8", "public, max-age=300"),
@@ -24,7 +31,15 @@ SITE_FILES = (
 )
 
 INVALIDATION_PATHS = (
+    "/",
     "/index.html",
+    "/benchmarks.html",
+    "/architecture.html",
+    "/docs.html",
+    "/styles.css",
+    "/data/benchmarks-ui.js",
+    "/data/sage50_v1_matrix.json",
+    "/data/sage50_v1_matrix.csv",
     "/install.sh",
     "/install.ps1",
     "/uninstall.sh",

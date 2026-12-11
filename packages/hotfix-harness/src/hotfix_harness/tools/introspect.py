@@ -27,20 +27,19 @@ from hotfix_harness.ext.version_forge import (
     versions_root,
 )
 from hotfix_harness.sovereignty.redact import redact_object
-from hotfix_harness.tools.common import coder_package_root, harness_package_root
+from hotfix_harness.tools.common import coder_package_root, harness_package_root, studio_package_root
 
 
-def _coder_version():
-    """Return the installed ``hotfix_coder`` version, or ``""`` when it is absent.
+def _package_version(package_root, dist_name):
+    """Return the version string for an optional Hotfix package, or ``""``.
 
     The number is read from the package source the running process would
     import. Package metadata is only a fallback, because an editable install
     keeps whatever version was current when it was linked, and the greeting
-    must never quote a number the interface does not actually have.
+    must never quote a number the tree does not actually have.
     """
-    coder_root = coder_package_root()
-    if coder_root:
-        init_path = os.path.join(coder_root, "__init__.py")
+    if package_root:
+        init_path = os.path.join(package_root, "__init__.py")
         try:
             with open(init_path, "r", encoding="utf-8") as handle:
                 for line in handle:
@@ -52,9 +51,19 @@ def _coder_version():
     from importlib import metadata
 
     try:
-        return str(metadata.version("hotfix-coder"))
+        return str(metadata.version(dist_name))
     except Exception:
         return ""
+
+
+def _coder_version():
+    """Return the installed ``hotfix_coder`` version, or ``""`` when it is absent."""
+    return _package_version(coder_package_root(), "hotfix-coder")
+
+
+def _studio_version():
+    """Return the installed ``hotfix_studio`` version, or ``""`` when it is absent."""
+    return _package_version(studio_package_root(), "hotfix-studio")
 
 
 def _active_git_state(package_root):
@@ -164,12 +173,16 @@ def format_harness_identity_block(session):
 
     coder_root = coder_package_root()
     coder_ver = _coder_version()
+    studio_root = studio_package_root()
+    studio_ver = _studio_version()
     git_state, git_dirty = _active_git_state(self_root)
     inactive = _inactive_builds(builds, self_root)
 
     packages = "hotfix-harness %s" % __version__
     if coder_ver:
         packages += ", hotfix-coder %s" % coder_ver
+    if studio_ver:
+        packages += ", hotfix-studio %s" % studio_ver
     lines = [
         "<harness_identity>",
         "harness: %s (%s, %s)" % (HARNESS_GENERATION, HARNESS_ID, packages),
@@ -181,6 +194,10 @@ def format_harness_identity_block(session):
     if coder_root:
         lines.append(
             "coder_source_root (@coder/): %s (read-only; fork a version to change the interface)" % coder_root
+        )
+    if studio_root:
+        lines.append(
+            "studio_source_root (@studio/): %s (read-only; fork a version to change the browser IDE)" % studio_root
         )
     lines.extend([
         "hotfix_home: %s | versions_dir: %s" % (hfx_home, versions_root(home_dir=hfx_home)),
@@ -217,8 +234,10 @@ def build_self_introspection_report(session, section="summary"):
     sec = str(section or "summary").strip().lower()
     self_root = harness_package_root()
     coder_root = coder_package_root()
+    studio_root = studio_package_root()
     hfx_home = os.path.abspath(session.home_dir or hotfix_home())
     coder_ver = _coder_version()
+    studio_ver = _studio_version()
     git_state, git_dirty = _active_git_state(self_root)
 
     identity = {
@@ -226,6 +245,7 @@ def build_self_introspection_report(session, section="summary"):
         "harness_id": HARNESS_ID,
         "harness_version": __version__,
         "coder_version": coder_ver,
+        "studio_version": studio_ver,
         "profile": session.profile,
         "mode": session.mode,
         "workspace_cwd": session.cwd,
@@ -236,6 +256,8 @@ def build_self_introspection_report(session, section="summary"):
         "self_path_alias": "@self/",
         "coder_source_root": coder_root or "",
         "coder_path_alias": "@coder/" if coder_root else "",
+        "studio_source_root": studio_root or "",
+        "studio_path_alias": "@studio/" if studio_root else "",
         "hotfix_home": hfx_home,
         "versions_root": versions_root(home_dir=hfx_home),
         "active_provider": session.config.get("default_provider"),
@@ -260,7 +282,7 @@ def build_self_introspection_report(session, section="summary"):
             "identity": identity,
             "hierarchy": "3-level: Depth 0 Strategist -> Depth 1 Tactical Specialists -> Depth 2 Leaf Workers",
             "self_module_map": _list_self_modules(self_root),
-            "read_hint": "Delegate to 'scout' with '@self/' for the engine and '@coder/' for the interface (for example '@coder/interface.py').",
+            "read_hint": "Delegate to 'scout' with '@self/' for the engine, '@coder/' for the terminal interface (for example '@coder/interface.py'), and '@studio/' for the browser IDE (for example '@studio/server.py').",
         })
 
     if sec == "roles":
@@ -318,7 +340,7 @@ def build_self_introspection_report(session, section="summary"):
         "roles": list(session.agent_registry.list_names(include_dormant=False)),
         "other_builds_on_disk": _inactive_builds(list_tfc_harnesses(home_dir=hfx_home), self_root),
         "extensions_summary": session.introspect_extensions(),
-        "tip": "Call introspect_self(section='architecture'|'roles'|'tools'|'config'|'versions'|'runtime'|'extensions') or read '@self/<module>.py' and '@coder/interface.py'. A change to either tree is manage_harness_version (fork, edit inside the fork, test, activate). Revert is action 'revert'.",
+        "tip": "Call introspect_self(section='architecture'|'roles'|'tools'|'config'|'versions'|'runtime'|'extensions') or read '@self/<module>.py', '@coder/interface.py', and '@studio/server.py'. A change to any of those trees is manage_harness_version (fork, edit inside the fork, test, activate). Revert is action 'revert'.",
     })
 
 
@@ -537,7 +559,7 @@ def make_manage_harness_version_tool(session, suspend_fn=None):
         name="manage_harness_version",
         description=(
             "Manage side-by-side Hotfix versions under `~/.hotfix/versions/hotfix-<version>` without "
-            "mutating the live `@self/` or `@coder/` trees: list versions, fork a new version, run "
+            "mutating the live `@self/`, `@coder/`, or `@studio/` trees: list versions, fork a new version, run "
             "constitutional + self-check tests on a fork, activate a verified fork, revert to the "
             "version that was current before the latest activation, or delete an inactive unverified "
             "fork. A fork with no changes since its baseline cannot be tested or activated; edit it "

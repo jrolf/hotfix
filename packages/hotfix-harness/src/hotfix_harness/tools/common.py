@@ -35,6 +35,28 @@ def harness_package_root():
     return os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
+# Labels that resolve outside the workspace. Search tools keep these prefixes
+# on result paths so a hit inside the engine, the terminal UI, or Studio is
+# not rewritten as a workspace-relative path.
+EXTERNAL_READ_PREFIXES = ("@self", "@coder", "@studio", "@forge", "~/.hotfix")
+
+
+def _package_dir(module_name):
+    """Return the real directory of ``module_name`` without importing it.
+
+    ``find_spec`` reads the location only. A missing distribution returns
+    ``None``, which is how a harness-only process reports that ``@coder/``
+    or ``@studio/`` is not available. The package body is not executed.
+    """
+    import importlib.util
+
+    spec = importlib.util.find_spec(module_name)
+    origin = getattr(spec, "origin", None) if spec is not None else None
+    if not origin or origin == "namespace":
+        return None
+    return os.path.realpath(os.path.dirname(origin))
+
+
 def coder_package_root():
     """Return the directory of the ``hotfix_coder`` package on ``sys.path``, or ``None``.
 
@@ -45,13 +67,17 @@ def coder_package_root():
     which in a playtest container is the mounted working tree rather than a
     sibling of the v5c export.
     """
-    import importlib.util
+    return _package_dir("hotfix_coder")
 
-    spec = importlib.util.find_spec("hotfix_coder")
-    origin = getattr(spec, "origin", None) if spec is not None else None
-    if not origin or origin == "namespace":
-        return None
-    return os.path.realpath(os.path.dirname(origin))
+
+def studio_package_root():
+    """Return the directory of the ``hotfix_studio`` package, or ``None``.
+
+    Same contract as ``coder_package_root``: this is the Studio tree the
+    running process would import, and locating it does not import Studio.
+    ``@studio/`` reads are unavailable when the browser IDE is not installed.
+    """
+    return _package_dir("hotfix_studio")
 
 
 def normalize_forge_version(raw_version):
@@ -198,6 +224,55 @@ def rewrite_shell_tmp_to_scratch(command, scratch_root):
     )
 
 
+def _resolve_named_package_alias(path_arg, raw, allow_self_read):
+    """Resolve ``@coder/`` or ``@studio/`` to the installed package tree.
+
+    Both trees are read-only in the running process. A write is a forge, the
+    same rule ``@self/`` already enforces. Returns ``None`` when ``raw`` is
+    not one of those aliases so the caller can keep walking other roots.
+    """
+    if raw == "@coder" or raw.startswith("@coder/"):
+        alias = "@coder"
+        root = coder_package_root()
+        missing = "this process has no hotfix_coder package."
+        write_denied = (
+            "Write denied: '@coder/' active interface root is strictly read-only. "
+            "Fork a version, do not edit the running tree."
+        )
+    elif raw == "@studio" or raw.startswith("@studio/"):
+        alias = "@studio"
+        root = studio_package_root()
+        missing = "this process has no hotfix_studio package."
+        write_denied = (
+            "Write denied: '@studio/' active Studio root is strictly read-only. "
+            "Fork a version, do not edit the running tree."
+        )
+    else:
+        return None
+    if not allow_self_read:
+        raise ToolError(write_denied)
+    if not root:
+        raise ToolError("Path %r is not available: %s" % (path_arg, missing))
+    sub = raw[len(alias):].lstrip("/")
+    joined = os.path.join(root, sub) if sub else root
+    parent_real = os.path.realpath(os.path.dirname(joined))
+    target_real = (
+        os.path.realpath(joined)
+        if os.path.exists(joined)
+        else os.path.join(parent_real, os.path.basename(joined))
+    )
+    if target_real != root and not target_real.startswith(root + os.sep):
+        raise ToolError("Path %r escapes %s root %s." % (path_arg, alias, root))
+    if _is_sensitive_secret_path(target_real):
+        raise ToolError(
+            "Access denied: secret or credential file %r cannot be read."
+            % os.path.basename(target_real)
+        )
+    rel_sub = os.path.relpath(target_real, root).replace(os.sep, "/")
+    rel_label = alias if rel_sub == "." else (alias + "/" + rel_sub)
+    return target_real, rel_label
+
+
 def resolve_workspace_path(
     cwd,
     path_arg,
@@ -317,28 +392,9 @@ def resolve_workspace_path(
             rel_label = "%s/%s" % (rel_label, rel_sub)
         return target_real, rel_label
 
-    if raw == "@coder" or raw.startswith("@coder/"):
-        # The interface tree is read-only in the running process, same as the
-        # engine. A change is a forge, not an edit of the files now imported.
-        if not allow_self_read:
-            raise ToolError(
-                "Write denied: '@coder/' active interface root is strictly read-only. "
-                "Fork a version, do not edit the running tree."
-            )
-        coder_root = coder_package_root()
-        if not coder_root:
-            raise ToolError("Path %r is not available: this process has no hotfix_coder package." % path_arg)
-        sub = raw[len("@coder"):].lstrip("/")
-        joined = os.path.join(coder_root, sub) if sub else coder_root
-        parent_real = os.path.realpath(os.path.dirname(joined))
-        target_real = os.path.realpath(joined) if os.path.exists(joined) else os.path.join(parent_real, os.path.basename(joined))
-        if target_real != coder_root and not target_real.startswith(coder_root + os.sep):
-            raise ToolError("Path %r escapes @coder interface root %s." % (path_arg, coder_root))
-        if _is_sensitive_secret_path(target_real):
-            raise ToolError("Access denied: secret or credential file %r cannot be read." % os.path.basename(target_real))
-        rel_sub = os.path.relpath(target_real, coder_root).replace(os.sep, "/")
-        rel_label = "@coder" if rel_sub == "." else ("@coder/" + rel_sub)
-        return target_real, rel_label
+    named = _resolve_named_package_alias(path_arg, raw, allow_self_read)
+    if named is not None:
+        return named
 
     if raw == "@self" or raw.startswith("@self/"):
         if not allow_self_read:
@@ -387,6 +443,16 @@ def resolve_workspace_path(
                 raise ToolError("Access denied: %r is a protected credential file." % os.path.basename(target_real))
             rel_sub = os.path.relpath(target_real, self_root).replace(os.sep, "/")
             return target_real, ("@self" if rel_sub == "." else ("@self/" + rel_sub))
+
+        for alias, root_fn in (("@coder", coder_package_root), ("@studio", studio_package_root)):
+            pkg_root = root_fn()
+            if not pkg_root:
+                continue
+            if target_real == pkg_root or target_real.startswith(pkg_root + os.sep):
+                if _is_sensitive_secret_path(target_real):
+                    raise ToolError("Access denied: %r is a protected credential file." % os.path.basename(target_real))
+                rel_sub = os.path.relpath(target_real, pkg_root).replace(os.sep, "/")
+                return target_real, (alias if rel_sub == "." else (alias + "/" + rel_sub))
 
         hfx_home_real = os.path.realpath(os.path.abspath(home_dir or hotfix_home()))
         if target_real == hfx_home_real or target_real.startswith(hfx_home_real + os.sep):
@@ -451,6 +517,10 @@ def check_path_lease(rel_path, allowed_paths, cwd=None, config=None):
         raise ToolError("Direct mutation of .hotfix/ or .tfc/ internal harness state is not permitted.")
     if normalized == "@self" or normalized.startswith("@self/"):
         raise ToolError("Direct mutation of @self/ active harness code is not permitted; fork a version in ~/.hotfix/versions/ instead.")
+    if normalized == "@coder" or normalized.startswith("@coder/"):
+        raise ToolError("Direct mutation of @coder/ active interface code is not permitted; fork a version in ~/.hotfix/versions/ instead.")
+    if normalized == "@studio" or normalized.startswith("@studio/"):
+        raise ToolError("Direct mutation of @studio/ active Studio code is not permitted; fork a version in ~/.hotfix/versions/ instead.")
 
     cfg = config if isinstance(config, dict) else {}
     if bool(cfg.get("protect_baseline_tests", True)):

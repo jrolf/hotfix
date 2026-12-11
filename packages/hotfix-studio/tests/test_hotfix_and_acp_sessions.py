@@ -144,8 +144,20 @@ import { newAgent, applyEvent } from './reducer.js';
 let agent = newAgent({ id: 'x' });
 agent = applyEvent(agent, { type: 'tfc_work_graph', graph: { nodes: [] } });
 agent = applyEvent(agent, { type: 'hotfix_mmu_telemetry', agent_id: 'primary', zones: { frozen: 1 } });
+agent = applyEvent(agent, { type: 'hotfix_decision', summary: 'keep the public function' });
+agent = applyEvent(agent, { type: 'hotfix_plan', markdown: '# Plan' });
+agent = applyEvent(agent, { type: 'hotfix_turn_result', reply: 'done' });
+agent = applyEvent(agent, { type: 'turn_failure', failure: { kind: 'missing_api_key', title: 'Connect' } });
+agent = applyEvent(agent, { type: 'harness_switch', target: 'hotfix-0.14.0', sessionId: 'abc' });
+agent = applyEvent(agent, { type: 'thinking_level_changed', level: 'high' });
 if (!agent.tfc.workGraph) throw new Error('missing work graph');
 if (!agent.tfc.mmuByAgent.primary) throw new Error('missing mmu');
+if (agent.decisions.length !== 1) throw new Error('missing decision');
+if (agent.plans.length !== 1) throw new Error('missing plan');
+if (agent.turnResults.length !== 1) throw new Error('missing turn result');
+if (agent.failures[0].kind !== 'missing_api_key') throw new Error('missing failure');
+if (agent.meta.harnessSwitch.target !== 'hotfix-0.14.0') throw new Error('missing switch');
+if (agent.meta.thinking !== 'high') throw new Error('missing thinking level');
 """
         proc = subprocess.run(
             ["node", "--input-type=module", "-e", script],

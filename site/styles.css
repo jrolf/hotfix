@@ -1,0 +1,230 @@
+/* JetBrains Mono 700 is loaded on purpose: the install command and the Copy
+   button are set in real bold, not the browser's synthesized bold. */
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap");
+
+:root {
+  --bg: #ffffff;
+  --bg-alt: #f6f7f9;
+  --ink: #0a0a0a;
+  --muted: #4b5563;
+  --line: #d1d5db;
+  --line-dark: #0a0a0a;
+  --fire: #ea580c;
+  --fire-ink: #ad380a;
+  --fire-soft: #fff7ed;
+  --blue: #2563eb;
+  --blue-soft: #eff6ff;
+  --sans: "Inter", -apple-system, sans-serif;
+  --display: "Space Grotesk", "Inter", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --gutter: clamp(16px, 5vw, 32px);
+}
+
+* { box-sizing: border-box; }
+/* Stop iOS Safari from inflating text sizes in landscape, which breaks the grid. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); line-height: 1.55; }
+a { color: var(--blue); text-decoration: none; }
+a:hover { text-decoration: underline; }
+:where(a, button, select, input):focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+code { font-family: var(--mono); font-size: 0.9em; }
+
+.frame { max-width: 1160px; margin: 0 auto; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+
+.topbar { border-bottom: 2px solid var(--line-dark); background: var(--bg); position: sticky; top: 0; z-index: 30; }
+.topbar-inner { display: flex; align-items: stretch; justify-content: space-between; min-height: 78px; }
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 24px;
+  border-right: 1px solid var(--line);
+  font-family: var(--display);
+  font-size: 38px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.03em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.brand:hover { text-decoration: none; }
+.nav-links { display: flex; align-items: stretch; }
+.nav-links a { align-content: center; padding: 0 14px; font-family: var(--mono); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); border-right: 1px solid var(--line); }
+.nav-links a:hover, .nav-links a.active { background: var(--ink); color: #fff; text-decoration: none; }
+.nav-end { display: flex; align-items: center; gap: 10px; padding: 0 20px; font-family: var(--mono); font-size: 12px; }
+.trust-chip { padding: 5px 10px; border: 1px solid var(--line); background: var(--bg-alt); color: var(--ink); font-weight: 600; white-space: nowrap; }
+.trust-chip:hover { border-color: var(--ink); text-decoration: none; }
+
+.hero { display: grid; grid-template-columns: 1.25fr 0.75fr; border-bottom: 2px solid var(--line-dark); }
+.hero-main { padding: 48px 32px; border-right: 1px solid var(--line); }
+.eyebrow { display: inline-block; font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--fire); background: var(--fire-soft); border: 1px solid #fdba74; padding: 4px 10px; margin-bottom: 16px; }
+h1 { font-family: var(--display); font-size: clamp(38px, 4.8vw, 56px); line-height: 1.04; letter-spacing: -0.03em; margin: 0 0 16px; }
+.lead { font-size: 17px; color: var(--muted); max-width: 56ch; margin: 0 0 24px; }
+
+/* High-contrast daylight install box */
+.install-box { border: 2px solid var(--ink); background: var(--blue-soft); box-shadow: 6px 6px 0 var(--ink); }
+.tab-row { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--ink); background: var(--bg); }
+.tab { border: 0; border-right: 1px solid var(--line); background: var(--bg); padding: 10px 8px; font-family: var(--mono); font-size: 12px; font-weight: 600; cursor: pointer; color: var(--muted); }
+.tab:last-child { border-right: 0; }
+.tab[aria-pressed="true"] { background: var(--ink); color: #fff; }
+/* The install command is the single most important string on the page, so it
+   is set large and bold. It wraps instead of scrolling: a command that is cut
+   off at the edge of the box reads as broken, especially on a phone. */
+.cmd-bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 18px; background: #ffffff; color: var(--ink); }
+.cmd-label { display: none; }
+.cmd-bar code { flex: 1; min-width: 0; font-size: 16px; font-weight: 700; line-height: 1.45; letter-spacing: -0.01em; overflow-wrap: anywhere; color: var(--ink); }
+.cmd-bar code span { white-space: nowrap; }
+.copy-btn { flex-shrink: 0; background: var(--fire); color: #fff; border: 0; padding: 10px 18px; font-family: var(--mono); font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; cursor: pointer; white-space: nowrap; }
+.copy-btn:hover { background: #c2410c; }
+.trust-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; margin-top: 18px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.trust-strip a { color: var(--ink); font-weight: 600; }
+.install-note { max-width: 56ch; margin: 10px 0 0; font-size: 14px; color: var(--muted); }
+.install-note code { white-space: nowrap; }
+
+.hero-stats { display: grid; grid-template-rows: repeat(4, 1fr); background: var(--bg-alt); }
+.stat { padding: 20px 24px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; justify-content: center; }
+.stat:last-child { border-bottom: 0; }
+.stat-k { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.stat-v { font-family: var(--display); font-size: 28px; font-weight: 700; margin: 2px 0; }
+.stat-s { font-size: 12.5px; color: var(--muted); }
+
+.band { border-bottom: 1px solid var(--line-dark); }
+.band-head { padding: 22px 32px; background: var(--bg-alt); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 12px; }
+.band-num { font-family: var(--mono); font-size: 12px; color: var(--fire); font-weight: 700; display: block; margin-bottom: 4px; }
+h2 { font-family: var(--display); font-size: 26px; margin: 0; letter-spacing: -0.02em; }
+.cols-3 { display: grid; grid-template-columns: repeat(3, 1fr); }
+.cell { padding: 28px 32px; border-right: 1px solid var(--line); }
+.cell:last-child { border-right: 0; }
+.cell-tag { font-family: var(--mono); font-size: 11.5px; color: var(--blue); text-transform: uppercase; display: block; margin-bottom: 8px; font-weight: 600; }
+.cell h3 { font-family: var(--display); font-size: 19px; margin: 0 0 8px; }
+.cell p { margin: 0; font-size: 14.5px; color: var(--muted); }
+.cell-links { margin-top: 14px; font-family: var(--mono); font-size: 12px; display: flex; gap: 12px; }
+
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th, td { padding: 13px 20px; text-align: left; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); }
+th:last-child, td:last-child { border-right: 0; }
+th { background: var(--bg-alt); font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
+tr.hl td { background: var(--fire-soft); font-weight: 600; }
+/* Harness names and CLI commands in the first column never split mid-flag. */
+td:first-child code { white-space: nowrap; }
+
+.controls { padding: 18px 32px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); background: var(--bg); }
+.controls select { padding: 7px 10px; border: 1px solid var(--ink); background: #fff; font-family: var(--mono); font-size: 12px; }
+.btn-dl { background: var(--ink); color: #fff; padding: 8px 14px; font-family: var(--mono); font-size: 12px; font-weight: 600; border: 0; cursor: pointer; display: inline-block; }
+.btn-dl:hover { background: var(--fire); text-decoration: none; }
+
+.gate-box { padding: 28px 32px; background: var(--bg-alt); display: flex; flex-wrap: wrap; gap: 18px; align-items: center; justify-content: space-between; }
+.gate-box form { display: flex; gap: 8px; flex-wrap: wrap; }
+.gate-box input[type="email"] { padding: 9px 12px; border: 1px solid var(--ink); min-width: 240px; font-family: var(--sans); font-size: 14px; }
+
+.foot { padding: 26px 32px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 14px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.foot-links { display: flex; flex-wrap: wrap; gap: 14px; }
+
+.controls > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+
+/* Reflow the header before the brand and navigation compete for space. */
+@media (max-width: 1100px) {
+  .topbar-inner { flex-wrap: wrap; min-height: 0; }
+  .brand { border-right: 0; padding: 14px 24px; }
+  .nav-end { margin-left: auto; }
+  .nav-links { order: 3; width: 100%; border-top: 1px solid var(--line); }
+  .nav-links a { flex: 1; padding: 12px 10px; text-align: center; white-space: nowrap; }
+  .nav-links a:last-child { border-right: 0; }
+}
+
+@media (max-width: 960px) {
+  .cols-3 { grid-template-columns: 1fr; }
+  .hero { grid-template-columns: minmax(0, 1fr); }
+  .hero-main { padding: clamp(26px, 7vw, 48px) var(--gutter); border-right: 0; border-bottom: 1px solid var(--line); background: linear-gradient(155deg, var(--fire-soft), var(--bg) 58%); }
+  .eyebrow { font-size: 11px; color: var(--fire-ink); padding: 0 0 0 9px; margin-bottom: 12px; border: 0; border-left: 2px solid var(--fire); background: transparent; }
+  h1 { font-size: clamp(32px, calc(26px + 2.1vw), 56px); margin-bottom: 14px; text-wrap: balance; }
+  .cell { border-right: 0; border-bottom: 1px solid var(--line); }
+  /* The band already draws a rule under its last cell. */
+  .cell:last-child { border-bottom: 0; }
+
+  .nav-links { padding-inline: var(--gutter); gap: clamp(12px, 4vw, 24px); }
+  .nav-links a { flex: 0 0 auto; min-height: 44px; padding: 0; font-family: var(--sans); font-size: 13px; font-weight: 600; text-transform: none; letter-spacing: 0; border-right: 0; border-bottom: 2px solid transparent; }
+  .nav-links a:hover, .nav-links a.active { background: transparent; color: var(--ink); border-bottom-color: var(--fire); }
+
+  .install-box { border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 3px 0 var(--fire-soft); }
+  .tab-row { grid-template-columns: minmax(0, 1.35fr) repeat(3, minmax(0, 1fr)); border-radius: 5px 5px 0 0; border-bottom-color: var(--line); background: var(--bg-alt); }
+  .tab { min-height: 44px; padding: 4px; border-right: 0; border-bottom: 2px solid transparent; background: transparent; font-family: var(--sans); font-size: clamp(11px, 3.2vw, 13px); }
+  .tab:first-child { border-top-left-radius: 5px; }
+  .tab:last-child { border-top-right-radius: 5px; }
+  .tab[aria-pressed="true"] { background: var(--bg); color: var(--ink); border-bottom-color: var(--fire); }
+  .cmd-bar { border-radius: 0 0 5px 5px; }
+  .copy-btn { min-height: 44px; min-width: 88px; padding: 8px 12px; border-radius: 4px; background: var(--fire-ink); }
+
+  .hero-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; }
+  .stat { border-bottom: 0; justify-content: flex-start; }
+  .stat:nth-child(odd) { border-right: 1px solid var(--line); }
+  .stat:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+}
+
+/* Use one compact navigation row and a shared reading gutter. Type and spacing
+   scale within this range; only the layout changes at the breakpoint. */
+@media (max-width: 640px) {
+  .topbar { position: static; }
+  .brand { font-size: clamp(28px, 8.5vw, 38px); padding: 14px var(--gutter) 8px; }
+  /* GitHub is also in the footer, and PyPI links remain on the overview. */
+  .nav-end { display: none; }
+  .nav-links { border-top: 0; flex-wrap: wrap; }
+  .nav-detail { display: none; }
+
+  .hero-main, .cell, .band-head, .controls, .gate-box, .foot { padding-inline: var(--gutter); }
+  .eyebrow span { display: none; }
+  .lead { font-size: clamp(15px, 4.1vw, 17px); margin-bottom: clamp(20px, 5.5vw, 28px); }
+
+  /* The command gets the full card width. Copy sits on the same row as its
+     label, so it stays put when changing methods wraps the command differently. */
+  .cmd-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 10px clamp(12px, 3.6vw, 20px) 16px; }
+  .cmd-label { display: block; grid-area: 1 / 1; font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .cmd-bar code { grid-area: 2 / 1 / auto / -1; align-self: start; font-size: clamp(14px, 3.85vw, 16px); min-height: 2lh; }
+  .copy-btn { grid-area: 1 / 2; }
+
+  .trust-strip { margin-top: 10px; }
+  .trust-strip a, .cell-links a { display: inline-flex; align-items: center; min-height: 44px; }
+
+  .stat { padding: clamp(16px, 4.7vw, 28px) var(--gutter); }
+  .stat-k { font-size: 10px; color: var(--fire-ink); }
+  .stat-v { font-size: clamp(19px, 5.2vw, 26px); line-height: 1.15; margin: 5px 0; }
+  .stat-s { font-size: 12px; overflow-wrap: anywhere; }
+
+  .band-head { padding-block: clamp(20px, 5.5vw, 32px); }
+  .band-num { color: var(--fire-ink); }
+  h2 { font-size: clamp(22px, 6vw, 26px); line-height: 1.2; }
+  .cell { padding-block: clamp(22px, 6vw, 32px); }
+  .cell h3 { font-size: 21px; }
+  .cell p { font-size: 15px; }
+  .cell-links { gap: 6px 20px; margin-top: 4px; flex-wrap: wrap; font-size: 13px; }
+
+  th, td { padding: 12px 14px; }
+
+  /* Card tables. A five- or six-column comparison cannot be read in 360px,
+     and sideways scrolling hides the numbers that matter. Each row becomes a
+     card: the first cell is the card title and every other cell shows its
+     column name (from data-label) on the left and its value on the right. */
+  .table-cards { padding: var(--gutter); background: var(--bg-alt); }
+  .table-cards thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
+  .table-cards table, .table-cards tbody, .table-cards tr, .table-cards td { display: block; width: 100%; }
+  .table-cards tbody tr { border: 1px solid var(--line); border-radius: 5px; padding: 8px 12px; background: var(--bg); }
+  .table-cards tbody tr + tr { margin-top: 10px; }
+  .table-cards tr.hl { background: var(--fire-soft); }
+  .table-cards tr.hl td { background: transparent; }
+  .table-cards td { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 6px 0; border: 0; border-top: 1px solid var(--line); text-align: right; }
+  .table-cards td::before { content: attr(data-label); flex-shrink: 0; font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 400; color: var(--muted); text-align: left; }
+  .table-cards td:first-child { border-top: 0; padding-block: 4px 8px; font-size: 16px; font-weight: 600; text-align: left; }
+  .table-cards td:first-child::before { display: none; }
+
+  .controls > div, .controls select { width: 100%; }
+  .controls select { min-height: 44px; font-size: 13px; }
+  .btn-dl { min-height: 44px; padding: 12px 16px; text-align: center; }
+  .band-head .btn-dl { width: 100%; }
+  .gate-box form { width: 100%; }
+  .gate-box input[type="email"] { flex: 1; min-width: 0; min-height: 44px; font-size: 16px; }
+
+  .foot { flex-direction: column; gap: 8px; padding-block: 22px; }
+  .foot-links { gap: 2px 18px; font-size: 13px; }
+  .foot-links a { display: inline-flex; align-items: center; min-height: 36px; }
+}

@@ -13,6 +13,11 @@
       <span class="mono" id="workspace-label">workspace</span>
       <span class="pill" id="git-branch">git</span>
       <span class="pill" id="budget-meter">$0.00</span>
+      <span class="top-actions">
+        <button type="button" id="btn-connect">Connect</button>
+        <button type="button" id="btn-logs">Logs</button>
+        <button type="button" id="btn-settings">Settings</button>
+      </span>
     </header>
     <div class="grid">
       <aside class="panel files-panel">
@@ -22,16 +27,29 @@
           <button type="button" id="btn-checkpoint">Checkpoint</button>
           <button type="button" id="btn-restore-cp">Restore last</button>
         </div>
+        <div id="checkpoint-list" class="checkpoint-list"></div>
       </aside>
       <main class="panel editor-panel">
+        <div class="tabs" id="editor-tabs"></div>
         <div class="tabs" id="dock-tabs">
           <button type="button" data-tab="code" class="active">Code</button>
           <button type="button" data-tab="diff">Diff</button>
         </div>
-        <textarea id="editor" spellcheck="false"></textarea>
-        <pre id="diff-view" hidden></pre>
+        <div id="editor-host"></div>
+        <div id="diff-host" hidden></div>
+        <div id="inline-bar" class="inline-bar" hidden>
+          <input id="inline-input" placeholder="Instruction for the selection">
+          <button type="button" id="btn-inline-run">Rewrite</button>
+          <button type="button" id="btn-inline-accept" hidden>Accept</button>
+          <button type="button" id="btn-inline-cancel">Cancel</button>
+        </div>
+        <div id="search-panel" class="search-panel" hidden>
+          <input id="search-input" placeholder="Search the workspace">
+          <div id="search-hits"></div>
+        </div>
         <div class="editor-actions">
           <button type="button" id="btn-save">Save</button>
+          <button type="button" id="btn-causal">Causal order</button>
         </div>
       </main>
       <section class="panel dock-panel">
@@ -48,13 +66,21 @@
             <button type="button" data-mode="plan">plan</button>
             <button type="button" data-mode="auto">auto</button>
             <button type="button" data-mode="ask">ask</button>
+            <select id="session-select" title="Sessions"></select>
           </div>
-          <select id="harness-select"></select>
-          <select id="model-select"></select>
+          <div id="you-said" class="you-said"></div>
+          <div id="presence" class="presence"></div>
           <div id="chat-log" class="chat-log"></div>
+          <div id="recovery-card" class="recovery-card" hidden></div>
           <div id="question-card" class="question-card" hidden></div>
+          <div id="pin-row" class="pin-row"></div>
           <textarea id="chat-input" rows="3" placeholder="Message the harness..."></textarea>
-          <button type="button" id="btn-send">Send</button>
+          <div class="editor-actions">
+            <button type="button" id="btn-send">Send</button>
+            <button type="button" id="btn-stop">Stop</button>
+            <button type="button" id="btn-copy-chat">Copy chat</button>
+            <button type="button" id="btn-quote">Quote selection</button>
+          </div>
         </div>
         <pre id="dock-graph" class="dock-view" hidden></pre>
         <pre id="dock-mmu" class="dock-view" hidden></pre>
@@ -71,6 +97,68 @@
       </footer>
     </div>
   </div>
+
+  <div id="connect-drawer" class="drawer" hidden>
+    <div class="drawer-card">
+      <h2>Connect a model</h2>
+      <div class="tabs">
+        <button type="button" data-connect-tab="openrouter" class="active">OpenRouter</button>
+        <button type="button" data-connect-tab="local">Local server</button>
+      </div>
+      <div id="connect-or">
+        <p class="hint">One key unlocks the cloud catalog. It is stored in ~/.hotfix/secrets.json and never shown again.</p>
+        <input id="or-key" type="password" placeholder="sk-or-...">
+        <button type="button" id="btn-or-verify">Verify and save</button>
+        <button type="button" id="btn-or-oauth">Connect with OpenRouter</button>
+        <p id="oauth-status" class="hint"></p>
+      </div>
+      <div id="connect-local" hidden>
+        <button type="button" id="btn-probe">Scan local servers</button>
+        <div id="local-list"></div>
+        <input id="local-url" placeholder="http://127.0.0.1:8741/v1">
+        <input id="local-model" placeholder="Model id">
+        <input id="local-key" type="password" placeholder="Optional API key">
+        <button type="button" id="btn-local-save">Test and connect</button>
+      </div>
+      <p id="connect-message" class="hint"></p>
+      <button type="button" id="btn-connect-close">Close</button>
+    </div>
+  </div>
+
+  <div id="settings-drawer" class="drawer" hidden>
+    <div class="drawer-card wide">
+      <h2>Settings</h2>
+      <div class="tabs" id="settings-tabs">
+        <button type="button" data-settings-tab="environment" class="active">Environment</button>
+        <button type="button" data-settings-tab="model">Model</button>
+        <button type="button" data-settings-tab="secrets">Secrets</button>
+        <button type="button" data-settings-tab="preferences">Preferences</button>
+      </div>
+      <div id="settings-body"></div>
+      <button type="button" id="btn-settings-close">Close</button>
+    </div>
+  </div>
+
+  <div id="logs-drawer" class="drawer" hidden>
+    <div class="drawer-card wide">
+      <h2>Event log</h2>
+      <input id="logs-filter" placeholder="Filter by id, type, tool, or text">
+      <div id="logs-list" class="logs-list"></div>
+      <pre id="logs-detail"></pre>
+      <button type="button" id="btn-logs-export">Export logs</button>
+      <button type="button" id="btn-logs-close">Close</button>
+    </div>
+  </div>
+
+  <div id="quick-open" class="drawer" hidden>
+    <div class="drawer-card">
+      <h2 id="quick-title">Open file</h2>
+      <input id="quick-input" placeholder="Type a file or symbol">
+      <div id="quick-hits"></div>
+      <button type="button" id="btn-quick-close">Close</button>
+    </div>
+  </div>
+
   <script type="module" src="app.js"></script>
 </body>
 </html>

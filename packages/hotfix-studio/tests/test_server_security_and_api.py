@@ -8,6 +8,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 
 from hotfix_studio import cli, server, workspace_fs
 
@@ -60,6 +61,55 @@ class ServerSecurityTests(unittest.TestCase):
     def test_cli_self_check(self):
         code = cli.main(["--self-check", "--workspace", self.ws, "--no-browser"])
         self.assertEqual(code, 0)
+
+    def test_doctor_and_diagnostics(self):
+        code = cli.main(["--doctor", "--workspace", self.ws])
+        self.assertEqual(code, 0)
+        diag = self._get("/api/diagnostics")
+        self.assertTrue(diag["diagnostics"]["studio_root"])
+        themes = self._get("/api/themes")
+        self.assertEqual(len(themes["themes"]), 12)
+        self.assertIn("agent_text", themes["themes"][0]["colors"])
+
+    def test_search_symbols_hunk_and_checkpoints(self):
+        boot = self._get("/api/bootstrap")
+        tok = boot["csrf_token"]
+        hits = self._get("/api/workspace/search?q=multiply")
+        self.assertTrue(any(hit["path"] == "app.py" for hit in hits["hits"]))
+        symbols = self._get("/api/workspace/symbols?q=add")
+        self.assertTrue(any(row["name"] == "add" for row in symbols["symbols"]))
+        hunk = self._post(
+            "/api/git/apply_hunk",
+            {"path": "app.py", "start_line": 2, "end_line": 2, "replacement": "    return a - b"},
+            tok,
+        )
+        self.assertTrue(hunk["ok"])
+        body = self._get("/api/files/read?path=app.py")
+        self.assertIn("return a - b", body["content"])
+        causal = self._get("/api/git/causal_diff")
+        self.assertTrue(any(row["path"] == "app.py" and row["diff"] for row in causal["files"]))
+        created = self._post("/api/checkpoints/create", {"label": "manual"}, tok)
+        self.assertTrue(created["checkpoint_id"])
+        listed = self._get("/api/checkpoints/list")
+        self.assertTrue(any(row["id"] == created["checkpoint_id"] for row in listed["checkpoints"]))
+        self.state.event_bus.publish("session_text", {"delta": "hello-marker"})
+        events = self._get("/api/sessions/events?q=hello-marker")
+        self.assertTrue(events["events"])
+
+    def test_verify_does_not_echo_the_key(self):
+        boot = self._get("/api/bootstrap")
+        secret = "sk-or-not-a-real-key-zz"
+        with mock.patch(
+            "hotfix_studio.server.verify_provider_connection",
+            return_value={"ok": True, "message": "ready", "models": ["demo"]},
+        ):
+            res = self._post(
+                "/api/onboarding/verify",
+                {"provider_id": "openrouter", "api_key": secret, "model_id": "demo", "save": False},
+                boot["csrf_token"],
+            )
+        self.assertTrue(res["verification"]["ok"])
+        self.assertNotIn(secret, json.dumps(res))
 
 
 if __name__ == "__main__":

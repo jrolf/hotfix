@@ -22,12 +22,18 @@ def main(argv=None):
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--allow-remote", action="store_true")
     parser.add_argument("--self-check", action="store_true")
+    parser.add_argument("--doctor", action="store_true", help="Print loopback, credential, and local-model checks")
     args = parser.parse_args(argv)
 
     ws = str(Path(args.workspace).expanduser().resolve())
     if args.self_check:
         print(json.dumps(server.self_check(ws), indent=2))
         return 0
+    if args.doctor:
+        report = server.doctor_report(ws)
+        for line in report["lines"]:
+            print(line)
+        return 0 if report["ok"] else 1
 
     host = args.host
     if not _is_loopback(host) and not args.allow_remote:

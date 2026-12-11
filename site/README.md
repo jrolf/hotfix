@@ -2,9 +2,14 @@
 
 Static site assets for `https://hotfixcoder.com`:
 
-- [`index.html`](index.html): Minimalist Slate & Warm Paper landing page with OS-tabbed install commands.
-- [`install.sh`](install.sh): POSIX `sh` zero-prerequisite bootstrapper for macOS and Linux (`uv` + isolated Python 3.12 + `hotfix-coder` + `PATH` registration).
-- [`install.ps1`](install.ps1): PowerShell 5.1+ / 7+ zero-prerequisite bootstrapper for Windows.
+- [`index.html`](index.html): Swiss Spec landing page with OS-tabbed install commands, three-environment overview, and verified performance highlights.
+- [`benchmarks.html`](benchmarks.html): Interactive SAGE-50-V1 harness-by-model matrix with CSV download and dataset request form.
+- [`architecture.html`](architecture.html): Self-evolving pure-Python kernel, AWS Lambda footprint, and Docker container metrics.
+- [`docs.html`](docs.html): CLI command reference, local model setup, and clean uninstall guide.
+- [`styles.css`](styles.css): Shared stylesheet with a fluid reading gutter and heading sizes. The header reflows at 1100px, the hero stacks at 960px, and compact layouts at 640px use shorter nav labels and give the install command its own full row. The visible command can wrap, but copying preserves its exact text. Tables wrapped in `class="table-wrap table-cards"` render one card per row in the compact layout. Set `data-label` on new cells so the cards can show their column names.
+- [`data/`](data/sage50_v1_matrix.csv): Static `sage50_v1_matrix.json`, `sage50_v1_matrix.csv`, and `benchmarks-ui.js` for client-side matrix filtering.
+- [`install.sh`](install.sh): POSIX `sh` zero-prerequisite bootstrapper for macOS and Linux (`uv` + isolated Python 3.12 + `hotfix-coder`, which includes Hotfix Studio, + `PATH` registration). Pass `--without-studio` to leave the browser IDE out.
+- [`install.ps1`](install.ps1): PowerShell 5.1+ / 7+ zero-prerequisite bootstrapper for Windows, with the same `--without-studio` flag.
 - [`uninstall.sh`](uninstall.sh): POSIX removal script. `--yes` removes the program and keeps `~/.hotfix`. `--yes --purge` also deletes that directory.
 - [`uninstall.ps1`](uninstall.ps1): PowerShell removal script with the same `--yes` and `--purge` behavior.
 - [`version.json`](version.json): Machine-readable current version and install metadata.

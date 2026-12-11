@@ -345,3 +345,44 @@ def build_palette(theme_id=DEFAULT_THEME):
     palette = dict(derived)
     palette.update(colors)
     return palette
+
+
+# Keys the browser IDE copies onto CSS variables. Rich-only "fg on bg" strings
+# stay out of this list because a stylesheet cannot use them as colors.
+_STUDIO_COLOR_KEYS = (
+    "canvas",
+    "chrome",
+    "card",
+    "card_edge",
+    "hairline",
+    "agent_text",
+    "muted",
+    "accent",
+    "ok",
+    "warn",
+    "err",
+    "user_label",
+    "code",
+    "faint",
+)
+
+
+def theme_catalog():
+    """Return every theme as ``{id, label, dark, colors}`` for the Studio settings drawer.
+
+    ``colors`` is a small slice of ``build_palette``. The browser maps
+    ``agent_text`` to its ``--text`` variable and ``card_edge`` to ``--edge``.
+    """
+    rows = []
+    for theme_id, spec in THEMES.items():
+        palette = build_palette(theme_id)
+        colors = {}
+        for key in _STUDIO_COLOR_KEYS:
+            colors[key] = palette.get(key) or ""
+        rows.append({
+            "id": theme_id,
+            "label": spec.get("label") or theme_id,
+            "dark": bool(spec.get("dark")),
+            "colors": colors,
+        })
+    return rows

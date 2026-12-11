@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Architecture &amp; Footprint | 🔥 Hotfix Coder</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="frame">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="index.html">🔥 Hotfix Coder</a>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="index.html">Overview</a>
+          <a href="benchmarks.html">Benchmarks<span class="nav-detail"> &amp; CSV</span></a>
+          <a class="active" href="architecture.html" aria-current="page"><span class="nav-detail">Self-Evolving </span>Kernel</a>
+          <a href="docs.html">CLI<span class="nav-detail"> &amp; Models</span></a>
+        </nav>
+        <div class="nav-end">
+          <a class="trust-chip" href="https://github.com/jrolf/hotfix" target="_blank" rel="noreferrer">GitHub · MIT</a>
+          <a class="trust-chip" href="https://pypi.org/project/hotfix-coder/" target="_blank" rel="noreferrer">PyPI v0.14.2</a>
+        </div>
+      </div>
+    </header>
+    <section class="band">
+      <div class="band-head"><div><span class="band-num">KERNEL // DEPLOYMENT &amp; SELF-EVOLUTION</span><h2>Pure Python, 40 MB unzipped, AWS Lambda &amp; Docker ready</h2></div></div>
+      <div class="cols-3">
+        <div class="cell"><span class="cell-tag">SELF-EVOLVING</span><h3>Reads &amp; Versions Itself</h3><p>Like Pi, Hotfix is designed for customization. Its Python modules let the harness inspect, patch, and version its own orchestration loop.</p></div>
+        <div class="cell"><span class="cell-tag">SERVERLESS READY</span><h3>40 MB · 630 ms Import</h3><p><code>hotfix-harness</code> installs only <code>thoughtflow</code> (0 runtime deps) and <code>numpy</code>. The 40 MB footprint is 16% of AWS Lambda's 250 MB unzipped limit.</p></div>
+        <div class="cell"><span class="cell-tag">CONTAINERIZED</span><h3>74.5 MB in python:3.12-slim</h3><p>Built for real containerized repos with clean <code>pip install</code> in ~20s and zero Node or browser runtime baggage.</p></div>
+      </div>
+    </section>
+    <footer class="foot">
+      <div>🔥 Hotfix Coder · MIT License · <a href="https://github.com/jrolf/hotfix" target="_blank" rel="noreferrer">GitHub</a></div>
+      <div class="foot-links"><a href="index.html">Overview</a><a href="benchmarks.html">Benchmarks</a><a href="docs.html">CLI &amp; Models</a></div>
+    </footer>
+  </div>
+</body>
+</html>

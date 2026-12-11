@@ -1,6 +1,6 @@
 # Hotfix Studio
 
-Hotfix Studio is a zero-Electron browser IDE and multi-harness arena powered by `hotfix-harness`. It launches a local Python daemon on loopback, opens your OS browser to a four-panel workbench (files, editor, terminal, intelligence dock), and drives conversational harnesses through JSONL RPC, ACP, or one-shot task runners without surrendering secrets to the page.
+Hotfix Studio is a zero-Electron browser IDE and multi-harness arena powered by `hotfix-harness`. It launches a local Python daemon on loopback, opens your OS browser to a four-panel workbench (files, editor, terminal, intelligence dock), and drives conversational harnesses through JSONL RPC, ACP, or one-shot task runners without surrendering secrets to the page. The page can connect a model, switch sessions, review causal diffs, and restore a checkpoint. `hotfix-studio --doctor` prints a read-only health report.
 
 ## Quick start
 

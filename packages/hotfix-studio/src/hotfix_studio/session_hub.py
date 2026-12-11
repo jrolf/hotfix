@@ -25,8 +25,9 @@ which SessionHub folds into a display transcript and publishes on the EventBus a
     started   {harness_id, protocol, label, session_id, mode, modes, capabilities}
     user      {text}                     the harness accepted a person's message
     text      {delta}                    streamed reply text
-    step      {id, tool, action, status} tool call started ("running")
-    step_end  {id, ok}                   tool call finished
+    step      {id, tool, action, args, status} tool call started ("running")
+    step_end  {id, ok, tool, result, is_error} tool call finished
+    thought   {delta}                    streamed reasoning text
     question  {id, title, options, kind} harness is waiting for an answer
     settled   {reply, suspended, aborted, error, changed_files}
     mode      {mode, native_mode}
@@ -47,6 +48,8 @@ from pathlib import Path
 import subprocess
 import threading
 import uuid
+
+from hotfix_harness.onboarding import classify_turn_failure
 
 from hotfix_studio import catalog, gateway, vault_bridge
 from hotfix_studio import task_runner
@@ -119,6 +122,29 @@ def harness_home(harness_id):
     home = HARNESS_HOMES_DIR / str(harness_id)
     home.mkdir(parents=True, exist_ok=True)
     return home
+
+
+def _preview_args(args):
+    """Return a small string-valued copy of tool arguments for the chat card.
+
+    Values longer than 4,000 characters are clipped. The full call still
+    travels on the harness event for the event inspector.
+    """
+    if not isinstance(args, dict):
+        return {}
+    preview = {}
+    for key, value in list(args.items())[:12]:
+        if isinstance(value, str):
+            text = value
+        else:
+            try:
+                text = json.dumps(value)
+            except TypeError:
+                text = str(value)
+        if len(text) > 4000:
+            text = text[:4000]
+        preview[str(key)] = text
+    return preview
 
 
 def _truncate(text, limit=200):
@@ -396,6 +422,9 @@ class JsonlDriver:
             update = rec.get("assistantMessageEvent") or {}
             if update.get("type") == "text_delta" and update.get("delta"):
                 emit("text", {"delta": str(update["delta"])})
+            elif update.get("type") == "thinking_delta" and update.get("delta"):
+                emit("thought", {"delta": str(update["delta"])})
+            emit("harness", {"event": rec})
             return
 
         if rtype == "message_end":
@@ -407,9 +436,10 @@ class JsonlDriver:
             return
 
         if rtype == "tool_execution_start":
-            # Specialist tool calls (hop > 0) belong to the Tasks view, not the chat.
+            emit("harness", {"event": rec})
+            # Specialist tool calls (hop > 0) stay on the work-graph stream. The
+            # chat still records hop 0 so the person can see the tool that is running.
             if int(rec.get("hop") or 0) > 0:
-                emit("harness", {"event": rec})
                 return
             emit(
                 "step",
@@ -417,16 +447,28 @@ class JsonlDriver:
                     "id": str(rec.get("toolCallId") or ""),
                     "tool": str(rec.get("toolName") or "tool"),
                     "action": _truncate(json.dumps(rec.get("args") or {})),
+                    "args": _preview_args(rec.get("args")),
                     "status": "running",
                 },
             )
             return
 
         if rtype == "tool_execution_end":
+            emit("harness", {"event": rec})
             if int(rec.get("hop") or 0) > 0:
-                emit("harness", {"event": rec})
                 return
-            emit("step_end", {"id": str(rec.get("toolCallId") or ""), "ok": not rec.get("isError")})
+            result = rec.get("result") or {}
+            result_text = _content_text(result.get("content") if isinstance(result, dict) else "")
+            emit(
+                "step_end",
+                {
+                    "id": str(rec.get("toolCallId") or ""),
+                    "ok": not rec.get("isError"),
+                    "tool": str(rec.get("toolName") or "tool"),
+                    "is_error": bool(rec.get("isError")),
+                    "result": _truncate(result_text, 2000),
+                },
+            )
             return
 
         if rtype == "extension_ui_request":
@@ -476,6 +518,11 @@ class JsonlDriver:
             self.mode = normalize_mode(rec.get("mode"))
             self.native_mode = str(rec.get("mode") or "")
             emit("mode", {"mode": self.mode, "native_mode": self.native_mode})
+            emit("harness", {"event": rec})
+            return
+
+        if rtype in ("model_changed", "thinking_level_changed", "theme_changed"):
+            emit("harness", {"event": rec})
             return
 
         if rtype == "session_changed":
@@ -488,6 +535,7 @@ class JsonlDriver:
             return
 
         if rtype == "harness_switch" and hasattr(self, "_handle_harness_switch"):
+            emit("harness", {"event": rec})
             self._handle_harness_switch(rec)
             return
 
@@ -1259,11 +1307,21 @@ class SessionHub:
                 checkpoint_id = self._pending_checkpoints.pop(0) if self._pending_checkpoints else ""
                 data["checkpoint_id"] = checkpoint_id
                 self.messages.append({"role": "user", "text": data.get("text") or "", "checkpoint_id": checkpoint_id})
-                self._live = {"role": "assistant", "text": "", "steps": [], "live": True}
+                self._live = {
+                    "role": "assistant",
+                    "text": "",
+                    "thought": "",
+                    "steps": [],
+                    "live": True,
+                    "started_at": data.get("ts") or 0,
+                }
                 self.running = True
             elif kind == "text":
                 if self._live is not None:
                     self._live["text"] += data.get("delta") or ""
+            elif kind == "thought":
+                if self._live is not None:
+                    self._live["thought"] = (self._live.get("thought") or "") + (data.get("delta") or "")
             elif kind == "step":
                 if self._live is not None:
                     self._live["steps"].append(dict(data))
@@ -1272,6 +1330,12 @@ class SessionHub:
                     for step in self._live["steps"]:
                         if step.get("id") == data.get("id"):
                             step["status"] = "ok" if data.get("ok") else "error"
+                            step["ok"] = bool(data.get("ok"))
+                            step["is_error"] = bool(data.get("is_error")) or not data.get("ok")
+                            if data.get("tool"):
+                                step["tool"] = data.get("tool")
+                            if data.get("result"):
+                                step["result"] = data.get("result")
             elif kind == "plan":
                 if self._live is not None:
                     self._live["plan"] = dict(data)
@@ -1288,16 +1352,22 @@ class SessionHub:
                 if not reply and data.get("error"):
                     reply = "Harness error: " + data["error"]
                 data["reply"] = reply
+                failure = classify_turn_failure(reply=reply, error=data.get("error") or "")
+                if failure:
+                    data["failure"] = failure
                 self.messages.append(
                     {
                         "role": "assistant",
                         "text": reply,
                         "steps": live["steps"],
+                        "thought": live.get("thought") or "",
                         "suspended": bool(data.get("suspended")),
                         "aborted": bool(data.get("aborted")),
                         "error": data.get("error") or "",
+                        "failure": failure,
                         "changed_files": list(data.get("changed_files") or []),
                         "plan": live.get("plan"),
+                        "started_at": live.get("started_at") or 0,
                     }
                 )
                 self._live = None
@@ -1393,6 +1463,8 @@ class SessionHub:
             clean = "(Pinned files: %s)\n\n%s" % (", ".join(pins), clean)
         ws = self.config["workspace_dir"]
         checkpoint_id = self._wfs.create_checkpoint(ws, label="turn")
+        if checkpoint_id:
+            self._wfs.record_checkpoint(ws, checkpoint_id, label="turn")
         with self._lock:
             was_running = self.running
             if not was_running:

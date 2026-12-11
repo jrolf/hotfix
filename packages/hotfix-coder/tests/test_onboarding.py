@@ -123,6 +123,14 @@ class _DummyEngine:
 class OnboardingCoreTests(unittest.TestCase):
     """Unit tests for readiness checks, local discovery, verification, and error translation."""
 
+    def test_shared_handshake_is_the_harness_module(self):
+        import hotfix_coder.onboarding as coder_onboarding
+        import hotfix_harness.onboarding as harness_onboarding
+
+        self.assertIs(coder_onboarding.verify_provider_connection, harness_onboarding.verify_provider_connection)
+        self.assertIs(coder_onboarding.classify_turn_failure, harness_onboarding.classify_turn_failure)
+        self.assertIs(coder_onboarding.probe_local_endpoint, harness_onboarding.probe_local_endpoint)
+
     def setUp(self):
         self._home = tempfile.TemporaryDirectory()
         self._cwd = tempfile.TemporaryDirectory()
@@ -151,7 +159,7 @@ class OnboardingCoreTests(unittest.TestCase):
         engine = _DummyEngine(cfg, self._cwd.name)
 
         with mock.patch.object(onboarding, "_keychain_lookup_disabled", True, create=True):
-            with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+            with mock.patch("hotfix_harness.onboarding.resolve_secret_with_source", return_value=("", "")):
                 unready = onboarding.check_model_readiness(engine, home_dir=self._home.name, env={})
         self.assertFalse(unready["ready"])
         self.assertEqual(unready["reason"], "missing_api_key")
@@ -240,7 +248,7 @@ class OnboardingCoreTests(unittest.TestCase):
             'HTTP 401: {"error":{"message":"No API key in the Authorization header: expected '
             '\\"Bearer sk-or-...\\". Check that your OpenRouter API key environment variable is set","code":401}})'
         )
-        with mock.patch("hotfix_coder.onboarding._resolve_slot", return_value=("", "")):
+        with mock.patch("hotfix_harness.onboarding._resolve_slot", return_value=("", "")):
             missing = onboarding.classify_turn_failure(
                 reply=raw_401,
                 config={"default_provider": "openrouter"},
@@ -511,7 +519,7 @@ class FullStackOnboardingTests(unittest.TestCase):
     def test_cli_headless_print_fails_cleanly_with_onboarding_guidance(self):
         stderr_buf = io.StringIO()
         stdout_buf = io.StringIO()
-        with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+        with mock.patch("hotfix_harness.onboarding.resolve_secret_with_source", return_value=("", "")):
             with mock.patch.object(sys, "stderr", stderr_buf), mock.patch.object(sys, "stdout", stdout_buf):
                 rc = cli.main(["--cwd", self._repo.name, "-p", "hi there"])
         self.assertEqual(rc, 1)
@@ -528,7 +536,7 @@ class FullStackOnboardingTests(unittest.TestCase):
         engine = self._build_scripted_engine()
 
         async def scenario():
-            with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+            with mock.patch("hotfix_harness.onboarding.resolve_secret_with_source", return_value=("", "")):
                 app = InterfaceApp(engine, enforce_readiness=True)
             async with app.run_test(size=(130, 46)) as pilot:
                 await pilot.pause()
@@ -537,7 +545,7 @@ class FullStackOnboardingTests(unittest.TestCase):
                 self.assertIn("setup needed", str(app.query_one("#meta").content))
 
                 # 2. Sending "hi there" while unconfigured opens SetupModal and holds "hi there".
-                with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+                with mock.patch("hotfix_harness.onboarding.resolve_secret_with_source", return_value=("", "")):
                     await pilot.press(*"hi there")
                     await pilot.press("enter")
                     await pilot.pause(0.2)
@@ -550,7 +558,7 @@ class FullStackOnboardingTests(unittest.TestCase):
                 self.assertEqual(app.query_one("#composer", Composer).text, "hi there")
 
                 # 4. Press Enter again -> paste masked OpenRouter key -> Enter verifies, saves, and runs "hi there"!
-                with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+                with mock.patch("hotfix_harness.onboarding.resolve_secret_with_source", return_value=("", "")):
                     await pilot.press("enter")
                     await pilot.pause(0.2)
                 self.assertIsInstance(app.screen, SetupModal)
@@ -605,11 +613,11 @@ class FullStackOnboardingTests(unittest.TestCase):
             engine = self._build_scripted_engine()
 
             async def scenario():
-                with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+                with mock.patch("hotfix_harness.onboarding.resolve_secret_with_source", return_value=("", "")):
                     app = InterfaceApp(engine, enforce_readiness=True)
                 async with app.run_test(size=(130, 46)) as pilot:
                     await pilot.pause()
-                    with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+                    with mock.patch("hotfix_harness.onboarding.resolve_secret_with_source", return_value=("", "")):
                         await pilot.press(*"hello local")
                         await pilot.press("enter")
                         await pilot.pause(0.2)
@@ -687,12 +695,12 @@ class FullStackOnboardingTests(unittest.TestCase):
         clip_key = "sk-or-v1-clipboard-fast-999"
 
         async def scenario():
-            with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+            with mock.patch("hotfix_harness.onboarding.resolve_secret_with_source", return_value=("", "")):
                 app = InterfaceApp(engine, enforce_readiness=True)
             async with app.run_test(size=(130, 46)) as pilot:
                 await pilot.pause()
                 with mock.patch("hotfix_coder.interface.detect_clipboard_openrouter_key", return_value=clip_key):
-                    with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+                    with mock.patch("hotfix_harness.onboarding.resolve_secret_with_source", return_value=("", "")):
                         await pilot.press(*"hi there")
                         await pilot.press("enter")
                         await pilot.pause(0.2)
@@ -739,11 +747,11 @@ class FullStackOnboardingTests(unittest.TestCase):
             return {"configured": True, "provider": "openrouter", "model": "z-ai/glm-5.3"}
 
         async def scenario():
-            with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+            with mock.patch("hotfix_harness.onboarding.resolve_secret_with_source", return_value=("", "")):
                 app = InterfaceApp(engine, enforce_readiness=True)
             async with app.run_test(size=(130, 46)) as pilot:
                 await pilot.pause()
-                with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+                with mock.patch("hotfix_harness.onboarding.resolve_secret_with_source", return_value=("", "")):
                     await pilot.press(*"hi there")
                     await pilot.press("enter")
                     await pilot.pause(0.2)
@@ -1057,6 +1065,159 @@ class RemovalTests(unittest.TestCase):
             purge_log = handle.read()
         self.assertIn("tool uninstall hotfix-coder", purge_log)
         self.assertNotIn("python", purge_log)
+
+
+class StudioDefaultTests(unittest.TestCase):
+    """Studio ships with hotfix-coder. The headless flag is the exception.
+
+    Install-script cases use a temporary HOME and a fake ``uv`` that only appends
+    its arguments to a log. Nothing here installs into the developer tool environment.
+    """
+
+    def setUp(self):
+        self._root = tempfile.TemporaryDirectory()
+        self.user_home = os.path.join(self._root.name, "user")
+        self.home_dir = os.path.join(self.user_home, ".hotfix")
+        self.sibling = os.path.join(self._root.name, "sibling")
+        os.makedirs(self.home_dir)
+        os.makedirs(self.sibling)
+        with open(os.path.join(self.sibling, "keep.txt"), "w", encoding="utf-8") as handle:
+            handle.write("leave me")
+        self._real_home = os.path.expanduser("~/.hotfix")
+        if os.path.isdir(self._real_home):
+            self._real_listing = sorted(os.listdir(self._real_home))
+        else:
+            self._real_listing = None
+
+    def tearDown(self):
+        if self._real_listing is None:
+            self.assertFalse(os.path.isdir(self._real_home))
+        else:
+            self.assertEqual(sorted(os.listdir(self._real_home)), self._real_listing)
+        self._root.cleanup()
+
+    def _install_env(self):
+        log_path = os.path.join(self._root.name, "commands.log")
+        fake_bin = os.path.join(self._root.name, "fake-bin")
+        os.makedirs(fake_bin)
+        uv_path = os.path.join(fake_bin, "uv")
+        with open(uv_path, "w", encoding="utf-8") as handle:
+            handle.write("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$LOG\"\nexit 0\n")
+        os.chmod(uv_path, 0o755)
+        env = os.environ.copy()
+        env["HOME"] = self.user_home
+        env["LOG"] = log_path
+        env["PATH"] = fake_bin + os.pathsep + env.get("PATH", "")
+        env.pop("HOTFIX_HOME", None)
+        env.pop("TFC_HOME", None)
+        return log_path, env
+
+    def _run_install(self, *args, create_tool_python=False):
+        script = os.path.abspath(os.path.join(
+            os.path.dirname(__file__), "..", "..", "..", "site", "install.sh"
+        ))
+        log_path, env = self._install_env()
+        if create_tool_python:
+            tool_python = os.path.join(
+                self.user_home, ".local", "share", "uv", "tools", "hotfix-coder", "bin", "python"
+            )
+            os.makedirs(os.path.dirname(tool_python))
+            with open(tool_python, "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\n")
+            os.chmod(tool_python, 0o755)
+        if os.path.exists(log_path):
+            os.remove(log_path)
+        proc = subprocess_run(["sh", script, *args], env=env)
+        log = ""
+        if os.path.exists(log_path):
+            with open(log_path, "r", encoding="utf-8") as handle:
+                log = handle.read()
+        return proc, log
+
+    def test_install_sh_syntax_and_default_includes_studio(self):
+        script = os.path.abspath(os.path.join(
+            os.path.dirname(__file__), "..", "..", "..", "site", "install.sh"
+        ))
+        syntax = subprocess_run(["sh", "-n", script])
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+
+        proc, log = self._run_install()
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("tool install --python 3.12 --upgrade hotfix-coder", log)
+        self.assertNotIn("uninstall hotfix-studio", log)
+        self.assertNotIn("[studio]", log)
+        self.assertFalse(os.path.isfile(os.path.join(self.home_dir, "no-studio")))
+        self.assertTrue(os.path.isfile(os.path.join(self.sibling, "keep.txt")))
+        self.assertIn("hotfix studio", proc.stdout)
+
+    def test_install_sh_without_studio_writes_the_marker(self):
+        proc, log = self._run_install("--without-studio", create_tool_python=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("tool install --python 3.12 --upgrade hotfix-coder", log)
+        self.assertIn("pip uninstall --python", log)
+        self.assertIn("hotfix-studio", log)
+        marker = os.path.join(self.home_dir, "no-studio")
+        self.assertTrue(os.path.isfile(marker))
+        self.assertEqual(os.path.getsize(marker), 0)
+        self.assertTrue(os.path.isfile(os.path.join(self.sibling, "keep.txt")))
+
+    def test_update_reinstalls_then_drops_studio_only_when_marked(self):
+        called = []
+
+        def fake_run(cmd, **kwargs):
+            called.append(list(cmd))
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch("hotfix_coder.onboarding.detect_install_method", return_value="uv"):
+            with mock.patch("hotfix_coder.onboarding.shutil.which", return_value="/usr/local/bin/uv"):
+                plain = onboarding.run_cli_update(
+                    out=io.StringIO(),
+                    run_cmd=fake_run,
+                    current_version="0.14.2",
+                    home_dir=self.home_dir,
+                    user_home=self.user_home,
+                )
+        self.assertEqual(plain, 0)
+        self.assertEqual(called, [["/usr/local/bin/uv", "tool", "upgrade", "hotfix-coder"]])
+
+        marker = os.path.join(self.home_dir, "no-studio")
+        with open(marker, "w", encoding="utf-8") as handle:
+            handle.write("")
+        called.clear()
+        with mock.patch("hotfix_coder.onboarding.detect_install_method", return_value="uv"):
+            with mock.patch("hotfix_coder.onboarding.shutil.which", return_value="/usr/local/bin/uv"):
+                opted = onboarding.run_cli_update(
+                    out=io.StringIO(),
+                    run_cmd=fake_run,
+                    current_version="0.14.2",
+                    home_dir=self.home_dir,
+                    user_home=self.user_home,
+                )
+        self.assertEqual(opted, 0)
+        tool_python = onboarding.uv_tool_python(self.user_home)
+        self.assertEqual(
+            called,
+            [
+                ["/usr/local/bin/uv", "tool", "upgrade", "hotfix-coder"],
+                ["/usr/local/bin/uv", "pip", "uninstall", "--python", tool_python, "hotfix-studio"],
+            ],
+        )
+        self.assertTrue(os.path.isfile(marker))
+        self.assertNotIn(os.path.expanduser("~"), tool_python)
+
+    def test_importing_cli_does_not_import_studio(self):
+        code = (
+            "import sys\n"
+            "for name in list(sys.modules):\n"
+            "    if name == 'hotfix_studio' or name.startswith('hotfix_studio.'):\n"
+            "        del sys.modules[name]\n"
+            "import hotfix_coder.cli\n"
+            "assert 'hotfix_studio' not in sys.modules\n"
+            "print('lazy-ok')\n"
+        )
+        proc = subprocess_run([sys.executable, "-c", code])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("lazy-ok", proc.stdout)
 
 
 def subprocess_run(cmd, env=None):

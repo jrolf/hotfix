@@ -1,5 +1,12 @@
 # Changelog (`hotfix-coder`)
 
+## [0.14.2] - 2026-12-11
+
+### Added
+
+- **Studio by default**: `hotfix-studio` is a normal dependency, so `hotfix studio` opens the browser IDE after a standard install. `install.sh --without-studio` and `install.ps1 --without-studio` leave it out and write `~/.hotfix/no-studio`. `hotfix update` on a uv install removes Studio again when that marker is present.
+- The setup handshake (provider verify, local probe, OpenRouter PKCE, and turn-failure classification) is re-exported from `hotfix_harness.onboarding`. The terminal wizard, clipboard, doctor, and uninstall stay in this package.
+
 ## [0.14.1] - 2026-12-11
 
 ### Added
