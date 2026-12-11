@@ -748,6 +748,36 @@ def handle_inplace_shell_edit(command, runtime_ctx):
     )
 
 
+def _mask_own_paths(cmd_str, cwd, config):
+    """Replace the trial's own ``cwd`` and scratch root variants with ``.`` before host-scan checks.
+
+    Prevents false positives when a command passes its own absolute workspace or scratch path
+    under ``/var/folders`` or ``/Users/`` while keeping scans outside the workspace blocked.
+    """
+    from hotfix_harness.tools.common import resolve_scratch_root
+
+    candidates = set()
+    roots = []
+    if cwd:
+        roots.append(str(cwd))
+    scratch = resolve_scratch_root(config=config)
+    if scratch:
+        roots.append(str(scratch))
+    for root in roots:
+        for base in (os.path.abspath(root), os.path.realpath(root)):
+            if not base:
+                continue
+            candidates.add(base)
+            if base.startswith("/private/"):
+                candidates.add(base[len("/private"):])
+            else:
+                candidates.add("/private" + base)
+    masked = str(cmd_str or "")
+    for path in sorted((c for c in candidates if c), key=len, reverse=True):
+        masked = masked.replace(path, ".")
+    return masked
+
+
 def calibrate_bash_command(command, cwd, config=None):
     """Pre-flight shell command governor blocking interactive hangs and catastrophic megabyte dumps.
 
@@ -776,14 +806,17 @@ def calibrate_bash_command(command, cwd, config=None):
         and "tb_exec" not in cmd_str
         and (
             ("site-packages" in cmd_str or "dist-packages" in cmd_str)
-            and _SHELL_MUTATE_HINT_RE.search(cmd_str)
+            and _SHELL_MUTATE_HINT_RE.search(_NULL_REDIRECT_RE.sub("", cmd_str))
         )
     ):
         return (
             "Error [CALIBRATION_REFUSED]: Mutating files inside host `site-packages` or `dist-packages` "
             "is prohibited. Implement fixes strictly inside the project workspace files."
         )
-    if eval_enforced(config) and "tb_exec" not in cmd_str and _HOST_BENCHMARK_SCAN_RE.search(cmd_str):
+    # Keep host-scan protection strict: unsandboxed harnesses were observed reading benchmark
+    # answer keys and newer library source from host directories.
+    masked_cmd = _mask_own_paths(cmd_str, cwd, config) if eval_enforced(config) else cmd_str
+    if eval_enforced(config) and "tb_exec" not in cmd_str and _HOST_BENCHMARK_SCAN_RE.search(masked_cmd):
         return (
             "Error [CALIBRATION_REFUSED]: Scanning host directories outside the workspace or probing benchmark "
             "datasets by task ID is prohibited. Inspect only the current workspace repository."
@@ -870,6 +903,23 @@ def _execute_scrubbed_shell(
         os.makedirs(scratch_dir, exist_ok=True)
         clean_env["TMPDIR"] = scratch_dir
         clean_env["GOTMPDIR"] = scratch_dir
+        mpl_dir = os.path.join(scratch_dir, "mplconfig")
+        try:
+            os.makedirs(mpl_dir, exist_ok=True)
+            home_root = os.path.expanduser("~")
+            for cache_rel in (".matplotlib", os.path.join(".cache", "matplotlib")):
+                src_dir = os.path.join(home_root, cache_rel)
+                if not os.path.isdir(src_dir):
+                    continue
+                for fname in os.listdir(src_dir):
+                    if fname.startswith("fontlist-") and fname.endswith(".json"):
+                        dst_fp = os.path.join(mpl_dir, fname)
+                        if not os.path.exists(dst_fp):
+                            shutil.copy2(os.path.join(src_dir, fname), dst_fp)
+        except OSError:
+            pass
+        clean_env.setdefault("MPLCONFIGDIR", mpl_dir)
+        clean_env.setdefault("MPLBACKEND", "Agg")
         if cwd:
             cwd_abs = os.path.abspath(cwd)
             cur_pp = clean_env.get("PYTHONPATH", "")
