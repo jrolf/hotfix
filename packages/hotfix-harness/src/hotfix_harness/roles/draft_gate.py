@@ -5,10 +5,13 @@ Forensic audit of SAGE-50 v2 (1,750 trials) proved that V4c's coercive ``filter_
 prompt cache hit rate to 77.0% on qwen4-35b-a3b), cut multi-file localization recall to 0.45,
 disabled ``./tb_exec`` on ``terminal_bench``, and caused adversarial dummy-file gaming.
 
-The executor-level ``check_executor_draft_gate`` exists in this module while keeping Zone 1
-tool schemas 100% byte-frozen, and is off by default since V7b (``enable_executor_draft_gate``
-defaults to ``False``). The one-shot Zone 4 pacing reminder (``should_emit_pacing_reminder``)
-is the active mechanism:
+The executor-level ``check_executor_draft_gate`` stays on by default
+(``enable_executor_draft_gate`` is ``True``). V7b tried turning it off. Lane B builders
+then ignored the soft reminder, never edited a file, and the trial graded an empty diff.
+Zone 1 tool schemas stay byte-frozen either way: the gate rejects a tool call inside
+``MMUAgent._prepare_tool_execution`` and unlocks the moment the first real edit lands.
+The one-shot Zone 4 pacing reminder (``should_emit_pacing_reminder``) still fires earlier,
+as a nudge, and does not replace the hard stop:
   - When a builder executes ``pacing_reminder_turns`` consecutive read-only turns with zero
     edits and over ``pacing_reminder_budget_ratio`` of the stage/trial budget is spent, a
     concise one-shot Zone 4 pacing reminder is appended without removing or mutating schemas.

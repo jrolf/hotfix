@@ -1,6 +1,7 @@
 """Unit tests for Hotfix V7b Slice S1 (Completion Critic limits and failing-probe repair routing)."""
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -158,51 +159,103 @@ class TestV7bSlice1Critic(unittest.TestCase):
             self.assertFalse(res["outcome"]["passed"])
             self.assertEqual(res["run_record"]["verdict"]["status"], "inconclusive")
 
-    def test_deterministic_only_critic_pass_exits_round_one_without_repair(self):
-        """A critic pass at deterministic_only exits in round 1 with passed=True and no repair run."""
-        with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as scratch:
-            _init_git_repo(ws)
-            with open(os.path.join(ws, "solution.py"), "w", encoding="utf-8") as handle:
-                handle.write("def double(x):\n    return x * 2\n")
+    def _run_deterministic_only_pass(self, lane, responses):
+        """Run one verify/repair loop whose critic always returns a clean pass.
 
-            fake_llm = _ScriptedCriticLLM(
-                [
-                    {
-                        "content": '{"passed": true, "status": "passed", "missing_callers": [], "spec_deviations": [], "scratch_files": [], "reason": "Matches spec.", "next_action": ""}',
-                        "tool_calls": [],
-                        "finish_reason": "stop",
-                    }
-                ]
-            )
-            cfg = load_config(
-                cwd=ws,
-                overrides={
-                    "bare": True,
-                    "profile": "eval",
-                    "eval_enforcement": True,
-                    "enable_executable_critic": False,
-                },
-            )
-            cfg["scratch_root"] = scratch
-            wg = WorkGraph(os.path.join(scratch, "wg.json"))
-            gateway = AdmissionGateway(
-                cwd=ws,
-                config=cfg,
-                work_graph=wg,
-                artifact_store=ArtifactStore(os.path.join(scratch, "art")),
-                llm_builder=lambda role="verifier", **_kw: (fake_llm, {"reasoning": False}),
-            )
-            plan = plan_stages(120.0, [{"name": "verify", "share": 0.5}])
-            res = run_verify_repair_rounds(
-                gateway=gateway,
-                build_contract={"task_id": "T1", "objective": "Implement double(x).", "role": "builder"},
-                mutated_paths=["solution.py"],
-                plan=plan,
-                user_task="Implement double(x).",
-            )
-            self.assertTrue(res["passed"])
-            self.assertEqual(res["tier"], "tier2")
-            self.assertEqual(len(res["runs"]), 1)
+        ``enable_executable_critic`` is off and no acceptance probe runs, so the
+        ladder value is ``deterministic_only``. The warm builder is stubbed so the
+        Lane A bounce can be observed without launching a real specialist.
+        """
+        ws = tempfile.mkdtemp()
+        scratch = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, ws, True)
+        self.addCleanup(shutil.rmtree, scratch, True)
+        _init_git_repo(ws)
+        with open(os.path.join(ws, "solution.py"), "w", encoding="utf-8") as handle:
+            handle.write("def double(x):\n    return x * 2\n")
+
+        fake_llm = _ScriptedCriticLLM(responses)
+        cfg = load_config(
+            cwd=ws,
+            overrides={
+                "bare": True,
+                "profile": "eval",
+                "eval_enforcement": True,
+                "enable_executable_critic": False,
+                "max_verify_rounds": 2,
+            },
+        )
+        cfg["scratch_root"] = scratch
+        events = []
+        wg = WorkGraph(os.path.join(scratch, "wg.json"))
+        gateway = AdmissionGateway(
+            cwd=ws,
+            config=cfg,
+            work_graph=wg,
+            artifact_store=ArtifactStore(os.path.join(scratch, "art")),
+            llm_builder=lambda role="verifier", **_kw: (fake_llm, {"reasoning": False}),
+            emit_event=events.append,
+        )
+
+        def _warm_repair(handle, prompt, max_extra_iters=6, deadline_monotonic=None, token_limit=None, stage=None):
+            """Stand in for the retained builder so the bounce records one repair hop."""
+            return {
+                "ok": True,
+                "prose_reply": "Added the missing edge behavior.",
+                "mutated_paths": ["solution.py"],
+                "verdict": {"status": "completed", "summary": "Added the missing edge behavior."},
+            }
+
+        gateway.continue_warm_specialist = _warm_repair
+        plan = plan_stages(120.0, [{"name": "verify", "share": 0.5}])
+        res = run_verify_repair_rounds(
+            gateway=gateway,
+            build_contract={"task_id": "T1", "objective": "Implement double(x).", "role": "builder"},
+            mutated_paths=["solution.py"],
+            plan=plan,
+            user_task="Implement double(x).",
+            warm_handle={"agent": object(), "memory": object()},
+            lane=lane,
+        )
+        return res, events
+
+    def test_lane_b_deterministic_only_pass_exits_without_repair(self):
+        """Lane B accepts a deterministic_only critic pass in round 1. No bounce, no repair."""
+        passed = {
+            "content": '{"passed": true, "status": "passed", "missing_callers": [], "spec_deviations": [], "scratch_files": [], "reason": "Matches spec.", "next_action": ""}',
+            "tool_calls": [],
+            "finish_reason": "stop",
+        }
+        res, events = self._run_deterministic_only_pass("B", [passed])
+        self.assertTrue(res["passed"])
+        self.assertEqual(res["tier"], "tier2")
+        self.assertEqual(res["rounds"], 1)
+        self.assertEqual(len(res["runs"]), 1)
+        reasons = [e.get("reason") for e in events]
+        self.assertNotIn("lane_a_requires_behavioral_evidence", reasons)
+        repair_modes = [e.get("repair_mode") for e in events if e.get("type") == "hotfix_repair_outcome"]
+        self.assertEqual(repair_modes, [])
+
+    def test_lane_a_deterministic_only_pass_requires_one_repair_hop(self):
+        """Lane A refuses a round-1 deterministic_only pass and runs exactly one warm repair."""
+        passed = {
+            "content": '{"passed": true, "status": "passed", "missing_callers": [], "spec_deviations": [], "scratch_files": [], "reason": "Matches spec.", "next_action": ""}',
+            "tool_calls": [],
+            "finish_reason": "stop",
+        }
+        res, events = self._run_deterministic_only_pass("A", [passed, passed])
+        # The gateway mirrors each hotfix_ event to a tfc_ alias. Count the real one.
+        hotfix_events = [e for e in events if str(e.get("type") or "").startswith("hotfix_")]
+        reasons = [e.get("reason") for e in hotfix_events]
+        self.assertIn("lane_a_requires_behavioral_evidence", reasons)
+        repair_modes = [e.get("repair_mode") for e in hotfix_events if e.get("type") == "hotfix_repair_outcome"]
+        self.assertEqual(repair_modes, ["warm_builder"])
+        # Round 2 may accept the same ladder value. The bounce does not repeat.
+        self.assertEqual(reasons.count("lane_a_requires_behavioral_evidence"), 1)
+        self.assertTrue(res["passed"])
+        self.assertEqual(res["tier"], "tier2_after_repair")
+        self.assertEqual(res["rounds"], 2)
+        self.assertGreaterEqual(len(res["runs"]), 2)
 
 
 if __name__ == "__main__":

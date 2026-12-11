@@ -11,7 +11,7 @@ A forensic re-audit of all `250` `hfx-v7a` trials and peer trajectories establis
 1. **Most of the `pi` and `zcode` lead on `bigcodebench_hard` and `scicode` is unsandboxed answer-key access, not harness quality.** Unsandboxed peers read host benchmark files (`evals/raw/bigcodebench/hard.jsonl`, `~/.sage_scratch/scicode_data/problems_test.jsonl`) and Hugging Face datasets (`pi` flagged on 12 `deepseek-v4.1-flash` trials, 5 `ergo-1.0`, 1 `qwen4-35b-a3b`, 1 `qwen3.8-27b`; `zcode` copied hidden doctests verbatim in 9 BCB trials with 17 near-verbatim canonical matches vs 0 in Hotfix). Excluding near-verbatim canonical BCB copies, BCB passes are `mini-swe-agent` `18`, `zcode` `14`, `hfx-v7a` `14`, `pi` `12`, `hfx-v5c` `12`. Therefore, Hotfix's host-scan guard must remain strict.
 2. **Inside Hotfix itself, specific subtractive and targeted defects are leaving real passes on the table.** `completion_critic` truncates JSON at `max_tokens=2048` / `max_iterations=2`, discarding failing probe evidence on `11` of `52` inconclusive failed trials; `builder` / `debugger` hit `10,240`-token `finish_reason="length"` truncation loops on `SciCode`; the Lane A `deterministic_only` warm-repair bounce (`16/52` passes) wastes hops without a failing test; `DRAFT_GATE_LOCKED` (`192` rejections / `81` trials) and `RECON_REDIRECT` (`137` rejections / `56` trials) block deep multi-file reads; and `bash_scoped.py` produces ~35 false-positive refusals plus a Matplotlib font-cache lock hang (`sage_bcb_007`, `>300s`).
 
-V7b is a small, mostly subtractive revision on the eval path that fixes these concrete bottlenecks while protecting every V7a strength (`scout -> builder` SWE handoff, `debugger` rescues, `verifier_blocked`, strict host-scan isolation, and byte-frozen Zone 1 tool schemas).
+V7b is a small revision on the eval path that fixes the critic, output-ceiling, and shell-guard bottlenecks while protecting every V7a strength (`scout -> builder` SWE handoff, `debugger` rescues, `verifier_blocked`, strict host-scan isolation, and byte-frozen Zone 1 tool schemas). Phase 1 tested two further cuts, removing the Lane A bounce and turning off the draft and recon gates, and both cost passes. Those two stay as they were in V7a. Section 5 records the measurement.
 
 ## 2. Engineering Specification
 
@@ -29,14 +29,18 @@ All harness paths below are relative to `packages/hotfix-harness/src/hotfix_harn
 - In `llm_factory.py` (`resolve_model_spec`), clamp `effective_max_tokens = min(role_cap, declared_max_tokens)` so role ceilings never exceed what a model declares.
 - Keep `ceiling_retry_max_tokens` at `10240` for post-stall retries.
 
-### S3 - Remove the Lane A Evidence Bounce
+### S3 - Keep the Lane A Evidence Bounce
 
-- In `roles/strategist.py` (`run_verify_repair_rounds`), remove the `lane_a_requires_behavioral_evidence` block that downgrades `deterministic_only` round-1 passes on Lane A to `partial` and triggers a generic warm-builder bounce. Remove `lane` if no longer read inside `run_verify_repair_rounds`.
+Phase 1 removed this bounce. On `qwen3.8-27b`, repair rounds fell from `13/17` to `0/17` because a round-1 critic pass at `deterministic_only` exited before the edge-case hop that had been turning shallow probes (`1/5`, `3/4`, `11/12`) into full passes. V7b restores it.
 
-### S4 - Turn Off the Two Tool-Blocking Gates by Default
+- In `roles/strategist.py` (`run_verify_repair_rounds`), keep the `lane` argument and the `lane_a_requires_behavioral_evidence` block. On Lane A, round 1, a critic pass whose ladder value is still `deterministic_only` (no behavioral probe and no targeted check) is downgraded and one warm-repair hop runs. Later rounds may accept that same ladder value. Lane B does not bounce.
 
-- In `config.py`, set `"enable_executor_draft_gate": False` and `"bash_recon_max_consecutive": 0` (keeping the underlying code intact for one cycle pending S6 certification, and keeping the one-shot Zone 4 pacing reminder active).
-- Update `roles/draft_gate.py` docstring to reflect that the executor gate is off by default since V7b while the one-shot pacing reminder remains active.
+### S4 - Keep the Two Tool-Blocking Gates On
+
+Phase 1 turned both gates off. Lane B builders ignored the soft pacing reminder, spent the budget on read-only `bash_scoped` calls, and exited with an empty diff (`zero_diff` `2/26` to `13/26` on `ergo-1.0`, `2/24` to `11/24` on `deepseek-v4.1-flash`). V7b keeps the V7a circuit breakers.
+
+- In `config.py`, `"enable_executor_draft_gate"` stays `True` and `"bash_recon_max_consecutive"` stays `2`. The one-shot Zone 4 pacing reminder stays active as an earlier nudge. It does not replace the hard stop.
+- `roles/draft_gate.py` documents that the executor gate is on by default and that Zone 1 tool schemas stay byte-frozen.
 
 ### S5 - Shell Guard False Positives and Matplotlib Cache
 
@@ -51,8 +55,8 @@ All harness paths below are relative to `packages/hotfix-harness/src/hotfix_harn
 | **S0** | Branch `v7b`, `HOTFIX_V7B_MASTER_PLAN.md`, docs index, `AGENTS.md`, and forensic corrections in `HFX_V7A_FORENSIC_DEEP_DIVE.md`. | Docs render, links resolve, no code changed. |
 | **S1** | Critic `max_tokens=8192`, `max_iterations=4`, and failing-probe repair conversion (`tests/test_v7b_critic.py`). | Full harness + coder suites green. |
 | **S2** | `builder`/`debugger` `32768` ceiling and `resolve_model_spec` clamp (`tests/test_v7b_ceilings.py`). | Full harness + coder suites green. |
-| **S3** | Remove `lane_a_requires_behavioral_evidence` bounce in `run_verify_repair_rounds` and update tests. | Full harness + coder suites green. |
-| **S4** | Default `enable_executor_draft_gate=False`, `bash_recon_max_consecutive=0`, pin old defaults in existing tests. | Full harness + coder suites green. |
+| **S3** | Keep the Lane A `lane_a_requires_behavioral_evidence` bounce. Phase 1 removed it and `qwen3.8-27b` lost its edge-case repair hop. | Full harness + coder suites green. |
+| **S4** | Keep `enable_executor_draft_gate=True` and `bash_recon_max_consecutive=2`. Phase 1 turned both off and Lane B exited with empty diffs. | Full harness + coder suites green. |
 | **S5** | Null-redirect and own-workspace-path false-positive fixes + `MPLCONFIGDIR` (`tests/test_v7b_shell_guards.py`). | Full harness + coder suites green. |
 | **S6** | Freeze `hotfix-v7b`, wire `hfx-v7b` adapter, certify 5x50 `SAGE-50-V1` vs V7A, write `V7B_CERTIFICATION_READOUT.md`, and bump identity to `HFX-V7B` (`0.15.0`) only if hard, protection, and outcome gates pass. | `250/250` trials, `0` `memory_killed`, `0` answer-key flags, `>=52/110` SWE passes (no model `>-2` vs V7A), `>=79/250` total passes, `>=39.78` mean AP. |
 
@@ -62,4 +66,8 @@ All harness paths below are relative to `packages/hotfix-harness/src/hotfix_harn
 - Lane A adversarial self-test prompt: inspected BCB failures stem from underspecified task prompts, not missing self-tests.
 - Harness-metadata refusals (`.hotfix/`, `.tfc/`, `.sage_baseline_tests.json`): legitimate isolation, ~1 turn cost.
 - Zero-call `debugger` telemetry (`7` trials), full-budget `deepseek-v4.1-flash` SWE runs (`7` trials), and SciCode/LCB single-run noise vs `hfx-v5c`: revisit after S6 certification.
-- Deleting `draft_gate` / `RECON_REDIRECT` code: deferred to V7c after S6 certification confirms no SWE regression.
+- Deleting `draft_gate` / `RECON_REDIRECT` code: deferred. Phase 1 showed those gates are the reason Lane B still writes a diff.
+
+## 5. Phase 1 Correction
+
+The first `hfx-v7b` certification slice was aborted after `91` overlapping `SAGE-50-V1` trials scored `22` passes against `32` for `hfx-v7a`. Two changes accounted for the gap, and both are reverted in this update. S1 (critic ceilings and failing-probe repair), S2 (`32768` builder and debugger ceilings clamped to the model's declared `maxTokens`), and S5 (null-redirect and own-workspace shell guards, plus a per-trial Matplotlib cache) stay. With S3 and S4 restored, `hfx-v7b` is strictly additive over `hfx-v7a` on the mechanisms Phase 1 actually measured. Certification has not been re-run.

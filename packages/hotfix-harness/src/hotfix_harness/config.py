@@ -137,10 +137,12 @@ DEFAULT_CONFIG = {
     "hard_draft_wall_ratio": 0.50,
     "pacing_reminder_turns": 8,
     "pacing_reminder_budget_ratio": 0.20,
-    # V7b: turn off the two tool-blocking gates by default (V7A saw 137 RECON_REDIRECT
-    # rejections in 56 trials and 192 DRAFT_GATE_LOCKED rejections in 81 trials).
-    "bash_recon_max_consecutive": 0,
-    "enable_executor_draft_gate": False,
+    # V7b keeps these V7a circuit breakers. The first certification slice turned them
+    # off and Lane B builders spent the whole budget on read-only shell calls, then
+    # exited with an empty diff (zero_diff 2/26 -> 13/26 on ergo-1.0, 2/24 -> 11/24
+    # on deepseek-v4.1-flash). The soft pacing reminder did not replace the hard stop.
+    "bash_recon_max_consecutive": 2,
+    "enable_executor_draft_gate": True,
     "enable_scout_prelocalization": True,
     "scout_preloc_min_files": 25,
     "scout_preloc_max_iters": 6,

@@ -1238,12 +1238,18 @@ def run_verify_repair_rounds(
     repair_role="debugger",
     has_role=None,
     base_tree=None,
+    lane="",
 ):
     """Run V5 deterministic Tier-1 checks + 1-call Completion Critic + warm repair rounds.
 
     Uses both wall and token stage reservations from ``plan`` so verification and warm repair
     never starve at 0.0s, treats ``partial`` critic verdicts with gaps as actionable repair
     targets rather than inconclusive exits, and cleans up stray scratch probe files on exit.
+
+    On Lane A, a round-1 critic pass whose ladder value is still ``deterministic_only``
+    (compile/syntax green, no behavioral probe and no targeted check) is not an exit.
+    One warm-repair hop runs first. Later rounds may accept that same ladder value.
+    Lane B does not bounce: a large-workspace pass exits on the critic verdict.
     """
     cfg = gateway.config or {}
     max_t1_files = int(cfg.get("tier1_max_mutated_files", 32))
@@ -1393,6 +1399,39 @@ def run_verify_repair_rounds(
                 tier = "tier2_inconclusive"
                 passed = bool(t1["eligible"] and t1["passed"])
                 break
+
+        # Lane A near-misses used to exit on a compile-only green critic. Require one
+        # repair hop when nothing behavioral has actually run yet. Later rounds may accept.
+        # Phase 1 of V7b removed this hop and qwen3.8-27b lost the edge-case repair that
+        # turned 1/5, 3/4, and 11/12 public probes into full passes. Lane B is exempt.
+        if (
+            outcome.get("passed")
+            and str(outcome.get("verification_level") or "") == "deterministic_only"
+            and rounds == 1
+            and str(lane or "") == "A"
+        ):
+            probe = acceptance_probe_cache if isinstance(acceptance_probe_cache, dict) else {}
+            probe_verified = bool(probe.get("ran") and probe.get("passed"))
+            targeted = int((t1 or {}).get("passing_checks") or 0) > 0
+            if not probe_verified and not targeted:
+                outcome = dict(outcome)
+                outcome["passed"] = False
+                outcome["verification_level"] = "verifier_failed"
+                outcome["reason"] = (
+                    "Deterministic-only critic pass on a small workspace without a behavioral probe. "
+                    "One repair hop is required before exit."
+                )
+                outcome["next_action"] = (
+                    "Re-read the task. Add only the missing behavior a hidden check would catch. "
+                    "Keep the diff to the lines that behavior needs."
+                )
+                gateway._emit({
+                    "type": "hotfix_verifier_gate",
+                    "status": "partial",
+                    "verification_level": "deterministic_only",
+                    "task_id": task_id,
+                    "reason": "lane_a_requires_behavioral_evidence",
+                })
 
         if outcome["passed"]:
             passed = True
@@ -3513,6 +3552,7 @@ class StrategistSession:
             repair_role=self.routing.get("repair_role"),
             has_role=self.agent_registry.has,
             base_tree=turn_start_tree,
+            lane=lane,
         )
         return {
             "handled": True,
