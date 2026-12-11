@@ -1,16 +1,17 @@
-"""Non-mutating build pacing helpers for Hotfix V5 (replacing coercive V4c schema hiding).
+"""Non-mutating build pacing helpers for Hotfix (replacing coercive V4c schema hiding).
 
 Forensic audit of SAGE-50 v2 (1,750 trials) proved that V4c's coercive ``filter_tool_schemas``
 (``lock`` and ``forced`` modes) invalidated upstream provider KV caches mid-run (dropping
 prompt cache hit rate to 77.0% on qwen4-35b-a3b), cut multi-file localization recall to 0.45,
 disabled ``./tb_exec`` on ``terminal_bench``, and caused adversarial dummy-file gaming.
 
-Hotfix V5 deletes all tool-schema mutation and tool blocking completely:
-  - Zone 1 tool schemas remain 100% byte-frozen for the entire specialist lifetime.
-  - When a builder executes ``pacing_reminder_turns`` (default 14) consecutive read-only
-    turns with zero edits and over ``pacing_reminder_budget_ratio`` (default 0.45) of the
-    stage/trial budget is spent, a concise one-shot Zone 4 pacing reminder is appended
-    without removing or mutating any tool schemas.
+The executor-level ``check_executor_draft_gate`` exists in this module while keeping Zone 1
+tool schemas 100% byte-frozen, and is off by default since V7b (``enable_executor_draft_gate``
+defaults to ``False``). The one-shot Zone 4 pacing reminder (``should_emit_pacing_reminder``)
+is the active mechanism:
+  - When a builder executes ``pacing_reminder_turns`` consecutive read-only turns with zero
+    edits and over ``pacing_reminder_budget_ratio`` of the stage/trial budget is spent, a
+    concise one-shot Zone 4 pacing reminder is appended without removing or mutating schemas.
   - If an enforced eval builder stops with zero workspace edits while budget remains,
     ``NO_DRAFT_REENTRY_NOTICE`` re-enters once inside the warm prefix with all tools intact.
 """

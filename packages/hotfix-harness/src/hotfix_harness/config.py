@@ -137,8 +137,10 @@ DEFAULT_CONFIG = {
     "hard_draft_wall_ratio": 0.50,
     "pacing_reminder_turns": 8,
     "pacing_reminder_budget_ratio": 0.20,
-    "bash_recon_max_consecutive": 2,
-    "enable_executor_draft_gate": True,
+    # V7b: turn off the two tool-blocking gates by default (V7A saw 137 RECON_REDIRECT
+    # rejections in 56 trials and 192 DRAFT_GATE_LOCKED rejections in 81 trials).
+    "bash_recon_max_consecutive": 0,
+    "enable_executor_draft_gate": False,
     "enable_scout_prelocalization": True,
     "scout_preloc_min_files": 25,
     "scout_preloc_max_iters": 6,

@@ -253,13 +253,14 @@ class TestV5cSlice3ShellAndTurnEconomy(unittest.TestCase):
             self.assertEqual(sum(1 for e in events if e.get("type") == "hotfix_batching_reminder"), 1)
 
             # Verify Lane B draft gate triggers at 8 steps when evidence_pointers exist (vs 14 on Lane A).
+            gated_cfg = dict(cfg, enable_executor_draft_gate=True)
             self.assertEqual(
-                check_executor_draft_gate(cfg, "builder", False, 8, 50000, 800000, "grep", has_evidence_pointers=False),
+                check_executor_draft_gate(gated_cfg, "builder", False, 8, 50000, 800000, "grep", has_evidence_pointers=False),
                 "",
             )
             self.assertIn(
                 "DRAFT_GATE_LOCKED",
-                check_executor_draft_gate(cfg, "builder", False, 8, 50000, 800000, "grep", has_evidence_pointers=True),
+                check_executor_draft_gate(gated_cfg, "builder", False, 8, 50000, 800000, "grep", has_evidence_pointers=True),
             )
 
 
