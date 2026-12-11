@@ -6,6 +6,14 @@
   Content-Type: text/plain; charset=utf-8
   Cache-Control: public, max-age=300
 
+/uninstall.sh
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=300
+
+/uninstall.ps1
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=300
+
 /version.json
   Content-Type: application/json; charset=utf-8
   Cache-Control: public, max-age=300

@@ -2,6 +2,12 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [0.14.1] - 2026-12-11
+
+### Added
+
+- **Uninstall and nuke (`hotfix-coder` 0.14.1, `site/`)**: `hotfix uninstall` removes the program and keeps `~/.hotfix`. `hotfix nuke` also deletes that directory. `site/uninstall.sh` and `site/uninstall.ps1` do the same before or after the package is installed. `--purge` on the scripts matches nuke. `uv` and the Python runtime stay installed. `hotfix-harness` and `hotfix-studio` stay at `0.14.0`.
+
 ## [0.14.0] - 2026-12-11
 
 ### Added

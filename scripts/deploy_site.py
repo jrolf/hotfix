@@ -1,6 +1,6 @@
 """Deploy `site/` assets to the `hotfixcoder.com` S3 + CloudFront distribution.
 
-Uploads `index.html`, `install.sh`, `install.ps1`, and `version.json` with explicit
+Uploads `index.html`, `install.sh`, `install.ps1`, `uninstall.sh`, `uninstall.ps1`, and `version.json` with explicit
 `Content-Type` and `Cache-Control` headers, creates a CloudFront invalidation, and can
 attach the `hotfixcoder.com` / `www.hotfixcoder.com` aliases once the `us-east-1`
 ACM certificate reaches `ISSUED` status.
@@ -18,7 +18,18 @@ SITE_FILES = (
     ("index.html", "text/html; charset=utf-8", "public, max-age=300"),
     ("install.sh", "text/plain; charset=utf-8", "public, max-age=300"),
     ("install.ps1", "text/plain; charset=utf-8", "public, max-age=300"),
+    ("uninstall.sh", "text/plain; charset=utf-8", "public, max-age=300"),
+    ("uninstall.ps1", "text/plain; charset=utf-8", "public, max-age=300"),
     ("version.json", "application/json; charset=utf-8", "public, max-age=300"),
+)
+
+INVALIDATION_PATHS = (
+    "/index.html",
+    "/install.sh",
+    "/install.ps1",
+    "/uninstall.sh",
+    "/uninstall.ps1",
+    "/version.json",
 )
 
 
@@ -54,7 +65,7 @@ def invalidate_distribution(distribution_id=DEFAULT_DISTRIBUTION_ID):
     resp = cf.create_invalidation(
         DistributionId=distribution_id,
         InvalidationBatch={
-            "Paths": {"Quantity": 4, "Items": ["/index.html", "/install.sh", "/install.ps1", "/version.json"]},
+            "Paths": {"Quantity": len(INVALIDATION_PATHS), "Items": list(INVALIDATION_PATHS)},
             "CallerReference": "hotfixcoder-deploy-%d" % int(time.time()),
         },
     )

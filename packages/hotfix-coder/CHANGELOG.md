@@ -1,5 +1,14 @@
 # Changelog (`hotfix-coder`)
 
+## [0.14.1] - 2026-12-11
+
+### Added
+
+- **Program removal**: `hotfix uninstall` removes the program and leaves `~/.hotfix` so a later install wakes up with the same credentials and chats. `hotfix nuke` does that uninstall and then deletes `~/.hotfix`. Both print a plan and refuse to continue without `--yes` or a typed confirmation. `uv`, the Python runtime, shell startup files, and source checkouts stay in place.
+- **OpenRouter 1-click sign-in**: browser OAuth PKCE from `hotfix setup` and the setup screen, with the pasted-key path still available.
+- **Linux startup fix**: `tzdata` is a dependency, and the installers add it to the uv tool environment so a machine without system zoneinfo can import Hotfix.
+- **Source links**: package metadata points at the public GitHub tree for this library.
+
 ## [0.14.0] - 2026-12-11
 
 ### Added

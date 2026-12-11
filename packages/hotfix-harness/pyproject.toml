@@ -44,8 +44,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/jrolf/hotfix"
+Homepage = "https://hotfixcoder.com"
 Documentation = "https://github.com/jrolf/hotfix/tree/main/docs"
+Source = "https://github.com/jrolf/hotfix/tree/main/packages/hotfix-harness"
 Repository = "https://github.com/jrolf/hotfix"
 Issues = "https://github.com/jrolf/hotfix/issues"
 Changelog = "https://github.com/jrolf/hotfix/blob/main/packages/hotfix-harness/CHANGELOG.md"

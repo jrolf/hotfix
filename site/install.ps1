@@ -35,6 +35,14 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
 
 Write-Host "Installing $PackageName into an isolated Python $PythonVersion environment..."
 uv tool install --python $PythonVersion --upgrade $PackageName
+# Standalone CPython from uv has no system zoneinfo database. thoughtflow needs it at startup.
+$ToolPython = Join-Path $env:USERPROFILE ".local\share\uv\tools\$PackageName\Scripts\python.exe"
+if (-not (Test-Path $ToolPython)) {
+    $ToolPython = Join-Path $env:USERPROFILE ".local\share\uv\tools\$PackageName\bin\python"
+}
+if (Test-Path $ToolPython) {
+    uv pip install --python $ToolPython tzdata
+}
 uv tool update-shell | Out-Null
 Refresh-SessionPath
 

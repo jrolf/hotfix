@@ -243,6 +243,11 @@ def main(argv=None):
     parser.add_argument("--publish", action="store_true", help="Publish current workspace version distributions to PyPI.")
     parser.add_argument("--tag", action="store_true", help="Create annotated git tag v<version>.")
     parser.add_argument("--github-release", action="store_true", help="Create GitHub Release with wheel and sdist assets.")
+    parser.add_argument(
+        "--homebrew-tap-dir",
+        default="",
+        help="If set, regenerate Formula/hotfix.rb in this Homebrew tap checkout for the active version.",
+    )
     args = parser.parse_args(argv)
 
     root = repo_root()
@@ -289,6 +294,12 @@ def main(argv=None):
             )
             return 2
         published = _publish_distributions(out_dir, token, testpypi=bool(args.testpypi))
+
+    if args.homebrew_tap_dir.strip():
+        import update_homebrew_formula
+
+        formula_path = update_homebrew_formula.write_formula(args.homebrew_tap_dir.strip(), active_version)
+        print("Updated Homebrew formula: %s" % formula_path)
 
     created_tag = None
     if args.tag or args.github_release:

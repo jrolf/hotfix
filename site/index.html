@@ -130,13 +130,13 @@
       gap: 18px;
       flex-wrap: wrap;
     }
-    footer a { color: var(--accent); text-decoration: none; }
-    footer a:hover { text-decoration: underline; }
+    .lead a, footer a { color: var(--accent); text-decoration: none; }
+    .lead a:hover, footer a:hover { text-decoration: underline; }
   </style>
 </head>
 <body>
   <main>
-    <span class="badge">Hotfix Coder · v0.14.0</span>
+    <span class="badge">Hotfix Coder · v0.14.1</span>
     <h1>Install Hotfix Coder in one command.</h1>
     <p class="lead">Zero Python prerequisites. Installs an isolated Python 3.12 runtime automatically and launches straight into guided OpenRouter or local model setup.</p>
 
@@ -168,11 +168,17 @@
       </div>
     </section>
 
+    <p class="lead"><a href="https://github.com/jrolf/hotfix">View the source on GitHub</a>. The three libraries live in one repository: <a href="https://github.com/jrolf/hotfix/tree/main/packages/hotfix-coder">hotfix-coder</a>, <a href="https://github.com/jrolf/hotfix/tree/main/packages/hotfix-harness">hotfix-harness</a>, and <a href="https://github.com/jrolf/hotfix/tree/main/packages/hotfix-studio">hotfix-studio</a>.</p>
+
+    <p class="lead">To remove the program and keep chats and keys, run the <a href="/uninstall.sh">uninstall script</a> with <code>--yes</code>. Add <code>--purge</code> to delete <code>~/.hotfix</code> so the next install starts clean. <code>uv</code> and Python stay installed.</p>
+
     <footer>
       <a href="https://pypi.org/project/hotfix-coder/">PyPI</a>
-      <a href="https://github.com/jrolf/hotfix">GitHub</a>
+      <a href="https://github.com/jrolf/hotfix">Source on GitHub</a>
       <a href="/install.sh">install.sh</a>
       <a href="/install.ps1">install.ps1</a>
+      <a href="/uninstall.sh">uninstall.sh</a>
+      <a href="/uninstall.ps1">uninstall.ps1</a>
       <a href="/version.json">version.json</a>
     </footer>
   </main>

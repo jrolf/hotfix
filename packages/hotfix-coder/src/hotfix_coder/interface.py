@@ -84,6 +84,7 @@ from hotfix_coder.onboarding import (
     provider_readiness_map,
     read_clipboard_text,
     recommended_openrouter_model,
+    run_openrouter_oauth_flow,
     save_custom_local_provider,
     uses_runtime_llm_builder,
     verify_provider_connection,
@@ -1564,6 +1565,8 @@ class SetupModal(DismissibleModal):
         self._allow_offline_or = False
         self._allow_offline_local = False
         self._clipboard_or_key = detect_clipboard_openrouter_key()
+        self._oauth_cancel = threading.Event()
+        self._oauth_running = False
 
     def compose(self):
         any_live = any(opt.get("ready") for opt in self._local_options)
@@ -1607,6 +1610,7 @@ class SetupModal(DismissibleModal):
                     id="setup-or-key",
                 )
                 with Horizontal(classes="setup-buttons"):
+                    yield Button("Connect with OpenRouter (1-Click)", id="setup-or-oauth", variant="primary")
                     yield Button("Open openrouter.ai/keys", id="setup-or-open-url")
                     yield Button("Paste from Clipboard", id="setup-or-paste")
                     if self._clipboard_or_key:
@@ -1775,6 +1779,8 @@ class SetupModal(DismissibleModal):
             self._set_tab("openrouter")
         elif bid in ("setup-tab-local", "setup-go-local"):
             self._set_tab("local")
+        elif bid == "setup-or-oauth":
+            self._start_openrouter_oauth()
         elif bid == "setup-or-open-url":
             opened = False
             try:
@@ -1938,7 +1944,39 @@ class SetupModal(DismissibleModal):
             return
         self.dismiss({"configured": True, "provider": prov_id, "model": model_id})
 
+    def _start_openrouter_oauth(self):
+        """Open the browser PKCE flow without ever placing the API key in the transcript."""
+        if self._oauth_running:
+            self._set_status("OpenRouter sign-in is already waiting in your browser.", "muted")
+            return
+        self._oauth_running = True
+        self._oauth_cancel.clear()
+        self._set_status("Opening OpenRouter in your browser. Approve Hotfix, then return here.", "ok")
+
+        def _worker():
+            result = run_openrouter_oauth_flow(
+                timeout=180.0,
+                open_browser=True,
+                engine=self._engine,
+                cancel_event=self._oauth_cancel,
+            )
+
+            def _finish():
+                self._oauth_running = False
+                if result.get("configured"):
+                    self.dismiss(result)
+                    return
+                self._set_status(result.get("message") or "OpenRouter sign-in was not completed.", "warn")
+
+            try:
+                self.app.call_from_thread(_finish)
+            except Exception:
+                self._oauth_running = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def action_cancel(self):
+        self._oauth_cancel.set()
         self.dismiss(None)
 
 

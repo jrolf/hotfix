@@ -20,19 +20,29 @@ Core responsibilities:
 4. Universal failure translation (``classify_turn_failure``): convert synthetic ``(No reply:
    the model call to ... failed: ...)`` strings and raw HTTP / socket / missing-secret errors
    into plain-English explanations and concrete recovery actions.
+5. Program removal (``run_cli_removal``): ``hotfix uninstall`` drops the uv, Homebrew, pipx,
+   or pip install and the ``hotfix`` / ``hfx`` shims while leaving ``~/.hotfix`` in place.
+   ``hotfix nuke`` does that and then deletes the data directory. Neither command removes
+   ``uv``, the Python runtime, or an editable source checkout.
 """
 
+import base64
 import getpass
+import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
 import sys
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import webbrowser
 
 from hotfix_harness.config import (
     assert_policy_safe_provider,
@@ -1066,6 +1076,257 @@ def format_cli_readiness_help(readiness, local_options=None):
     return "\n".join(lines)
 
 
+OPENROUTER_AUTH_URL = "https://openrouter.ai/auth"
+OPENROUTER_TOKEN_URL = "https://openrouter.ai/api/v1/auth/keys"
+_OAUTH_SUCCESS_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Hotfix Coder</title></head>
+<body style="font-family: sans-serif; background: #f7f4ec; color: #1e2430; padding: 48px;">
+<h1>Hotfix Coder</h1>
+<p>OpenRouter sign-in finished. You can close this tab and return to Hotfix.</p>
+</body>
+</html>
+"""
+
+
+def generate_pkce_pair():
+    """Return a fresh PKCE ``code_verifier`` and S256 ``code_challenge``.
+
+    The verifier stays in process memory until OpenRouter redirects back. It is
+    never placed in a URL, log line, or saved file.
+    """
+    verifier = secrets.token_urlsafe(32)
+    digest = hashlib.sha256(verifier.encode("utf-8")).digest()
+    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return {
+        "code_verifier": verifier,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    }
+
+
+def build_openrouter_auth_url(callback_url, code_challenge, state, key_label="Hotfix Coder"):
+    """Build the OpenRouter authorization URL for a localhost PKCE callback."""
+    query = urllib.parse.urlencode({
+        "callback_url": callback_url,
+        "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
+        "key_label": key_label,
+        "state": state,
+    })
+    return "%s?%s" % (OPENROUTER_AUTH_URL, query)
+
+
+def exchange_openrouter_oauth_code(code, code_verifier, code_challenge_method="S256", opener=None):
+    """Exchange an authorization ``code`` for an OpenRouter API key.
+
+    Returns ``{"ok": bool, "key": str, "message": str}``. ``message`` never
+    includes the authorization code or the API key.
+    """
+    payload = json.dumps({
+        "code": code,
+        "code_verifier": code_verifier,
+        "code_challenge_method": code_challenge_method or "S256",
+    }).encode("utf-8")
+    request = urllib.request.Request(
+        OPENROUTER_TOKEN_URL,
+        data=payload,
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    urlopen = opener or urllib.request.urlopen
+    try:
+        with urlopen(request, timeout=20) as response:
+            raw = response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        return {
+            "ok": False,
+            "key": "",
+            "message": "OpenRouter rejected the sign-in (HTTP %s). Start setup again." % exc.code,
+        }
+    except Exception:
+        return {
+            "ok": False,
+            "key": "",
+            "message": "Could not reach OpenRouter to finish sign-in. Check your network and try again.",
+        }
+    try:
+        body = json.loads(raw)
+    except json.JSONDecodeError:
+        return {"ok": False, "key": "", "message": "OpenRouter returned an unreadable sign-in response."}
+    key = str((body or {}).get("key") or "").strip()
+    if not key.startswith("sk-or-"):
+        return {"ok": False, "key": "", "message": "OpenRouter did not return an API key."}
+    return {"ok": True, "key": key, "message": "OpenRouter connected."}
+
+
+def activate_openrouter_key(raw_key, engine=None, config=None, home_dir=None):
+    """Save ``raw_key`` to the OpenRouter secret slot and select the active model."""
+    save_credential("OPENROUTER_API_KEY", raw_key, home_dir=home_dir)
+    cfg = engine.session.config if engine is not None else (config or {})
+    current_prov = str(cfg.get("default_provider") or "openrouter")
+    current_mod = str(cfg.get("default_model") or "z-ai/glm-5.3")
+    if current_prov != "openrouter" or not current_mod or current_mod == "default":
+        current_prov = "openrouter"
+        current_mod = "z-ai/glm-5.3"
+    if engine is not None:
+        engine.set_model(current_prov, current_mod, persist=True)
+    else:
+        save_user_settings(
+            {"default_provider": current_prov, "default_model": current_mod},
+            home_dir=home_dir,
+            policy_config=cfg,
+        )
+    return {"configured": True, "provider": current_prov, "model": current_mod, "message": "OpenRouter connected."}
+
+
+def run_openrouter_oauth_flow(
+    on_status=None,
+    timeout=180.0,
+    open_browser=True,
+    opener=None,
+    browser_open=None,
+    engine=None,
+    config=None,
+    home_dir=None,
+    cancel_event=None,
+):
+    """Run localhost OpenRouter OAuth PKCE and save the resulting API key.
+
+    Binds ``127.0.0.1`` on an ephemeral port, opens the OpenRouter consent page,
+    waits for ``GET /callback?code=...&state=...``, exchanges the code, and writes
+    the key to mode-0600 ``secrets.json``. The returned dict never contains the key.
+    """
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    pair = generate_pkce_pair()
+    state = secrets.token_urlsafe(16)
+    captured = {"code": "", "error": "", "done": False}
+
+    class _CallbackHandler(BaseHTTPRequestHandler):
+        """One-shot localhost callback. Does not log the request line (it contains the code)."""
+
+        protocol_version = "HTTP/1.0"
+
+        def log_message(self, fmt, *args):
+            return
+
+        def do_GET(self):
+            parsed = urllib.parse.urlparse(self.path)
+            if parsed.path != "/callback":
+                self.send_response(404)
+                self.end_headers()
+                return
+            query = urllib.parse.parse_qs(parsed.query)
+            got_state = (query.get("state") or [""])[0]
+            if got_state != state:
+                captured["error"] = "state_mismatch"
+                captured["done"] = True
+                body = b"Sign-in could not be verified. Return to Hotfix and try again."
+                self.send_response(400)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            captured["code"] = (query.get("code") or [""])[0]
+            captured["error"] = (query.get("error") or [""])[0]
+            captured["done"] = True
+            page = _OAUTH_SUCCESS_HTML.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+
+    server = HTTPServer(("127.0.0.1", 0), _CallbackHandler)
+    server.timeout = 0.4
+    port = server.server_address[1]
+    callback_url = "http://127.0.0.1:%d/callback" % port
+    auth_url = build_openrouter_auth_url(callback_url, pair["code_challenge"], state)
+
+    def _serve():
+        deadline = time.time() + float(timeout)
+        while time.time() < deadline and not captured["done"]:
+            if cancel_event is not None and cancel_event.is_set():
+                captured["error"] = "cancelled"
+                captured["done"] = True
+                break
+            server.handle_request()
+        try:
+            server.server_close()
+        except Exception:
+            pass
+
+    worker = threading.Thread(target=_serve, daemon=True)
+    worker.start()
+    if on_status:
+        on_status(auth_url)
+    open_fn = browser_open if browser_open is not None else webbrowser.open
+    if open_browser:
+        try:
+            open_fn(auth_url)
+        except Exception:
+            if on_status:
+                on_status("Could not open a browser. Visit the sign-in URL printed above.")
+    worker.join(float(timeout) + 1.0)
+
+    if not captured["code"]:
+        if captured["error"] == "cancelled":
+            message = "Sign-in cancelled."
+        elif captured["error"] == "state_mismatch":
+            message = "Sign-in could not be verified. Start setup again."
+        elif captured["error"]:
+            message = "OpenRouter did not finish sign-in. Start setup again."
+        else:
+            message = "Sign-in timed out before OpenRouter redirected back."
+        return {"configured": False, "provider": "", "model": "", "message": message}
+
+    exchanged = exchange_openrouter_oauth_code(
+        captured["code"],
+        pair["code_verifier"],
+        opener=opener,
+    )
+    if not exchanged["ok"]:
+        return {"configured": False, "provider": "", "model": "", "message": exchanged["message"]}
+    return activate_openrouter_key(
+        exchanged["key"],
+        engine=engine,
+        config=config,
+        home_dir=home_dir,
+    )
+
+
+def _run_cli_openrouter_paste(engine, config, home_dir, getpass_fn, emit):
+    """Prompt for a masked OpenRouter key, verify it, and save it."""
+    emit("")
+    emit("OpenRouter API Key")
+    emit("  Create or copy a key at: https://openrouter.ai/keys")
+    emit("  Stored locally in %s (mode 0600, never exposed to chat or shell tools)." % secrets_file_path(home_dir))
+    try:
+        raw_key = str(getpass_fn("  Paste OPENROUTER_API_KEY (hidden): ") or "").strip()
+    except (EOFError, KeyboardInterrupt):
+        emit("")
+        return {"configured": False, "provider": "", "model": "", "message": "Cancelled."}
+
+    if not raw_key:
+        emit("  No key entered; setup cancelled.")
+        return {"configured": False, "provider": "", "model": "", "message": "No key entered."}
+
+    check = verify_provider_connection("openrouter", api_key=raw_key)
+    if not check["ok"] and not check["network_error"]:
+        emit("  ! %s" % check["message"])
+        return {"configured": False, "provider": "", "model": "", "message": check["message"]}
+    if check["network_error"]:
+        emit("  Note: %s Saving key anyway." % check["message"])
+    else:
+        emit("  %s" % check["message"])
+
+    result = activate_openrouter_key(raw_key, engine=engine, config=config, home_dir=home_dir)
+    emit("  Saved OPENROUTER_API_KEY and active model %s/%s." % (result["provider"], result["model"]))
+    return result
+
+
 def run_cli_setup_wizard(
     engine=None,
     config=None,
@@ -1102,20 +1363,21 @@ def run_cli_setup_wizard(
         served = (", model: %s" % top_live["detected_models"][0]) if top_live["detected_models"] else ""
         emit("  * Detected live local server: %s at %s%s" % (top_live["name"], top_live["base_url"], served))
     emit("")
-    emit("  [1] OpenRouter (cloud API - one key for Qwen 4, DeepSeek, GLM-5.3, Claude, GPT)")
-    emit("  [2] Local Model Server (sovereign local inference - MLX, vLLM, SGLang, llama.cpp, Ollama, or custom URL)")
-    emit("  [3] Cancel")
+    emit("  [1] OpenRouter 1-click browser sign-in (recommended)")
+    emit("  [2] OpenRouter paste API key manually")
+    emit("  [3] Local Model Server (MLX, vLLM, SGLang, llama.cpp, Ollama, or custom URL)")
+    emit("  [4] Cancel")
 
     try:
-        choice = str(input_fn("\nSelect [1/2/3] (default 1): ") or "1").strip()
+        choice = str(input_fn("\nSelect [1/2/3/4] (default 1): ") or "1").strip()
     except (EOFError, KeyboardInterrupt):
         emit("")
         return {"configured": False, "provider": "", "model": ""}
 
-    if choice == "3" or choice.lower() in ("q", "quit", "cancel", "skip"):
+    if choice == "4" or choice.lower() in ("q", "quit", "cancel", "skip"):
         return {"configured": False, "provider": "", "model": ""}
 
-    if choice == "2":
+    if choice == "3":
         return _run_cli_local_branch(
             engine=engine,
             config=cfg,
@@ -1126,47 +1388,33 @@ def run_cli_setup_wizard(
             emit=emit,
         )
 
-    # Default Path 1: OpenRouter
-    emit("")
-    emit("OpenRouter API Key")
-    emit("  Create or copy a key at: https://openrouter.ai/keys")
-    emit("  Stored locally in %s (mode 0600, never exposed to chat or shell tools)." % secrets_file_path(home_dir))
-    try:
-        raw_key = str(getpass_fn("  Paste OPENROUTER_API_KEY (hidden): ") or "").strip()
-    except (EOFError, KeyboardInterrupt):
+    if choice == "1":
         emit("")
-        return {"configured": False, "provider": "", "model": ""}
-
-    if not raw_key:
-        emit("  No key entered; setup cancelled.")
-        return {"configured": False, "provider": "", "model": ""}
-
-    check = verify_provider_connection("openrouter", api_key=raw_key)
-    if not check["ok"] and not check["network_error"]:
-        emit("  ! %s" % check["message"])
-        return {"configured": False, "provider": "", "model": ""}
-    if check["network_error"]:
-        emit("  Note: %s Saving key anyway." % check["message"])
-    else:
-        emit("  %s" % check["message"])
-
-    save_credential("OPENROUTER_API_KEY", raw_key, home_dir=home_dir)
-    current_prov = str(cfg.get("default_provider") or "openrouter")
-    current_mod = str(cfg.get("default_model") or "z-ai/glm-5.3")
-    if current_prov != "openrouter" or not current_mod or current_mod == "default":
-        current_prov = "openrouter"
-        current_mod = "z-ai/glm-5.3"
-
-    if engine is not None:
-        engine.set_model(current_prov, current_mod, persist=True)
-    else:
-        save_user_settings(
-            {"default_provider": current_prov, "default_model": current_mod},
+        emit("OpenRouter 1-click sign-in")
+        emit("  A browser window will open. Approve Hotfix, then return here.")
+        emit("  The key is saved in %s (mode 0600) and is never printed." % secrets_file_path(home_dir))
+        result = run_openrouter_oauth_flow(
+            on_status=emit,
+            timeout=180.0,
+            open_browser=True,
+            engine=engine,
+            config=cfg,
             home_dir=home_dir,
-            policy_config=cfg,
         )
-    emit("  Saved OPENROUTER_API_KEY and active model %s/%s." % (current_prov, current_mod))
-    return {"configured": True, "provider": current_prov, "model": current_mod}
+        if not result.get("configured"):
+            emit("  %s" % result.get("message", "Sign-in was not completed."))
+            emit("  You can retry, or choose [2] to paste a key manually.")
+        else:
+            emit("  Connected OpenRouter as %s/%s." % (result["provider"], result["model"]))
+        return result
+
+    return _run_cli_openrouter_paste(
+        engine=engine,
+        config=cfg,
+        home_dir=home_dir,
+        getpass_fn=getpass_fn,
+        emit=emit,
+    )
 
 
 def _run_cli_local_branch(engine, config, local_opts, home_dir, input_fn, getpass_fn, emit):
@@ -1463,4 +1711,351 @@ def run_cli_doctor(config=None, cwd=None, home_dir=None, out=None, current_versi
     colorterm = os.environ.get("COLORTERM", "")
     _emit("[INFO] Terminal: TERM=%s COLORTERM=%s" % (term_val or "(unset)", colorterm or "(unset)"))
     return 0 if ok_overall else 1
+
+
+# Program removal and user data are different trees. The installer writes the uv tool
+# environment, the Homebrew keg, or a pip/pipx environment, plus the ``hotfix`` and ``hfx``
+# shims. Credentials and chats live under ``hotfix_home()`` (``~/.hotfix`` unless
+# ``$HOTFIX_HOME`` is set) and are never created by the installer. ``uninstall`` drops the
+# program and leaves that directory so the next install wakes up on the same keys and
+# sessions. ``nuke`` does the uninstall and then deletes the directory.
+_REMOVAL_MODES = ("uninstall", "nuke")
+_SHIM_NAMES = ("hotfix", "hfx", "hotfix.exe", "hfx.exe")
+_PIP_DISTRIBUTIONS = ("hotfix-coder", "hotfix-harness", "hotfix-studio")
+_LEFT_IN_PLACE = "Left in place: uv, the Python runtime, shell startup files, and any source checkout."
+
+
+def _source_checkout_root():
+    """Return the workspace root that contains this file, or ``""`` when packaged.
+
+    Walks parents looking for ``pyproject.toml``. An installed wheel under
+    ``site-packages`` has no project file nearby, so the result stays empty and a
+    later purge cannot mistake the checkout for user data.
+    """
+    current = os.path.dirname(os.path.abspath(__file__))
+    found = ""
+    for _ in range(8):
+        if os.path.isfile(os.path.join(current, "pyproject.toml")):
+            found = current
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    return found
+
+
+def _default_brew_cellars(user_home):
+    """Return Homebrew cellar paths that mean the ``hotfix`` formula is installed.
+
+    The first two are the standard macOS prefixes. The third lets a hermetic test
+    plant a cellar under a temporary home. Callers that pass ``brew_cellars=[]``
+    skip this list entirely so a developer machine's real keg is not part of the plan.
+    """
+    return [
+        os.path.join(os.sep, "opt", "homebrew", "Cellar", "hotfix"),
+        os.path.join(os.sep, "usr", "local", "Cellar", "hotfix"),
+        os.path.join(user_home, "homebrew", "Cellar", "hotfix"),
+    ]
+
+
+def _legacy_tfc_dir(user_home):
+    """Return ``<user_home>/.tfc`` when it holds Hotfix settings or secrets, else ``""``.
+
+    The pre-rename client stored the same kind of state in ``~/.tfc``. A directory
+    with that name but without those files is left alone.
+    """
+    legacy = os.path.join(user_home, ".tfc")
+    if not os.path.isdir(legacy):
+        return ""
+    for marker in ("settings.json", "secrets.json"):
+        if os.path.isfile(os.path.join(legacy, marker)):
+            return legacy
+    return ""
+
+
+def discover_hotfix_footprints(user_home=None, method=None, brew_cellars=None, executable_path=None, sys_prefix=None, editable_checkout=None):
+    """Return the install footprints that belong to ``user_home``.
+
+    ``method`` forces the classification (``uv``, ``pipx``, ``homebrew``, ``pip``,
+    or ``editable``). When it is omitted, :func:`detect_install_method` reads the
+    active interpreter. Filesystem checks stay under ``user_home`` except for the
+    optional ``brew_cellars`` list. Pass ``brew_cellars=[]`` from tests so this
+    workstation's real ``/opt/homebrew/Cellar/hotfix`` is invisible.
+
+    The returned dict always has the keys ``method``, ``uv``, ``homebrew``, ``pipx``,
+    ``pip``, ``editable``, ``checkout``, ``shims``, and ``legacy_tfc``.
+    """
+    home = os.path.abspath(os.path.expanduser(user_home or "~"))
+    detected = method or detect_install_method(executable_path=executable_path, sys_prefix=sys_prefix)
+
+    uv_tool = os.path.join(home, ".local", "share", "uv", "tools", "hotfix-coder")
+    pipx_dirs = [
+        os.path.join(home, ".local", "pipx", "venvs", "hotfix-coder"),
+        os.path.join(home, "Library", "Application Support", "pipx", "venvs", "hotfix-coder"),
+    ]
+    uv_present = detected == "uv" or os.path.isdir(uv_tool)
+    pipx_present = detected == "pipx" or any(os.path.isdir(path) for path in pipx_dirs)
+
+    if brew_cellars is None:
+        cellars = _default_brew_cellars(home)
+    else:
+        cellars = list(brew_cellars)
+    brew_present = detected == "homebrew"
+    if not brew_present:
+        for cellar in cellars:
+            if cellar and os.path.isdir(cellar):
+                brew_present = True
+                break
+
+    checkout = ""
+    editable = detected == "editable"
+    if editable:
+        checkout = editable_checkout or _source_checkout_root()
+
+    local_bin = os.path.join(home, ".local", "bin")
+    shims = []
+    for name in _SHIM_NAMES:
+        path = os.path.join(local_bin, name)
+        if os.path.isfile(path) or os.path.islink(path):
+            shims.append(path)
+
+    return {
+        "method": detected,
+        "uv": uv_present,
+        "homebrew": brew_present,
+        "pipx": pipx_present,
+        "pip": detected == "pip",
+        "editable": editable,
+        "checkout": checkout,
+        "shims": shims,
+        "legacy_tfc": _legacy_tfc_dir(home),
+        "user_home": home,
+    }
+
+
+def plan_hotfix_removal(mode="uninstall", user_home=None, home_dir=None, which_fn=None, **discover_kwargs):
+    """Build a removal plan and return it. This function deletes nothing and runs nothing.
+
+    ``mode`` is ``"uninstall"`` (keep ``home_dir``) or ``"nuke"`` (delete ``home_dir``
+    and a legacy ``.tfc`` directory when one qualifies). ``home_dir`` defaults to
+    :func:`hotfix_harness.config.hotfix_home`. ``which_fn`` resolves ``uv``, ``brew``,
+    and ``pipx``; tests pass a function that only knows the binaries they planted.
+
+    Example::
+
+        plan = plan_hotfix_removal(mode="uninstall", method="uv", brew_cellars=[])
+        plan["commands"]  # [["/path/to/uv", "tool", "uninstall", "hotfix-coder"]]
+    """
+    if mode not in _REMOVAL_MODES:
+        raise ValueError("mode must be uninstall or nuke")
+
+    footprints = discover_hotfix_footprints(user_home=user_home, **discover_kwargs)
+    finder = which_fn or shutil.which
+    commands = []
+    if footprints["uv"]:
+        uv_bin = finder("uv") or "uv"
+        commands.append([uv_bin, "tool", "uninstall", "hotfix-coder"])
+    if footprints["homebrew"]:
+        brew_bin = finder("brew") or "brew"
+        commands.append([brew_bin, "uninstall", "hotfix"])
+    if footprints["pipx"]:
+        pipx_bin = finder("pipx") or "pipx"
+        commands.append([pipx_bin, "uninstall", "hotfix-coder"])
+    # An editable checkout is the source tree. pip uninstall there would remove the
+    # development environment, so ``pip`` is recorded only for a plain pip install.
+    if footprints["pip"] and not footprints["editable"]:
+        python_bin = discover_kwargs.get("executable_path") or sys.executable
+        commands.append([python_bin, "-m", "pip", "uninstall", "-y"] + list(_PIP_DISTRIBUTIONS))
+
+    data_home = os.path.abspath(home_dir) if home_dir else hotfix_home()
+    purge_paths = []
+    if mode == "nuke":
+        purge_paths.append(data_home)
+        legacy = footprints["legacy_tfc"]
+        if legacy and os.path.realpath(legacy) != os.path.realpath(data_home):
+            purge_paths.append(legacy)
+
+    notes = []
+    if footprints["editable"] and footprints["checkout"]:
+        notes.append("Source checkout left in place: %s" % footprints["checkout"])
+
+    return {
+        "mode": mode,
+        "method": footprints["method"],
+        "commands": commands,
+        "shims": list(footprints["shims"]),
+        "data_home": data_home,
+        "purge": mode == "nuke",
+        "purge_paths": purge_paths,
+        "checkout": footprints["checkout"],
+        "notes": notes,
+        "user_home": footprints["user_home"],
+    }
+
+
+def _render_removal_plan(plan):
+    """Return the lines a person sees before anything is deleted.
+
+    Paths are included. File contents are not, so a secrets file can be named
+    in the plan without its key ever reaching the terminal.
+    """
+    lines = [
+        "Hotfix %s" % plan["mode"],
+        "Install method: %s" % plan["method"],
+    ]
+    if plan["commands"]:
+        lines.append("Program removal:")
+        for cmd in plan["commands"]:
+            lines.append("  %s" % " ".join(cmd))
+    else:
+        lines.append("Program removal: no packaged install to uninstall")
+    if plan["shims"]:
+        lines.append("Shims:")
+        for shim in plan["shims"]:
+            lines.append("  %s" % shim)
+    else:
+        lines.append("Shims: none")
+    if plan["purge"]:
+        lines.append("User data to delete:")
+        for path in plan["purge_paths"]:
+            lines.append("  %s" % path)
+    else:
+        lines.append("User data kept: %s" % plan["data_home"])
+    lines.extend(plan["notes"])
+    lines.append(_LEFT_IN_PLACE)
+    return lines
+
+
+def _purge_blocked(path, user_home, checkout):
+    """Return True when deleting ``path`` could remove the home, the checkout, or ``/``.
+
+    Children of ``user_home`` such as ``~/.hotfix`` are allowed. ``user_home`` itself
+    is not. A path that contains the source checkout is not.
+    """
+    real = os.path.realpath(path)
+    if real == os.path.realpath(os.sep):
+        return True
+    if user_home and real == os.path.realpath(user_home):
+        return True
+    if checkout:
+        checkout_real = os.path.realpath(checkout)
+        if real == checkout_real or real.startswith(checkout_real + os.sep):
+            return True
+        if checkout_real.startswith(real + os.sep):
+            return True
+    return False
+
+
+def _remove_shim(path, checkout):
+    """Delete one ``hotfix`` or ``hfx`` shim. Return True when the file was removed.
+
+    The basename must be one of the known shim names. A shim whose real path sits
+    inside an editable checkout is left alone so a development ``.venv`` script survives.
+    """
+    if os.path.basename(path) not in _SHIM_NAMES:
+        return False
+    if checkout:
+        real = os.path.realpath(path)
+        checkout_real = os.path.realpath(checkout)
+        if real == checkout_real or real.startswith(checkout_real + os.sep):
+            return False
+    if os.path.lexists(path):
+        os.remove(path)
+        return True
+    return False
+
+
+def run_cli_removal(mode="uninstall", yes=False, dry_run=False, out=None, run_cmd=None, input_fn=None, isatty_fn=None, **plan_kwargs):
+    """Remove Hotfix, optionally deleting user data, and return a process exit code.
+
+    ``uninstall`` keeps the data directory. ``nuke`` deletes it after the program
+    removal commands succeed. With no ``yes`` and no ``dry_run``, a terminal asks
+    the operator to type the mode name; any other answer exits 2 without changes.
+    A non-interactive caller must pass ``yes=True``. ``--dry-run`` prints the plan
+    and returns 0.
+
+    ``run_cmd`` replaces :func:`subprocess.run` so tests can record the uninstall
+    command without invoking ``uv`` or ``brew`` on the machine. ``home_dir`` and
+    ``user_home`` are forwarded to :func:`plan_hotfix_removal` for the same reason.
+
+    Exit codes: ``0`` when the plan is a dry run or the removal finished, ``2`` when
+    confirmation was withheld, ``1`` when a command could not start or a purge path
+    was refused.
+    """
+    stream = out or sys.stdout
+    plan = plan_hotfix_removal(mode=mode, **plan_kwargs)
+
+    def _emit(line):
+        stream.write(str(line) + "\n")
+        stream.flush()
+
+    for line in _render_removal_plan(plan):
+        _emit(line)
+
+    if dry_run:
+        _emit("Dry run. Nothing was removed.")
+        return 0
+
+    confirmed = bool(yes)
+    if not confirmed:
+        interactive = False
+        checker = isatty_fn
+        if checker is None:
+            checker = getattr(sys.stdin, "isatty", lambda: False)
+        try:
+            interactive = bool(checker())
+        except Exception:
+            interactive = False
+        if interactive:
+            reader = input_fn or input
+            try:
+                typed = reader("Type %s to continue: " % mode)
+            except EOFError:
+                typed = ""
+            confirmed = str(typed or "").strip() == mode
+        if not confirmed:
+            _emit("Nothing was removed. Re-run with: hotfix %s --yes" % mode)
+            return 2
+
+    runner = run_cmd or subprocess.run
+    for cmd in plan["commands"]:
+        _emit("Running: %s" % " ".join(cmd))
+        try:
+            proc = runner(cmd, capture_output=True, text=True)
+        except OSError as exc:
+            _emit("Removal failed to start: %s" % exc)
+            _emit("User data kept: %s" % plan["data_home"])
+            return 1
+        if getattr(proc, "stdout", ""):
+            _emit(str(proc.stdout).rstrip())
+        if int(getattr(proc, "returncode", 1) or 0) != 0:
+            if getattr(proc, "stderr", ""):
+                _emit(str(proc.stderr).rstrip())
+            _emit("Removal stopped. User data kept: %s" % plan["data_home"])
+            return int(proc.returncode or 1)
+
+    for shim in plan["shims"]:
+        if _remove_shim(shim, plan["checkout"]):
+            _emit("Removed shim: %s" % shim)
+        elif os.path.lexists(shim):
+            _emit("Left shim in place: %s" % shim)
+
+    if plan["purge"]:
+        for path in plan["purge_paths"]:
+            if _purge_blocked(path, plan["user_home"], plan["checkout"]):
+                _emit("Refused to delete: %s" % path)
+                return 1
+            if os.path.islink(path):
+                _emit("Refused to delete symlink: %s" % path)
+                return 1
+            if os.path.isdir(path):
+                shutil.rmtree(path)
+                _emit("Deleted user data: %s" % path)
+            else:
+                _emit("User data already absent: %s" % path)
+    else:
+        _emit("User data kept: %s" % plan["data_home"])
+
+    _emit(_LEFT_IN_PLACE)
+    return 0
 

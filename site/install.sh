@@ -62,6 +62,12 @@ fi
 
 say "Installing ${PACKAGE_NAME} into an isolated Python ${PYTHON_VERSION} environment..."
 uv tool install --python "${PYTHON_VERSION}" --upgrade "${PACKAGE_NAME}"
+# Standalone CPython from uv does not ship the system zoneinfo database.
+# thoughtflow imports America/Bogota at startup, so tzdata must live in the tool env.
+tool_python="$HOME/.local/share/uv/tools/${PACKAGE_NAME}/bin/python"
+if [ -x "${tool_python}" ]; then
+    uv pip install --python "${tool_python}" tzdata
+fi
 uv tool update-shell >/dev/null 2>&1 || true
 
 target_bin="$HOME/.local/bin/hotfix"

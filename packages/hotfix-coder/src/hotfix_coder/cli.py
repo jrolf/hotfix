@@ -14,6 +14,7 @@ from hotfix_coder.onboarding import (
     format_plain_failure,
     list_local_provider_options,
     run_cli_doctor,
+    run_cli_removal,
     run_cli_setup_wizard,
     run_cli_update,
 )
@@ -115,6 +116,35 @@ def build_arg_parser():
     return parser
 
 
+def _dispatch_removal(mode, rest):
+    """Parse ``hotfix uninstall`` / ``hotfix nuke`` flags and run the shared removal planner.
+
+    ``--dry-run`` prints the plan and changes nothing. ``--yes`` performs it. A terminal
+    without ``--yes`` asks the operator to type the mode name. Any other flag is rejected
+    so a typo cannot turn a dry run into a purge.
+    """
+    if any(flag in rest for flag in ("-h", "--help")):
+        if mode == "nuke":
+            print(
+                "Usage: hotfix nuke [--yes] [--dry-run]\n"
+                "Remove the Hotfix program and delete ~/.hotfix (credentials, settings, and chats).\n"
+                "A reinstall after nuke starts like a first install."
+            )
+        else:
+            print(
+                "Usage: hotfix uninstall [--yes] [--dry-run]\n"
+                "Remove the Hotfix program and leave ~/.hotfix in place.\n"
+                "A later install wakes up with the same credentials and chat history."
+            )
+        return 0
+    known = {"--yes", "--dry-run"}
+    unknown = [flag for flag in rest if flag not in known]
+    if unknown:
+        sys.stderr.write("Unknown option: %s\n" % unknown[0])
+        return 2
+    return run_cli_removal(mode=mode, yes="--yes" in rest, dry_run="--dry-run" in rest)
+
+
 def main(argv=None):
     """Main CLI entrypoint."""
     raw_args = list(sys.argv[1:] if argv is None else argv)
@@ -143,6 +173,9 @@ def main(argv=None):
             return 0
         cfg = load_config(cwd=cwd)
         return run_cli_doctor(config=cfg, cwd=cwd, current_version=__version__)
+
+    if raw_args and raw_args[0] in ("uninstall", "nuke"):
+        return _dispatch_removal(raw_args[0], raw_args[1:])
 
     mgmt = ("secrets", "trust", "inbox", "chron", "ledger", "migrate-tfc", "import", "evolve", "team")
     if raw_args and raw_args[0] in mgmt:

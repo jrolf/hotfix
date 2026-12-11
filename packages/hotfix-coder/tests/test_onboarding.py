@@ -299,7 +299,7 @@ class OnboardingCoreTests(unittest.TestCase):
                 res_or = onboarding.run_cli_setup_wizard(
                     engine=engine,
                     home_dir=self._home.name,
-                    input_fn=lambda prompt="": "1",
+                    input_fn=lambda prompt="": "2",
                     getpass_fn=lambda prompt="": "sk-or-wizard-secret-9999",
                     out=out,
                 )
@@ -309,7 +309,7 @@ class OnboardingCoreTests(unittest.TestCase):
             self.assertNotIn("sk-or-wizard-secret-9999", out.getvalue())
 
             # Path 2: Custom local server setup
-            answers = iter(["2", "999"])
+            answers = iter(["3", "999"])
             bad_out = io.StringIO()
             res_bad = onboarding.run_cli_setup_wizard(
                 engine=engine,
@@ -321,7 +321,7 @@ class OnboardingCoreTests(unittest.TestCase):
 
             local_opts = onboarding.list_local_provider_options(config=cfg, probe=False, home_dir=self._home.name)
             custom_idx = str(len(local_opts) + 1)
-            local_inputs = iter(["2", custom_idx, base_url, "qwen4-coder"])
+            local_inputs = iter(["3", custom_idx, base_url, "qwen4-coder"])
             local_out = io.StringIO()
             res_local = onboarding.run_cli_setup_wizard(
                 engine=engine,
@@ -392,6 +392,76 @@ class OnboardingCoreTests(unittest.TestCase):
         )
         self.assertEqual(rc_ok, 0)
         self.assertIn("[OK] Active model", doc_ok_out.getvalue())
+
+    def test_openrouter_oauth_pkce_loopback_saves_key_without_echoing_it(self):
+        import base64
+        import hashlib
+        import urllib.parse
+        import urllib.request
+
+        pair = onboarding.generate_pkce_pair()
+        digest = hashlib.sha256(pair["code_verifier"].encode("utf-8")).digest()
+        expected = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+        self.assertEqual(pair["code_challenge"], expected)
+
+        cfg = load_config(cwd=self._cwd.name)
+        engine = _DummyEngine(cfg, self._cwd.name)
+        seen = {}
+
+        class _FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return b'{"key":"sk-or-oauth-loopback-123456"}'
+
+        def fake_open(request, timeout=20):
+            body = request.data.decode("utf-8")
+            self.assertIn("code_verifier", body)
+            self.assertNotIn("sk-or-", body)
+            return _FakeResponse()
+
+        def on_status(message):
+            if str(message).startswith("https://openrouter.ai/auth"):
+                seen["url"] = str(message)
+
+        holder = {}
+
+        def _run():
+            holder["result"] = onboarding.run_openrouter_oauth_flow(
+                on_status=on_status,
+                timeout=8.0,
+                open_browser=False,
+                opener=fake_open,
+                engine=engine,
+                home_dir=self._home.name,
+            )
+
+        worker = threading.Thread(target=_run)
+        worker.start()
+        deadline = time.time() + 5
+        while "url" not in seen and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertIn("url", seen)
+        parsed = urllib.parse.urlparse(seen["url"])
+        query = urllib.parse.parse_qs(parsed.query)
+        callback = query["callback_url"][0]
+        state = query["state"][0]
+        with urllib.request.urlopen(callback + "?code=auth-code-1&state=" + urllib.parse.quote(state)) as response:
+            page = response.read().decode("utf-8")
+        self.assertIn("close this tab", page)
+        self.assertNotIn("sk-or-", page)
+        worker.join(8)
+        result = holder["result"]
+        self.assertTrue(result["configured"])
+        self.assertNotIn("sk-or-", json.dumps(result))
+        self.assertEqual(
+            get_secret("OPENROUTER_API_KEY", home_dir=self._home.name, check_keychain=False),
+            "sk-or-oauth-loopback-123456",
+        )
 
 
 class FullStackOnboardingTests(unittest.TestCase):
@@ -583,7 +653,7 @@ class FullStackOnboardingTests(unittest.TestCase):
         self.assertNotIn('{"error"', rendered)
 
         # Unconfigured REPL intercepts first message, runs setup wizard, then executes the turn.
-        wizard_steps = iter(["hi there", "1", "/quit"])
+        wizard_steps = iter(["hi there", "2", "/quit"])
         repl_out = io.StringIO()
         calls = {"checked": 0}
 
@@ -657,6 +727,342 @@ class FullStackOnboardingTests(unittest.TestCase):
                 self.assertTrue(any("Hello! Ready to help." in msg["content"] for msg in visible))
 
         asyncio.run(scenario())
+
+    def test_tui_setup_modal_oauth_button_connects_and_sends_prompt(self):
+        from hotfix_coder.interface import InterfaceApp, SetupModal
+        from textual.widgets import Button
+
+        engine = self._build_scripted_engine()
+
+        def fake_flow(**kwargs):
+            set_secret("OPENROUTER_API_KEY", "sk-or-oauth-tui-123456", home_dir=self._home.name)
+            return {"configured": True, "provider": "openrouter", "model": "z-ai/glm-5.3"}
+
+        async def scenario():
+            with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+                app = InterfaceApp(engine, enforce_readiness=True)
+            async with app.run_test(size=(130, 46)) as pilot:
+                await pilot.pause()
+                with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+                    await pilot.press(*"hi there")
+                    await pilot.press("enter")
+                    await pilot.pause(0.2)
+                self.assertIsInstance(app.screen, SetupModal)
+                with mock.patch("hotfix_coder.interface.run_openrouter_oauth_flow", side_effect=fake_flow):
+                    app.screen.query_one("#setup-or-oauth", Button).press()
+                    await pilot.pause(0.3)
+                    deadline = time.monotonic() + 10.0
+                    while (engine.is_running() or isinstance(app.screen, SetupModal)) and time.monotonic() < deadline:
+                        await pilot.pause(0.05)
+                    await pilot.pause(0.3)
+                visible = engine.visible_messages()
+                self.assertTrue(any("Hello! Ready to help." in msg["content"] for msg in visible))
+                self.assertEqual(
+                    get_secret("OPENROUTER_API_KEY", home_dir=self._home.name, check_keychain=False),
+                    "sk-or-oauth-tui-123456",
+                )
+
+        asyncio.run(scenario())
+
+
+class RemovalTests(unittest.TestCase):
+    """``hotfix uninstall`` keeps ``~/.hotfix``. ``hotfix nuke`` deletes a stand-in home.
+
+    Every case uses a temporary user home and a fake command runner. Nothing here
+    calls ``uv``, ``brew``, or ``pip`` on the developer machine, and ``brew_cellars=[]``
+    hides a real Homebrew keg from the planner.
+    """
+
+    def setUp(self):
+        self._root = tempfile.TemporaryDirectory()
+        self.user_home = os.path.join(self._root.name, "user")
+        self.home_dir = os.path.join(self.user_home, ".hotfix")
+        self.sibling = os.path.join(self._root.name, "sibling")
+        os.makedirs(os.path.join(self.home_dir, "sessions"))
+        os.makedirs(self.sibling)
+        self.secret_text = "sk-or-sentinel-do-not-print-9f3a"
+        self.session_text = '{"role":"user","content":"remember this chat"}\n'
+        self.secret_path = os.path.join(self.home_dir, "secrets.json")
+        self.session_path = os.path.join(self.home_dir, "sessions", "chat.json")
+        with open(self.secret_path, "w", encoding="utf-8") as handle:
+            handle.write(self.secret_text)
+        with open(self.session_path, "w", encoding="utf-8") as handle:
+            handle.write(self.session_text)
+        self.local_bin = os.path.join(self.user_home, ".local", "bin")
+        os.makedirs(self.local_bin)
+        for name in ("hotfix", "hfx"):
+            with open(os.path.join(self.local_bin, name), "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\n")
+        self._real_home = os.path.expanduser("~/.hotfix")
+        if os.path.isdir(self._real_home):
+            self._real_listing = sorted(os.listdir(self._real_home))
+        else:
+            self._real_listing = None
+
+    def tearDown(self):
+        if self._real_listing is None:
+            self.assertFalse(os.path.isdir(self._real_home))
+        else:
+            self.assertEqual(sorted(os.listdir(self._real_home)), self._real_listing)
+        self._root.cleanup()
+
+    def _which(self, known):
+        def finder(name):
+            return known.get(name) or None
+        return finder
+
+    def _run(self, mode, yes=False, dry_run=False, method="uv", which=None, isatty_fn=None, input_fn=None, editable_checkout=None):
+        called = []
+
+        def fake_run(cmd, **kwargs):
+            called.append(list(cmd))
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        out = io.StringIO()
+        rc = onboarding.run_cli_removal(
+            mode=mode,
+            yes=yes,
+            dry_run=dry_run,
+            out=out,
+            run_cmd=fake_run,
+            input_fn=input_fn,
+            isatty_fn=isatty_fn or (lambda: False),
+            user_home=self.user_home,
+            home_dir=self.home_dir,
+            method=method,
+            brew_cellars=[],
+            which_fn=which if which is not None else self._which({"uv": "/usr/local/bin/uv"}),
+            editable_checkout=editable_checkout,
+        )
+        return rc, out.getvalue(), called
+
+    def _assert_secrets_unprinted(self, text):
+        self.assertNotIn(self.secret_text, text)
+
+    def _assert_data_kept(self):
+        with open(self.secret_path, "r", encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), self.secret_text)
+        with open(self.session_path, "r", encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), self.session_text)
+        self.assertTrue(os.path.isdir(self.sibling))
+
+    def test_dry_run_and_missing_yes_leave_the_temp_home_untouched(self):
+        dry_rc, dry_out, dry_called = self._run("nuke", dry_run=True)
+        self.assertEqual(dry_rc, 0)
+        self.assertEqual(dry_called, [])
+        self.assertIn("Dry run. Nothing was removed.", dry_out)
+        self._assert_secrets_unprinted(dry_out)
+        self._assert_data_kept()
+        self.assertTrue(os.path.isfile(os.path.join(self.local_bin, "hotfix")))
+
+        held_rc, held_out, held_called = self._run("uninstall", yes=False, dry_run=False)
+        self.assertEqual(held_rc, 2)
+        self.assertEqual(held_called, [])
+        self.assertIn("Nothing was removed.", held_out)
+        self._assert_data_kept()
+
+    def test_uninstall_yes_removes_the_uv_tool_and_keeps_chats(self):
+        rc, out, called = self._run("uninstall", yes=True, method="uv")
+        self.assertEqual(rc, 0)
+        self.assertEqual(called, [["/usr/local/bin/uv", "tool", "uninstall", "hotfix-coder"]])
+        self.assertFalse(os.path.exists(os.path.join(self.local_bin, "hotfix")))
+        self.assertFalse(os.path.exists(os.path.join(self.local_bin, "hfx")))
+        self.assertIn("User data kept:", out)
+        self._assert_secrets_unprinted(out)
+        self._assert_data_kept()
+
+    def test_nuke_yes_deletes_only_the_temp_home(self):
+        rc, out, called = self._run("nuke", yes=True, method="uv")
+        self.assertEqual(rc, 0)
+        self.assertEqual(called, [["/usr/local/bin/uv", "tool", "uninstall", "hotfix-coder"]])
+        joined = " ".join(" ".join(cmd) for cmd in called)
+        self.assertNotIn("uninstall uv", joined)
+        self.assertNotIn("python@3.12", joined)
+        self.assertNotIn("uninstall python", joined)
+        self.assertFalse(os.path.isdir(self.home_dir))
+        self.assertTrue(os.path.isdir(self.sibling))
+        self.assertIn("Deleted user data:", out)
+        self._assert_secrets_unprinted(out)
+
+    def test_homebrew_and_pipx_record_only_their_own_uninstall(self):
+        brew_rc, brew_out, brew_called = self._run(
+            "uninstall",
+            yes=True,
+            method="homebrew",
+            which=self._which({"brew": "/opt/homebrew/bin/brew"}),
+        )
+        self.assertEqual(brew_rc, 0)
+        self.assertEqual(brew_called, [["/opt/homebrew/bin/brew", "uninstall", "hotfix"]])
+        self.assertNotIn("python", " ".join(brew_called[0]))
+        self._assert_secrets_unprinted(brew_out)
+        self._assert_data_kept()
+
+        pipx_rc, pipx_out, pipx_called = self._run(
+            "nuke",
+            yes=True,
+            method="pipx",
+            which=self._which({"pipx": "/usr/local/bin/pipx"}),
+        )
+        self.assertEqual(pipx_rc, 0)
+        self.assertEqual(pipx_called, [["/usr/local/bin/pipx", "uninstall", "hotfix-coder"]])
+        self._assert_secrets_unprinted(pipx_out)
+        self.assertFalse(os.path.isdir(self.home_dir))
+        self.assertTrue(os.path.isdir(self.sibling))
+
+    def test_editable_checkout_is_not_pip_uninstalled(self):
+        checkout = os.path.join(self._root.name, "checkout")
+        os.makedirs(checkout)
+        marker = os.path.join(checkout, "pyproject.toml")
+        with open(marker, "w", encoding="utf-8") as handle:
+            handle.write("[project]\nname='demo'\n")
+
+        rc, out, called = self._run(
+            "uninstall",
+            yes=True,
+            method="editable",
+            which=self._which({}),
+            editable_checkout=checkout,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(called, [])
+        self.assertTrue(os.path.isfile(marker))
+        self.assertIn("Source checkout left in place:", out)
+        self._assert_data_kept()
+        self._assert_secrets_unprinted(out)
+
+        nuke_rc, nuke_out, nuke_called = self._run(
+            "nuke",
+            yes=True,
+            method="editable",
+            which=self._which({}),
+            editable_checkout=checkout,
+        )
+        self.assertEqual(nuke_rc, 0)
+        self.assertEqual(nuke_called, [])
+        self.assertTrue(os.path.isfile(marker))
+        self.assertFalse(os.path.isdir(self.home_dir))
+        self.assertNotIn("pip", nuke_out)
+        self._assert_secrets_unprinted(nuke_out)
+
+    def test_tty_confirm_accepts_only_the_mode_word(self):
+        answers = iter(["nope", "uninstall"])
+
+        def read_answer(prompt):
+            return next(answers)
+
+        refused, refused_out, refused_called = self._run(
+            "uninstall",
+            yes=False,
+            isatty_fn=lambda: True,
+            input_fn=read_answer,
+        )
+        self.assertEqual(refused, 2)
+        self.assertEqual(refused_called, [])
+        self._assert_data_kept()
+        self._assert_secrets_unprinted(refused_out)
+
+        accepted, accepted_out, accepted_called = self._run(
+            "uninstall",
+            yes=False,
+            isatty_fn=lambda: True,
+            input_fn=read_answer,
+        )
+        self.assertEqual(accepted, 0)
+        self.assertEqual(accepted_called, [["/usr/local/bin/uv", "tool", "uninstall", "hotfix-coder"]])
+        self._assert_data_kept()
+        self._assert_secrets_unprinted(accepted_out)
+
+    def test_cli_flags_dispatch_without_running_a_real_uninstall(self):
+        with mock.patch("hotfix_coder.cli.run_cli_removal", return_value=2) as removal:
+            self.assertEqual(cli.main(["nuke", "--help"]), 0)
+            removal.assert_not_called()
+            self.assertEqual(cli.main(["uninstall"]), 2)
+            removal.assert_called_with(mode="uninstall", yes=False, dry_run=False)
+            self.assertEqual(cli.main(["nuke", "--yes", "--dry-run"]), 2)
+            removal.assert_called_with(mode="nuke", yes=True, dry_run=True)
+        self.assertEqual(cli.main(["uninstall", "--please"]), 2)
+
+    def test_uninstall_sh_keeps_or_purges_a_temporary_home(self):
+        script = os.path.abspath(os.path.join(
+            os.path.dirname(__file__), "..", "..", "..", "site", "uninstall.sh"
+        ))
+        self.assertTrue(os.path.isfile(script))
+        syntax = subprocess_run(["sh", "-n", script])
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+
+        log_path = os.path.join(self._root.name, "commands.log")
+        fake_bin = os.path.join(self._root.name, "fake-bin")
+        os.makedirs(fake_bin)
+        uv_path = os.path.join(fake_bin, "uv")
+        brew_path = os.path.join(fake_bin, "brew")
+        with open(uv_path, "w", encoding="utf-8") as handle:
+            handle.write("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$LOG\"\nexit 0\n")
+        with open(brew_path, "w", encoding="utf-8") as handle:
+            handle.write(
+                "#!/bin/sh\n"
+                "printf '%s\\n' \"$*\" >> \"$LOG\"\n"
+                "if [ \"$1\" = \"list\" ]; then exit 1; fi\n"
+                "exit 0\n"
+            )
+        os.chmod(uv_path, 0o755)
+        os.chmod(brew_path, 0o755)
+        os.makedirs(os.path.join(self.user_home, ".local", "share", "uv", "tools", "hotfix-coder"))
+
+        env = os.environ.copy()
+        env["HOME"] = self.user_home
+        env["LOG"] = log_path
+        env["PATH"] = fake_bin + os.pathsep + env.get("PATH", "")
+        env.pop("HOTFIX_HOME", None)
+        env.pop("TFC_HOME", None)
+
+        def invoke(*args):
+            if os.path.exists(log_path):
+                os.remove(log_path)
+            return subprocess_run(["sh", script, *args], env=env)
+
+        dry = invoke("--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertFalse(os.path.exists(log_path))
+        self.assertIn("User data kept:", dry.stdout)
+        self._assert_data_kept()
+        self._assert_secrets_unprinted(dry.stdout)
+
+        held = invoke()
+        self.assertEqual(held.returncode, 2, held.stderr)
+        self.assertFalse(os.path.exists(log_path))
+        self._assert_data_kept()
+
+        kept = invoke("--yes")
+        self.assertEqual(kept.returncode, 0, kept.stderr + kept.stdout)
+        with open(log_path, "r", encoding="utf-8") as handle:
+            log = handle.read()
+        self.assertIn("tool uninstall hotfix-coder", log)
+        self.assertNotIn("uninstall hotfix\n", log)
+        self.assertNotIn("python", log)
+        self.assertFalse(os.path.exists(os.path.join(self.local_bin, "hotfix")))
+        self._assert_data_kept()
+        self._assert_secrets_unprinted(kept.stdout)
+
+        # Recreate the shim and the tool dir so the purge run has the same footprints.
+        os.makedirs(self.local_bin, exist_ok=True)
+        with open(os.path.join(self.local_bin, "hotfix"), "w", encoding="utf-8") as handle:
+            handle.write("#!/bin/sh\n")
+        os.makedirs(os.path.join(self.user_home, ".local", "share", "uv", "tools", "hotfix-coder"), exist_ok=True)
+        purged = invoke("--yes", "--purge")
+        self.assertEqual(purged.returncode, 0, purged.stderr + purged.stdout)
+        self.assertFalse(os.path.isdir(self.home_dir))
+        self.assertTrue(os.path.isdir(self.sibling))
+        self._assert_secrets_unprinted(purged.stdout)
+        with open(log_path, "r", encoding="utf-8") as handle:
+            purge_log = handle.read()
+        self.assertIn("tool uninstall hotfix-coder", purge_log)
+        self.assertNotIn("python", purge_log)
+
+
+def subprocess_run(cmd, env=None):
+    """Run a short process and return the completed result. Used by the uninstall script tests."""
+    import subprocess
+    return subprocess.run(cmd, capture_output=True, text=True, env=env)
 
 
 if __name__ == "__main__":
