@@ -9,10 +9,12 @@ from hotfix_harness.config import DEFAULT_CONFIG, load_config
 from hotfix_harness.graph.artifacts import ArtifactStore
 from hotfix_harness.graph.work_graph import WorkGraph
 from hotfix_harness.roles.gateway import AdmissionGateway
+from hotfix_harness.roles.stage_clock import plan_stages
 from hotfix_harness.roles.strategist import (
     _critic_synthesis_params,
     _probe_evidence_shows_failure,
     run_completion_critic,
+    run_verify_repair_rounds,
 )
 
 
@@ -155,6 +157,52 @@ class TestV7bSlice1Critic(unittest.TestCase):
             self.assertTrue(res["outcome"]["inconclusive"])
             self.assertFalse(res["outcome"]["passed"])
             self.assertEqual(res["run_record"]["verdict"]["status"], "inconclusive")
+
+    def test_deterministic_only_critic_pass_exits_round_one_without_repair(self):
+        """A critic pass at deterministic_only exits in round 1 with passed=True and no repair run."""
+        with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as scratch:
+            _init_git_repo(ws)
+            with open(os.path.join(ws, "solution.py"), "w", encoding="utf-8") as handle:
+                handle.write("def double(x):\n    return x * 2\n")
+
+            fake_llm = _ScriptedCriticLLM(
+                [
+                    {
+                        "content": '{"passed": true, "status": "passed", "missing_callers": [], "spec_deviations": [], "scratch_files": [], "reason": "Matches spec.", "next_action": ""}',
+                        "tool_calls": [],
+                        "finish_reason": "stop",
+                    }
+                ]
+            )
+            cfg = load_config(
+                cwd=ws,
+                overrides={
+                    "bare": True,
+                    "profile": "eval",
+                    "eval_enforcement": True,
+                    "enable_executable_critic": False,
+                },
+            )
+            cfg["scratch_root"] = scratch
+            wg = WorkGraph(os.path.join(scratch, "wg.json"))
+            gateway = AdmissionGateway(
+                cwd=ws,
+                config=cfg,
+                work_graph=wg,
+                artifact_store=ArtifactStore(os.path.join(scratch, "art")),
+                llm_builder=lambda role="verifier", **_kw: (fake_llm, {"reasoning": False}),
+            )
+            plan = plan_stages(120.0, [{"name": "verify", "share": 0.5}])
+            res = run_verify_repair_rounds(
+                gateway=gateway,
+                build_contract={"task_id": "T1", "objective": "Implement double(x).", "role": "builder"},
+                mutated_paths=["solution.py"],
+                plan=plan,
+                user_task="Implement double(x).",
+            )
+            self.assertTrue(res["passed"])
+            self.assertEqual(res["tier"], "tier2")
+            self.assertEqual(len(res["runs"]), 1)
 
 
 if __name__ == "__main__":
