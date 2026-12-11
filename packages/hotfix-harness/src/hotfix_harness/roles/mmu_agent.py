@@ -179,6 +179,7 @@ def extract_tool_error_code(result_text):
             "PROTECTED_TEST_DENIED",
             "POLICY_DENIED",
             "HOOK_DENIED",
+            "MODE_READ_ONLY",
         ):
             return code
     if "outside this specialist's allowed_paths lease" in head:

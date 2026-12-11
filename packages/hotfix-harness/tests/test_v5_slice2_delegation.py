@@ -23,8 +23,15 @@ def _init_git_repo(root):
 class V5Slice2DelegationTests(unittest.TestCase):
     """Validate 3-level Depth 0->1->2 delegation, orthogonal authority, and parallel worktrees."""
 
-    def test_depth0_interactive_strategist_is_tool_deprived_with_bounded_repo_outline(self):
-        """Interactive Strategist exposes repo_outline (<1,500 tokens) and ZERO raw file/grep tools."""
+    def test_depth0_interactive_strategist_holds_lookups_and_no_recon_or_mutation(self):
+        """Interactive Strategist holds bounded lookups plus repo_outline, and no recon or mutation tools.
+
+        V7a S1 mounts the single-call read-only lookups at Depth 0 (read_slice, web_search,
+        web_fetch, mcp_call) so a one-step question no longer needs a specialist spawn. What
+        stays out is anything multi-file, mutating, or shell-shaped: those still belong to
+        specialists, and the bounded repo_outline still answers orientation in under 1,500
+        tokens.
+        """
         with tempfile.TemporaryDirectory() as tmp:
             _init_git_repo(tmp)
             for idx in range(25):
@@ -41,7 +48,9 @@ class V5Slice2DelegationTests(unittest.TestCase):
             tools = sess.build_strategist_tools()
             names = [t.name for t in tools]
             self.assertIn("repo_outline", names)
-            for forbidden in ("read_slice", "grep", "find", "ls", "repo_map"):
+            for lookup in ("read_slice", "web_search", "web_fetch", "mcp_call"):
+                self.assertIn(lookup, names)
+            for forbidden in ("grep", "find", "ls", "repo_map", "edit", "write", "bash_scoped"):
                 self.assertNotIn(forbidden, names)
 
             outline_tool = [t for t in tools if t.name == "repo_outline"][0]

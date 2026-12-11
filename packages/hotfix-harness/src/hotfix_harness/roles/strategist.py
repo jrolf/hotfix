@@ -2391,7 +2391,9 @@ class StrategistSession:
 
             # Read-only modes (ask, plan): refuse mutating roles up front. The policy overlay
             # would deny their edit tools anyway; refusing here keeps the cost at zero and
-            # the reason legible.
+            # the reason legible. The leading ``[MODE_READ_ONLY]`` tag is stable and machine
+            # readable so the model can name the one action that clears it instead of
+            # inventing an approval ritual; the sentence after it is for the person.
             if is_read_only_mode(self.mode):
                 blocked = []
                 for item in items:
@@ -2400,9 +2402,10 @@ class StrategistSession:
                         blocked.append(role_name)
                 if blocked:
                     return (
-                        "Error: The session is in %s mode, so mutating specialists (%s) cannot run and "
-                        "no file may change. Tell the person what you would change and that they can "
-                        "switch to agent mode." % (self.mode, ", ".join(sorted(set(blocked))))
+                        "Error [MODE_READ_ONLY]: The session is in %s mode, so mutating specialists (%s) "
+                        "cannot run and no file may change. Tell the person what you would change and that "
+                        "switching to agent mode is the one action that clears this. ask_user does not "
+                        "grant it." % (self.mode, ", ".join(sorted(set(blocked))))
                     )
 
             # Interactive profile: the harness attaches the recent conversation to every
@@ -2653,7 +2656,9 @@ class StrategistSession:
 
             if is_read_only_mode(self.mode):
                 err_msg = _delegate_task(merged_contracts, concurrency=chosen_concurrency, verified_workflow=any_verified)
-                if err_msg.startswith("Error:"):
+                # A refusal now starts with a tagged form ("Error [MODE_READ_ONLY]: ..."), so
+                # the batch coalescer matches the same prefix family instead of only "Error:".
+                if err_msg.startswith("Error"):
                     return [err_msg for _ in slices]
 
             brief = ""
@@ -2786,7 +2791,7 @@ class StrategistSession:
             from hotfix_harness.tools.introspect import make_introspect_self_tool, make_manage_harness_version_tool
             from hotfix_harness.tools.mcp_router import make_mcp_search_tools_tool, make_mcp_status_tool
 
-            tools.extend(self._build_interactive_read_tools())
+            tools.extend(self._build_interactive_read_tools(_suspend_for_answer))
             tools.append(make_introspect_self_tool(self))
             tools.append(make_manage_harness_version_tool(self, suspend_fn=_suspend_for_answer))
             tools.append(make_mcp_status_tool(self.mcp_manager))
@@ -2817,15 +2822,31 @@ class StrategistSession:
         self._last_tools = tools
         return tools
 
-    def _build_interactive_read_tools(self):
-        """Return ONLY the bounded ``repo_outline`` tool (<1,500 tokens) at Depth 0.
+    def _build_interactive_read_tools(self, suspend_fn=None):
+        """Return the Depth-0 orchestration-plus-lookup toolset for an interactive session.
 
-        Hotfix V5 enforces a strict Tool-Deprived Depth 0 Strategist: raw file reading
-        (``read_slice``), ``grep``, ``find``, and ``ls`` are stripped from Depth 0 so raw file
-        dumps and grep output never bloat the persistent conversational prefix. All tactical
-        file inspection flows through ``delegate_task`` to clean-room ``scout`` specialists.
+        V5 gave the interactive Strategist orchestration tools only and kept its context
+        clean by making every lookup a cold specialist spawn. Both V7a sessions showed the
+        cost: a one-call question about an already-connected documentation server needed a
+        specialist, and when delegation was unavailable the agent had nothing at all. This
+        keeps the principle (no multi-file recon, no writes, no shell at Depth 0) and
+        removes the helplessness: single-call read-only lookups are answered directly.
+
+        Mounted here: ``repo_outline``, ``read_slice``, ``web_search``, ``web_fetch``,
+        ``mcp_call``. Every result still passes through the policy engine, the
+        untrusted-content wrapper, and the output shaper, so a large payload spills to an
+        artifact instead of flooding the persistent prefix. Multi-file reconnaissance,
+        edits, writes, shell, and checks stay on specialists. The eval profile never calls
+        this method, so benchmark physics are untouched.
+
+        ``suspend_fn`` lets ``web_search`` ask for a missing search key through the masked
+        secret prompt instead of failing; without it (headless callers, tests) the same
+        guidance comes back as ordinary text.
         """
+        from hotfix_harness.tools.mcp_router import make_mcp_call_tool
+        from hotfix_harness.tools.read_slice import make_read_slice_tool
         from hotfix_harness.tools.search import make_repo_outline_tool
+        from hotfix_harness.tools.web import make_web_fetch_tool, make_web_search_tool
 
         runtime_ctx = {
             "cwd": self.cwd,
@@ -2838,8 +2859,36 @@ class StrategistSession:
             "vector_index": self.vector_index,
             "calibrator": self.calibrator,
             "cancel": self.cancel_event,
+            # ``read_slice`` reads the home directory through ``home_dir`` and scales its
+            # inline cap to the active model; ``mcp_call`` resolves the manager live.
+            "home_dir": self.home_dir,
+            "mcp_manager": self.mcp_manager,
+            "model_id": self.config.get("default_model"),
+            # ``web_search`` asks for a missing search key through the same masked secret
+            # prompt the MCP tools use, so a first-time user registers Brave once and the
+            # query continues in the same conversation.
+            "suspend_fn": suspend_fn,
         }
-        return [make_repo_outline_tool(runtime_ctx)]
+
+        def _connected_server_lookup():
+            """Return the currently connected servers as ``{name: server record}``.
+
+            Built from the live manager on every call rather than snapshotted here,
+            because MCP servers connect lazily in the background and ``manage_mcp`` can
+            add or reconnect one mid-conversation. A snapshot would hide both.
+            """
+            manager = getattr(self, "mcp_manager", None)
+            if manager is None:
+                return {}
+            return manager.live_lookup()
+
+        return [
+            make_repo_outline_tool(runtime_ctx),
+            make_read_slice_tool(runtime_ctx),
+            make_web_search_tool(runtime_ctx),
+            make_web_fetch_tool(runtime_ctx),
+            make_mcp_call_tool(_connected_server_lookup, runtime_ctx),
+        ]
 
     def _build_zone2_strategist_context(self, route_hint):
         sections = [
@@ -3386,7 +3435,18 @@ class StrategistSession:
 
             set_secret(sec_name, text, home_dir=self.home_dir)
             conn_note = ""
-            if srv_name and getattr(self, "mcp_manager", None) is not None:
+            # An add that suspended on a missing secret resumes here: now that the secret
+            # exists, verify the handshake and only then write the entry to mcp.json.
+            # ``complete_pending_mcp_add`` registers the verified connection itself, so the
+            # generic reconnect below would be a second, redundant handshake.
+            pending_add_note = ""
+            if srv_name:
+                from hotfix_harness.tools.extensibility import complete_pending_mcp_add
+
+                pending_add_note = complete_pending_mcp_add(self, srv_name)
+            if pending_add_note:
+                conn_note = " %s" % pending_add_note
+            elif srv_name and getattr(self, "mcp_manager", None) is not None:
                 row = self.mcp_manager.connect_one(srv_name)
                 self.sync_mcp_servers()
                 conn_note = " and connected MCP server '%s' (%s, %d tools)" % (

@@ -1,6 +1,6 @@
 # Narrowed Specialist Toolkits (`tfc/tools/`)
 
-TFC V2a eliminates small-model Context Confusion by depriving the `Hop 0` Strategist of all workspace tools and equipping each `Hop 1..3` Specialist with only **4 to 7 domain-specific `thoughtflow.TOOL` primitives**. Every tool scrubs secrets via `redact_text` and routes oversized outputs through the Two-Stage Middle-Out Shaper (`tfc/mmu/shaper.py`).
+TFC V2a eliminates small-model Context Confusion by stripping raw multi-file reconnaissance and every mutating tool from the `Hop 0` Strategist and equipping each `Hop 1..3` Specialist with only **4 to 7 domain-specific `thoughtflow.TOOL` primitives**. Since V7a S1 the interactive Strategist also mounts a small set of single-call read-only lookups (`read_slice`, `web_search`, `web_fetch`, `mcp_call`) next to its bounded `repo_outline`; grep, find, ls, repo_map, edit, write, shell, and checks remain specialist-only, and the eval profile's list is unchanged. Every tool scrubs secrets via `redact_text` and routes oversized outputs through the Two-Stage Middle-Out Shaper (`tfc/mmu/shaper.py`).
 
 ## Modules
 
@@ -10,5 +10,5 @@ TFC V2a eliminates small-model Context Confusion by depriving the `Hop 0` Strate
 - [`write.py`](write.py): Atomic file writer (`write`, restricted to `allowed_paths`) plus `write_contract` for `architect` (restricted exclusively to `.tfc/artifacts/contracts/`).
 - [`bash_scoped.py`](bash_scoped.py): Credential-scrubbed `bash_scoped` for `builder` and `debugger`, plus read-only `run_checks` and `git_diff` for fresh-context `verifier`.
 - [`search.py`](search.py): `grep`, `find`, `ls`, `repo_map` (AST + `import_centrality` + `VectorIndex`), and `search_artifact` (semantic/BM25 chunk lookup over Plane B artifacts).
-- [`web.py`](web.py): Quarantined `web_search` and `web_fetch` exclusively for `researcher`.
-- [`mcp_router.py`](mcp_router.py): 4,000-token Direct-vs-Gateway router (`mcp_list`, `mcp_call`, or `<server>__<tool>`) over `thoughtflow.MCP`, mounted strictly inside `researcher`.
+- [`web.py`](web.py): Quarantined `web_search` and `web_fetch`. Since V7a S2 they are mounted on the interactive Strategist as well as the `researcher`, so a single search or page read never needs a specialist spawn.
+- [`mcp_router.py`](mcp_router.py): 4,000-token Direct-vs-Gateway router (`mcp_list`, `mcp_call`, or `<server>__<tool>`), the stdlib `StreamableHTTPMCPClient` that is the default transport for `http(s)` servers, and `MCPConnectionManager` with structured health states. `mcp_call`/`mcp_list` accept either a `{name: record}` dict or a zero-argument callable resolved per call, which is how Depth 0 sees a server that connected or was added mid-session. Every status row carries `transport` and a secret-redacted `target` (`describe_mcp_target`), which is what makes a duplicate server visible before it is added again.

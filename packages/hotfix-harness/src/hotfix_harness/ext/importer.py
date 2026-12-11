@@ -31,6 +31,11 @@ _SECRET_LIKE_RE = re.compile(
 )
 _READONLY_HINT_RE = re.compile(r"\bread[- ]?only\b|\bdo not edit\b|\binspect only\b", re.IGNORECASE)
 
+# Any ``${...}`` or ``$NAME`` placeholder. The importer only needs to know whether a
+# value embeds a reference at all, so it does not need the three-spelling distinction
+# that ``tools/mcp_router._ENV_VAR_RE`` carries for resolution.
+_PLACEHOLDER_RE = re.compile(r"\$\{[^}]*\}|\$[A-Za-z0-9_]+")
+
 
 def _sha256_bytes(data):
     """Return hex SHA-256 digest for ``data`` bytes."""
@@ -142,13 +147,24 @@ def _normalize_agent(raw_text, agent_name, ecosystem):
     return dump_frontmatter(out_meta, body)
 
 
-def _sanitize_mcp_config(raw_text):
-    """Parse an external ``mcp.json``, strip secrets to ``${VAR}`` placeholders, and reject banned backends."""
+def _sanitize_mcp_config(raw_text, user_home=None, workspace_dir=None):
+    """Parse an external ``mcp.json``, strip secrets to ``${VAR}`` placeholders, and reject banned backends.
+
+    Cursor's ``${userHome}`` / ``${workspaceFolder}`` macros and ``${env:VAR}`` secret
+    references are both legitimate and neither is a secret to redact, so macros are
+    expanded and Cursor-syntax references are preserved verbatim before the secret scan.
+    ``headers`` is scrubbed exactly like ``env``: a literal bearer token in an imported
+    header is the most common way a foreign config leaks a credential into this store.
+    """
     warnings = []
     try:
         parsed = json.loads(raw_text)
     except ValueError as exc:
         return None, ["Invalid JSON in mcp.json: %s" % exc]
+
+    # Deferred import: ``tools.mcp_router`` owns the macro expander, and importing it at
+    # module scope would make the ext package depend on the tools package at import time.
+    from hotfix_harness.tools.mcp_router import expand_entry_macros
 
     if isinstance(parsed, dict) and isinstance(parsed.get("mcpServers"), dict):
         servers = parsed["mcpServers"]
@@ -169,33 +185,88 @@ def _sanitize_mcp_config(raw_text):
         if any(word in blob for word in BANNED_PROVIDER_WORDS):
             warnings.append("Skipped MCP server %r: references banned local backend." % name)
             continue
+        expanded_spec = expand_entry_macros(spec, user_home=user_home, workspace_dir=workspace_dir)
         cleaned = {}
-        for k, v in spec.items():
-            if k == "env" and isinstance(v, dict):
-                clean_env = {}
-                for ek, ev in v.items():
-                    ev_str = str(ev or "")
-                    if ev_str.startswith("${") and ev_str.endswith("}"):
-                        clean_env[ek] = ev_str
-                    elif _SECRET_LIKE_RE.search(ev_str) or any(
-                        tok in ek.upper() for tok in ("KEY", "TOKEN", "SECRET", "PASSWORD")
-                    ):
-                        clean_env[ek] = "${%s}" % ek
-                        warnings.append(
-                            "Replaced literal secret in MCP server %r env %r with placeholder ${%s}."
-                            % (name, ek, ek)
-                        )
-                    else:
-                        clean_env[ek] = ev_str
-                cleaned["env"] = clean_env
+        for k, v in expanded_spec.items():
+            if k in ("env", "headers") and isinstance(v, dict):
+                cleaned[k], dict_warns = _scrub_mcp_secret_dict(name, k, v)
+                warnings.extend(dict_warns)
             elif isinstance(v, str) and _SECRET_LIKE_RE.search(v):
                 cleaned[k] = "${REDACTED_SECRET}"
                 warnings.append("Redacted secret-like literal in MCP server %r field %r." % (name, k))
+            elif isinstance(v, list):
+                cleaned[k] = _scrub_mcp_secret_list(name, k, v, warnings)
             else:
                 cleaned[k] = v
         clean_servers[name] = cleaned
 
     return {"mcpServers": clean_servers}, warnings
+
+
+def _is_placeholder_only(value):
+    """Return True when ``value`` is nothing but one ``${...}`` / ``${env:...}`` reference."""
+    text = str(value or "").strip()
+    if not (text.startswith("${") and text.endswith("}")):
+        return False
+    inner = text[2:-1]
+    return bool(inner) and "${" not in inner and "}" not in inner
+
+
+def _contains_placeholder(value):
+    """Return True when ``value`` embeds at least one ``${...}`` / ``$NAME`` reference."""
+    return bool(_PLACEHOLDER_RE.search(str(value or "")))
+
+
+def _scrub_mcp_secret_dict(server_name, field_name, mapping):
+    """Replace literal credentials in one ``env`` / ``headers`` dict with ``${VAR}`` placeholders.
+
+    A value that carries a placeholder reference and no literal secret of its own is kept
+    verbatim, so ``Authorization: Bearer ${env:DOCS_TOKEN}`` survives intact instead of
+    being flattened to ``${Authorization}``. A value with no reference at all whose key
+    looks credential-shaped (``AUTHORIZATION``, ``X-Api-Key``) is a literal, because a
+    short opaque header value is exactly what a header credential looks like.
+    """
+    warnings = []
+    cleaned = {}
+    for raw_key, raw_value in mapping.items():
+        key = str(raw_key)
+        value_str = str(raw_value or "")
+        upper_key = key.upper()
+        has_reference = _contains_placeholder(value_str)
+        # Remove the references to see whether any literal secret is left behind them.
+        remainder = _PLACEHOLDER_RE.sub("", value_str) if has_reference else value_str
+        literal_secret = bool(_SECRET_LIKE_RE.search(remainder))
+        key_is_credential_shaped = any(
+            tok in upper_key for tok in ("KEY", "TOKEN", "SECRET", "PASSWORD", "AUTH")
+        )
+        if _is_placeholder_only(value_str):
+            cleaned[key] = value_str
+        elif has_reference and not literal_secret:
+            cleaned[key] = value_str
+        elif literal_secret or (key_is_credential_shaped and not has_reference):
+            cleaned[key] = "${%s}" % key
+            warnings.append(
+                "Replaced literal secret in MCP server %r %s %r with placeholder ${%s}."
+                % (server_name, field_name, key, key)
+            )
+        else:
+            cleaned[key] = value_str
+    return cleaned, warnings
+
+
+def _scrub_mcp_secret_list(server_name, field_name, items, warnings):
+    """Redact secret-like literals inside one list field (``args``) and keep the rest."""
+    cleaned = []
+    for item in items:
+        text = str(item)
+        if _SECRET_LIKE_RE.search(text) and not _is_placeholder_only(text):
+            cleaned.append("${REDACTED_SECRET}")
+            warnings.append(
+                "Redacted secret-like literal in MCP server %r %s entry." % (server_name, field_name)
+            )
+        else:
+            cleaned.append(item)
+    return cleaned
 
 
 def _discover_scope_candidates(root_dir, target_tfc_dir, scope_label):
@@ -600,11 +671,18 @@ def discover_external_mcp_servers(cwd=None, user_home=None, hotfix_home_dir=None
       - ``~/.claude.json``
       - ``<cwd>/.claude/mcp.json``
       - ``<cwd>/.mcp.json``
-    Never exposes raw secret values; replaces secret literals with ``${ENV_KEY}`` placeholders.
+
+    Candidate paths are deduplicated by real path before reading, so a config reached
+    twice (a symlinked project inside the home directory, or the same file named as both a
+    user and a project source) is imported once instead of reported twice. ``${userHome}``
+    and ``${workspaceFolder}`` are expanded before the secret scan, because they are path
+    macros, not secret references. Never exposes raw secret values; replaces secret
+    literals with ``${ENV_KEY}`` placeholders.
     """
-    from hotfix_harness.tools.mcp_router import extract_secret_placeholders, find_missing_secrets
+    from hotfix_harness.tools.mcp_router import expand_entry_macros, extract_secret_placeholders, find_missing_secrets
 
     u_home = os.path.abspath(user_home or os.path.expanduser("~"))
+    workspace = os.path.abspath(cwd) if cwd else ""
     candidates = [
         ("cursor", "user", os.path.join(u_home, ".cursor", "mcp.json")),
         ("claude", "user", os.path.join(u_home, ".claude.json")),
@@ -619,9 +697,14 @@ def discover_external_mcp_servers(cwd=None, user_home=None, hotfix_home_dir=None
 
     discovered = []
     warnings = []
+    seen_real = set()
     for ecosystem, scope_label, path in candidates:
         if not os.path.isfile(path):
             continue
+        real_path = os.path.realpath(path)
+        if real_path in seen_real:
+            continue
+        seen_real.add(real_path)
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as handle:
                 raw_text = handle.read()
@@ -629,20 +712,27 @@ def discover_external_mcp_servers(cwd=None, user_home=None, hotfix_home_dir=None
             warnings.append("Could not read %s: %s" % (path, exc))
             continue
 
-        sanitized, warns = _sanitize_mcp_config(raw_text)
+        sanitized, warns = _sanitize_mcp_config(
+            raw_text,
+            user_home=u_home,
+            workspace_dir=workspace or None,
+        )
         warnings.extend(warns)
         if not sanitized or not isinstance(sanitized.get("mcpServers"), dict):
             continue
 
         for srv_name, clean_spec in sorted(sanitized["mcpServers"].items()):
-            req_secrets = extract_secret_placeholders(clean_spec)
-            missing = find_missing_secrets(clean_spec, home_dir=hotfix_home_dir)
+            # The sanitizer already expanded the macros; expanding again is a no-op and
+            # keeps this loop correct if a future sanitizer stops doing it.
+            expanded_spec = expand_entry_macros(clean_spec, user_home=u_home, workspace_dir=workspace or None)
+            req_secrets = extract_secret_placeholders(expanded_spec)
+            missing = find_missing_secrets(expanded_spec, home_dir=hotfix_home_dir)
             discovered.append({
                 "name": srv_name,
                 "ecosystem": ecosystem,
                 "scope": scope_label,
                 "source_path": path,
-                "spec": clean_spec,
+                "spec": expanded_spec,
                 "required_secrets": req_secrets,
                 "missing_secrets": missing,
             })

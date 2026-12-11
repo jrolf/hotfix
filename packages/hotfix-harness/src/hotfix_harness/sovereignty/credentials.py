@@ -19,6 +19,7 @@ import re
 from hotfix_harness.config import project_hotfix_dir, project_legacy_tfc_dir, hotfix_home
 from hotfix_harness.sovereignty.secrets import (
     delete_secret,
+    get_secret,
     list_secret_names,
     resolve_secret_with_source,
     set_secret,
@@ -29,10 +30,14 @@ KNOWN_CREDENTIAL_SLOTS = [
     {"name": "OPENROUTER_API_KEY", "label": "OpenRouter", "category": "Models", "purpose": "Remote models through OpenRouter."},
     {"name": "AI_SERVER_API_KEY", "label": "AI-SERVER-01 (this Mac)", "category": "Models", "purpose": "Local MLX model server."},
     {"name": "AI_SERVER_MBP_API_KEY", "label": "AI-SERVER-MBP (Tailscale)", "category": "Models", "purpose": "MLX server on the other Mac."},
-    {"name": "BRAVE_API_KEY", "label": "Brave Search", "category": "Web search", "purpose": "web_search uses Brave when set."},
-    {"name": "EXA_API_KEY", "label": "Exa", "category": "Web search", "purpose": "web_search uses Exa when Brave is not set."},
-    {"name": "GOOGLE_SEARCH_API_KEY", "label": "Google Custom Search key", "category": "Web search", "purpose": "Needs GOOGLE_SEARCH_CX too."},
-    {"name": "GOOGLE_SEARCH_CX", "label": "Google Custom Search engine id", "category": "Web search", "purpose": "Pairs with GOOGLE_SEARCH_API_KEY."},
+    # The recommended web pair, in the order a person should register them. Brave
+    # returns real organic results and Jina returns pages as Markdown, which is
+    # what a model can read without re-deriving structure from markup.
+    {"name": "BRAVE_API_KEY", "label": "Brave Search", "category": "Web", "purpose": "Powers web_search. This is the first key to add for web research."},
+    {"name": "JINA_API_KEY", "label": "Jina Reader", "category": "Web", "purpose": "Powers web_fetch as clean Markdown. Optional: fetching works keyless at a lower rate limit."},
+    {"name": "EXA_API_KEY", "label": "Exa", "category": "Web", "purpose": "Alternative search provider, used only when Brave is not set."},
+    {"name": "GOOGLE_SEARCH_API_KEY", "label": "Google Custom Search key", "category": "Web", "purpose": "Alternative search provider. Needs GOOGLE_SEARCH_CX too."},
+    {"name": "GOOGLE_SEARCH_CX", "label": "Google Custom Search engine id", "category": "Web", "purpose": "Pairs with GOOGLE_SEARCH_API_KEY."},
 ]
 
 _PLACEHOLDER_RE = re.compile(r"\$\{([A-Za-z0-9_]+)\}|\$([A-Za-z0-9_]+)")
@@ -161,8 +166,34 @@ def credentials_help_text(cwd=None, trusted=False, home_dir=None):
         lines.append("    %-24s %s" % (row["name"], state))
     path = secrets_file_path(home_dir)
     lines.extend([
-        "Set one: press Ctrl+K in the full-screen interface, or run: tfc secrets set <NAME>",
+        "Set one: press Ctrl+K in the full-screen interface, or run: hotfix secrets set <NAME>",
         "Or edit %s (mode 0600) as JSON: {\"BRAVE_API_KEY\": \"...\"}" % path,
         "MCP servers read keys through $NAME placeholders in %s." % os.path.join(home_dir or hotfix_home(), "mcp.json"),
+        web_stack_readiness_line(cwd=cwd, trusted=trusted, home_dir=home_dir),
     ])
     return "\n".join(lines)
+
+
+def web_stack_readiness(cwd=None, trusted=False, home_dir=None, env=None):
+    """Return ``{"search", "fetch", "line"}`` describing the web stack's readiness.
+
+    ``search`` is the search provider name in use (``brave``, ``exa``,
+    ``google``, or ``none``); ``fetch`` is ``jina`` when a key is registered and
+    ``jina-keyless`` otherwise, because the reader works without one at a lower
+    rate limit. The line is one sentence a person can act on, and it names the
+    pair this harness recommends rather than listing alternatives.
+    """
+    from hotfix_harness.tools.web import pick_search_provider
+
+    search = str(pick_search_provider(home_dir=home_dir, env=env).get("provider") or "none")
+    fetch = "jina" if get_secret("JINA_API_KEY", env=env, home_dir=home_dir, check_keychain=False) else "jina-keyless"
+    if search == "none":
+        line = "Web: search needs BRAVE_API_KEY (add it with Ctrl+K); fetch works keyless through Jina Reader."
+    else:
+        line = "Web: search via %s; fetch via %s." % (search, fetch)
+    return {"search": search, "fetch": fetch, "line": line}
+
+
+def web_stack_readiness_line(cwd=None, trusted=False, home_dir=None):
+    """Return just the one-line web readiness sentence for the keys screen and setup output."""
+    return web_stack_readiness(cwd=cwd, trusted=trusted, home_dir=home_dir)["line"]

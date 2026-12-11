@@ -185,7 +185,9 @@ class CredentialTests(unittest.TestCase):
         self.assertEqual(mode, 0o600)
 
     def test_web_search_provider_follows_configured_keys(self):
-        self.assertEqual(pick_search_provider(home_dir=self.home, env={})["provider"], "duckduckgo")
+        # With no search key the tool reports none rather than silently choosing an
+        # endpoint that returns no organic results, so the caller can ask for the key.
+        self.assertEqual(pick_search_provider(home_dir=self.home, env={})["provider"], "none")
         set_secret("EXA_API_KEY", "exa_key", home_dir=self.home)
         self.assertEqual(pick_search_provider(home_dir=self.home, env={})["provider"], "exa")
         set_secret("GOOGLE_SEARCH_API_KEY", "g_key", home_dir=self.home)

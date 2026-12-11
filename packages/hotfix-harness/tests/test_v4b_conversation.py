@@ -370,9 +370,10 @@ class V4bConversationTests(unittest.TestCase):
             self.assertFalse([r for r in recs if r.get("type") == "tfc_delegation_node"])
             self.assertIn("RATE = 1", _read(tmp, "calc.py"))
             offered = llm.strategist_calls[0]["tools"]
-            for name in ("repo_outline", "delegate_task", "ask_user"):
+            for name in ("repo_outline", "read_slice", "mcp_call", "delegate_task", "ask_user"):
                 self.assertIn(name, offered)
-            for stripped in ("read_slice", "grep", "find", "ls", "edit"):
+            # Multi-file reconnaissance and mutation stay off Depth 0 in V7a S1.
+            for stripped in ("grep", "find", "ls", "edit", "write", "bash_scoped"):
                 self.assertNotIn(stripped, offered)
 
             # 2. A dependent follow-up: the previous answer is in the Strategist's memory.

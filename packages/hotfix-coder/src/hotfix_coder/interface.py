@@ -2167,7 +2167,17 @@ class InterfaceApp(App):
         widget.add_trace(trace_row(0, "strategist", GLYPHS["dot"], body, "muted"), kind="thought")
 
     def _on_question(self, event):
+        """Show a question card, or route a secret request to the masked key dialog.
+
+        A ``secret_input`` suspension is not a question with options: it is a request for
+        one credential. Routing it to ``KeyEditModal`` (a password field) is what keeps the
+        value out of the composer, the transcript, and the draft history. Everything else
+        stays a QuestionCard.
+        """
         self._flush_text(close=True)
+        if str(event.get("kind") or "") == "secret_input":
+            self._on_secret_request(event)
+            return
         options = list(event.get("options") or [])
         self._pending_options = options
         is_plan = event.get("kind") == "plan_approval"
@@ -2328,6 +2338,24 @@ class InterfaceApp(App):
         """Return the empty-session card (rebuilt on theme switches by ``Live``)."""
         return Live(self._welcome_renderable, id="welcome")
 
+    def _web_readiness_line(self):
+        """Return one sentence stating whether web search and fetch are ready.
+
+        A person should not have to discover that search is unconfigured by asking a
+        question and getting nothing back. The line is built from the live credential
+        store, so it updates the moment a key is saved.
+        """
+        from hotfix_harness.sovereignty.credentials import web_stack_readiness
+
+        try:
+            return web_stack_readiness(
+                cwd=self.engine.session.cwd,
+                trusted=is_repo_trusted(self.engine.session.cwd),
+                home_dir=self.engine.session.home_dir,
+            )["line"]
+        except Exception:
+            return "Web: search and fetch are not configured."
+
     def _welcome_renderable(self):
         """Return the welcome card's content: what this is, Step-0 readiness if needed, modes, and keys."""
         config = self.engine.session.config
@@ -2349,6 +2377,10 @@ class InterfaceApp(App):
         rows = [title, Text(""), lead, Text(""), where, Text("")]
         rows.append(Text("Engine  %s" % engine_root, style=PALETTE["muted"]))
         rows.append(Text("Interface  %s" % coder_root, style=PALETTE["muted"]))
+        # One line about the web stack, because search is the integration a person is
+        # most likely to want and the one that used to fail silently. It states whether
+        # search is ready instead of letting a query come back empty.
+        rows.append(Text(self._web_readiness_line(), style=PALETTE["muted"]))
         rows.append(Text(""))
         if self._enforce_readiness and not self._readiness.get("ready", True):
             banner = Text()
@@ -2694,6 +2726,46 @@ class InterfaceApp(App):
             self._prompt_single_secret(slot_name, pending_message=retry_msg)
             return
         self.action_open_setup(initial_tab="openrouter", pending_message=retry_msg)
+
+    def _on_secret_request(self, event):
+        """Open the masked key dialog for a ``secret_input`` suspension and resume the turn.
+
+        The value goes into the ``0600`` secret store and is submitted straight to the
+        engine, where the harness's suspension interceptor turns it into a scrubbed note
+        before anything reaches memory or the transcript. Nothing is echoed in the
+        composer, the fact strip, or the draft history, which is the whole point of the
+        masked field.
+        """
+        if len(self.screen_stack) > 1:
+            return
+        secret_name = str(event.get("secret_name") or "OPENROUTER_API_KEY").strip()
+        rows = describe_credentials(
+            cwd=self.engine.session.cwd,
+            trusted=is_repo_trusted(self.engine.session.cwd),
+        )
+        in_file = any(row["name"] == secret_name and row.get("in_file") for row in rows)
+
+        def _after(result):
+            if not result or result.get("action") != "save":
+                # A cancelled prompt still has to clear the suspension, or the session
+                # would stay parked forever. The harness treats this text as a cancel.
+                self._submit_ready("cancel")
+                return
+            value = str(result.get("value") or "").strip()
+            if not value:
+                self._submit_ready("cancel")
+                return
+            try:
+                save_credential(secret_name, value)
+            except ValueError as exc:
+                self._notice(str(exc))
+                return
+            self._refresh_readiness(probe_local=True)
+            self._refresh_chrome()
+            self._flash("Saved %s" % secret_name)
+            self._submit_ready(value)
+
+        self.push_screen(KeyEditModal(name=secret_name, label=secret_name, in_file=in_file), _after)
 
     def _prompt_single_secret(self, slot_name, pending_message=""):
         """Open ``KeyEditModal`` directly for one required secret slot and optionally retry."""

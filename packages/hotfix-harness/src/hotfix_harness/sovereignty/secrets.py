@@ -13,6 +13,47 @@ from hotfix_harness.sovereignty.redact import is_secret_env_name, register_env_s
 
 KEYCHAIN_SERVICES = ("hotfix", "tf-coder-v2")
 
+# Environment variables that every shell already defines. They are not secrets, and
+# resolving them has two concrete harms: an imported MCP config that references
+# ``${env:HOME}`` would embed the home path in a server spec, and the resolved path
+# would be registered in REDACTIONS so every transcript printed "[redacted: HOME]".
+# Refusing them keeps the redaction list to actual credentials.
+ORDINARY_OS_VARIABLES = frozenset({
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "PATH",
+    "SHELL",
+    "PWD",
+    "OLDPWD",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "TERM",
+    "TERM_PROGRAM",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_CTYPE",
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "VIRTUAL_ENV",
+    "NVM_DIR",
+    "NVM_BIN",
+    "HOSTNAME",
+    "EDITOR",
+    "VISUAL",
+    "PAGER",
+    "DISPLAY",
+    "SHLVL",
+    "_",
+})
+
+
+def is_ordinary_os_variable(name):
+    """Return True when ``name`` is a shell variable that is never a secret."""
+    return str(name or "").strip().upper() in ORDINARY_OS_VARIABLES
+
 
 def _secrets_file_path(home_dir=None):
     """Return ``<HOTFIX_HOME>/secrets.json``."""
@@ -84,9 +125,16 @@ def resolve_secret_with_source(name, env=None, home_dir=None, check_keychain=Tru
 
     Every resolved value is registered in ``redact.REDACTIONS`` so it can never leak into
     transcripts, traces, artifacts, or SSE streams. ``source_label`` never contains the value.
+
+    Ordinary OS variables (``HOME``, ``PATH``, ``SHELL``, and the rest of
+    ``ORDINARY_OS_VARIABLES``) are refused outright: they are never credentials, and
+    registering one would both embed ambient machine paths in a server spec and scrub
+    that path everywhere it legitimately appears.
     """
     clean = str(name or "").lstrip("$").strip()
     if not clean:
+        return "", ""
+    if is_ordinary_os_variable(clean):
         return "", ""
 
     source_env = env if env is not None else os.environ

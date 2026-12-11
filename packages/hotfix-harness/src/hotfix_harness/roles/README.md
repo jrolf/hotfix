@@ -1,6 +1,6 @@
 # Thin Strategist, Fast-Path Router, 6-Specialist Kernel, and Tiered Gate (`tfc/roles/`)
 
-This package implements TFC V2a's hybrid cognitive topology: a deterministic `single_specialist` fast-path for localized 1-2 file requests paired with the tool-deprived `Hop 0` **Strategist** and six clean-room ephemeral **Specialists** (`scout`, `researcher`, `architect`, `builder`, `debugger`, `verifier`) bounded to `max_delegation_hops = 3`.
+This package implements TFC V2a's hybrid cognitive topology: a deterministic `single_specialist` fast-path for localized 1-2 file requests paired with the `Hop 0` **Strategist** and six clean-room ephemeral **Specialists** (`scout`, `researcher`, `architect`, `builder`, `debugger`, `verifier`) bounded to `max_delegation_hops = 3`. Since V7a the interactive Strategist also holds single-call read-only lookups at Depth 0, built by `StrategistSession._build_interactive_read_tools`; that list is the only Depth-0 tool difference between the interactive and eval profiles.
 
 ## Modules
 

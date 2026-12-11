@@ -4,7 +4,7 @@ This package houses ThoughtFlow Coder V3's lean extensibility kernel and soverei
 
 ## Modules
 
-- `importer.py`: Copy-On-Import pipeline (`scan_external_configs`, `apply_import`, `diff_imports`) with `.tfc > .cursor > .agents > .claude` precedence and SHA-256 provenance tracking in `imports.json`.
+- `importer.py`: Copy-On-Import pipeline (`scan_external_configs`, `apply_import`, `diff_imports`) with `.tfc > .cursor > .agents > .claude` precedence and SHA-256 provenance tracking in `imports.json`. `discover_external_mcp_servers` deduplicates candidate config files by real path and expands Cursor's `${userHome}` / `${workspaceFolder}` macros (and preserves `${env:VAR}` references) before any secret scan, and `_sanitize_mcp_config` scrubs literal credentials out of `headers` exactly as it already did for `env`.
 - `tools_loader.py`: Unified tool loader for `.tfc/tools/*.py` (AST-verified) and lazy `.tfc/mcp.json` servers with automatic `tool_search` / `tool_call` collapse above `8` direct tools or `4,000` tokens.
 - `policy.py`: Deterministic `Deny > Ask > Allow` policy engine loaded from `.tfc/policy.json`.
 - `hooks.py`: 4-event lifecycle hook bus (`session_start`, `before_tool`, `after_tool`, `before_stop`) loaded from `.tfc/hooks.json`.

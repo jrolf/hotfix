@@ -8,6 +8,8 @@ V5d keeps that spine and adds Cursor-style seams: rich stage handoffs, a verific
 
 V7a is V5e plus one identity source. The generation badge (`HFX-V7A`), the slug (`hfx-v7a`), and the package version are declared once in `hotfix_harness/__init__.py`, and the Zone 2 identity block, `introspect_self`, the TUI top bar, `/self`, and `hotfix --version` all read them. The identity block names exactly one active build with its git state and marks every other build on disk inactive. V6a and its decision spine are removed rather than disabled.
 
+V7a S1 then makes MCP and single lookups work directly. The interactive Strategist mounts `read_slice`, `web_search`, `web_fetch`, and `mcp_call` at Depth 0 next to its bounded `repo_outline`, so a one-call question never needs a specialist spawn; the eval profile's tool list is untouched. HTTP MCP servers connect through `StreamableHTTPMCPClient`, a stdlib client that advertises `application/json, text/event-stream`, performs the initialize handshake, echoes `Mcp-Session-Id`, parses both event-stream and plain JSON replies, and turns `401`/`403` into browser-sign-in guidance. `manage_mcp` add verifies the handshake before writing, refuses a duplicate target, and leaves `mcp.json` byte-identical when the handshake fails. Cursor configs import with their `${env:VAR}` and `${userHome}` macros handled and their literal header credentials scrubbed.
+
 Top-level exports: `__version__`, `HARNESS_GENERATION`, `HARNESS_ID`, `DEFAULT_CONFIG`, `load_config`, `StrategistSession`, `SessionEngine`, `build_session`.
 
 ```bash

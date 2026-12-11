@@ -1,6 +1,6 @@
 # `tfc` Package Root (`tf-coder-v2`)
 
-`tfc` implements ThoughtFlow Coder V2 on `thoughtflow >= 0.3.1`: a tool-deprived `Hop 0` Thin Strategist coordinating six ephemeral clean-room Specialists (`scout`, `researcher`, `architect`, `builder`, `debugger`, `verifier`), each bounded by an independent 4-Zone `50,000`-token Context MMU and a shared content-addressed Plane B artifact store.
+`tfc` implements ThoughtFlow Coder V2 on `thoughtflow >= 0.3.1`: a `Hop 0` Thin Strategist coordinating six ephemeral clean-room Specialists (`scout`, `researcher`, `architect`, `builder`, `debugger`, `verifier`), each bounded by an independent 4-Zone `50,000`-token Context MMU and a shared content-addressed Plane B artifact store. Since V7a the interactive Strategist also holds a small set of single-call read-only lookups (`repo_outline`, `read_slice`, `web_search`, `web_fetch`, `mcp_call`); multi-file reconnaissance, every edit and write, shell, and tests stay on specialists, and the eval profile's tool list is unchanged.
 
 ## Subpackages
 

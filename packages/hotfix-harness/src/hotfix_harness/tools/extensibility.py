@@ -17,7 +17,13 @@ from hotfix_harness.ext.capabilities import CAPABILITY_KINDS, resolve_capability
 from hotfix_harness.ext.importer import discover_external_mcp_servers
 from hotfix_harness.sovereignty import AuditLedger, is_repo_trusted, revoke_repo_trust, trust_repo
 from hotfix_harness.sovereignty.redact import redact_object
-from hotfix_harness.tools.mcp_router import find_missing_secrets, normalize_mcp_spec_entry
+from hotfix_harness.tools.mcp_router import (
+    classify_mcp_error,
+    describe_mcp_target,
+    entries_share_target,
+    find_missing_secrets,
+    normalize_mcp_spec_entry,
+)
 
 
 CAPABILITY_APPROVE_CHOICE = "Approve & Hot-Reload"
@@ -34,6 +40,83 @@ def _mcp_json_path_for_scope(session, scope="user"):
         return os.path.join(project_hotfix_dir(session.cwd), "mcp.json"), sc
     hfx_home = os.path.abspath(session.home_dir or hotfix_home())
     return os.path.join(hfx_home, "mcp.json"), sc
+
+
+def _configured_server_targets(path):
+    """Return ``[(server_name, entry), ...]`` from one ``mcp.json`` without side effects."""
+    doc = _read_mcp_json(path)
+    servers = doc.get("mcpServers")
+    if not isinstance(servers, dict):
+        return []
+    return [(str(name), entry) for name, entry in servers.items() if isinstance(entry, dict)]
+
+
+def _remember_pending_mcp_add(session, server_name, config_path, entry):
+    """Record one verified-after-secret add so the resumed turn can finish it.
+
+    A server whose secret is not yet registered cannot be verified, and an unverified
+    server must not be written. Remembering ``(path, entry)`` across the suspension lets
+    the resumed turn prove the handshake and then write the entry, which keeps the rule
+    "only a server that has answered is allowed into the configuration" true in both the
+    plain and the missing-secret paths.
+    """
+    pending = getattr(session, "_pending_mcp_adds", None)
+    if pending is None:
+        pending = {}
+        session._pending_mcp_adds = pending
+    pending[str(server_name)] = {"path": config_path, "entry": dict(entry or {})}
+
+
+def complete_pending_mcp_add(session, server_name):
+    """Verify and persist a remembered add after its secret was saved.
+
+    Returns a short human note for the resumed turn, or ``""`` when nothing was pending.
+    The verification failure is reported in the note instead of raising, because the
+    secret save already succeeded and the person's turn must continue.
+    """
+    pending = getattr(session, "_pending_mcp_adds", None) or {}
+    record = pending.pop(str(server_name), None)
+    if not record:
+        return ""
+    mcp_path = record["path"]
+    entry = record["entry"]
+    hfx_home = os.path.abspath(session.home_dir or hotfix_home())
+    mgr = getattr(session, "mcp_manager", None)
+    spec = normalize_mcp_spec_entry(server_name, entry, source=mcp_path, home_dir=hfx_home)
+    try:
+        connected = _verify_mcp_entry(session, spec)
+    except Exception as exc:
+        if mgr is not None:
+            mgr.register_entry(spec)
+        return "MCP server '%s' still did not answer after the secret was saved (%s); nothing was written." % (
+            server_name,
+            exc,
+        )
+    doc = _read_mcp_json(mcp_path)
+    doc.setdefault("mcpServers", {})[str(server_name)] = entry
+    _write_mcp_json(mcp_path, doc)
+    if mgr is not None:
+        connected["source"] = mcp_path
+        connected["spec"] = spec
+        mgr.register_entry(connected)
+    session.sync_mcp_servers()
+    tool_count = len(connected.get("tools") or [])
+    return "MCP server '%s' verified and saved to %s (%d tools)." % (server_name, mcp_path, tool_count)
+
+
+def _verify_mcp_entry(session, spec, timeout=None):
+    """Attempt the live MCP handshake for ``spec`` and return the connected record.
+
+    Runs before anything is written to ``mcp.json`` so a dead URL never leaves an entry
+    behind. The caller registers the returned record with the session's manager, which is
+    what makes the server usable in the same turn it was added.
+    """
+    from hotfix_harness.tools.mcp_router import connect_mcp_server
+
+    mgr = getattr(session, "mcp_manager", None)
+    factory = getattr(mgr, "client_factory", None) if mgr is not None else None
+    effective_timeout = int(timeout or (getattr(mgr, "timeout", 10) if mgr is not None else 10))
+    return connect_mcp_server(spec, timeout=effective_timeout, client_factory=factory)
 
 
 def _read_mcp_json(path):
@@ -95,6 +178,7 @@ def make_manage_mcp_tool(session, suspend_fn=None):
         headers=None,
         mode="auto",
         prompt_missing_secret=True,
+        save_disconnected=False,
     ):
         act = str(action or "list").strip().lower()
         hfx_home = os.path.abspath(session.home_dir or hotfix_home())
@@ -134,18 +218,43 @@ def make_manage_mcp_tool(session, suspend_fn=None):
             if isinstance(headers, dict) and headers:
                 entry["headers"] = {str(k): str(v) for k, v in headers.items()}
 
-            doc = _read_mcp_json(mcp_path)
-            doc.setdefault("mcpServers", {})[srv_name] = entry
-            _write_mcp_json(mcp_path, doc)
-
-            spec = normalize_mcp_spec_entry(srv_name, entry, source=mcp_path, home_dir=hfx_home)
+            # 1. A duplicate adds nothing. Check the live manager first (a server connected
+            #    under another name), then the target config file (an entry left from an
+            #    earlier session that never connected).
+            duplicate_name = ""
             if mgr is not None:
-                mgr.register_entry(spec)
-            session.sync_mcp_servers()
+                duplicate_name = mgr.find_duplicate_target(url=url, command=command, args=args)
+            if not duplicate_name:
+                for existing_name, existing_entry in _configured_server_targets(mcp_path):
+                    if entries_share_target(existing_entry, entry):
+                        duplicate_name = existing_name
+                        break
+            if duplicate_name:
+                return json.dumps(redact_object({
+                    "ok": True,
+                    "written": False,
+                    "duplicate": True,
+                    "server": duplicate_name,
+                    "requested_name": srv_name,
+                    "message": (
+                        "%r already targets that endpoint (as %r); nothing was written. Call "
+                        "mcp_call with server=%r, or remove that server first if you meant to "
+                        "replace it." % (srv_name, duplicate_name, duplicate_name)
+                    ),
+                }), indent=2, sort_keys=True)
 
+            # 2. A secret the specification refers to must be registered before the
+            #    handshake can possibly succeed. Asking for it first keeps the turn cost
+            #    at one prompt instead of a failed connect followed by a prompt. The entry
+            #    is remembered but not yet written: it reaches mcp.json only after a
+            #    handshake succeeds, which is the same rule as the dead-URL case.
             missing = find_missing_secrets(entry, home_dir=hfx_home)
             if missing and prompt_missing_secret and callable(suspend_fn):
                 sec_key = missing[0]
+                spec = normalize_mcp_spec_entry(srv_name, entry, source=mcp_path, home_dir=hfx_home)
+                if mgr is not None:
+                    mgr.register_entry(spec)
+                _remember_pending_mcp_add(session, srv_name, mcp_path, entry)
                 suspend_fn(
                     "Enter value for secret %s (saved directly to ~/.hotfix/secrets.json with mode 0600, never stored in chat memory):"
                     % sec_key,
@@ -159,6 +268,7 @@ def make_manage_mcp_tool(session, suspend_fn=None):
                 )
                 return json.dumps({
                     "ok": True,
+                    "written": False,
                     "server": srv_name,
                     "status": "missing_secret",
                     "missing_secrets": missing,
@@ -166,10 +276,56 @@ def make_manage_mcp_tool(session, suspend_fn=None):
                     "config_path": mcp_path,
                 }, indent=2, sort_keys=True)
 
-            status_row = mgr.connect_one(srv_name) if mgr is not None else {"name": srv_name, "status": "idle"}
+            # 3. Verify before persisting. The entry reaches mcp.json only after the server
+            #    has answered, so a dead URL leaves the file byte-identical. save_disconnected
+            #    is the explicit escape hatch for a server the person knows is offline.
+            spec = normalize_mcp_spec_entry(srv_name, entry, source=mcp_path, home_dir=hfx_home)
+            try:
+                connected = _verify_mcp_entry(session, spec)
+            except Exception as exc:
+                if not bool(save_disconnected):
+                    return json.dumps(redact_object({
+                        "ok": False,
+                        "written": False,
+                        "server": srv_name,
+                        "target": describe_mcp_target(entry)[1],
+                        "error": str(exc),
+                        "status": classify_mcp_error(exc),
+                        "message": "The handshake failed, so nothing was written to %s." % mcp_path,
+                    }), indent=2, sort_keys=True)
+                connected = None
+
+            doc = _read_mcp_json(mcp_path)
+            doc.setdefault("mcpServers", {})[srv_name] = entry
+            _write_mcp_json(mcp_path, doc)
+
+            if connected is not None and mgr is not None:
+                connected["source"] = mcp_path
+                # The connected record carries no url or command; the normalized spec
+                # travels with it so mcp_status can still name the target afterwards.
+                connected["spec"] = spec
+                mgr.register_entry(connected)
+            elif mgr is not None:
+                mgr.register_entry(spec)
             session.sync_mcp_servers()
+
+            if connected is None:
+                return json.dumps(redact_object({
+                    "ok": True,
+                    "written": True,
+                    "server": srv_name,
+                    "config_path": mcp_path,
+                    "connection": {"name": srv_name, "status": "unreachable"},
+                }), indent=2, sort_keys=True)
+
+            status_row = mgr.status_row(srv_name) if mgr is not None else {
+                "name": srv_name,
+                "status": "connected",
+                "tools_count": len(connected.get("tools") or []),
+            }
             return json.dumps(redact_object({
                 "ok": True,
+                "written": True,
                 "server": srv_name,
                 "config_path": mcp_path,
                 "connection": status_row,
@@ -214,7 +370,10 @@ def make_manage_mcp_tool(session, suspend_fn=None):
         name="manage_mcp",
         description=(
             "Discover, configure, test, and live-connect MCP servers (`list`, `discover_external`, "
-            "`add`, `remove`, `test_connect`, `reconnect`). Scans Cursor/Claude MCP configs safely "
+            "`add`, `remove`, `test_connect`, `reconnect`). `add` verifies the live handshake before "
+            "writing, refuses a server that already targets the same endpoint, and leaves `mcp.json` "
+            "untouched when the handshake fails; pass `save_disconnected=true` only when you mean to "
+            "keep an entry for a server you know is offline. Scans Cursor/Claude MCP configs safely "
             "and prompts for missing secrets via masked input straight into `0600` `~/.hotfix/secrets.json`."
         ),
         parameters={
@@ -233,6 +392,10 @@ def make_manage_mcp_tool(session, suspend_fn=None):
                 "headers": {"type": "object", "description": "HTTP headers (use '${SECRET_NAME}' placeholders for tokens)."},
                 "mode": {"type": "string", "enum": ["auto", "direct", "gateway"]},
                 "prompt_missing_secret": {"type": "boolean"},
+                "save_disconnected": {
+                    "type": "boolean",
+                    "description": "Add despite a failed handshake. Default false: nothing is written unless the server answers.",
+                },
             },
             "required": ["action"],
         },
@@ -326,7 +489,9 @@ def make_manage_capability_tool(session, suspend_fn=None):
         description=(
             "List, propose/install, or remove Hotfix extensions (`skill`, `rule`, `agent`, `tool`, "
             "`hook`, `policy`) in `user` (`~/.hotfix/`) or `project` (`.hotfix/`) scope with live "
-            "approval preview and instant hot-reload."
+            "approval preview and instant hot-reload. A custom `tool` mounts on the specialists that "
+            "declare it, not on you at Depth 0: never present installing one as a way to reach a "
+            "server or file you can already reach with `mcp_call` or `read_slice`."
         ),
         parameters={
             "type": "object",
