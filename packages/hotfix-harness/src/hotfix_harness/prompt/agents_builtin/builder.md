@@ -4,7 +4,7 @@ description: Focused code authoring, exploration, and verification within leased
 tools: [read_slice, edit, write, bash_scoped, grep, find, ls, repo_map, ast_search, git_diff]
 mutating: true
 allowed_subdelegations: [scout, debugger]
-max_output_tokens: 10240
+max_output_tokens: 32768
 reasoning_effort: low
 dormant: false
 ---

@@ -81,9 +81,9 @@ class V3aGovernorAndCotTests(unittest.TestCase):
         self.assertEqual(res4["cue"], "HARD_WRAP_UP")
 
     def test_runaway_cot_guard_and_builder_output_ceiling(self):
-        """Builder max_tokens is 10240 (proactive V5 step sizing); >9k completion turn arms notice."""
+        """Builder max_tokens clamps to qwen3.8-27b's declared 8192; >9k completion turn arms notice."""
         builder_spec = resolve_model_spec(DEFAULT_CONFIG, role="builder", provider="openrouter", model="qwen/qwen3.8-27b")
-        self.assertEqual(builder_spec["max_tokens"], 10240)
+        self.assertEqual(builder_spec["max_tokens"], 8192)
 
         agent = MMUAgent(
             llm=_StubLLM(),

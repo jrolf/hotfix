@@ -110,9 +110,9 @@ class V3bSelfTestAndPacingTests(unittest.TestCase):
         self.assertEqual(llm.turn, 3)
 
     def test_b3_completion_ceiling_and_hard_early_stop_guard(self):
-        """Builder/debugger ceiling is 10240 (V5 proactive sizing); 95% token budget clamps max_iterations after HARD_WRAP_UP."""
+        """Builder/debugger ceiling clamps to qwen3.8-27b's declared 8192; 95% token budget clamps max_iterations after HARD_WRAP_UP."""
         spec = resolve_model_spec(DEFAULT_CONFIG, role="builder", provider="openrouter", model="qwen/qwen3.8-27b")
-        self.assertEqual(spec["max_tokens"], 10240)
+        self.assertEqual(spec["max_tokens"], 8192)
         self.assertEqual(DEFAULT_CONFIG["runaway_cot_threshold_tokens"], 9000)
 
         cfg = merge_config(DEFAULT_CONFIG, {"trial_token_budget": 100000})

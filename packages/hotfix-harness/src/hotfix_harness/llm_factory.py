@@ -616,7 +616,8 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
     default_ceiling = max(budgets["reply_reserve"], role_cap)
     declared_max_tokens = int(model_entry.get("maxTokens") or default_ceiling)
     if role_cap > 0:
-        effective_max_tokens = role_cap
+        # A role ceiling must never exceed what the model entry declares it accepts.
+        effective_max_tokens = min(role_cap, declared_max_tokens)
     else:
         effective_max_tokens = min(declared_max_tokens, budgets["reply_reserve"])
     if role_override.get("max_tokens"):
