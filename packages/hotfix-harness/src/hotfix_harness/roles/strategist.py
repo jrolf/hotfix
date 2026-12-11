@@ -691,7 +691,10 @@ COMPLETION_CRITIC_SYSTEM_PROMPT = (
 )
 
 
-def _critic_synthesis_params(model_spec, max_tokens=2048):
+_PROBE_EXIT_CODE_RE = re.compile(r"\[exit_code=(-?\d+)\]")
+
+
+def _critic_synthesis_params(model_spec, max_tokens=8192):
     """Build low-reasoning JSON synthesis call params so the final critic turn never exhausts output tokens."""
     params = {"max_tokens": int(max_tokens)}
     spec = model_spec or {}
@@ -702,6 +705,27 @@ def _critic_synthesis_params(model_spec, max_tokens=2048):
         elif compat.get("thinkingFormat") == "qwen-chat-template":
             params["chat_template_kwargs"] = {"enable_thinking": False}
     return params
+
+
+def _probe_evidence_shows_failure(probe_evidence):
+    """Return the last probe evidence string showing a concrete failure, or ``''``.
+
+    A concrete failure is a Python traceback (``Traceback (most recent call last)``) or an
+    ``[exit_code=N]`` marker where ``N`` is nonzero and not ``124`` (timeout).
+    """
+    for item in reversed(list(probe_evidence or [])):
+        text = str(item or "")
+        if "Traceback (most recent call last)" in text:
+            return text
+        match = _PROBE_EXIT_CODE_RE.search(text)
+        if match:
+            try:
+                code = int(match.group(1))
+            except ValueError:
+                code = 0
+            if code not in (0, 124):
+                return text
+    return ""
 
 
 def _extract_critic_json(raw_reply):
@@ -736,14 +760,14 @@ def run_completion_critic(
     token_limit=None,
     acceptance_probe=None,
 ):
-    """Execute the V5b bounded 2-Turn Executable Completion Critic (with static 1-call fallback).
+    """Execute the V7b bounded up to 4-turn Executable Completion Critic (with static 1-call fallback).
 
     When budget headroom is healthy (>=75s wall, >=70k tokens) and the workspace can run checks
-    on the host or via ``./tb_exec``, equips ``critic_agent`` (``max_iterations=2``) with the
+    on the host or via ``./tb_exec``, equips ``critic_agent`` (``max_iterations=4``) with the
     non-mutating ``run_checks`` tool (isolated ``$TMPDIR`` + ``restore_tree`` workspace rollback)
-    so Turn 1 can run one adversarial boundary/substep probe before emitting the JSON verdict on
-    Turn 2. Falls back seamlessly to a 0-tool 1-call static diff critic when budget is tight or
-    host dependencies are unavailable.
+    so the critic can run an adversarial boundary/substep probe before emitting its JSON verdict.
+    Falls back seamlessly to a 0-tool 1-call static diff critic when budget is tight or host
+    dependencies are unavailable.
     """
     from hotfix_harness.tools.bash_scoped import make_run_checks_tool
     from hotfix_harness.tools.common import resolve_scratch_root
@@ -792,7 +816,7 @@ def run_completion_critic(
         tools=critic_tools,
         role_spec={"role": "verifier", "hop": 1, "disposition": COMPLETION_CRITIC_SYSTEM_PROMPT},
         config=cfg,
-        max_iterations=2 if can_exec_probe else 1,
+        max_iterations=4 if can_exec_probe else 1,
         name="completion_critic_%s" % task_id,
         agent_id="critic_%s" % task_id,
         model_spec=model_spec,
@@ -874,7 +898,7 @@ def run_completion_critic(
     inconclusive = False
     probe_evidence = []
     parsed = None
-    synth_params = _critic_synthesis_params(model_spec, max_tokens=2048)
+    synth_params = _critic_synthesis_params(model_spec, max_tokens=8192)
     try:
         if can_exec_probe:
             critic_mem = MEMORY()
@@ -917,16 +941,39 @@ def run_completion_critic(
         inconclusive = True
 
     if not isinstance(parsed, dict) or inconclusive:
-        verdict = {
-            "status": "inconclusive",
-            "summary": raw_reply[:500] or "Completion critic produced no structured JSON verdict.",
-            "artifacts_written": [],
-            "evidence": list(probe_evidence),
-            "locked_micro_decisions": [],
-            "uncertainties": [],
-            "recommended_next": "",
-        }
-        outcome = {"passed": False, "reason": verdict["summary"], "next_action": "", "inconclusive": True}
+        failing_evidence = _probe_evidence_shows_failure(probe_evidence)
+        if failing_evidence:
+            fail_summary = "Critic probe failed before a verdict was written: " + failing_evidence[:600]
+            next_msg = "Reproduce the probe failure, fix its root cause, and rerun the probe."
+            verdict = {
+                "status": "failed",
+                "summary": fail_summary,
+                "artifacts_written": [],
+                "evidence": list(probe_evidence),
+                "locked_micro_decisions": [],
+                "uncertainties": [fail_summary],
+                "recommended_next": next_msg,
+            }
+            outcome = {
+                "passed": False,
+                "reason": fail_summary,
+                "next_action": next_msg,
+                "inconclusive": False,
+                "has_behavioral_gap": True,
+                "has_cosmetic_gap": False,
+                "has_missing_callers": False,
+            }
+        else:
+            verdict = {
+                "status": "inconclusive",
+                "summary": raw_reply[:500] or "Completion critic produced no structured JSON verdict.",
+                "artifacts_written": [],
+                "evidence": list(probe_evidence),
+                "locked_micro_decisions": [],
+                "uncertainties": [],
+                "recommended_next": "",
+            }
+            outcome = {"passed": False, "reason": verdict["summary"], "next_action": "", "inconclusive": True}
     else:
         missing_callers = [str(x).strip() for x in (parsed.get("missing_callers") or []) if str(x).strip()]
         spec_devs = [str(x).strip() for x in (parsed.get("spec_deviations") or []) if str(x).strip()]

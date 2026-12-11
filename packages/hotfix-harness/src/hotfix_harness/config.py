@@ -116,7 +116,7 @@ DEFAULT_CONFIG = {
         "architect": 8192,
         "builder": 10240,
         "debugger": 10240,
-        "verifier": 4096,
+        "verifier": 8192,
     },
     "mcp_direct_budget_tokens": 4000,
 
