@@ -1776,6 +1776,13 @@ class InterfaceApp(App):
             self.exit()
         elif etype == "theme_changed":
             self._apply_theme(event.get("theme"))
+        elif etype == "workspace_changed":
+            # The engine swapped the whole session; every directory-bound surface reads
+            # ``engine.session.cwd`` live, so a chrome refresh plus a fresh welcome card is
+            # all it takes for the top bar and the empty screen to agree with it.
+            self._refresh_chrome()
+            if not self.engine.visible_messages():
+                self.call_later(self._rebuild_history)
         elif etype == "session_changed":
             self.call_later(self._rebuild_history)
 
@@ -2356,6 +2363,20 @@ class InterfaceApp(App):
         except Exception:
             return "Web: search and fetch are not configured."
 
+    def _workspace_label(self):
+        """Return the workspace for the welcome card: a path, or a hint when it is the home folder.
+
+        Printing the raw home path back at a person who launched from home is what made the
+        first V7a session read as if the home folder were a project. The hint names the two
+        ways forward instead: say which folder, or switch with ``/cd``.
+        """
+        from hotfix_harness.config import is_unscoped_home_cwd
+
+        cwd = self.engine.session.cwd
+        if is_unscoped_home_cwd(cwd):
+            return "~ (home) - name a project folder or use /cd <path>"
+        return cwd
+
     def _welcome_renderable(self):
         """Return the welcome card's content: what this is, Step-0 readiness if needed, modes, and keys."""
         config = self.engine.session.config
@@ -2371,7 +2392,7 @@ class InterfaceApp(App):
             style=PALETTE["agent_text"],
         )
         where = Text("%s  %s  %s  %s  session %s" % (
-            self.engine.session.cwd, GLYPHS["dot"], model, GLYPHS["dot"], state["sessionId"]),
+            self._workspace_label(), GLYPHS["dot"], model, GLYPHS["dot"], state["sessionId"]),
             style=PALETTE["muted"])
         engine_root, coder_root = source_roots()
         rows = [title, Text(""), lead, Text(""), where, Text("")]

@@ -271,9 +271,32 @@ tfc_home = hotfix_home
 
 
 def project_hotfix_dir(cwd=None):
-    """Return ``<cwd>/.hotfix`` for project-scoped durable state and prompt overrides."""
+    """Return the project-scoped durable state directory for ``cwd``.
+
+    For an ordinary workspace that is ``<cwd>/.hotfix``. For the home directory itself
+    it is ``<HOTFIX_HOME>/workspaces/_home_scratch``, because ``<home>/.hotfix`` is the
+    Hotfix home: the same path would make user configuration read back as untrusted
+    project configuration, and a work graph or plan would land at the home root that the
+    Version Forge treats as protected. The scratch directory is not created here; the
+    callers that write into it already create their own folders.
+    """
     base = os.path.abspath(cwd or os.getcwd())
+    if is_unscoped_home_cwd(base):
+        return os.path.join(hotfix_home(), "workspaces", "_home_scratch")
     return os.path.join(base, ".hotfix")
+
+
+def is_unscoped_home_cwd(cwd=None):
+    """Return True when ``cwd`` is the user's home directory itself.
+
+    A launch from the home folder is a person looking around rather than naming a project.
+    Callers use this to keep such a session quiet and safe: no project-trust prompt, no
+    project extension scan, no dot-entry tree listing, and a welcome card that says how to
+    name a folder rather than printing the home path back as if it were a repository.
+    """
+    target = os.path.abspath(str(cwd or os.getcwd()))
+    home = os.path.abspath(os.path.expanduser("~"))
+    return os.path.realpath(target) == os.path.realpath(home)
 
 
 project_tfc_dir = project_hotfix_dir

@@ -5,6 +5,7 @@ import json
 import os
 import sys
 
+from hotfix_harness.config import hotfix_home
 from hotfix_harness.llm_factory import build_dm, build_embed, build_llm
 from hotfix_harness.graph.worktree import WorktreeManager
 from hotfix_harness.roles.strategist import StrategistSession
@@ -40,13 +41,21 @@ def build_session(
     stream_events=False,
     team_config=None,
     hermetic_team=False,
+    home_dir=None,
 ):
-    """Wire ``StrategistSession`` with audit, capability, worktree, and optional MCP tools."""
+    """Wire ``StrategistSession`` with audit, capability, worktree, and optional MCP tools.
+
+    ``home_dir`` pins the Hotfix home for this session. The default (``None``) means
+    ``hotfix_home()``; a caller that already resolved a home (a workspace switch, a test
+    with a throwaway home) passes it through so the new session reads the same versions
+    tree, secrets store, and trust registry as the one it replaces.
+    """
     register_env_secrets()
-    ledger = AuditLedger()
-    cap_gate = CapabilityGate(ledger=ledger)
+    hfx_home = home_dir or hotfix_home()
+    ledger = AuditLedger(home_dir=hfx_home)
+    cap_gate = CapabilityGate(ledger=ledger, grants_path=os.path.join(hfx_home, "capabilities.json"))
     wt_mgr = WorktreeManager(cwd=cwd)
-    trusted = is_repo_trusted(cwd)
+    trusted = is_repo_trusted(cwd, home_dir=hfx_home)
 
     resolved_team = team_config
     if resolved_team is not None:
@@ -66,7 +75,7 @@ def build_session(
     bare = bool(config.get("bare"))
     mcp_servers = list(config.get("mcp_servers") or [])
     if not bare and not hermetic_team:
-        mcp_servers.extend(load_all_mcp_specs(cwd=cwd, trusted=trusted, bare=False))
+        mcp_servers.extend(load_all_mcp_specs(cwd=cwd, home_dir=hfx_home, trusted=trusted, bare=False))
 
     return StrategistSession(
         cwd=cwd,
@@ -78,6 +87,7 @@ def build_session(
         mcp_servers=mcp_servers,
         capability_gate=cap_gate,
         worktree_manager=wt_mgr,
+        home_dir=hfx_home,
         trusted=trusted,
         emit_event=emit_event,
         cancel_event=cancel_event,

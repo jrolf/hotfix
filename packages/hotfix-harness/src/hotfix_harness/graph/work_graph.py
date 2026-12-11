@@ -12,8 +12,17 @@ from hotfix_harness.sovereignty.redact import redact_object
 
 
 def _default_work_graph_path(cwd):
-    """Prefer ``.hotfix/work_graph.json``, falling back to legacy ``.tfc`` when only that exists."""
+    """Prefer ``.hotfix/work_graph.json``, falling back to legacy ``.tfc`` when only that exists.
+
+    A home launch never takes the legacy fallback. ``<home>/.tfc`` is not a project folder:
+    it is a leftover from the retired product name, and reading it as this session's own
+    state would make a home launch write into the user's home tree.
+    """
+    from hotfix_harness.config import is_unscoped_home_cwd
+
     hotfix_path = os.path.join(project_hotfix_dir(cwd), "work_graph.json")
+    if is_unscoped_home_cwd(cwd):
+        return hotfix_path
     legacy_path = os.path.join(project_legacy_tfc_dir(cwd), "work_graph.json")
     if os.path.isfile(legacy_path) and not os.path.isfile(hotfix_path):
         return legacy_path
@@ -21,7 +30,16 @@ def _default_work_graph_path(cwd):
 
 
 def _mirror_work_graph_legacy(cwd, primary_path):
-    """Write a copy of ``work_graph.json`` under ``.tfc/`` for legacy tooling and tests."""
+    """Write a copy of ``work_graph.json`` under ``.tfc/`` for legacy tooling and tests.
+
+    A home launch is skipped: its project state lives in the Hotfix home scratch workspace,
+    and mirroring it into ``<home>/.tfc`` would scatter files at the top of the user's home
+    directory for a session that never named a project.
+    """
+    from hotfix_harness.config import is_unscoped_home_cwd
+
+    if is_unscoped_home_cwd(cwd):
+        return
     legacy_path = os.path.join(project_legacy_tfc_dir(cwd), "work_graph.json")
     if os.path.realpath(legacy_path) == os.path.realpath(primary_path):
         return

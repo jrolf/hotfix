@@ -142,7 +142,16 @@ def _write_mcp_json(path, doc):
 
 
 def _scan_untrusted_project_extensions(cwd):
-    """List files present under ``<cwd>/.hotfix/`` or ``<cwd>/.tfc/`` so trust requests are transparent."""
+    """List files present under ``<cwd>/.hotfix/`` or ``<cwd>/.tfc/`` so trust requests are transparent.
+
+    The home directory is skipped: a home launch is not a workspace, ``<home>/.hotfix`` is the
+    Hotfix home itself rather than a project extension folder, and listing the user's own
+    configuration as if it needed trust approval is the false prompt V7a set out to remove.
+    """
+    from hotfix_harness.config import is_unscoped_home_cwd
+
+    if is_unscoped_home_cwd(cwd):
+        return []
     found = []
     for base in (project_hotfix_dir(cwd), project_legacy_tfc_dir(cwd)):
         if not os.path.isdir(base):
@@ -528,6 +537,19 @@ def make_manage_workspace_trust_tool(session, suspend_fn=None):
         if act == "request_trust":
             if session.trusted:
                 return json.dumps({"ok": True, "cwd": session.cwd, "trusted": True, "already_trusted": True}, indent=2)
+            from hotfix_harness.config import is_unscoped_home_cwd
+
+            if is_unscoped_home_cwd(session.cwd):
+                # A home launch has no project extensions to authorize. Asking here is the
+                # false prompt of F9; the honest answer names the real next step instead.
+                return json.dumps({
+                    "ok": False,
+                    "cwd": session.cwd,
+                    "trusted": False,
+                    "project_extension_files": ext_files,
+                    "error": "The home directory is not a project, so there is nothing to trust. "
+                             "Name a repository folder or switch with /cd <path>.",
+                }, indent=2, sort_keys=True)
             htok = session.capability_manager.active_human_turn_token()
             if htok:
                 session.grant_workspace_trust()

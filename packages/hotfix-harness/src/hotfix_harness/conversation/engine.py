@@ -22,11 +22,14 @@ queue_update      {steering, followUp}          a follow-up was queued or the qu
 mode_changed      {mode}
 session_changed   {sessionId, title}            new or resumed conversation
 harness_switch    {target, bin, sessionId, mode} the person chose another TFC build (see switch_harness)
+workspace_changed {cwd, previousCwd, sessionId} the conversation moved to another directory (see
+                                                set_workspace and /cd); same session id and memory
 ```
 
 Clients render these; they never hold conversation state of their own.
 """
 
+import os
 import sys
 import threading
 import time
@@ -57,6 +60,8 @@ HELP_TEXT = "\n".join([
     "  /auto                 answer questions; change files only when asked to",
     "  /ask                  read-only questions and explanations",
     "  /mode                 show the current mode",
+    "  /cd [path]            show or switch the working directory; the conversation carries over",
+    "  /pwd                  print the working directory",
     "  /model [id]           pick or switch the active model (e.g. /model z-ai/glm-5.3)",
     "  /thinking [level]     show or set thinking effort (off, minimal, low, medium, high, xhigh, max)",
     "  /theme [name|next]    pick or switch the color theme (12 built in)",
@@ -98,6 +103,8 @@ class SessionEngine:
         self.last_result = None
         # Set by ``switch_harness``; the entry point execs the target build after the client exits.
         self.pending_switch = None
+        # Set by ``request_workspace`` from inside a turn; applied at the turn boundary.
+        self._pending_workspace = None
         self._lock = threading.Lock()
         self._running = False
         self._queue = []
@@ -251,6 +258,10 @@ class SessionEngine:
             "metrics": result.get("metrics") or {},
             "turn_cost_usd": result["turn_cost_usd"],
         })
+        # A turn that asked to move workspaces moves here, after its reply is saved and
+        # dispatched, so that turn is complete in the transcript before the new workspace
+        # takes over. Only an idle engine reaches a boundary mid-queue.
+        self._apply_pending_workspace()
         return result
 
     def plan_pending(self):
@@ -438,10 +449,10 @@ class SessionEngine:
         return {"id": target["id"], "switched": True}
 
     def transcript_markdown(self):
-        """Return the whole visible conversation as Markdown (``## YOU`` / ``## TFC`` sections)."""
+        """Return the whole visible conversation as Markdown (``## YOU`` / ``## HOTFIX`` sections)."""
         sections = []
         for message in self.visible_messages():
-            heading = "YOU" if message["role"] == "user" else "TFC"
+            heading = "YOU" if message["role"] == "user" else "HOTFIX"
             sections.append("## %s\n\n%s" % (heading, str(message["content"]).strip()))
         return "\n\n".join(sections) + ("\n" if sections else "")
 
@@ -466,6 +477,136 @@ class SessionEngine:
     def _require_idle(self):
         if self.is_running():
             raise RuntimeError("Stop the running turn first.")
+
+    # ------------------------------------------------------------------ workspace
+
+    def _resolve_workspace_path(self, path):
+        """Return the absolute, real path of ``path`` as a workspace, or raise ``ValueError``.
+
+        A relative path resolves against the current workspace rather than the process
+        working directory, so ``/cd ../sibling`` means what the person sees on screen. An
+        empty value, a missing path, and a regular file are refused before any session
+        wiring is touched, so a typo can never leave the engine half-switched.
+        """
+        raw = str(path or "").strip()
+        if not raw:
+            raise ValueError("A workspace path is required.")
+        expanded = os.path.expanduser(raw)
+        if not os.path.isabs(expanded):
+            expanded = os.path.join(self.session.cwd, expanded)
+        target = os.path.realpath(os.path.abspath(expanded))
+        if not os.path.exists(target):
+            raise ValueError("Workspace path does not exist: %s" % target)
+        if not os.path.isdir(target):
+            raise ValueError("Workspace path is not a directory: %s" % target)
+        return target
+
+    def _switch_workspace(self, target):
+        """Move the conversation to ``target``: build a session there and carry memory over.
+
+        The new directory needs its own project state (policy, hooks, registry, MCP,
+        work graph), which is exactly what ``build_session`` wires. Doing that by hand,
+        field by field, would leave one of them pointed at the old folder the first time a
+        new directory-bound attribute appears. The conversation itself travels: the same
+        session id, the same ``MEMORY`` object, and the person's mode, model, provider,
+        theme, and thinking level.
+        """
+        previous = self.session
+        same_workspace = os.path.realpath(previous.cwd) == target
+        session_id = previous.session_id
+        if same_workspace:
+            return {"cwd": target, "changed": False, "sessionId": session_id}
+
+        memory = previous.memory
+        mode = previous.mode
+        config = dict(previous.config)
+        cancel_event = previous.cancel_event
+        # Persist the transcript under the workspace it was written in before the move, so
+        # the old folder keeps its history even though the conversation continues elsewhere.
+        self.save()
+
+        from hotfix_harness.session_factory import build_session
+
+        fresh = build_session(
+            cwd=target,
+            config=config,
+            session_id=session_id,
+            emit_event=self._dispatch,
+            cancel_event=cancel_event,
+            stream_events=bool(previous.stream_events),
+            team_config=getattr(previous, "team_config", None),
+            hermetic_team=bool(getattr(previous, "hermetic_team", False)),
+            home_dir=getattr(previous, "home_dir", None),
+        )
+        # ``reset_conversation`` adopts the live memory, points the epoch archive at the
+        # carried session id, and re-applies the person's mode on the new policy overlay.
+        fresh.reset_conversation(session_id, memory=memory, mode=mode)
+        # One model factory per conversation. ``build_session`` resolves a fresh one from
+        # config, which would re-resolve the model (and, in a test, drop the scripted client
+        # for a live one). Carrying it keeps "same model, same provider" true by identity.
+        fresh.llm_builder = previous.llm_builder
+        fresh.gateway.llm_builder = previous.llm_builder
+        fresh._bound_engine = self
+        self.session = fresh
+
+        # The old wiring owns live MCP connections and a background connect thread. The
+        # person's servers are per-session state, and the new session has already loaded
+        # the specs for the new directory, so the old clients are closed rather than left
+        # open for a session nothing drives.
+        old_manager = getattr(previous, "mcp_manager", None)
+        if old_manager is not None and hasattr(old_manager, "close_all"):
+            try:
+                old_manager.close_all()
+            except Exception:
+                pass
+
+        self._dispatch({
+            "type": "workspace_changed",
+            "cwd": target,
+            "previousCwd": previous.cwd,
+            "sessionId": session_id,
+        })
+        return {"cwd": target, "changed": True, "sessionId": session_id}
+
+    def set_workspace(self, path):
+        """Switch the live session to another directory and return ``{cwd, changed, sessionId}``.
+
+        Refused while a turn is running, because swapping the session under a running agent
+        would strand it on a session the engine no longer drives. ``/cd`` typed at the prompt
+        is always idle; the Depth-0 ``set_workspace`` tool runs inside a turn and goes
+        through ``request_workspace`` instead.
+        """
+        self._require_idle()
+        target = self._resolve_workspace_path(path)
+        return self._switch_workspace(target)
+
+    def request_workspace(self, path):
+        """Move to ``path`` now when idle, or at the end of the running turn.
+
+        This is the entry point the Strategist uses from inside its own turn. The request
+        is recorded and applied at the turn boundary, after the reply is persisted and
+        dispatched, so the transcript of the turn that asked for the move is complete
+        before the new workspace takes over. Returns the resolved directory.
+        """
+        target = self._resolve_workspace_path(path)
+        if not self.is_running():
+            self._switch_workspace(target)
+            return target
+        with self._lock:
+            self._pending_workspace = target
+        return target
+
+    def _apply_pending_workspace(self):
+        """Apply a workspace request recorded during a turn; a no-op when none is pending."""
+        with self._lock:
+            target = self._pending_workspace
+            self._pending_workspace = None
+        if not target:
+            return
+        try:
+            self._switch_workspace(target)
+        except Exception as exc:  # pragma: no cover - defensive
+            self._dispatch({"type": "workspace_changed", "cwd": self.session.cwd, "error": str(exc)})
 
     def new_session(self):
         """Start a fresh conversation (same workspace, same mode) and return its id."""
@@ -577,6 +718,10 @@ class SessionEngine:
         if name == "build" and not self.plan_pending():
             # With a plan pending, /build falls through to ``submit``, which approves it.
             return {"output": "No plan is waiting for approval. Use /plan and describe the work first.", "quit": False}
+        if name == "cd":
+            return {"output": self._cd_command(stripped[len("/cd"):].strip()), "quit": False}
+        if name == "pwd":
+            return {"output": os.path.realpath(self.session.cwd), "quit": False}
         if name == "abort":
             self.abort()
             return {"output": "Aborting the running turn.", "quit": False}
@@ -590,6 +735,25 @@ class SessionEngine:
         if name == "resume":
             return {"output": self._resume_command(arg), "quit": False}
         return None
+
+    def _cd_command(self, arg):
+        """Handle ``/cd``: report the current directory, or switch to ``arg`` in place.
+
+        A bare ``/cd`` answers where the session is, because a person who typed it alone is
+        asking. ``~`` expands, a relative path resolves against the current workspace, and a
+        switch keeps the conversation: same session id, same memory, same mode and model.
+        The reported path is the real path, the same spelling a switch returns, so the two
+        commands never disagree about a symlinked home or a ``/private`` prefix.
+        """
+        if not arg:
+            return os.path.realpath(self.session.cwd)
+        try:
+            result = self.set_workspace(arg)
+        except (ValueError, RuntimeError) as exc:
+            return "Could not switch workspace: %s" % exc
+        if not result.get("changed"):
+            return "Already in %s." % result["cwd"]
+        return "Workspace: %s (conversation carried over)" % result["cwd"]
 
     def _format_sessions(self):
         rows = self.list_sessions()

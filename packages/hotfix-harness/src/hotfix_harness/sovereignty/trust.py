@@ -4,7 +4,7 @@ import json
 import os
 import time
 
-from hotfix_harness.config import hotfix_home
+from hotfix_harness.config import hotfix_home, is_unscoped_home_cwd
 
 
 def _trust_file(home_dir=None):
@@ -43,7 +43,17 @@ def is_repo_trusted(cwd, home_dir=None):
 
 
 def trust_repo(cwd, home_dir=None, ledger=None):
-    """Mark ``cwd`` as trusted for project-local ``.tfc/mcp.json``, skills, and ``chron.json``."""
+    """Mark ``cwd`` as trusted for project-local ``.tfc/mcp.json``, skills, and ``chron.json``.
+
+    The home directory itself is refused: a home launch is not a project, ``<home>/.hotfix``
+    is the Hotfix home rather than a project extension folder, and a trust entry for the
+    entire home tree would silently authorize every repository beneath it.
+    """
+    if is_unscoped_home_cwd(cwd):
+        raise ValueError(
+            "The home directory is not a project and cannot be trusted. Name the repository you "
+            "want to work in, or switch with /cd <path>."
+        )
     real = os.path.realpath(os.path.abspath(cwd))
     reg = _load_registry(home_dir)
     reg[real] = {"trusted_at": round(time.time(), 3)}

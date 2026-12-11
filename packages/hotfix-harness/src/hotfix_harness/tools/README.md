@@ -4,7 +4,7 @@ TFC V2a eliminates small-model Context Confusion by stripping raw multi-file rec
 
 ## Modules
 
-- [`common.py`](common.py): Symlink-safe workspace path confinement (`resolve_workspace_path`), downward contract `allowed_paths` glob lease enforcement (`check_path_lease`), inline-cap bypass tags (`bypass_inline_cap` up to `2,200` tokens), and pre-ingestion observation finalization (`finalize_tool_output`).
+- [`common.py`](common.py): Symlink-safe workspace path confinement (`resolve_workspace_path`), including the `@forge/<version>/` Version Forge write lease (`allow_forge_write`; refuses the running build, `manifest.json`, and the constitutional frozen paths, and nothing outside the build root resolves), downward contract `allowed_paths` glob lease enforcement (`check_path_lease`), inline-cap bypass tags (`bypass_inline_cap` up to `2,200` tokens), and pre-ingestion observation finalization (`finalize_tool_output`).
 - [`read_slice.py`](read_slice.py): Unified single-numbered slice reader (`read_slice`, `DEFAULT_SLICE_LIMIT = 140`) and explicit Plane B range unpacker (`unpack_context(id, start_line, end_line)`). Oversized slices store raw un-numbered text in `ArtifactStore` before adding `"%6d|"` prefixes so unpacked ranges never double-number lines.
 - [`edit.py`](edit.py): 4-rung forgiving matcher (Exact -> NFKC/quote/dash/rstrip fuzzy map -> indentation-insensitive line window -> copied `"%6d|"` line-gutter stripping + aligned closest-region hint + atomic `os.replace`) enforcing `allowed_paths`.
 - [`write.py`](write.py): Atomic file writer (`write`, restricted to `allowed_paths`) plus `write_contract` for `architect` (restricted exclusively to `.tfc/artifacts/contracts/`).

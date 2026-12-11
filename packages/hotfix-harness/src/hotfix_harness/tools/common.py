@@ -3,6 +3,7 @@
 import fnmatch
 import json
 import os
+import re
 
 from hotfix_harness.config import hotfix_home
 from hotfix_harness.mmu.shaper import shape_and_ingest_observation
@@ -23,6 +24,10 @@ _FORBIDDEN_SELF_BASENAMES = frozenset({
 })
 
 _FORBIDDEN_SELF_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+
+# The Version Forge names every build ``hotfix-<slug>`` and validates the slug with this
+# same pattern, so a path label that fails it can never name a real build directory.
+_FORGE_VERSION_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,48}$")
 
 
 def harness_package_root():
@@ -47,6 +52,77 @@ def coder_package_root():
     if not origin or origin == "namespace":
         return None
     return os.path.realpath(os.path.dirname(origin))
+
+
+def normalize_forge_version(raw_version):
+    """Return the bare forge slug for ``raw_version``, or raise ``ToolError``.
+
+    The Version Forge stores a build as ``<HOTFIX_HOME>/versions/hotfix-<slug>``
+    and validates the slug with ``^[a-zA-Z0-9][a-zA-Z0-9._-]{0,48}$``. Repeating
+    that rule here means a path label can never smuggle ``..`` or a separator
+    into a filesystem join. An optional ``hotfix-`` prefix is accepted because
+    the manifest id carries it.
+    """
+    slug = str(raw_version or "").strip()
+    if slug.lower().startswith("hotfix-"):
+        slug = slug[len("hotfix-"):]
+    if not slug or not _FORGE_VERSION_RE.match(slug):
+        raise ToolError(
+            "Path denied: %r is not a forge version slug. Use '@forge/<version>/...' with letters, "
+            "digits, dots, underscores, or hyphens (for example '@forge/0.12.1/src/hotfix_harness')."
+            % raw_version
+        )
+    return slug
+
+
+def forge_build_root(version, home_dir=None):
+    """Return the real path of ``<HOTFIX_HOME>/versions/hotfix-<version>`` when it exists.
+
+    Imported lazily because ``version_forge`` imports this module for
+    ``harness_package_root``; a module-level import would close the cycle.
+    """
+    from hotfix_harness.ext.version_forge import versions_root
+
+    slug = normalize_forge_version(version)
+    build_root = os.path.realpath(
+        os.path.join(versions_root(home_dir=home_dir), "hotfix-%s" % slug)
+    )
+    if not os.path.isdir(build_root):
+        raise ToolError(
+            "Path denied: forged version %r does not exist under %s. Fork it first with "
+            "manage_harness_version(action='fork', version=%r)."
+            % (slug, versions_root(home_dir=home_dir), slug)
+        )
+    return build_root
+
+
+def forge_build_is_active(build_root):
+    """Return True when ``build_root`` carries the ``hotfix_harness`` package now running.
+
+    A forge is an inert copy on disk; the running tree is whatever Python
+    imported. Comparing the two real paths is what lets the lease refuse an
+    edit that would silently do nothing until the next restart.
+    """
+    build_package = os.path.realpath(os.path.join(build_root, "src", "hotfix_harness"))
+    return build_package == harness_package_root()
+
+
+def _forge_constitutional_violation(build_root, target_real):
+    """Return the frozen path ``target_real`` would edit inside a forge, or ``''``.
+
+    ``test_harness_version`` re-checks the whole diff after the fact, which
+    stops activation but leaves the edit on disk. Refusing at the lease is the
+    same rule applied where the write happens, so a builder gets a clear answer
+    instead of a later failing test.
+    """
+    from hotfix_harness.ext.evolution import check_constitutional_guard
+
+    build_prefix = os.path.join(build_root, "src") + os.sep
+    if not target_real.startswith(build_prefix):
+        return ""
+    package_rel = os.path.relpath(target_real, build_prefix).replace(os.sep, "/")
+    violations = check_constitutional_guard([package_rel])
+    return violations[0] if violations else ""
 
 
 def _is_sensitive_secret_path(target_real):
@@ -131,6 +207,7 @@ def resolve_workspace_path(
     config=None,
     home_dir=None,
     engine_root=None,
+    allow_forge_write=False,
 ):
     """Resolve ``path_arg`` inside ``cwd`` (or ``@scratch/`` / ``/tmp`` / ``@self/`` when allowed).
 
@@ -142,6 +219,15 @@ def resolve_workspace_path(
       - ``@self``, ``@self/<subpath>``, or ``@self/hotfix_harness/<subpath>`` resolves inside
         ``harness_package_root()`` regardless of ``cwd``.
       - Paths inside ``hotfix_home()`` (except ``secrets.json``, ``.env``, and private keys) may be read.
+    When ``allow_forge_write=True`` (write surfaces) or ``allow_self_read=True`` (read surfaces):
+      - ``@forge/<version>/<subpath>`` resolves inside ``<HOTFIX_HOME>/versions/hotfix-<version>``.
+
+    ``allow_forge_write`` is the scoped write lease for the Version Forge. A forged build is an
+    inert copy, so editing it is safe only while it is not the tree this process imported. The
+    lease therefore refuses the active build and the constitutional frozen paths, and it refuses
+    the build manifest, which belongs to the forge rather than to the build. Nothing outside the
+    resolved build root resolves at all, so the Hotfix home root stays unreachable. A read
+    surface passes ``allow_self_read`` only, which keeps read access to any build on disk.
     """
     if not path_arg or not str(path_arg).strip():
         raise ToolError("path must be a non-empty string.")
@@ -171,6 +257,65 @@ def resolve_workspace_path(
                 raise ToolError("Scratch path %r escapes private trial scratch root." % path_arg)
             rel_s = os.path.relpath(target_s, scratch_real).replace(os.sep, "/")
             return target_s, ("@scratch" if rel_s == "." else ("@scratch/" + rel_s))
+
+    if raw == "@forge" or raw.startswith("@forge/"):
+        # A forged build is an inert side-by-side copy under <HOTFIX_HOME>/versions/.
+        # Reading any build is safe; editing one is the whole point of the forge, and
+        # only the write surfaces (edit, write, scoped shell) pass the write lease.
+        if not (allow_self_read or allow_forge_write):
+            raise ToolError(
+                "Write denied: '@forge/' builds are read-only from this tool. Fork a version and edit "
+                "it through edit, write, or a scoped shell command."
+            )
+        sub = raw[len("@forge"):].lstrip("/")
+        if not sub:
+            raise ToolError(
+                "Path denied: '@forge/' needs a version. Use '@forge/<version>/<path>', for example "
+                "'@forge/0.12.1/src/hotfix_harness/roles/gateway.py'."
+            )
+        version_part, _, rest = sub.partition("/")
+        build_root = forge_build_root(version_part, home_dir=home_dir)
+        joined = os.path.join(build_root, rest) if rest else build_root
+        parent_real = os.path.realpath(os.path.dirname(joined))
+        target_real = (
+            os.path.realpath(joined)
+            if os.path.exists(joined)
+            else os.path.join(parent_real, os.path.basename(joined))
+        )
+        if allow_forge_write and forge_build_is_active(build_root):
+            # Checked before the containment test because a build whose package is the running
+            # one resolves through to the live tree, and "this is the running tree" is the
+            # honest answer there rather than a path error.
+            raise ToolError(
+                "Write denied: forged build %r is the tree this process is running, so it is "
+                "read-only. A change to the running tree is a forge: fork a new version and edit "
+                "it under '@forge/<new version>/'." % version_part
+            )
+        if target_real != build_root and not target_real.startswith(build_root + os.sep):
+            raise ToolError("Path %r escapes forged build root %s." % (path_arg, build_root))
+        if _is_sensitive_secret_path(target_real):
+            raise ToolError(
+                "Access denied: secret or credential file %r cannot be read." % os.path.basename(target_real)
+            )
+        if allow_forge_write:
+            # The manifest belongs to the forge, not to the build: rewriting it would relabel a
+            # build and forge a verification state. It stays protected even from a leased write.
+            if target_real == os.path.join(build_root, "manifest.json"):
+                raise ToolError(
+                    "Write denied: %r is the forge manifest. manage_harness_version owns it; edit the "
+                    "build source under '@forge/%s/src/' instead." % (path_arg, version_part)
+                )
+            frozen = _forge_constitutional_violation(build_root, target_real)
+            if frozen:
+                raise ToolError(
+                    "Write denied: %r is a constitutionally frozen path; test_harness_version would "
+                    "reject the whole build. Edit a non-frozen module instead." % frozen
+                )
+        rel_sub = os.path.relpath(target_real, build_root).replace(os.sep, "/")
+        rel_label = "@forge/%s" % version_part
+        if rel_sub != ".":
+            rel_label = "%s/%s" % (rel_label, rel_sub)
+        return target_real, rel_label
 
     if raw == "@coder" or raw.startswith("@coder/"):
         # The interface tree is read-only in the running process, same as the
@@ -292,7 +437,13 @@ def _strip_dot_slash(path_str):
 
 
 def check_path_lease(rel_path, allowed_paths, cwd=None, config=None):
-    """Verify ``rel_path`` matches ``allowed_paths`` and does not touch ``.hotfix/``, ``.tfc/``, ``@self/``, or baseline tests."""
+    """Verify ``rel_path`` matches ``allowed_paths`` and does not touch ``.hotfix/``, ``.tfc/``, ``@self/``, or baseline tests.
+
+    A forged build is leased as ``@forge/<version>/...``, so a contract that wants a
+    specialist to repair a fork names that label in ``allowed_paths``. The label is matched
+    whole rather than mapped onto the workspace-relative tail, because a workspace lease
+    must not silently authorize a write somewhere else on disk.
+    """
     if is_scratch_rel_label(rel_path):
         return
     normalized = _strip_dot_slash(rel_path)
@@ -318,17 +469,8 @@ def check_path_lease(rel_path, allowed_paths, cwd=None, config=None):
     if not patterns or "*" in patterns or "**" in patterns or "**/*" in patterns:
         return
 
-    for pat in patterns:
-        if normalized == pat:
-            return
-        if pat.endswith("/") and normalized.startswith(pat):
-            return
-        if pat.endswith("/**") and (normalized == pat[:-3] or normalized.startswith(pat[:-2])):
-            return
-        if fnmatch.fnmatch(normalized, pat):
-            return
-        if normalized.startswith(pat.rstrip("/") + "/"):
-            return
+    if _matches_any_lease(normalized, patterns):
+        return
 
     raise ToolError(
         "Error [LEASE_DENIED]: Write denied because %r is outside this specialist's allowed_paths lease (%s). "
@@ -336,6 +478,22 @@ def check_path_lease(rel_path, allowed_paths, cwd=None, config=None):
         "list the exact required path in uncertainties so the Strategist can widen the lease."
         % (normalized, ", ".join(patterns))
     )
+
+
+def _matches_any_lease(normalized, patterns):
+    """Return True when ``normalized`` matches any lease pattern."""
+    for pat in patterns:
+        if normalized == pat:
+            return True
+        if pat.endswith("/") and normalized.startswith(pat):
+            return True
+        if pat.endswith("/**") and (normalized == pat[:-3] or normalized.startswith(pat[:-2])):
+            return True
+        if fnmatch.fnmatch(normalized, pat):
+            return True
+        if normalized.startswith(pat.rstrip("/") + "/"):
+            return True
+    return False
 
 
 def finalize_tool_output(tool_name, raw_text, runtime_ctx, is_error=False, hint_path=None):

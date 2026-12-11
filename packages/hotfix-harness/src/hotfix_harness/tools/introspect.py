@@ -15,9 +15,10 @@ import sys
 from thoughtflow import TOOL
 
 from hotfix_harness import HARNESS_GENERATION, HARNESS_ID, __version__
-from hotfix_harness.config import hotfix_home, list_tfc_harnesses
+from hotfix_harness.config import hotfix_home, list_tfc_harnesses, project_hotfix_dir
 from hotfix_harness.ext.version_forge import (
     activate_harness_version,
+    delete_forged_version,
     fork_harness_version,
     last_activation_previous,
     list_forged_versions,
@@ -173,7 +174,7 @@ def format_harness_identity_block(session):
         "<harness_identity>",
         "harness: %s (%s, %s)" % (HARNESS_GENERATION, HARNESS_ID, packages),
         "profile: %s | mode: %s | trust: %s" % (session.profile, session.mode, trust_label),
-        "workspace_cwd: %s | project_hotfix_dir: %s" % (session.cwd, os.path.join(session.cwd, ".hotfix")),
+        "workspace_cwd: %s | project_hotfix_dir: %s" % (session.cwd, project_hotfix_dir(session.cwd)),
         "active_build_source (@self/): %s%s"
         % (self_root, (" | git %s%s" % (git_state, ", dirty" if git_dirty else "")) if git_state else ""),
     ]
@@ -351,18 +352,89 @@ def make_introspect_self_tool(session):
     return tool
 
 
+def _forge_row_for_version(hfx_home, version):
+    """Return the ``list_forged_versions`` row naming ``version``, or ``None``.
+
+    The agent may type either the bare slug or the ``hotfix-<slug>`` id, so both spellings
+    are matched. ``None`` means no such build exists yet; callers must not treat that as
+    "zero changes", because the honest error is a missing fork.
+    """
+    wanted = str(version or "").strip()
+    if not wanted:
+        return None
+    bare = wanted[len("hotfix-"):] if wanted.lower().startswith("hotfix-") else wanted
+    wanted_id = "hotfix-%s" % bare
+    for row in list_forged_versions(home_dir=hfx_home):
+        if row.get("id") == wanted_id or row.get("version") == bare:
+            return row
+    return None
+
+
+def _zero_diff_refusal(action, version, row):
+    """Return the refusal payload for a fork that would prove nothing, or ``None``.
+
+    A fork is a byte-for-byte copy of its baseline until someone edits it. Testing that
+    copy passes every check and proves nothing about a fix; activating it replaces a
+    working harness with an identical one. Both are refused here, in the agent-facing
+    tool, so the Version Forge library keeps its frozen-snapshot semantics.
+
+    ``action`` is ``"test"`` or ``"activate"``. ``row`` is the ``list_forged_versions``
+    row, or ``None`` when no such build exists (a missing fork keeps its own error).
+    """
+    if row is None:
+        return None
+    count = int(row.get("changed_files_count") or 0)
+    recorded_count = row.get("last_test_changed_files_count")
+    last_test_was_empty = recorded_count == 0
+    empty_now = count == 0
+    if action == "test" and not empty_now:
+        return None
+    if action == "activate" and not (empty_now or last_test_was_empty):
+        return None
+
+    version_slug = row.get("version") or str(version).strip()
+    if action == "test":
+        message = (
+            "This fork has no changes since its baseline, so a green test would prove nothing. "
+            "Edit it under '@forge/%s/' first, then test it again." % version_slug
+        )
+    else:
+        message = (
+            "This fork has no changes since its baseline, so there is nothing to activate. "
+            "Edit it under '@forge/%s/' first, test it, then activate it." % version_slug
+        )
+    return {
+        "ok": False,
+        "id": row.get("id") or "hotfix-%s" % version_slug,
+        "changed_files": [],
+        "changed_files_count": count,
+        "error": message,
+    }
+
+
 def make_manage_harness_version_tool(session, suspend_fn=None):
-    """Build ``manage_harness_version`` for side-by-side Version Forge (list/fork/test/activate)."""
+    """Build ``manage_harness_version`` for side-by-side Version Forge (list/fork/test/activate/delete)."""
 
     def _run_manage_version(action="list", version="", summary="", run_unit_tests=False, overwrite=False):
         act = str(action or "list").strip().lower()
         hfx_home = os.path.abspath(session.home_dir or hotfix_home())
 
         if act == "list":
+            forged_rows = list_forged_versions(home_dir=hfx_home)
+            counts = {
+                str(row.get("id") or ""): int(row.get("changed_files_count") or 0)
+                for row in forged_rows
+            }
+            harness_rows = list_tfc_harnesses(home_dir=hfx_home)
+            for row in harness_rows:
+                # Every row carries the count so a zero-diff fork is visible before it is
+                # tested or activated. The built-in build has no baseline commit and is
+                # therefore always 0; a forged row keeps its own measured number.
+                row["changed_files_count"] = counts.get(str(row.get("id") or ""), 0)
             return json.dumps({
                 "ok": True,
-                "harnesses": list_tfc_harnesses(home_dir=hfx_home),
-                "forged": list_forged_versions(home_dir=hfx_home),
+                "harnesses": harness_rows,
+                "forged": forged_rows,
             }, indent=2, sort_keys=True)
 
         if act == "fork":
@@ -379,16 +451,33 @@ def make_manage_harness_version_tool(session, suspend_fn=None):
         if act == "test":
             if not version:
                 return json.dumps({"ok": False, "error": "'version' is required for action='test'."})
+            refusal = _zero_diff_refusal("test", version, _forge_row_for_version(hfx_home, version))
+            if refusal is not None:
+                return json.dumps(refusal, indent=2, sort_keys=True)
             res = test_harness_version(
                 version=version,
                 home_dir=hfx_home,
                 run_unit_tests=bool(run_unit_tests),
             )
+            changed = list(res.get("changed_files") or [])
+            res = dict(res)
+            res["changed_files_count"] = len(changed)
+            if not changed and res.get("ok"):
+                # Defense in depth: the library can also report a green run with an empty
+                # diff (for example a fork whose edits were reverted). The tool still says so.
+                res["ok"] = False
+                res["error"] = (
+                    "This fork has no changes since its baseline, so a green test proves nothing. "
+                    "Edit it under '@forge/%s/' first, then test again." % str(version).strip()
+                )
             return json.dumps(redact_object(res), indent=2, sort_keys=True)
 
         if act == "activate":
             if not version:
                 return json.dumps({"ok": False, "error": "'version' is required for action='activate'."})
+            refusal = _zero_diff_refusal("activate", version, _forge_row_for_version(hfx_home, version))
+            if refusal is not None:
+                return json.dumps(refusal, indent=2, sort_keys=True)
             has_human_token = bool(session.capability_manager.active_human_turn_token())
             if not has_human_token and callable(suspend_fn):
                 suspend_fn(
@@ -427,22 +516,39 @@ def make_manage_harness_version_tool(session, suspend_fn=None):
             res = revert_to_previous(home_dir=hfx_home, engine=getattr(session, "_bound_engine", None))
             return json.dumps(redact_object(res), indent=2, sort_keys=True)
 
-        return json.dumps({"ok": False, "error": "Unknown action %r; expected list|fork|test|activate|revert." % act})
+        if act == "delete":
+            if not version:
+                return json.dumps({"ok": False, "error": "'version' is required for action='delete'."})
+            engine = getattr(session, "_bound_engine", None)
+            active_root = None
+            if engine is not None and getattr(engine, "session", None) is not None:
+                # The session's own package is the tree this process imported, which is the
+                # only reliable "active" answer when the engine is bound.
+                active_root = harness_package_root()
+            res = delete_forged_version(version=version, home_dir=hfx_home, active_root=active_root)
+            return json.dumps(redact_object(res), indent=2, sort_keys=True)
+
+        return json.dumps({
+            "ok": False,
+            "error": "Unknown action %r; expected list|fork|test|activate|revert|delete." % act,
+        })
 
     return TOOL(
         name="manage_harness_version",
         description=(
             "Manage side-by-side Hotfix versions under `~/.hotfix/versions/hotfix-<version>` without "
             "mutating the live `@self/` or `@coder/` trees: list versions, fork a new version, run "
-            "constitutional + self-check tests on a fork, activate a verified fork, or revert to the "
-            "version that was current before the latest activation."
+            "constitutional + self-check tests on a fork, activate a verified fork, revert to the "
+            "version that was current before the latest activation, or delete an inactive unverified "
+            "fork. A fork with no changes since its baseline cannot be tested or activated; edit it "
+            "under '@forge/<version>/' first."
         ),
         parameters={
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["list", "fork", "test", "activate", "revert"],
+                    "enum": ["list", "fork", "test", "activate", "revert", "delete"],
                 },
                 "version": {
                     "type": "string",

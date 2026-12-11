@@ -338,7 +338,7 @@ class InterfaceTests(unittest.TestCase):
             self.assertEqual(len(copied), 3)
             self.assertIn("What does calc.py do?", copied)
             chat = [text for text in copied if text.startswith("## YOU")][0]
-            self.assertIn("## TFC", chat)
+            self.assertIn("## HOTFIX", chat)
             self.assertEqual(chat, engine.transcript_markdown())
 
         self.run_app(scenario)

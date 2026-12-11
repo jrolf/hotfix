@@ -22,6 +22,7 @@ from hotfix_harness.tools.common import (
     finalize_tool_output,
     load_protected_paths,
     resolve_scratch_root,
+    resolve_workspace_path,
     rewrite_shell_tmp_to_scratch,
 )
 from hotfix_harness.tools.toolchain import prepend_toolchain_path
@@ -158,6 +159,50 @@ def _whole_repo_go_test(command):
     return bool(_WHOLE_REPO_GO_TEST_RE.search(str(command or "")))
 
 
+def _forge_path_tokens(command):
+    """Return every ``@forge/<version>[/subpath]`` token in ``command``, in order.
+
+    Shell commands reach the forge as plain text, so the lease has to run before the
+    command does: each token is rewritten to the real build path only after
+    ``resolve_workspace_path`` has approved it. Quoted and unquoted forms are both matched
+    because a path may sit inside a quoted argument or stand alone as a ``cd`` target.
+    """
+    found = []
+    for match in _FORGE_TOKEN_RE.finditer(str(command or "")):
+        token = match.group(0).rstrip("/")
+        if token not in found:
+            found.append(token)
+    return found
+
+
+def translate_forge_paths(command, runtime_ctx):
+    """Return ``command`` with every ``@forge/`` token replaced by its leased absolute path.
+
+    A forge is an inert side-by-side build, and the lease in ``resolve_workspace_path`` is
+    what makes editing one safe: it refuses the running build, the forge manifest, and the
+    constitutional frozen paths. Resolving the same lease here, before the shell starts,
+    means a test command can name ``@forge/<version>/`` instead of an absolute home path,
+    and an illegal target fails with a clear ``ToolError`` rather than a shell exit code.
+
+    There is deliberately no read-only fallback. A label that the write lease refuses names
+    something the shell must not touch either (`@self/` is the way to read the live tree),
+    so the refusal is the answer instead of a silent downgrade.
+    """
+    raw = str(command or "")
+    if "@forge/" not in raw:
+        return raw
+    translated = raw
+    for token in _forge_path_tokens(raw):
+        target, _label = resolve_workspace_path(
+            runtime_ctx.get("cwd") or os.getcwd(),
+            token,
+            allow_forge_write=True,
+            home_dir=runtime_ctx.get("home_dir"),
+        )
+        translated = translated.replace(token, target)
+    return translated
+
+
 def _verifier_scratch_dir(cwd):
     """Return the per-workspace scratch directory used for verifier temp files (not created)."""
     tag = hashlib.sha256(os.path.abspath(cwd).encode("utf-8")).hexdigest()[:10]
@@ -214,6 +259,9 @@ _INPLACE_EDIT_RE = re.compile(r"\b(?:sed|perl)\s+-[a-zA-Z]*i\b")
 _FIND_MUTATE_RE = re.compile(r"(?:-exec\b|-delete\b|\bxargs\s+(?:rm|mv|cp|sed|perl|python|python3|pytest)\b)")
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=\S*$")
 _NULL_REDIRECT_RE = re.compile(r"(?:[12]?\s*>\s*/dev/null|2\s*>&\s*1|&>\s*/dev/null)")
+# One ``@forge/<version>[/subpath]`` label in a shell command. The version part repeats the
+# forge slug rule, so a malformed label never reaches the resolver as a filesystem join.
+_FORGE_TOKEN_RE = re.compile(r"@forge/[A-Za-z0-9][A-Za-z0-9._-]{0,48}(?:/[^\s'\";&|()<>]*)?")
 
 _RECON_PASSIVE_VERBS = frozenset({"cd", "pwd", "echo", "printf", "true", "false"})
 _RECON_READ_VERBS = frozenset({
@@ -1028,7 +1076,11 @@ def make_bash_scoped_tool(runtime_ctx):
                 if protected:
                     before_hashes = _snapshot_protected_hashes(cwd, protected)
             trial_scratch = runtime_ctx.get("scratch_root") or resolve_scratch_root(config=cfg)
-            exec_cmd = rewrite_shell_tmp_to_scratch(clean_cmd, trial_scratch) if trial_scratch else clean_cmd
+            # Forge tokens are resolved last, through the same write lease as edit and
+            # write, so the governor above reasons about what the person typed while the
+            # shell receives real paths it can actually run.
+            leased_cmd = translate_forge_paths(clean_cmd, runtime_ctx)
+            exec_cmd = rewrite_shell_tmp_to_scratch(leased_cmd, trial_scratch) if trial_scratch else leased_cmd
             code, output = _execute_scrubbed_shell(
                 command=exec_cmd,
                 cwd=runtime_ctx["cwd"],

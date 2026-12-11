@@ -811,6 +811,9 @@ def execute_specialist_loop(
         "model_id": resolved_model_id,
         "calibrator": calibrator,
         "cancel": cancel_event,
+        # ``@forge/<version>/`` and ``~/.hotfix`` resolution must use the session's home,
+        # not the process default, or a leased edit would land in the wrong versions tree.
+        "home_dir": home_dir,
         "on_file_read": make_rule_injector(
             cwd,
             home_dir=home_dir,

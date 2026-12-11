@@ -94,7 +94,7 @@ def make_grep_tool(runtime_ctx):
             cap = max(1, min(300, int(max_hits or 80)))
             ctx_n = max(0, min(5, int(context_lines or 0)))
 
-            is_self = str(rel_label).startswith(("@self", "~/.hotfix"))
+            is_self = str(rel_label).startswith(("@self", "@coder", "@forge", "~/.hotfix"))
             if is_self:
                 base_root = abs_target if os.path.isdir(abs_target) else os.path.dirname(abs_target)
                 rel_prefix = rel_label if os.path.isdir(abs_target) else os.path.dirname(rel_label)
@@ -280,7 +280,7 @@ def make_find_tool(runtime_ctx):
             )
             cap = max(1, min(500, int(max_results or 120)))
             results = []
-            is_self = str(rel_root).startswith(("@self", "~/.hotfix"))
+            is_self = str(rel_root).startswith(("@self", "@coder", "@forge", "~/.hotfix"))
             root_real = abs_target if is_self else os.path.realpath(runtime_ctx["cwd"])
 
             skip = _skip_dirs_for(os.path.realpath(abs_target)) | {".hotfix", ".tfc"}
@@ -372,8 +372,25 @@ def make_repo_map_tool(runtime_ctx):
         """Rank repository modules and symbols relevant to ``query``."""
         try:
             check_abort(runtime_ctx)
-            abs_target, _ = resolve_workspace_path(runtime_ctx["cwd"], path or ".")
-            entries = build_repo_map(abs_target)
+            # ``@self/`` and ``@coder/`` reads are allowed so the agent can map its own engine
+            # and interface without a specialist, which is what a "where is X handled" question
+            # about its own harness needs.
+            abs_target, _ = resolve_workspace_path(
+                runtime_ctx["cwd"],
+                path or ".",
+                allow_self_read=True,
+                home_dir=runtime_ctx.get("home_dir"),
+            )
+            # A named file is a request about that file, so the map is built from its
+            # directory and then narrowed to it. Building the map from a file path directly
+            # walks nothing and answers with an empty index.
+            named_file = os.path.basename(abs_target) if os.path.isfile(abs_target) else ""
+            map_root = os.path.dirname(abs_target) if named_file else abs_target
+            entries = build_repo_map(map_root)
+            if named_file:
+                matching = [entry for entry in entries if os.path.basename(entry["path"]) == named_file]
+                if matching:
+                    entries = matching
             vindex = runtime_ctx.get("vector_index")
             if vindex is not None and entries:
                 symbol_chunks = []
@@ -427,16 +444,68 @@ def make_repo_outline_tool(runtime_ctx):
 
     _SKIP = {".git", ".hotfix", ".tfc", "__pycache__", "node_modules", ".venv", "venv", "dist", "build"}
 
+    def _file_outline(abs_target, rel_root):
+        """Outline one source file: its symbols plus a bounded head, never its siblings.
+
+        ``repo_outline("@self/roles/gateway.py")`` used to walk the parent directory and list
+        every neighbor, which told the agent nothing about the file it named. Naming a file is
+        a request for that file, so this renders exactly that: the symbol spans and the first
+        lines, bounded to the same budget as the directory form.
+        """
+        from hotfix_harness.index.symbols import extract_code_outline, format_symbol_outline
+
+        try:
+            with open(abs_target, "r", encoding="utf-8", errors="replace") as handle:
+                body = handle.read(65536)
+        except OSError as exc:
+            return "Error: could not read %s: %s" % (rel_root, exc)
+
+        all_lines = body.splitlines()
+        label = rel_root or os.path.basename(abs_target)
+        sections = ["[File Outline: %s | %d lines, %d bytes]" % (label, len(all_lines), os.path.getsize(abs_target))]
+        symbols, _imports = extract_code_outline(body, os.path.basename(abs_target))
+        sections.append("Symbols:\n" + format_symbol_outline(symbols, max_items=40))
+        head_lines = [
+            "%6d|%s" % (idx + 1, line[:160])
+            for idx, line in enumerate(all_lines[:60])
+        ]
+        if head_lines:
+            sections.append("Head (first %d lines):\n%s" % (len(head_lines), "\n".join(head_lines)))
+        if len(all_lines) > 60:
+            sections.append(
+                "[... %d more lines; call read_slice(path=%r, start_line=%d) for the exact window]"
+                % (len(all_lines) - 60, label, 61)
+            )
+        combined = "\n\n".join(sections)
+        if len(combined) > 4600:
+            combined = combined[:4600].rstrip() + "\n... [outline capped at <1,500 tokens]"
+        return combined
+
     def _run_repo_outline(path=".", query=""):
         """Return bounded directory tree, top-level entrypoints/constants, and git status (<1,500 tokens)."""
         try:
             check_abort(runtime_ctx)
-            abs_target, rel_root = resolve_workspace_path(runtime_ctx["cwd"], path or ".")
+            from hotfix_harness.config import is_unscoped_home_cwd
+
+            # ``@self/``, ``@coder/``, and ``@forge/`` reads make the harness legible to itself
+            # from any working directory, which is the whole point of a self-aware agent.
+            abs_target, rel_root = resolve_workspace_path(
+                runtime_ctx["cwd"],
+                path or ".",
+                allow_self_read=True,
+                home_dir=runtime_ctx.get("home_dir"),
+            )
             if not os.path.exists(abs_target):
                 return "Error: path not found: %s" % rel_root
+            if os.path.isfile(abs_target):
+                return _file_outline(abs_target, rel_root)
 
             lines = ["[Repository Outline: %s]" % (rel_root or ".")]
-            abs_dir = os.path.dirname(abs_target) if os.path.isfile(abs_target) else abs_target
+            abs_dir = abs_target
+            # A home-directory listing shows the person's own folders: Documents, Desktop, and
+            # every dot-directory of their configuration. Only the home listing hides dot
+            # entries; a real workspace keeps them, because there they are project files.
+            skip_dot_entries = is_unscoped_home_cwd(abs_dir)
 
             tree_lines = []
             try:
@@ -446,6 +515,8 @@ def make_repo_outline_tool(runtime_ctx):
             for entry in top_entries[:40]:
                 if entry in _SKIP or entry in HIDDEN_HARNESS_META_FILES or entry.endswith(".pyc"):
                     continue
+                if skip_dot_entries and entry.startswith("."):
+                    continue
                 full = os.path.join(abs_dir, entry)
                 if os.path.isdir(full):
                     tree_lines.append("  %s/" % entry)
@@ -453,6 +524,8 @@ def make_repo_outline_tool(runtime_ctx):
                         sub_entries = [s for s in sorted(os.listdir(full)) if s not in _SKIP and not s.endswith(".pyc")]
                     except OSError:
                         sub_entries = []
+                    if skip_dot_entries:
+                        sub_entries = [s for s in sub_entries if not s.startswith(".")]
                     for sub in sub_entries[:12]:
                         sub_full = os.path.join(full, sub)
                         tree_lines.append("    %s%s" % (sub, "/" if os.path.isdir(sub_full) else ""))
@@ -510,14 +583,16 @@ def make_repo_outline_tool(runtime_ctx):
     tool = TOOL(
         name="repo_outline",
         description=(
-            "Return a compact <1,500-token architectural outline of the workspace (2-level directory tree, "
-            "top-level entrypoints/symbols, and git status). Delegate to 'scout' via delegate_task whenever "
-            "you need to read raw source code or grep across files."
+            "Return a compact <1,500-token architectural outline: a 2-level directory tree, top-level "
+            "entrypoints/symbols, and git status. Given a file path (including '@self/<module>.py', "
+            "'@coder/<module>.py', or '@forge/<version>/...'), outline that file's symbols and head "
+            "instead of its parent directory. Delegate to 'scout' via delegate_task whenever you need to "
+            "read raw source code or grep across many files."
         ),
         parameters={
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "Optional relative directory path (default '.')."},
+                "path": {"type": "string", "description": "Directory, file, or '@self/'/'@coder/'/'@forge/' path (default '.')."},
                 "query": {"type": "string", "description": "Optional focus query to rank relevant modules."},
             },
         },

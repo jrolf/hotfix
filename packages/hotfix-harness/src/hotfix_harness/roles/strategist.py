@@ -16,6 +16,7 @@ from hotfix_harness.config import (
     DEFAULT_CONFIG,
     eval_enforced,
     is_project_meta_path,
+    is_unscoped_home_cwd,
     project_hotfix_dir,
     project_legacy_tfc_dir,
     project_tfc_dir,
@@ -37,6 +38,7 @@ from hotfix_harness.conversation.turns import (
     PLAN_REVISE_CHOICE,
     add_control_record,
     build_conversation_brief,
+    is_control_message,
     is_read_only_mode,
     mode_denied_tools,
     normalize_mode,
@@ -2534,9 +2536,22 @@ class StrategistSession:
                 event.update(extra or {})
                 self.emit_event(event)
 
+        def _clean_question_text(text):
+            """Return ``text`` with stray over-escaped quotes collapsed to a plain quote.
+
+            Small models sometimes double-escape the quotes in a question, so the person
+            reads ``Which name should change: \\"add\\"`` on the card. Only the escape
+            sequence is rewritten; every other character, including intentional
+            backslashes elsewhere, survives unchanged.
+            """
+            return str(text or "").replace('\\"', '"')
+
         def _ask_user(question, choices=None):
-            q = str(question or "Clarification needed.").strip()
-            _suspend_for_answer(q, choices)
+            q = _clean_question_text(str(question or "Clarification needed.").strip())
+            cleaned_choices = None
+            if isinstance(choices, list):
+                cleaned_choices = [_clean_question_text(choice) for choice in choices]
+            _suspend_for_answer(q, cleaned_choices)
             return "Session suspended awaiting user answer: %s" % q
 
         def _propose_plan(title, overview="", steps=None, risks=""):
@@ -2550,15 +2565,24 @@ class StrategistSession:
             prefix = "%s-" % self.session_id
             existing = [n for n in os.listdir(plans_dir) if n.startswith(prefix) and n.endswith(".md")]
             plan_name = "%s%d.md" % (prefix, len(existing) + 1)
-            rel_path = os.path.join(".hotfix", "plans", plan_name)
-            abs_path = os.path.join(self.cwd, rel_path)
+            # Write through the resolved plans directory, never through ``self.cwd``: for a
+            # home launch ``<home>/.hotfix`` IS the Hotfix home, so a plan joined onto the
+            # working directory would land at the home root the Version Forge protects.
+            abs_path = os.path.join(plans_dir, plan_name)
+            # The displayed path must name where the file actually is, so a home launch
+            # reports the absolute scratch path instead of an invented ``.hotfix/`` relative
+            # to a folder that is not a project.
+            rel_path = (
+                abs_path if is_unscoped_home_cwd(self.cwd) else os.path.join(".hotfix", "plans", plan_name)
+            )
             with open(abs_path, "w", encoding="utf-8") as handle:
                 handle.write(markdown)
-            legacy_dir = os.path.join(project_legacy_tfc_dir(self.cwd), "plans")
-            os.makedirs(legacy_dir, exist_ok=True)
-            legacy_rel = os.path.join(".tfc", "plans", plan_name)
-            with open(os.path.join(self.cwd, legacy_rel), "w", encoding="utf-8") as handle:
-                handle.write(markdown)
+            if not is_unscoped_home_cwd(self.cwd):
+                legacy_dir = os.path.join(project_legacy_tfc_dir(self.cwd), "plans")
+                os.makedirs(legacy_dir, exist_ok=True)
+                legacy_rel = os.path.join(".tfc", "plans", plan_name)
+                with open(os.path.join(self.cwd, legacy_rel), "w", encoding="utf-8") as handle:
+                    handle.write(markdown)
 
             plan_title = str(title or "").strip() or "Untitled plan"
             if callable(self.emit_event):
@@ -2799,6 +2823,7 @@ class StrategistSession:
             tools.append(make_manage_mcp_tool(self, suspend_fn=_suspend_for_answer))
             tools.append(make_manage_capability_tool(self, suspend_fn=_suspend_for_answer))
             tools.append(make_manage_workspace_trust_tool(self, suspend_fn=_suspend_for_answer))
+            tools.append(self._make_set_workspace_tool())
         # Tools are rebuilt every turn, so propose_plan exists only while in plan mode.
         if self.profile == "interactive" and self.mode == "plan":
             tools.append(TOOL(
@@ -2821,6 +2846,56 @@ class StrategistSession:
             ))
         self._last_tools = tools
         return tools
+
+    def _make_set_workspace_tool(self):
+        """Build the Depth-0 ``set_workspace`` control action for an interactive session.
+
+        "Work in that repo instead" is a coordination request, not a file mutation: the
+        person wants the same conversation pointed at another folder, without quitting and
+        relaunching. The tool forwards the request to the bound engine, which builds a fresh
+        session on the new directory and carries the memory across.
+
+        The swap itself lands at the turn boundary, after the reply is dispatched. A tool
+        cannot rebind the session a running agent is mid-way through, and the read tools
+        already built for this turn captured the old working directory, so pretending the
+        move took effect immediately would be a lie the next file read would expose.
+        """
+        def _set_workspace(path, reason=""):
+            raw = str(path or "").strip()
+            if not raw:
+                return "Error: 'path' is required, for example '/Users/me/code/project' or '~/code/project'."
+            engine = getattr(self, "_bound_engine", None)
+            if engine is None or not hasattr(engine, "request_workspace"):
+                return json.dumps({
+                    "ok": False,
+                    "error": "This session has no workspace control; tell the person to relaunch inside the target folder.",
+                }, sort_keys=True)
+            try:
+                target = engine.request_workspace(raw)
+            except (ValueError, RuntimeError) as exc:
+                return json.dumps({"ok": False, "path": raw, "error": str(exc)}, sort_keys=True)
+            note = (" (%s)" % str(reason).strip()) if str(reason or "").strip() else ""
+            running = bool(getattr(engine, "is_running", lambda: False)())
+            when = "starting with the next message" if running else "now"
+            return "Workspace: %s %s%s. The conversation carries over." % (target, when, note)
+
+        return TOOL(
+            name="set_workspace",
+            description=(
+                "Point this conversation at another directory without leaving it (same as '/cd <path>'). "
+                "Use it when the person says to work in a different repository or folder. The conversation, "
+                "mode, and model carry over; the switch takes effect with the next message."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Absolute or ~ path of the folder to work in."},
+                    "reason": {"type": "string", "description": "Optional short note naming the folder's purpose."},
+                },
+                "required": ["path"],
+            },
+            fn=_set_workspace,
+        )
 
     def _build_interactive_read_tools(self, suspend_fn=None):
         """Return the Depth-0 orchestration-plus-lookup toolset for an interactive session.
@@ -2890,10 +2965,39 @@ class StrategistSession:
             make_mcp_call_tool(_connected_server_lookup, runtime_ctx),
         ]
 
+    def _workspace_kind(self):
+        """Return ``git repo``, ``directory``, or ``home`` for the current working directory.
+
+        This is what a person would say if asked where the session is. The old Zone 2 line
+        printed the internal router label (``Turn Complexity Route: conversation``) on every
+        interactive turn, which told the model nothing about the workspace and read like a
+        decision it should act on.
+        """
+        if is_unscoped_home_cwd(self.cwd):
+            return "home"
+        if os.path.isdir(os.path.join(self.cwd, ".git")):
+            return "git repo"
+        return "directory"
+
     def _build_zone2_strategist_context(self, route_hint):
+        """Assemble the Zone 2 contract block: identity, session line, rules, and skills.
+
+        ``route_hint`` stays in the signature because the eval loop passes the routing
+        classification it computed and other callers pass a fixed label. Only a real,
+        non-conversational routing decision is printed, as a trailing note, so the
+        interactive profile no longer claims ``Turn Complexity Route: conversation`` on
+        every turn while the eval loop keeps the classification it acts on.
+        """
+        session_line = "Session: %s | Mode: %s | Workspace: %s" % (
+            self.profile,
+            self.mode,
+            self._workspace_kind(),
+        )
+        if route_hint and str(route_hint).strip() not in ("", "conversation"):
+            session_line = "%s | Route: %s" % (session_line, str(route_hint).strip())
         sections = [
             "Workspace Root: %s" % self.cwd,
-            "Turn Complexity Route: %s" % route_hint,
+            session_line,
         ]
         bare = bool(self.config.get("bare"))
         if self.profile == "interactive" and not bare:
@@ -3706,6 +3810,29 @@ class StrategistSession:
                 return str(last_msg.get("content") or "")
             return str(last_msg or "")
 
+        def _turn_spoken_text():
+            """Return the assistant prose written in this turn, or ``""`` when it wrote none.
+
+            Scoped to the turn on purpose: a previous turn's reply is not this turn's
+            explanation, and reusing it would make the card appear under prose that answered
+            something else. Control records are harness notices, never the Strategist's words.
+            """
+            msgs = self.memory.get_msgs()
+            anchor = -1
+            for idx in range(len(msgs) - 1, -1, -1):
+                msg = msgs[idx]
+                if msg.get("role") != "user" or is_control_message(msg):
+                    continue
+                anchor = idx
+                break
+            for msg in reversed(msgs[anchor + 1:]):
+                if msg.get("role") != "assistant" or is_control_message(msg):
+                    continue
+                text = str(msg.get("content") or "").strip()
+                if text:
+                    return text
+            return ""
+
         # The Strategist must speak last. A turn that ends on a tool call gets one nudge.
         final_reply = _last_reply_text()
         if not final_reply.strip() and not self.memory.is_suspended() and not self._cancelled():
@@ -3719,11 +3846,21 @@ class StrategistSession:
 
         suspended_flag = bool(self.memory.is_suspended())
         if suspended_flag:
-            # The question is the reply; record it as the Strategist's message so the
-            # transcript, a resumed session, and the next turn's wire all show it.
-            final_reply = str((self.memory.get_suspension() or {}).get("reason") or final_reply)
-            if final_reply.strip() and final_reply != _last_reply_text():
-                self.memory.add_msg("assistant", final_reply)
+            # The question is what the person has to answer, so it becomes the reply when the
+            # Strategist had not written anything yet in this turn. When it had, that prose is
+            # what the person was reading when the card appeared, and replacing it with the
+            # short card prompt would erase the explanation that made the question make sense.
+            # The prose stays in the transcript and in the reply; the card carries the
+            # question on its own. Nothing is appended in that case, because the prose is
+            # already the last assistant message visible_messages derives from.
+            card_prompt = str((self.memory.get_suspension() or {}).get("reason") or "").strip()
+            spoken = _turn_spoken_text()
+            if spoken:
+                final_reply = spoken
+            else:
+                final_reply = card_prompt or final_reply
+                if final_reply.strip():
+                    self.memory.add_msg("assistant", final_reply)
         elif self._cancelled() and not final_reply.strip():
             final_reply = "(Turn aborted.)"
         elif not final_reply.strip():

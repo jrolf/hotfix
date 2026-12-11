@@ -340,14 +340,24 @@ def apply_edits_to_file(
     newText=None,
     config=None,
     scratch_root=None,
+    allow_forge_write=False,
+    home_dir=None,
 ):
-    """Apply validated 4-rung edits to ``path`` inside ``cwd`` (or scratch root) and return ``(summary, diff_text)``."""
+    """Apply validated 4-rung edits to ``path`` inside ``cwd`` (or scratch root or a forged build).
+
+    ``allow_forge_write`` turns on the ``@forge/<version>/`` lease, which is how a builder
+    repairs an inert forged build. The lease itself refuses the running build, the forge
+    manifest, and the constitutional frozen paths, so passing the flag here never widens
+    what may actually change. ``home_dir`` pins which versions tree the label resolves in.
+    """
     abs_path, rel_path = resolve_workspace_path(
         cwd,
         path,
         allow_scratch=True,
         scratch_root=scratch_root,
         config=config,
+        home_dir=home_dir,
+        allow_forge_write=allow_forge_write,
     )
     check_path_lease(
         rel_path,
@@ -448,6 +458,8 @@ def make_edit_tool(runtime_ctx):
                 newText=newText,
                 config=runtime_ctx.get("config"),
                 scratch_root=runtime_ctx.get("scratch_root"),
+                allow_forge_write=True,
+                home_dir=runtime_ctx.get("home_dir"),
             )
             mut_list = runtime_ctx.get("mutated_paths")
             if isinstance(mut_list, list):
@@ -457,6 +469,8 @@ def make_edit_tool(runtime_ctx):
                     allow_scratch=True,
                     scratch_root=runtime_ctx.get("scratch_root"),
                     config=runtime_ctx.get("config"),
+                    home_dir=runtime_ctx.get("home_dir"),
+                    allow_forge_write=True,
                 )
                 if not is_scratch_rel_label(rel) and rel not in mut_list:
                     mut_list.append(rel)
@@ -474,7 +488,7 @@ def make_edit_tool(runtime_ctx):
         parameters={
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "File path to modify (must match allowed_paths)."},
+                "path": {"type": "string", "description": "File path to modify (must match allowed_paths; '@forge/<version>/...' edits a forged build)."},
                 "edits": {
                     "type": "array",
                     "description": "Non-overlapping {oldText, newText} replacements.",

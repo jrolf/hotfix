@@ -44,7 +44,12 @@ def make_write_tool(runtime_ctx):
     """Build the workspace ``write`` ``thoughtflow.TOOL`` enforcing ``allowed_paths``."""
 
     def _run_write(path, content):
-        """Create or overwrite ``path`` inside the specialist's ``allowed_paths`` lease."""
+        """Create or overwrite ``path`` inside the specialist's ``allowed_paths`` lease.
+
+        ``@forge/<version>/...`` is written through the same scoped lease the edit tool
+        uses, so a builder can add a module to an inert forged build but can never write
+        the running tree, the forge manifest, or a constitutionally frozen path.
+        """
         try:
             check_abort(runtime_ctx)
             if not isinstance(content, str):
@@ -55,6 +60,8 @@ def make_write_tool(runtime_ctx):
                 allow_scratch=True,
                 scratch_root=runtime_ctx.get("scratch_root"),
                 config=runtime_ctx.get("config"),
+                home_dir=runtime_ctx.get("home_dir"),
+                allow_forge_write=True,
             )
             check_path_lease(
                 rel_path,

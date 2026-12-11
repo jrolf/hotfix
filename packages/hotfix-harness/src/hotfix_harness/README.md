@@ -4,7 +4,7 @@
 
 ## Subpackages
 
-- [`config.py`](config.py) and [`llm_factory.py`](llm_factory.py): Layered plain-dict configuration (`DEFAULT_CONFIG`), workspace model-serving policy enforcement (`AI-SERVER-01` port `8741` or sanctioned remote APIs), and resilient `LLM` / `DM` / `EMBED` client builders.
+- [`config.py`](config.py) and [`llm_factory.py`](llm_factory.py): Layered plain-dict configuration (`DEFAULT_CONFIG`), workspace model-serving policy enforcement (`AI-SERVER-01` port `8741` or sanctioned remote APIs), and resilient `LLM` / `DM` / `EMBED` client builders. `project_hotfix_dir(cwd)` is the project-scoped durable state root, and for the home directory itself it resolves to `<HOTFIX_HOME>/workspaces/_home_scratch` (`is_unscoped_home_cwd`) so a home launch never reads user configuration back as untrusted project configuration.
 - [`mmu/`](mmu/README.md): 4-Zone `50,000`-token Memory Management Unit, pre-ingestion Dual-Representation Shaper (`<=800` tokens inline), and `80%` soft-watermark Epoch Checkpointer.
 - [`index/`](index/README.md): AST/regex symbol outline + `import_centrality` repository mapper and `EMBED` + `numpy` / Okapi BM25 hybrid vector index.
 - [`graph/`](graph/README.md): Atomic `.tfc/work_graph.json`, content-addressed `.tfc/artifacts/`, ~30 ms throwaway-index git worktree undo, and Mode C contract-locked parallel worktrees.

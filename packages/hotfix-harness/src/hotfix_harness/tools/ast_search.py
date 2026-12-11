@@ -201,7 +201,7 @@ def make_ast_search_tool(runtime_ctx):
             if not os.path.exists(abs_target):
                 return "Error: path not found: %s" % path
             cap = max(1, min(200, int(max_hits or 60)))
-            is_self = str(rel_label).startswith(("@self", "~/.hotfix"))
+            is_self = str(rel_label).startswith(("@self", "@coder", "@forge", "~/.hotfix"))
             if is_self:
                 root_real = abs_target if os.path.isdir(abs_target) else os.path.dirname(abs_target)
                 rel_prefix = rel_label if os.path.isdir(abs_target) else os.path.dirname(rel_label)

@@ -486,6 +486,8 @@ def list_forged_versions(home_dir=None, active_root=None):
         h_bin_p = m.get("harness_bin") or os.path.join(folder, "bin", "hotfix-harness")
         if not os.path.isdir(src_pkg):
             continue
+        changed = _collect_forged_changed_paths(folder)
+        last_test = m.get("last_test") if isinstance(m.get("last_test"), dict) else None
         rows.append({
             "id": m.get("id") or entry,
             "version": m.get("version") or entry[len("hotfix-"):],
@@ -498,10 +500,69 @@ def list_forged_versions(home_dir=None, active_root=None):
             "verified": bool(m.get("verified")),
             "summary": m.get("summary") or "",
             "created_at": m.get("created_at") or "",
+            # A fork with zero changed files is a copy of its baseline, not a fix. The count
+            # is reported here so the picker, the identity block, and the activation guard
+            # all read the same number instead of re-deriving the diff. The recorded test
+            # result is summarized to its verdict and change count so a listing stays small.
+            "changed_files_count": len(changed),
+            "last_test_ok": bool(last_test.get("ok")) if last_test else False,
+            "last_test_changed_files_count": len(last_test.get("changed_files") or []) if last_test else None,
             "active": os.path.realpath(src_pkg) == active_real or os.path.realpath(folder) == active_real,
             "forged": True,
         })
     return rows
+
+
+def delete_forged_version(version, home_dir=None, active_root=None):
+    """Remove one forged build directory and record the removal in the forge ledger.
+
+    Only an unverified build may be deleted. A verified build is the evidence behind an
+    activation request, and the active build is the tree a person may be running, so both
+    are refused with a reason rather than removed. Anything that does not resolve to a
+    ``hotfix-<slug>`` directory directly under ``<HOTFIX_HOME>/versions/`` is refused too,
+    which keeps a mistyped label from reaching any other part of the filesystem.
+    """
+    slug = _normalize_version_slug(version)
+    harness_id = "hotfix-%s" % slug
+    vroot = os.path.realpath(versions_root(home_dir=home_dir))
+    target = os.path.realpath(os.path.join(vroot, harness_id))
+    parent = os.path.realpath(os.path.dirname(target))
+    if parent != vroot or os.path.basename(target) != harness_id:
+        return {
+            "ok": False,
+            "id": harness_id,
+            "error": "Refusing to delete %s: it is not a build directory under %s." % (target, vroot),
+        }
+    if not os.path.isdir(target):
+        return {"ok": False, "id": harness_id, "error": "Forged version %r does not exist." % harness_id}
+    if not os.path.isfile(os.path.join(target, "manifest.json")):
+        return {
+            "ok": False,
+            "id": harness_id,
+            "error": "%s has no manifest.json; only forged builds are deleted here." % target,
+        }
+
+    active_real = os.path.realpath(active_root or harness_package_root())
+    rows = {row["id"]: row for row in list_forged_versions(home_dir=home_dir, active_root=active_real)}
+    row = rows.get(harness_id)
+    if row is not None and (row.get("active") or os.path.realpath(row.get("pythonpath") or "") == active_real):
+        return {
+            "ok": False,
+            "id": harness_id,
+            "error": "Refusing to delete %r: it is the active build. Switch back to the built-in "
+                     "harness first." % harness_id,
+        }
+    if row is not None and row.get("verified"):
+        return {
+            "ok": False,
+            "id": harness_id,
+            "error": "Refusing to delete %r: it passed verification and is the record behind an "
+                     "activation. Fork a new version instead of deleting this one." % harness_id,
+        }
+
+    shutil.rmtree(target, ignore_errors=True)
+    _append_forge_ledger(home_dir, {"action": "delete", "id": harness_id})
+    return {"ok": True, "id": harness_id, "path": target}
 
 
 def ensure_forged_harness(version, forge_home=None, source_root=None, refresh=False):
