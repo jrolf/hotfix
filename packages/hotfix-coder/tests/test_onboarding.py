@@ -1222,6 +1222,50 @@ class StudioDefaultTests(unittest.TestCase):
         self.assertIn("FAKE_SHELL args=-l path=%s:" % local_bin, output)
         self.assertNotIn("export PATH", output)
 
+    @unittest.skipUnless(sys.platform == "darwin", "the developer-tools stub only exists on macOS")
+    def test_install_sh_keeps_the_developer_tools_dialog_away_on_a_bare_mac(self):
+        # On a Mac without Command Line Tools, uv's call to install_name_tool hits
+        # Apple's stub and pops an "install developer tools" dialog. The installer
+        # must hand uv a quiet stand-in there, remove it afterwards, and leave a
+        # Mac that has the tools alone.
+        def run_with_xcode_select(exit_code):
+            log_path, env = self._install_env()
+            fake_bin = env["PATH"].split(os.pathsep)[0]
+            with open(os.path.join(fake_bin, "uv"), "w", encoding="utf-8") as handle:
+                handle.write(
+                    "#!/bin/sh\n"
+                    "printf 'install_name_tool=%s\\n' \"$(command -v install_name_tool)\" >> \"$LOG\"\n"
+                    "exit 0\n"
+                )
+            with open(os.path.join(fake_bin, "xcode-select"), "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\nexit %d\n" % exit_code)
+            os.chmod(os.path.join(fake_bin, "xcode-select"), 0o755)
+            scratch = os.path.join(self._root.name, "tmp-%d" % exit_code)
+            os.makedirs(scratch)
+            env["TMPDIR"] = scratch
+            if os.path.exists(log_path):
+                os.remove(log_path)
+            script = os.path.abspath(os.path.join(
+                os.path.dirname(__file__), "..", "..", "..", "site", "install.sh"
+            ))
+            proc = subprocess_run(["sh", script], env=env)
+            with open(log_path, "r", encoding="utf-8") as handle:
+                lines = [line.strip() for line in handle if line.startswith("install_name_tool=")]
+            return proc, lines, scratch
+
+        bare, bare_lines, bare_scratch = run_with_xcode_select(1)
+        self.assertEqual(bare.returncode, 0, bare.stderr + bare.stdout)
+        self.assertTrue(bare_lines)
+        for line in bare_lines:
+            self.assertTrue(line.startswith("install_name_tool=" + bare_scratch), line)
+        self.assertEqual(os.listdir(bare_scratch), [])
+
+        tooled, tooled_lines, tooled_scratch = run_with_xcode_select(0)
+        self.assertEqual(tooled.returncode, 0, tooled.stderr + tooled.stdout)
+        for line in tooled_lines:
+            self.assertNotIn(tooled_scratch, line)
+        self.assertEqual(os.listdir(tooled_scratch), [])
+
     def test_install_sh_without_studio_writes_the_marker(self):
         proc, log = self._run_install("--without-studio", create_tool_python=True)
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)

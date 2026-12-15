@@ -73,6 +73,32 @@ say "Installing ${PACKAGE_NAME} (${os_name} ${arch_name})..."
 
 ensure_local_bin_in_path
 
+# On a Mac without Apple's Command Line Tools, /usr/bin/install_name_tool is a
+# stub that pops an "install command line developer tools" dialog. uv runs
+# install_name_tool from PATH to patch the Python it downloads. That patch only
+# matters when compiling native extensions into this private Python, which
+# Hotfix never does, so a stand-in that succeeds quietly keeps both the dialog
+# and uv's warning away. It lives in this run's own temp folder and is removed
+# before the script hands off or exits.
+DEV_TOOLS_SHIM_DIR=""
+
+remove_dev_tools_shim() {
+    if [ -n "${DEV_TOOLS_SHIM_DIR}" ]; then
+        rm -f "${DEV_TOOLS_SHIM_DIR}/install_name_tool"
+        rmdir "${DEV_TOOLS_SHIM_DIR}" 2>/dev/null || true
+        DEV_TOOLS_SHIM_DIR=""
+    fi
+}
+
+if [ "${os_name}" = "Darwin" ] && ! xcode-select -p >/dev/null 2>&1; then
+    DEV_TOOLS_SHIM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hotfix-install.XXXXXX")"
+    printf '#!/bin/sh\nexit 0\n' > "${DEV_TOOLS_SHIM_DIR}/install_name_tool"
+    chmod 755 "${DEV_TOOLS_SHIM_DIR}/install_name_tool"
+    PATH="${DEV_TOOLS_SHIM_DIR}:${PATH}"
+    export PATH
+    trap remove_dev_tools_shim EXIT
+fi
+
 if ! command -v uv >/dev/null 2>&1; then
     say "Installing uv runtime manager (handles Python ${PYTHON_VERSION} automatically)..."
     UV_PRINT_QUIET=1
@@ -109,6 +135,9 @@ if [ "$WITHOUT_STUDIO" -eq 1 ]; then
     say "Hotfix Studio will stay uninstalled across 'hotfix update'."
 fi
 uv tool update-shell >/dev/null 2>&1 || true
+# Every uv step is done. Remove the stand-in now, because the shell handoff
+# below uses exec, and an EXIT trap never runs across exec.
+remove_dev_tools_shim
 
 target_bin="$HOME/.local/bin/hotfix"
 say ""
