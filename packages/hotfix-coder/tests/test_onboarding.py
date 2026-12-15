@@ -1099,7 +1099,7 @@ class StudioDefaultTests(unittest.TestCase):
     def _install_env(self):
         log_path = os.path.join(self._root.name, "commands.log")
         fake_bin = os.path.join(self._root.name, "fake-bin")
-        os.makedirs(fake_bin)
+        os.makedirs(fake_bin, exist_ok=True)
         uv_path = os.path.join(fake_bin, "uv")
         with open(uv_path, "w", encoding="utf-8") as handle:
             handle.write("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$LOG\"\nexit 0\n")
@@ -1112,11 +1112,19 @@ class StudioDefaultTests(unittest.TestCase):
         env.pop("TFC_HOME", None)
         return log_path, env
 
-    def _run_install(self, *args, create_tool_python=False):
+    def _run_install(self, *args, create_tool_python=False, local_bin_on_path=False):
+        """Run site/install.sh against the temporary HOME and return (proc, uv log).
+
+        ``local_bin_on_path`` controls whether the launching terminal's PATH
+        already searches ``$HOME/.local/bin``, the way a configured machine does.
+        """
         script = os.path.abspath(os.path.join(
             os.path.dirname(__file__), "..", "..", "..", "site", "install.sh"
         ))
         log_path, env = self._install_env()
+        if local_bin_on_path:
+            local_bin = os.path.join(self.user_home, ".local", "bin")
+            env["PATH"] = local_bin + os.pathsep + env["PATH"]
         if create_tool_python:
             tool_python = os.path.join(
                 self.user_home, ".local", "share", "uv", "tools", "hotfix-coder", "bin", "python"
@@ -1149,6 +1157,25 @@ class StudioDefaultTests(unittest.TestCase):
         self.assertFalse(os.path.isfile(os.path.join(self.home_dir, "no-studio")))
         self.assertTrue(os.path.isfile(os.path.join(self.sibling, "keep.txt")))
         self.assertIn("hotfix studio", proc.stdout)
+
+    def test_install_sh_tells_a_fresh_terminal_the_truth_about_path(self):
+        # A fresh Mac: uv just created ~/.local/bin, but the terminal that ran
+        # the installer never searched it. The script must not promise that
+        # 'hotfix' runs on the next line; it must hand over the export line.
+        local_bin = os.path.join(self.user_home, ".local", "bin")
+        os.makedirs(local_bin)
+
+        fresh, _ = self._run_install()
+        self.assertEqual(fresh.returncode, 0, fresh.stderr + fresh.stdout)
+        self.assertNotIn("Next step: run 'hotfix'", fresh.stdout)
+        self.assertIn("this terminal window cannot see 'hotfix' yet", fresh.stdout)
+        self.assertIn('export PATH="$HOME/.local/bin:$PATH"', fresh.stdout)
+        self.assertIn("hotfix studio", fresh.stdout)
+
+        configured, _ = self._run_install(local_bin_on_path=True)
+        self.assertEqual(configured.returncode, 0, configured.stderr + configured.stdout)
+        self.assertIn("Next step: run 'hotfix'", configured.stdout)
+        self.assertNotIn("export PATH", configured.stdout)
 
     def test_install_sh_without_studio_writes_the_marker(self):
         proc, log = self._run_install("--without-studio", create_tool_python=True)

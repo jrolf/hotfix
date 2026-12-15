@@ -4,6 +4,11 @@
 #        curl -fsSL https://hotfixcoder.com/install.sh | sh -s -- --without-studio
 set -eu
 
+# PATH exactly as the person's terminal sees it. ensure_local_bin_in_path below
+# prepends ~/.local/bin to this script's own PATH so it can find uv, so the
+# final "can this window run hotfix yet" check must read this untouched copy.
+ORIGINAL_PATH="${PATH}"
+
 PACKAGE_NAME="hotfix-coder"
 PYTHON_VERSION="3.12"
 WITHOUT_STUDIO=0
@@ -111,7 +116,10 @@ else
     say "Hotfix Coder installation finished."
 fi
 
-case ":${ORIGINAL_PATH:-$PATH}:" in
+# A piped installer runs in a child process and cannot change the PATH of the
+# terminal that launched it. When that terminal does not already search
+# ~/.local/bin, say so plainly instead of promising that 'hotfix' will run.
+case ":${ORIGINAL_PATH}:" in
     *":$HOME/.local/bin:"*)
         if [ "$WITHOUT_STUDIO" -eq 1 ]; then
             say "Next step: run 'hotfix' to connect OpenRouter or a local model server."
@@ -120,12 +128,16 @@ case ":${ORIGINAL_PATH:-$PATH}:" in
         fi
         ;;
     *)
-        say "To use 'hotfix' in this terminal right now, run:"
+        say "One more step: this terminal window cannot see 'hotfix' yet."
+        say "Paste this line once, then run hotfix:"
+        say ""
         say "  export PATH=\"\$HOME/.local/bin:\$PATH\""
-        say "  hotfix"
-        if [ "$WITHOUT_STUDIO" -eq 0 ]; then
-            say "  hotfix studio"
+        say ""
+        if [ "$WITHOUT_STUDIO" -eq 1 ]; then
+            say "Then: hotfix"
+        else
+            say "Then: hotfix   (terminal)   or   hotfix studio   (browser IDE)"
         fi
-        say "(New terminal windows will already have ~/.local/bin on PATH.)"
+        say "New terminal windows find 'hotfix' on their own."
         ;;
 esac
