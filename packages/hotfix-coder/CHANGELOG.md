@@ -1,5 +1,14 @@
 # Changelog (`hotfix-coder`)
 
+## [0.14.5] - 2026-12-15
+
+### Changed
+
+- **Neo V7 first-run setup (`neo_v7/onboarding.py`)**: new installs start on a welcome splash (animated wordmark, Get Started). Language, route, connect, and theme steps sit in one centered, bordered box that fits 80x24 and up, each with a filled main button so every step works by mouse. The Connect step shows the key field, a Connect button, the recommended model with Change model, and Get a key (opens openrouter.ai/keys). A confirmed key retitles the theme step "You're connected" and Start chatting focuses the composer. A stray click outside the box no longer closes setup.
+- **Background key check**: OpenRouter verification runs in a worker with a "Checking..." state and ignores repeat clicks. `openrouter_key_problem` catches empty, shortened (`...`), wrong-prefix, and too-short keys before any network call; a rejected key shows OpenRouter's reason plus what to do; an unreachable OpenRouter offers one retry and then saves the key. Pressing Back during a check drops the late answer.
+
+## [0.14.4] - 2026-12-15
+
 ## [0.14.4] - 2026-12-15
 
 ### Added

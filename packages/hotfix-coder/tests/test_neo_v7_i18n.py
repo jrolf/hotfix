@@ -210,14 +210,6 @@ def test_sheet_translations_match_verbatim():
             "ja": "\u6700\u65b0\u3078\u79fb\u52d5",
             "zh-Hans": "\u8df3\u5230\u6700\u65b0",
         },
-        "Open Workspace": {
-            "es-419": "Empezar",
-            "pt-BR": "Come\u00e7ar",
-            "fr": "Commencer",
-            "de": "Loslegen",
-            "ja": "\u59cb\u3081\u308b",
-            "zh-Hans": "\u5f00\u59cb",
-        },
         "No edits yet": {
             "es-419": "Sin cambios",
             "pt-BR": "Sem altera\u00e7\u00f5es",

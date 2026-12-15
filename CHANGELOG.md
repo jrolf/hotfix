@@ -2,6 +2,18 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [0.14.5] - 2026-12-15
+
+### Changed
+
+- **First-run setup you can click through (`hotfix-coder` 0.14.5)**: a new install opens on the animated Hotfix wordmark with one Get Started button. Every setup step is a centered box with a filled main button (Continue, Connect, Start chatting), so a mouse alone gets from install to the first chat. The Connect step has a clear Connect button next to Enter, a Get a key button that opens openrouter.ai/keys, and the recommended model shown in one line with Change model beside it. After the key is confirmed the box says "Connected" and Start chatting drops straight into the composer.
+- **Key check that explains itself (`hotfix-coder` 0.14.5)**: the OpenRouter check runs in the background with a visible "Checking..." state, so the screen never freezes. Shortened, partial, or empty keys are caught instantly with a message that says what to paste instead, and a rejected key shows the full reason plus how to fix it. If OpenRouter cannot be reached, a second Connect saves the key anyway.
+- **Synchronized workspace release (`hotfix-harness`, `hotfix-studio` 0.14.5)**: aligned package versions to `0.14.5`.
+
+### Fixed
+
+- **Installer on a fresh Mac (`site/install.sh`)**: the final PATH check tells the truth, a watching terminal gets a login shell that finds `hotfix` on the next line, and the Command Line Tools install dialog no longer appears on a Mac without Apple's developer tools.
+
 ## [0.14.4] - 2026-12-15
 
 ### Added

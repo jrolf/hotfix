@@ -1176,14 +1176,19 @@ OnboardingScreen {
     background: rgba(16, 19, 26, 0.88);
 }
 
+OnboardingScreen.-splash {
+    background: $neo-void;
+}
+
+/* Fixed width, centered by OnboardingScreen's align; text inside stays left-aligned. */
 #onb-shell {
     width: 92;
     max-width: 94%;
     height: auto;
     max-height: 90%;
-    padding: 2 3;
+    padding: 1 3;
     background: $neo-surface;
-    border: round $neo-heat-0;
+    border: round $neo-heat-1;
 }
 
 #onb-top {
@@ -1202,8 +1207,10 @@ OnboardingScreen {
     color: $neo-heat-2;
 }
 
+/* OnboardingScreen._fit_body caps the height to the window so a tall step scrolls, not clips. */
 #onb-body {
     height: auto;
+    overflow-y: auto;
 }
 
 #onb-greeting {
@@ -1466,28 +1473,86 @@ ReviewModal .modal-shell-logs {
     margin-top: 1;
 }
 
-#onb-rec-card {
-    height: auto;
-    padding: 1 2;
-    margin: 1 0;
-    background: $neo-raised;
-    border: round $neo-heat-1;
+/* The one obvious next action on a step (Get Started, Connect, Start chatting) is filled. */
+#onb-get-started,
+#onb-lang-continue,
+#onb-connect,
+#onb-done {
+    background: $neo-heat-1;
+    border: round $neo-heat-2;
+    color: $neo-void;
 }
 
-#onb-alt-toggle {
-    width: auto;
-    min-width: 24;
+#onb-get-started:hover,
+#onb-lang-continue:hover,
+#onb-connect:hover,
+#onb-done:hover {
+    background: $neo-heat-2;
+    border: round $neo-heat-3;
+    color: $neo-void;
+}
+
+#onb-connect:disabled {
+    background: $neo-raised;
+    border: round $neo-line;
+    color: $neo-muted;
+}
+
+#onb-wordmark {
+    width: 100%;
+    height: auto;
+    text-align: center;
+    margin: 1 0;
+}
+
+#onb-tagline {
+    width: 100%;
+    text-align: center;
+    color: $neo-paper;
+    text-style: bold;
+}
+
+#onb-splash-note {
+    width: 100%;
+    text-align: center;
+    color: $neo-muted;
+    margin-bottom: 1;
+}
+
+/* Status wraps: an error must be readable to the end, never cut off at the box edge. */
+#onb-status {
+    height: auto;
+    margin: 1 0 0 0;
+}
+
+#onb-model-line {
     height: 1;
-    margin: 0 0 1 0;
+    margin: 1 0 0 0;
+}
+
+#onb-links {
+    height: 1;
+    margin: 1 0 0 0;
+}
+
+.onb-link-btn {
+    width: auto;
+    height: 1;
+    margin-right: 2;
     padding: 0 1;
     border: none;
     background: $neo-raised;
     color: $neo-ice;
 }
 
-#onb-alt-toggle:hover {
+.onb-link-btn:hover {
     background: $neo-lift;
     color: $neo-paper;
+}
+
+#onb-connected {
+    height: 1;
+    margin-bottom: 1;
 }
 
 #onb-alt-panel {
@@ -1503,8 +1568,8 @@ ReviewModal .modal-shell-logs {
 }
 
 #onb-theme-split {
-    height: 16;
-    margin: 1 0;
+    height: 13;
+    margin: 1 0 0 0;
 }
 
 #onb-theme-list {

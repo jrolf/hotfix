@@ -1,5 +1,11 @@
 # Changelog (`hotfix-studio`)
 
+## [0.14.5] - 2026-12-15
+
+### Changed
+
+- Synchronized release `0.14.5` aligned with `hotfix-harness` (`0.14.5`) and `hotfix-coder` (`0.14.5`).
+
 ## [0.14.4] - 2026-12-15
 
 ### Changed

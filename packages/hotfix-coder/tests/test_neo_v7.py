@@ -320,36 +320,573 @@ def test_layered_shift_enter_modifier_probe_and_backslash():
     asyncio.run(_run())
 
 
-def test_onboarding_deepseek_first_and_vertical_theme_preview():
-    """ModelChooser front-loads DeepSeek V4.1 and Theme page previews all 7 themes vertically."""
+# ---------------------------------------------------------------- first-run onboarding
+#
+# Every first-run path a person can take, driven the way they drive it: by mouse click
+# and by keyboard. OpenRouter is stubbed (``_stub_verify``) and every test runs in its own
+# HOTFIX_HOME, so no test touches the network or the real ~/.hotfix.
+
+GOOD_KEY = "sk-or-v1-" + "a" * 64
+RECOMMENDED = "deepseek/deepseek-v4.1-flash-1017"
+REJECTED = {
+    "ok": False,
+    "auth_required": True,
+    "network_error": False,
+    "message": "OpenRouter rejected that key (HTTP 401: User not found.). Check https://openrouter.ai/keys.",
+}
+UNREACHABLE = {
+    "ok": False,
+    "auth_required": False,
+    "network_error": True,
+    "message": "Could not reach OpenRouter (timed out). Check your internet connection.",
+}
+
+
+def _isolate_home(monkeypatch, tmp_path):
+    """Point Hotfix at a throwaway home with no OpenRouter key; return the secrets file path."""
+    monkeypatch.setenv("HOTFIX_HOME", str(tmp_path))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    return tmp_path / "secrets.json"
+
+
+def _stub_verify(monkeypatch, answer=None, delay=0.0):
+    """Replace the OpenRouter handshake with ``answer`` (default: verified); return the call log."""
+    import time
+
+    import hotfix_harness.onboarding as harness_onboarding
+
+    calls = []
+    reply = dict(answer or {"ok": True, "message": "OpenRouter key verified."})
+
+    def fake_verify(provider_id, base_url="", api_key="", timeout=3.0):
+        calls.append(api_key)
+        if delay:
+            time.sleep(delay)
+        return dict(reply)
+
+    monkeypatch.setattr(harness_onboarding, "verify_provider_connection", fake_verify)
+    return calls
+
+
+def _first_run_app():
+    """A brand new install: no saved language and no ready model, so setup opens on the splash."""
     eng = FakeEngine()
+    eng.session.config["language"] = None
+    eng.session.model = ""
+    app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=False, save_settings=lambda data: None)
+    app._needs_onboarding = lambda: True
+    return app, eng
+
+
+async def _wait_for(pilot, predicate, timeout=3.0):
+    """Pause in small steps until ``predicate()`` is true (the key check runs on a thread)."""
+    waited = 0.0
+    while not predicate() and waited < timeout:
+        await pilot.pause(0.05)
+        waited += 0.05
+    assert predicate(), "timed out waiting for the onboarding screen"
+
+
+async def _click_to_connect_step(pilot):
+    """From the splash, click Get Started, Continue, and Connect Cloud API."""
+    await pilot.click("#onb-get-started")
+    await pilot.pause(0.05)
+    await pilot.click("#onb-lang-continue")
+    await pilot.pause(0.05)
+    await pilot.click("#onb-choose-api")
+    await pilot.pause(0.05)
+
+
+def _status_text(app):
+    """Plain text of the Connect step's status line."""
+    return str(app.screen.query_one("#onb-status").render())
+
+
+def test_openrouter_key_problem_catches_copy_mistakes_before_any_network_call():
+    """Empty, shortened, wrong-prefix, and short keys each get their own plain explanation."""
+    from hotfix_coder.neo_v7.onboarding import openrouter_key_problem
+
+    assert openrouter_key_problem(GOOD_KEY) == ""
+    assert openrouter_key_problem("", has_saved_key=True) == ""
+    assert "Paste your OpenRouter API key first" in openrouter_key_problem("")
+    assert "shortened key" in openrouter_key_problem("sk-or-v1-abc...wxyz")
+    assert "start with sk-or-v1-" in openrouter_key_problem("sk-proj-" + "a" * 60)
+    assert "too short" in openrouter_key_problem("sk-or-v1-abc123")
+
+
+def test_first_run_by_mouse_splash_to_first_chat(monkeypatch, tmp_path):
+    """Splash -> Get Started -> language -> Cloud API -> paste + Connect -> Start chatting, all by click."""
+    secrets_path = _isolate_home(monkeypatch, tmp_path)
+    calls = _stub_verify(monkeypatch)
+    app, eng = _first_run_app()
 
     async def _run():
-        app = NeoV7App(engine=eng, skip_onboarding=False)
-        async with app.run_test(size=(144, 42)) as pilot:
+        async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause(0.1)
-            # Launch onboarding explicitly to test route -> model chooser -> theme preview
-            app.push_screen(OnboardingScreen(app._settings, app._preview_palette, engine=eng))
-            await pilot.pause(0.1)
-            await pilot.click("#onb-choose-api")
-            await pilot.pause(0.1)
+            screen = app.screen
+            assert isinstance(screen, OnboardingScreen)
+            assert screen._step == "welcome"
+            assert "Get Started" in str(screen.query_one("#onb-get-started").label)
+            assert str(screen.query_one("#onb-wordmark").render()).strip()
+            assert not screen.query_one("#onb-top").display
 
-            rec_btn = app.screen.query_one("#onb-use-recommended")
-            assert "DeepSeek V4.1" in str(rec_btn.label)
-            alt_panel = app.screen.query_one("#onb-alt-panel")
-            assert alt_panel.has_class("hidden")
-            await pilot.click("#onb-alt-toggle")
-            await pilot.pause(0.05)
-            assert not alt_panel.has_class("hidden")
+            await _click_to_connect_step(pilot)
+            assert screen._step == "config"
+            assert str(screen.query_one("#onb-connect").label) == "Connect"
+            assert "DeepSeek V4.1 (recommended)" in str(screen.query_one("#onb-model-line").render())
 
-            await pilot.click("#onb-use-recommended")
-            await pilot.pause(0.1)
-            assert app.screen._step == "theme"
-            tlist = app.screen.query_one("#onb-theme-list")
+            screen.query_one("#onb-api-key").value = GOOD_KEY
+            await pilot.click("#onb-connect")
+            await _wait_for(pilot, lambda: screen._step == "theme")
+            assert calls == [GOOD_KEY]
+            assert "You're connected" in str(screen.query_one("#onb-title").render())
+            assert "Connected. DeepSeek V4.1 is ready." in str(screen.query_one("#onb-connected").render())
+            assert eng.session.provider == "openrouter"
+            assert eng.session.model == RECOMMENDED
+            assert GOOD_KEY in secrets_path.read_text()
+
+            tlist = screen.query_one("#onb-theme-list")
             assert tlist.option_count == len(PALETTES) == 7
             await pilot.press("down")
             await pilot.pause(0.05)
             assert app.theme == "neov7-slate-neon"
+
+            await pilot.click("#onb-done")
+            await pilot.pause(0.1)
+            assert not isinstance(app.screen, OnboardingScreen)
+            assert app.focused is app.query_one("#neo-composer", NeoComposer)
+
+    asyncio.run(_run())
+
+
+def test_first_run_by_keyboard_paste_and_enter(monkeypatch, tmp_path):
+    """The same path with only Enter and a real paste event (trailing newline and all)."""
+    from textual import events
+
+    _isolate_home(monkeypatch, tmp_path)
+    calls = _stub_verify(monkeypatch)
+    app, eng = _first_run_app()
+
+    async def _run():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.1)
+            screen = app.screen
+            await pilot.press("enter")
+            await pilot.pause(0.05)
+            assert screen._step == "language"
+            await pilot.press("enter")
+            await pilot.pause(0.05)
+            assert screen._step == "route"
+            await pilot.press("enter")
+            await pilot.pause(0.05)
+            assert screen._step == "config"
+
+            key_input = screen.query_one("#onb-api-key")
+            assert app.focused is key_input
+            key_input.post_message(events.Paste(GOOD_KEY + "\n"))
+            await pilot.pause(0.05)
+            await pilot.press("enter")
+            await _wait_for(pilot, lambda: screen._step == "theme")
+            assert calls == [GOOD_KEY]
+
+            await pilot.press("enter")
+            await pilot.pause(0.1)
+            assert not isinstance(app.screen, OnboardingScreen)
+            assert eng.session.model == RECOMMENDED
+            assert app.focused is app.query_one("#neo-composer", NeoComposer)
+
+    asyncio.run(_run())
+
+
+def test_wrong_key_shows_the_whole_error_and_how_to_fix_it(monkeypatch, tmp_path):
+    """A rejected key keeps the person on Connect with a readable, actionable, uncut message."""
+    secrets_path = _isolate_home(monkeypatch, tmp_path)
+    _stub_verify(monkeypatch, REJECTED)
+    app, _eng = _first_run_app()
+
+    async def _run():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.1)
+            screen = app.screen
+            await _click_to_connect_step(pilot)
+            screen.query_one("#onb-api-key").value = "sk-or-v1-" + "b" * 64
+            await pilot.click("#onb-connect")
+            await _wait_for(pilot, lambda: not screen._connecting)
+            await pilot.pause(0.05)
+
+            status = _status_text(app)
+            assert "OpenRouter did not accept this key" in status
+            assert "openrouter.ai/keys and paste the whole thing." in status
+            assert "HTTP 401: User not found." in status
+            assert screen.query_one("#onb-status").region.height >= 3
+            assert screen._step == "config"
+            key_input = screen.query_one("#onb-api-key")
+            assert not key_input.disabled
+            assert app.focused is key_input
+            assert not secrets_path.exists()
+
+    asyncio.run(_run())
+
+
+def test_obvious_copy_mistakes_are_answered_instantly_without_calling_openrouter(monkeypatch, tmp_path):
+    """Blank, shortened (``...``), and wrong-prefix keys never reach the network."""
+    _isolate_home(monkeypatch, tmp_path)
+    calls = _stub_verify(monkeypatch)
+    app, _eng = _first_run_app()
+
+    async def _run():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.1)
+            screen = app.screen
+            await _click_to_connect_step(pilot)
+            cases = [
+                ("", "Paste your OpenRouter API key first"),
+                ("sk-or-v1-abc...wxyz", "shortened key"),
+                ("sk-proj-" + "c" * 60, "start with sk-or-v1-"),
+            ]
+            for value, expected in cases:
+                screen.query_one("#onb-api-key").value = value
+                await pilot.click("#onb-connect")
+                # Past Textual's 0.2 s repeat-click guard so the next case's click counts.
+                await pilot.pause(0.25)
+                assert expected in _status_text(app)
+                assert screen._step == "config"
+            assert calls == []
+
+    asyncio.run(_run())
+
+
+def test_slow_check_shows_checking_and_ignores_repeat_clicks(monkeypatch, tmp_path):
+    """While OpenRouter answers, the box says Checking..., stays responsive, and checks once."""
+    _isolate_home(monkeypatch, tmp_path)
+    calls = _stub_verify(monkeypatch, delay=0.6)
+    app, _eng = _first_run_app()
+
+    async def _run():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.1)
+            screen = app.screen
+            await _click_to_connect_step(pilot)
+            screen.query_one("#onb-api-key").value = GOOD_KEY
+            await pilot.click("#onb-connect")
+            await pilot.pause(0.1)
+
+            connect = screen.query_one("#onb-connect")
+            assert str(connect.label) == "Checking..."
+            assert connect.disabled
+            assert screen.query_one("#onb-api-key").disabled
+            assert "Checking your key with OpenRouter" in _status_text(app)
+            screen._start_connect()
+            await pilot.press("enter")
+
+            await _wait_for(pilot, lambda: screen._step == "theme")
+            assert calls == [GOOD_KEY]
+
+    asyncio.run(_run())
+
+
+def test_back_during_a_check_drops_the_late_answer_and_connect_still_works(monkeypatch, tmp_path):
+    """Back while Checking... never yanks the person forward later, and Connect works on return."""
+    _isolate_home(monkeypatch, tmp_path)
+    calls = _stub_verify(monkeypatch, delay=0.5)
+    app, _eng = _first_run_app()
+
+    async def _run():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.1)
+            screen = app.screen
+            await _click_to_connect_step(pilot)
+            screen.query_one("#onb-api-key").value = GOOD_KEY
+            await pilot.click("#onb-connect")
+            await pilot.pause(0.1)
+            back = [b for b in screen.query(".onb-foot-btn") if b.name == "onb-back"][0]
+            await pilot.click(back)
+            await pilot.pause(0.8)
+            assert screen._step == "route"
+
+            await pilot.click("#onb-choose-api")
+            await pilot.pause(0.05)
+            screen.query_one("#onb-api-key").value = GOOD_KEY
+            await pilot.click("#onb-connect")
+            await _wait_for(pilot, lambda: screen._step == "theme")
+            assert calls == [GOOD_KEY, GOOD_KEY]
+
+    asyncio.run(_run())
+
+
+def test_unreachable_openrouter_offers_one_retry_then_saves_the_key(monkeypatch, tmp_path):
+    """No internet: first Connect explains and keeps the key; the second saves it to check later."""
+    secrets_path = _isolate_home(monkeypatch, tmp_path)
+    _stub_verify(monkeypatch, UNREACHABLE)
+    app, _eng = _first_run_app()
+
+    async def _run():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.1)
+            screen = app.screen
+            await _click_to_connect_step(pilot)
+            screen.query_one("#onb-api-key").value = GOOD_KEY
+            await pilot.click("#onb-connect")
+            await _wait_for(pilot, lambda: "Could not reach OpenRouter" in _status_text(app))
+            assert screen._step == "config"
+            assert not secrets_path.exists()
+
+            # Textual drops a second click on the same button within 0.2 s; a person reads first.
+            await pilot.pause(0.25)
+            await pilot.click("#onb-connect")
+            await _wait_for(pilot, lambda: screen._step == "theme")
+            assert GOOD_KEY in secrets_path.read_text()
+
+    asyncio.run(_run())
+
+
+def test_change_model_then_connect_uses_the_picked_model(monkeypatch, tmp_path):
+    """Change model opens the list; a click picks a model and Connect then uses it."""
+    _isolate_home(monkeypatch, tmp_path)
+    _stub_verify(monkeypatch)
+    app, eng = _first_run_app()
+
+    async def _run():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.1)
+            screen = app.screen
+            await _click_to_connect_step(pilot)
+            panel = screen.query_one("#onb-alt-panel")
+            assert panel.has_class("hidden")
+            await pilot.click("#onb-alt-toggle")
+            await pilot.pause(0.05)
+            assert not panel.has_class("hidden")
+
+            screen.query_one("#onb-or-custom").value = "anthropic/claude-sonnet-5.5"
+            screen.query_one("#onb-or-custom").focus()
+            await pilot.press("enter")
+            await pilot.pause(0.05)
+            assert panel.has_class("hidden")
+            assert "claude-sonnet-5.5" in str(screen.query_one("#onb-model-line").render())
+
+            screen.query_one("#onb-api-key").value = GOOD_KEY
+            await pilot.click("#onb-connect")
+            await _wait_for(pilot, lambda: screen._step == "theme")
+            assert eng.session.model == "anthropic/claude-sonnet-5.5"
+
+    asyncio.run(_run())
+
+
+def test_local_server_route_by_clicking_the_card(monkeypatch, tmp_path):
+    """Clicking anywhere on the Local Server card opens it; Verify & Connect reaches the last step."""
+    import hotfix_harness.config as harness_config
+    import hotfix_harness.onboarding as harness_onboarding
+
+    _isolate_home(monkeypatch, tmp_path)
+    _stub_verify(monkeypatch, {"ok": True, "message": "Connected."})
+    monkeypatch.setattr(
+        harness_onboarding,
+        "list_local_provider_options",
+        lambda **kwargs: [{"provider": "mlx", "label": "MLX", "base_url": "http://localhost:8741/v1", "models": ["qwen4"], "running": True}],
+    )
+    monkeypatch.setattr(harness_config, "assert_policy_safe_provider", lambda *args, **kwargs: None)
+    app, eng = _first_run_app()
+
+    async def _run():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.1)
+            screen = app.screen
+            await pilot.click("#onb-get-started")
+            await pilot.pause(0.05)
+            await pilot.click("#onb-lang-continue")
+            await pilot.pause(0.05)
+            # The card's kicker text, not its button: the whole card is a click target.
+            await pilot.click("#onb-local-card", offset=(4, 1))
+            await pilot.pause(0.05)
+            assert screen._step == "config"
+            assert screen._route == "local"
+
+            await pilot.click("#onb-save-local")
+            await _wait_for(pilot, lambda: screen._step == "theme")
+            assert "Connected. qwen4 is ready." in str(screen.query_one("#onb-connected").render())
+            assert eng.session.provider == "mlx"
+
+    asyncio.run(_run())
+
+
+def test_skip_for_now_and_escape_leave_setup(monkeypatch, tmp_path):
+    """Skip for now (a click) and Esc (a key) both close setup without connecting."""
+    _isolate_home(monkeypatch, tmp_path)
+    calls = _stub_verify(monkeypatch)
+
+    async def _run():
+        app, _eng = _first_run_app()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.1)
+            await pilot.click("#onb-get-started")
+            await pilot.pause(0.05)
+            await pilot.click("#onb-lang-continue")
+            await pilot.pause(0.05)
+            skip = [b for b in app.screen.query(".onb-foot-btn") if b.name == "onb-skip"][0]
+            await pilot.click(skip)
+            await pilot.pause(0.05)
+            assert not isinstance(app.screen, OnboardingScreen)
+
+        app2, _eng2 = _first_run_app()
+        async with app2.run_test(size=(120, 40)) as pilot2:
+            await pilot2.pause(0.1)
+            assert isinstance(app2.screen, OnboardingScreen)
+            await pilot2.press("escape")
+            await pilot2.pause(0.05)
+            assert not isinstance(app2.screen, OnboardingScreen)
+        assert calls == []
+
+    asyncio.run(_run())
+
+
+def test_stray_click_outside_the_box_keeps_setup_open(monkeypatch, tmp_path):
+    """A click on the dimmed backdrop never throws away setup (other modals still close on it)."""
+    _isolate_home(monkeypatch, tmp_path)
+    _stub_verify(monkeypatch)
+    app, _eng = _first_run_app()
+
+    async def _run():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.1)
+            await pilot.click(offset=(1, 1))
+            await pilot.pause(0.05)
+            assert isinstance(app.screen, OnboardingScreen)
+            await _click_to_connect_step(pilot)
+            await pilot.click(offset=(118, 38))
+            await pilot.pause(0.05)
+            assert isinstance(app.screen, OnboardingScreen)
+            assert app.screen._step == "config"
+
+    asyncio.run(_run())
+
+
+def test_add_connection_from_settings_connects_and_closes(monkeypatch, tmp_path):
+    """Reopened from Settings, Connect saves the key and closes straight back to the workspace."""
+    secrets_path = _isolate_home(monkeypatch, tmp_path)
+    _stub_verify(monkeypatch)
+    eng = FakeEngine()
+
+    async def _run():
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.05)
+            app.open_add_connection()
+            await pilot.pause(0.1)
+            screen = app.screen
+            assert isinstance(screen, OnboardingScreen)
+            assert screen._step == "config"
+            screen.query_one("#onb-api-key").value = GOOD_KEY
+            await pilot.click("#onb-connect")
+            await _wait_for(pilot, lambda: not isinstance(app.screen, OnboardingScreen))
+            assert GOOD_KEY in secrets_path.read_text()
+            assert eng.session.model == RECOMMENDED
+
+    asyncio.run(_run())
+
+
+def test_live_first_run_with_a_real_openrouter_key(monkeypatch, tmp_path):
+    """Opt-in live run: the real engine, the real OpenRouter check, and a real first reply.
+
+    Skipped unless ``HOTFIX_LIVE_ONBOARDING=1`` and ``OPENROUTER_API_KEY`` are set. The key
+    is pasted into the setup box like a person would, saved into a throwaway HOTFIX_HOME,
+    and then the first message must come back from the model using that saved key. The
+    key is never printed: checks on it are reduced to booleans before asserting.
+    """
+    import os
+
+    import pytest
+
+    key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if os.environ.get("HOTFIX_LIVE_ONBOARDING") != "1" or not key:
+        pytest.skip("live run: set HOTFIX_LIVE_ONBOARDING=1 and OPENROUTER_API_KEY")
+
+    from textual import events
+
+    from hotfix_harness.config import load_config
+    from hotfix_harness.conversation import INTERACTIVE_CONFIG, SessionEngine
+    from hotfix_harness.session_factory import build_session
+
+    secrets_path = _isolate_home(monkeypatch, tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    config = load_config(cwd=str(workspace), overrides=dict(INTERACTIVE_CONFIG))
+    engine = SessionEngine(build_session(cwd=str(workspace), config=config), sessions_dir=str(tmp_path / "sessions"))
+    app = NeoV7App(engine=engine, settings={"motion": "off"}, skip_onboarding=False, save_settings=lambda data: None)
+
+    def assistant_reply():
+        for msg in engine.visible_messages() or []:
+            if msg.get("role") == "assistant" and str(msg.get("content") or "").strip():
+                return str(msg["content"])
+        return ""
+
+    async def _run():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.5)
+            screen = app.screen
+            assert isinstance(screen, OnboardingScreen)
+            assert screen._step == "welcome"
+            await _click_to_connect_step(pilot)
+            screen.query_one("#onb-api-key").post_message(events.Paste(key + "\n"))
+            await pilot.pause(0.1)
+            await pilot.click("#onb-connect")
+            await _wait_for(pilot, lambda: screen._step == "theme", timeout=20.0)
+            saved = key in secrets_path.read_text()
+            assert saved
+
+            # Let the new step lay out before clicking it, as a person sees it before clicking.
+            await pilot.pause(0.3)
+            await pilot.click("#onb-done")
+            await pilot.pause(0.2)
+            composer = app.query_one("#neo-composer", NeoComposer)
+            assert app.focused is composer
+            composer.insert("Reply with exactly these three words: hello from hotfix")
+            await pilot.press("enter")
+            await _wait_for(pilot, lambda: bool(assistant_reply()) and not engine.is_running(), timeout=180.0)
+            assert "hello" in assistant_reply().lower()
+
+    asyncio.run(_run())
+
+
+def test_setup_box_is_centered_and_fits_at_common_terminal_sizes(monkeypatch, tmp_path):
+    """The box is centered (both axes) and inside the window on the splash, Connect, and last step."""
+    _isolate_home(monkeypatch, tmp_path)
+    _stub_verify(monkeypatch)
+
+    def assert_centered_and_visible(app, size, must_see):
+        width, height = size
+        shell = app.screen.query_one("#onb-shell").region
+        left = shell.x
+        right = width - (shell.x + shell.width)
+        top = shell.y
+        bottom = height - (shell.y + shell.height)
+        assert abs(left - right) <= 1, (size, shell)
+        assert abs(top - bottom) <= 1, (size, shell)
+        assert left >= 0 and right >= 0 and top >= 0 and bottom >= 0, (size, shell)
+        # The main button is fully on screen and inside the box, not scrolled or clipped away.
+        button = app.screen.query_one(must_see).region
+        assert button.height == 3, (size, must_see, button)
+        assert shell.contains_region(button), (size, must_see, button, shell)
+
+    async def _run():
+        for size in [(80, 24), (120, 40), (220, 60)]:
+            app, _eng = _first_run_app()
+            async with app.run_test(size=size) as pilot:
+                await pilot.pause(0.1)
+                assert_centered_and_visible(app, size, "#onb-get-started")
+                await pilot.click("#onb-get-started")
+                await pilot.pause(0.1)
+                assert_centered_and_visible(app, size, "#onb-lang-continue")
+                await pilot.click("#onb-lang-continue")
+                await pilot.pause(0.05)
+                await pilot.click("#onb-choose-api")
+                await pilot.pause(0.05)
+                assert_centered_and_visible(app, size, "#onb-connect")
+                app.screen.query_one("#onb-api-key").value = GOOD_KEY
+                await pilot.click("#onb-connect")
+                await _wait_for(pilot, lambda: app.screen._step == "theme")
+                await pilot.pause(0.05)
+                assert_centered_and_visible(app, size, "#onb-done")
 
     asyncio.run(_run())
 

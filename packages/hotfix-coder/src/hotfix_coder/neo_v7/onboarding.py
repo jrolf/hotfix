@@ -1,4 +1,4 @@
-"""Three-step onboarding, DeepSeek-first ModelChooser, Theme previewer, EmptyState, and ReviewModal for Neo V7."""
+"""First-run onboarding (splash, language, route, connect, theme), the welcome forge, and pickers for Neo V7."""
 
 import os
 
@@ -72,7 +72,43 @@ def _format_price_from_catalog(model_id, catalog):
                 return "$%.2f / $%.2f per M" % (float(inp), float(out))
             if entry.get("price"):
                 return str(entry["price"])
-    return "Catalog pricing"
+    # Unknown price: say nothing rather than a vague placeholder next to every model.
+    return ""
+
+
+# Where a person creates an OpenRouter key; the Connect step links here.
+OPENROUTER_KEYS_URL = "https://openrouter.ai/keys"
+
+# A real OpenRouter key is about 73 characters; anything under this is a partial copy.
+_MIN_OPENROUTER_KEY_LENGTH = 40
+
+
+def openrouter_key_problem(key, has_saved_key=False):
+    """Return a plain explanation of what is wrong with a pasted OpenRouter ``key``, or ``""``.
+
+    This runs before any network call so the common copy mistakes get an instant,
+    specific answer instead of a generic HTTP 401 from OpenRouter. ``key`` should
+    already have its whitespace removed. An empty ``key`` is fine when
+    ``has_saved_key`` is true (the person keeps the key they saved earlier).
+
+    Example: ``openrouter_key_problem("sk-or-v1-abc...xyz")`` explains that this is
+    the shortened key from OpenRouter's key list, not the full key.
+    """
+    if not key:
+        if has_saved_key:
+            return ""
+        return t("Paste your OpenRouter API key first. You can create one at openrouter.ai/keys.")
+    # OpenRouter's key list shows keys shortened with "..."; only creation shows the full key.
+    if "..." in key or "\u2026" in key:
+        return t(
+            "That looks like the shortened key from OpenRouter's key list. OpenRouter shows "
+            "the full key only once, when you create it. Create a new key and paste the whole thing."
+        )
+    if not key.startswith("sk-or-"):
+        return t("OpenRouter keys start with sk-or-v1-. Check that you copied the whole key.")
+    if len(key) < _MIN_OPENROUTER_KEY_LENGTH:
+        return t("That key looks too short. Copy the whole key from OpenRouter and paste it again.")
+    return ""
 
 
 def render_theme_preview(palette_name):
@@ -102,7 +138,21 @@ def render_theme_preview(palette_name):
 
 
 class OnboardingScreen(CenteredModal):
-    """Multi-step setup wizard: Language -> Route -> ModelChooser/Config -> Theme."""
+    """Setup wizard: Splash -> Language -> Route -> Connect -> Theme, in one centered box.
+
+    ``start_step`` picks the entry point:
+
+    - ``"welcome"``: a brand new install. The animated wordmark with one "Get Started"
+      button, then every step below.
+    - ``"language"``: language only or language first (``language_only`` decides).
+    - ``"route"``: an existing install that lost its model connection.
+    - ``"config"`` with ``single_purpose``: "Add connection" from Settings; it closes as
+      soon as the connection is saved.
+
+    Every action on every step is a clickable button or list row, and Enter does the
+    same as the main button. The OpenRouter key check runs on a worker thread so the box
+    keeps painting (a visible "Checking..." state) while OpenRouter answers.
+    """
 
     BINDINGS = [
         Binding("escape", "skip_onboarding", "Close", priority=True),
@@ -124,20 +174,31 @@ class OnboardingScreen(CenteredModal):
         self._on_language_preview = on_language_preview
         self._engine = engine
         self._step = start_step
-        self._started_at_language = start_step == "language"
+        # The splash always leads into the language step, so both count as "started at language".
+        self._started_at_language = start_step in ("welcome", "language")
         self._single_purpose = bool(single_purpose)
         self._language_only = bool(language_only)
         self._selected_language = normalize_language(settings.get("language")) or detect_system_language()
         self._greeting_index = 0
         self._greeting_timer = None
+        self._ember_timer = None
+        self._ember_phase = 0.0
         self._route = "api"
         self._provider = API_PROVIDERS[0]
         self._catalog = _catalog_models(engine)
         self._model_id = _recommended_model_id()
+        # The model the Connect button will use; "Change model" edits this before connecting.
+        self._chosen_model = _recommended_model_id()
         self._local_options = []
         self._selected_palette = settings.get("palette", "crimson")
         self._alt_expanded = False
         self._allow_offline = False
+        # True while the key check worker is out; repeat clicks and Enter are ignored.
+        self._connecting = False
+        # Bumped on every step rebuild; a check that answers after the person moved on is dropped.
+        self._connect_attempt = 0
+        # Set after a verified connection; the theme step then opens with "You're connected".
+        self._connected_note = ""
 
     def compose(self):
         """Compose header, step dots, dynamic body container, hints, and footer."""
@@ -150,22 +211,56 @@ class OnboardingScreen(CenteredModal):
             yield Horizontal(id="onb-footer")
 
     def on_mount(self):
-        """Render the initial step."""
+        """Render the initial step and fade the box in."""
         super().on_mount()
+        if self._motion == "full":
+            shell = self.query_one("#onb-shell")
+            shell.styles.opacity = 0.0
+            shell.styles.animate("opacity", value=1.0, duration=0.25)
         self._render_step()
 
     def on_unmount(self):
-        """Stop the greeting cycle timer when the modal closes."""
+        """Stop the greeting and ember timers when the modal closes."""
         self._stop_greeting_timer()
 
+    def on_resize(self, event):
+        """Re-fit the splash wordmark to the new window size."""
+        if self._step == "welcome":
+            self._paint_splash()
+        self._fit_body()
+
+    def on_click(self, event):
+        """Keep setup open on stray clicks and make each route card clickable as a whole.
+
+        ``CenteredModal`` closes on a backdrop click. During setup one stray click must
+        never throw away the steps a person already went through, so the base handler is
+        suppressed. Buttons stop their own clicks, so a click that reaches here on the
+        route step landed on a card's text or padding and picks that card.
+        """
+        event.prevent_default()
+        if self._step != "route":
+            return
+        widget = event.widget
+        while widget is not None and widget is not self:
+            if widget.id == "onb-api-card":
+                self._choose_route("api")
+                return
+            if widget.id == "onb-local-card":
+                self._choose_route("local")
+                return
+            widget = widget.parent
+
     def _stop_greeting_timer(self):
-        """Cancel the active greeting rotation timer if running."""
-        if self._greeting_timer is not None:
+        """Cancel the greeting rotation and splash ember timers if running."""
+        for name in ("_greeting_timer", "_ember_timer"):
+            timer = getattr(self, name)
+            if timer is None:
+                continue
             try:
-                self._greeting_timer.stop()
+                timer.stop()
             except Exception:
                 pass
-            self._greeting_timer = None
+            setattr(self, name, None)
 
     def _advance_greeting(self):
         """Fade to the next language greeting in ``LANGUAGES`` when on the language step."""
@@ -188,7 +283,7 @@ class OnboardingScreen(CenteredModal):
         greeting_widget.styles.animate("opacity", value=0.0, duration=0.3, on_complete=_swap_and_fade_in)
 
     def _step_number(self):
-        """Return 1-based step index."""
+        """Return the 1-based step index for the dots; the splash is not a numbered step."""
         order = ["language", "route", "config", "theme"] if self._started_at_language else ["route", "config", "theme"]
         if self._step in order:
             return order.index(self._step) + 1
@@ -208,8 +303,47 @@ class OnboardingScreen(CenteredModal):
         return payload
 
     def _render_step(self):
+        """Rebuild the current step, then dress the title and fit the body to the window."""
+        self._build_step()
+        title = self.query_one("#onb-title", Static)
+        plain = str(title.render())
+        if plain:
+            title.update(gradient_text(plain, BRAND_GRADIENT, bold=True))
+        self._fit_body()
+
+    def _fit_body(self):
+        """Cap the body height so the box never outgrows the window; a tall step scrolls inside.
+
+        The box itself is capped at 90% of the window. Everything in it that is not the
+        body takes ten rows: border 2, padding 2, title row 1 + margin 1, hints 1 +
+        margin 1, footer 1 + margin 1. The splash has no title row or footer (six rows).
+        The body gets the rest and scrolls (``overflow-y: auto``) when a step needs more.
+        """
+        if not self.size.height:
+            return
+        chrome = 10 if self._step != "welcome" else 6
+        budget = max(int(self.size.height * 0.9) - chrome, 6)
+        self.query_one("#onb-body").styles.max_height = budget
+        # The theme step's last row is Start chatting; the theme list gives up rows so that
+        # button stays on screen. Eight rows are the note, label, split margin, and button.
+        for split in self.query("#onb-theme-split"):
+            split.styles.height = max(3, min(13, budget - 8))
+        # Same for the language step's Continue. The greeting (five rows) is decoration and
+        # steps aside on a short window; the prompt and button take seven more rows.
+        show_greeting = budget >= 18
+        for greeting in self.query("#onb-greeting"):
+            greeting.display = show_greeting
+        for lang_list in self.query("#onb-language-list"):
+            lang_list.styles.max_height = max(3, min(9, budget - (12 if show_greeting else 7)))
+
+    def _build_step(self):
         """Rebuild body, step dots, hints, and footer for ``self._step``."""
         self._stop_greeting_timer()
+        # Any rebuild replaces the Connect widgets, so a key check still in flight is stale
+        # (``_after_verify`` drops it) and the offline retry offer starts over.
+        self._connect_attempt += 1
+        self._connecting = False
+        self._allow_offline = False
         pal = get_palette(self._selected_palette)
         step_num = self._step_number()
         dots = Text()
@@ -228,11 +362,20 @@ class OnboardingScreen(CenteredModal):
         footer = self.query_one("#onb-footer", Horizontal)
         body.remove_children()
         footer.remove_children()
+        # The splash is the artwork alone; the title row and footer belong to the real steps.
+        # Its backdrop is solid (``-splash``) so the workspace's own wordmark does not show through.
+        self.query_one("#onb-top").display = self._step != "welcome"
+        footer.display = self._step != "welcome"
+        self.set_class(self._step == "welcome", "-splash")
+
+        if self._step == "welcome":
+            self._render_welcome_step(body, hints)
+            return
 
         if self._step == "language":
             title.update("Hotfix Coder")
             self._render_language_step(body, hints)
-            footer.mount(Button(t("Continue"), id="onb-lang-continue", classes="onb-foot-btn"))
+            body.mount(Button(t("Continue"), id="onb-lang-continue", classes="onb-primary-btn"))
             if not self._language_only:
                 footer.mount(Button(t("Skip for now"), name="onb-skip", classes="onb-foot-btn"))
             return
@@ -252,10 +395,47 @@ class OnboardingScreen(CenteredModal):
             footer.mount(Button(t("Skip for now") if not self._single_purpose else t("Cancel"), name="onb-skip", classes="onb-foot-btn"))
             return
 
-        title.update(t("Choose Your Theme"))
+        title.update(t("You're connected") if self._connected_note else t("Choose Your Theme"))
         self._render_theme_step(body, hints)
         footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
-        footer.mount(Button(t("Open Workspace"), name="onb-done", classes="onb-foot-btn"))
+
+    def _render_welcome_step(self, body, hints):
+        """Render the splash: the animated ember wordmark, a tagline, and one Get Started button."""
+        body.mount(Static("", id="onb-wordmark"))
+        body.mount(Static("Patch fast. Ship clean.", id="onb-tagline"))
+        body.mount(Static(t("Setup takes about a minute."), id="onb-splash-note"))
+        body.mount(Button(t("Get Started"), id="onb-get-started", classes="onb-primary-btn"))
+        hints.update(t("Enter get started") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
+        self._ember_phase = 0.0
+        self.call_after_refresh(self._paint_splash)
+        if self._motion != "off":
+            self._ember_timer = self.set_interval(0.12, self._tick_ember)
+        self.call_after_refresh(lambda: self.query_one("#onb-get-started", Button).focus())
+
+    def _tick_ember(self):
+        """Advance the splash ember so heat travels across the wordmark (same pace as the forge)."""
+        if self._step != "welcome" or not self.is_attached:
+            self._stop_greeting_timer()
+            return
+        self._ember_phase = (self._ember_phase + 0.09) % 1.0
+        self._paint_splash()
+
+    def _paint_splash(self):
+        """Draw the richest wordmark variant that fits inside the box at the current size.
+
+        The row budget is the box's 90% height cap minus everything on the splash that is
+        not the wordmark (six rows of box chrome from ``_fit_body`` plus nine on the
+        splash: wordmark margins, tagline, note, button), so a short terminal gets the
+        compact mark instead of a box that overflows.
+        """
+        marks = list(self.query("#onb-wordmark"))
+        if not marks:
+            return
+        body = self.query_one("#onb-body")
+        width = int(body.content_size.width or 80)
+        rows = int(self.size.height * 0.9) - 15
+        lines = choose_wordmark(width, max(rows, 1))
+        marks[0].update(render_wordmark(lines, stops=BRAND_GRADIENT, phase=self._ember_phase))
 
     def _render_language_step(self, body, hints):
         """Render the animated greeting and native-name language picker."""
@@ -304,33 +484,29 @@ class OnboardingScreen(CenteredModal):
         self.call_after_refresh(lambda: self.query_one("#onb-choose-api", Button).focus())
 
     def _render_config_step(self, body, hints):
-        """Render Tier 2: DeepSeek-first ModelChooser for Cloud API, or auto-detect for Local."""
+        """Render the Connect step: paste key + Connect for the Cloud API, or the local server form.
+
+        Cloud API layout, top to bottom, so the eye lands on the one thing to do:
+        the key field, the Connect button right under it, the status (checking, error,
+        or how to fix it), the model that will be used, then the secondary links
+        ("Get a key", "Change model") and the hidden model list.
+        """
         if self._route == "api":
-            rec_id = _recommended_model_id()
-            rec_price = _format_price_from_catalog(rec_id, self._catalog)
-            existing_key = bool(os.environ.get("OPENROUTER_API_KEY", "").strip())
-
-            rec_card = Vertical(id="onb-rec-card")
-            body.mount(rec_card)
-            rec_card.mount(Static(t("RECOMMENDED MODEL"), classes="onb-card-kicker"))
-            rec_card.mount(Static("DeepSeek V4.1  (%s)" % short_model_name(rec_id), classes="onb-card-name"))
-            rec_card.mount(
-                Static(
-                    t("Best results of the models we tested, and very inexpensive (%(price)s).", price=rec_price),
-                    classes="onb-card-copy",
-                )
-            )
-            rec_card.mount(Button(t("Use DeepSeek V4.1"), id="onb-use-recommended", classes="onb-primary-btn"))
-
+            body.mount(Static(t("Paste your OpenRouter API key, then click Connect."), classes="rail-row"))
             key_placeholder = (
-                t("OpenRouter API key already set (leave blank to keep) or paste sk-or-...")
-                if existing_key
-                else t("Paste OpenRouter API key (sk-or-...)")
+                t("Key already saved. Leave blank to keep it, or paste a new one.")
+                if self._has_saved_openrouter_key()
+                else t("Paste your key here (it starts with sk-or-v1-)")
             )
             body.mount(Input(placeholder=key_placeholder, password=True, id="onb-api-key", classes="onb-input"))
+            body.mount(Button(t("Connect"), id="onb-connect", classes="onb-primary-btn"))
+            body.mount(Static("", id="onb-status"))
+            body.mount(Static(self._model_line(), id="onb-model-line"))
 
-            toggle_lbl = (t("Hide other models") + " " + GLYPHS["caret"]) if self._alt_expanded else (t("Pick a different model") + " " + GLYPHS["caret"])
-            body.mount(Button(toggle_lbl, id="onb-alt-toggle"))
+            links = Horizontal(id="onb-links")
+            body.mount(links)
+            links.mount(Button(t("Get a key at openrouter.ai/keys"), id="onb-get-key", classes="onb-link-btn"))
+            links.mount(Button(self._alt_toggle_label(), id="onb-alt-toggle", classes="onb-link-btn"))
 
             alt_cls = "" if self._alt_expanded else "hidden"
             alt_panel = Vertical(id="onb-alt-panel", classes=alt_cls)
@@ -338,8 +514,11 @@ class OnboardingScreen(CenteredModal):
             alt_list = OptionList(id="onb-or-list", classes="modal-options")
             alt_panel.mount(alt_list)
             for item in self._shortlist_models():
+                label = short_model_name(item["id"])
                 price = _format_price_from_catalog(item["id"], self._catalog)
-                alt_list.add_option(Option("%s   (%s)" % (short_model_name(item["id"]), price), id=item["id"]))
+                if price:
+                    label = "%s   (%s)" % (label, price)
+                alt_list.add_option(Option(label, id=item["id"]))
             alt_panel.mount(
                 Input(
                     placeholder=t("Or enter any OpenRouter model id (e.g. openai/gpt-5.4)"),
@@ -347,8 +526,7 @@ class OnboardingScreen(CenteredModal):
                     classes="onb-input",
                 )
             )
-            body.mount(Static("", id="onb-status", classes="rail-muted"))
-            hints.update(t("Enter connect DeepSeek V4.1") + "  " + GLYPHS["dot"] + "  " + t("Click 'Pick a different model' for others"))
+            hints.update(t("Enter connect") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
             self.call_after_refresh(lambda: self.query_one("#onb-api-key", Input).focus())
             return
 
@@ -404,7 +582,17 @@ class OnboardingScreen(CenteredModal):
             return [{"provider": p["id"], "label": p["label"], "base_url": "http://localhost:%d/v1" % p["port"], "models": []} for p in LOCAL_PROVIDERS]
 
     def _render_theme_step(self, body, hints):
-        """Render Tier 3: Vertical Theme list with instant highlight preview + sample pane."""
+        """Render the last step: the connected note, theme list with live preview, and Start chatting.
+
+        After a verified connection this is the "You're connected" screen. Picking a theme
+        is optional; the one big button (or Enter on the list) closes setup and puts the
+        cursor in the composer, ready for the first message.
+        """
+        if self._connected_note:
+            pal = get_palette(self._selected_palette)
+            note = Text(GLYPHS["bullet_done"] + " ", style=pal["ok"])
+            note.append(self._connected_note, style="bold " + pal["ok"])
+            body.mount(Static(note, id="onb-connected"))
         body.mount(Static(t("Select a Theme (Up/Down previews live):"), classes="rail-row"))
         split = Horizontal(id="onb-theme-split")
         body.mount(split)
@@ -420,62 +608,203 @@ class OnboardingScreen(CenteredModal):
 
         preview = Static(render_theme_preview(self._selected_palette), id="onb-theme-preview")
         split.mount(preview)
+        body.mount(Button(t("Start chatting"), id="onb-done", classes="onb-primary-btn"))
 
-        hints.update(t("Up/Down preview theme") + "  " + GLYPHS["dot"] + "  " + t("Enter open workspace"))
+        hints.update(t("Up/Down preview theme") + "  " + GLYPHS["dot"] + "  " + t("Enter start chatting"))
         self.call_after_refresh(lambda: self.query_one("#onb-theme-list", OptionList).focus())
 
-    def _set_status(self, message, kind="muted"):
-        """Update ``#onb-status`` if present."""
-        for st in self.query("#onb-status"):
-            pal = get_palette(self._selected_palette)
-            color = pal["error"] if kind == "err" else (pal["warn"] if kind == "warn" else pal["muted"])
-            st.update(Text(str(message), style=color))
+    def _set_status(self, message, kind="muted", detail=""):
+        """Show ``message`` in ``#onb-status``, wrapped over as many lines as it needs.
 
-    def _connect_openrouter(self, chosen_model):
-        """Validate/save OpenRouter key and set ``chosen_model`` on ``self._engine``."""
+        ``kind`` is ``muted``, ``ok``, ``warn``, or ``err``. ``detail`` (optional) is the
+        raw reason from the server, shown dimmer on its own line under the plain message.
+        """
+        pal = get_palette(self._selected_palette)
+        colors = {"err": pal["error"], "warn": pal["warn"], "ok": pal["ok"]}
+        text = Text(str(message), style=colors.get(kind, pal["muted"]))
+        if detail:
+            text.append("\n" + str(detail), style=pal["faint"])
+        for st in self.query("#onb-status"):
+            st.update(text)
+            if kind in ("err", "warn"):
+                # On a short window the message can sit below the fold; bring it into view.
+                self.call_after_refresh(st.scroll_visible, animate=False)
+
+    def _has_saved_openrouter_key(self):
+        """Return True when an OpenRouter key is already saved (secrets.json, env, or workspace .env).
+
+        The Keychain is skipped on purpose: asking it can raise a macOS permission dialog,
+        and this check only decides whether a blank key field is allowed.
+        """
+        try:
+            from hotfix_harness.sovereignty.secrets import get_secret
+
+            return bool(get_secret("OPENROUTER_API_KEY", check_keychain=False).strip())
+        except Exception:
+            return bool(os.environ.get("OPENROUTER_API_KEY", "").strip())
+
+    def _model_line(self):
+        """Return the muted "Model: ..." line naming what Connect will use."""
+        pal = get_palette(self._selected_palette)
+        if self._chosen_model == _recommended_model_id():
+            name = t("DeepSeek V4.1 (recommended)")
+        else:
+            name = short_model_name(self._chosen_model)
+        price = _format_price_from_catalog(self._chosen_model, self._catalog)
+        line = Text()
+        line.append(t("Model:") + " ", style=pal["faint"])
+        line.append(name, style=pal["body"])
+        if price:
+            line.append("   " + price, style=pal["faint"])
+        return line
+
+    def _alt_toggle_label(self):
+        """Label for the button that shows or hides the other-model list."""
+        if self._alt_expanded:
+            return t("Hide models") + " " + GLYPHS["caret"]
+        return t("Change model") + " " + GLYPHS["caret"]
+
+    def _choose_model(self, model_id):
+        """Make ``model_id`` the model Connect will use, fold the list away, and return to the key."""
+        self._chosen_model = str(model_id)
+        self._alt_expanded = False
+        for panel in self.query("#onb-alt-panel"):
+            panel.add_class("hidden")
+        for btn in self.query("#onb-alt-toggle"):
+            btn.label = self._alt_toggle_label()
+        for line in self.query("#onb-model-line"):
+            line.update(self._model_line())
+        for inp in self.query("#onb-api-key"):
+            inp.focus()
+
+    def _set_connecting(self, busy):
+        """Lock the key field and Connect button while the check runs, and say so."""
+        self._connecting = bool(busy)
+        for inp in self.query("#onb-api-key"):
+            inp.disabled = self._connecting
+        for btn in self.query("#onb-connect"):
+            btn.disabled = self._connecting
+            btn.label = t("Checking...") if self._connecting else t("Connect")
+        if self._connecting:
+            self._set_status(t("Checking your key with OpenRouter..."))
+
+    def _start_connect(self):
+        """Connect OpenRouter with the pasted key; the Connect button and Enter both land here.
+
+        Obvious copy mistakes are answered instantly by ``openrouter_key_problem``. A key
+        that looks right is checked against OpenRouter on a worker thread, so the box keeps
+        painting "Checking..." instead of freezing; ``_after_verify`` picks up the answer.
+        A blank field with a key already saved just switches the model.
+        """
+        if self._connecting:
+            return
         raw_key = ""
         for inp in self.query("#onb-api-key"):
-            raw_key = inp.value.strip()
+            # Pasting can drag along a trailing newline or wrapped spaces; no key contains whitespace.
+            raw_key = "".join(inp.value.split())
+        problem = openrouter_key_problem(raw_key, has_saved_key=self._has_saved_openrouter_key())
+        if problem:
+            self._set_status(problem, "err")
+            for inp in self.query("#onb-api-key"):
+                inp.focus()
+            return
+
+        resolved_model = self._chosen_model
         if self._engine is not None:
-            resolved_model = chosen_model
             try:
-                _prov, resolved_model = self._engine.parse_model_target(chosen_model)
+                _prov, resolved_model = self._engine.parse_model_target(self._chosen_model)
             except ValueError as exc:
                 self._set_status(str(exc), "err")
                 return
+        if not raw_key or self._engine is None:
+            self._apply_openrouter(resolved_model, raw_key)
+            return
 
-            if raw_key:
-                try:
-                    from hotfix_harness.onboarding import verify_provider_connection
+        self._set_connecting(True)
+        attempt = self._connect_attempt
+        self.run_worker(
+            lambda: self._verify_in_thread(raw_key, resolved_model, attempt),
+            thread=True,
+            exclusive=True,
+            group="onb-connect",
+        )
+
+    def _verify_in_thread(self, raw_key, resolved_model, attempt):
+        """Worker body: ask OpenRouter about ``raw_key`` and hand the answer back to the UI thread."""
+        try:
+            from hotfix_harness.onboarding import verify_provider_connection
+
+            check = verify_provider_connection("openrouter", api_key=raw_key, timeout=8.0)
+        except Exception as exc:
+            check = {"ok": False, "message": str(exc), "network_error": True}
+        try:
+            self.app.call_from_thread(self._after_verify, raw_key, resolved_model, check, attempt)
+        except Exception:
+            # The app closed while OpenRouter was answering; nothing is left to update.
+            pass
+
+    def _after_verify(self, raw_key, resolved_model, check, attempt):
+        """Turn OpenRouter's answer into the next screen or a message that says what to do.
+
+        ``attempt`` is the rebuild counter when the check started; if the person pressed
+        Back (or anything else rebuilt the step) since then, the answer is dropped.
+        """
+        if not self.is_attached or attempt != self._connect_attempt:
+            return
+        self._set_connecting(False)
+        detail = str(check.get("message") or "")
+        if check.get("ok"):
+            self._apply_openrouter(resolved_model, raw_key)
+            return
+        if check.get("network_error"):
+            # One retry is offered; if OpenRouter is still unreachable, save and check later.
+            if self._allow_offline:
+                self._apply_openrouter(resolved_model, raw_key)
+                return
+            self._allow_offline = True
+            self._set_status(
+                t(
+                    "Could not reach OpenRouter. Check your internet connection, then click Connect "
+                    "again. If it still cannot connect, Hotfix saves the key and checks it later."
+                ),
+                "warn",
+                detail,
+            )
+        elif check.get("auth_required"):
+            self._set_status(
+                t(
+                    "OpenRouter did not accept this key. It may be mistyped, cut off, or deleted. "
+                    "Create a new key at openrouter.ai/keys and paste the whole thing."
+                ),
+                "err",
+                detail,
+            )
+        else:
+            self._set_status(detail or t("OpenRouter could not check this key. Click Connect to try again."), "err")
+        for inp in self.query("#onb-api-key"):
+            inp.focus()
+
+    def _apply_openrouter(self, resolved_model, raw_key):
+        """Save the verified key, switch the engine to ``resolved_model``, and move on."""
+        if self._engine is not None:
+            try:
+                if raw_key:
                     from hotfix_harness.sovereignty.credentials import save_credential
 
-                    check = verify_provider_connection("openrouter", api_key=raw_key, timeout=3.0)
-                    if not check.get("ok"):
-                        if check.get("network_error") and not self._allow_offline:
-                            self._allow_offline = True
-                            self._set_status(t("%(message)s Click again to save offline anyway.", message=check.get("message")), "warn")
-                            return
-                        if not check.get("network_error"):
-                            self._set_status(str(check.get("message") or t("Invalid API key.")), "err")
-                            return
                     save_credential("OPENROUTER_API_KEY", raw_key)
-                except Exception as exc:
-                    self._set_status(str(exc), "err")
-                    return
-            try:
                 self._engine.set_model("openrouter", resolved_model)
             except Exception as exc:
                 self._set_status(str(exc), "err")
                 return
-            self._model_id = resolved_model
-        else:
-            self._model_id = chosen_model
+        self._model_id = resolved_model
 
         if self._single_purpose:
             payload = self._dismiss_payload(skipped=False)
             payload["provider"] = "openrouter"
             self.dismiss(payload)
             return
+        friendly = "DeepSeek V4.1" if resolved_model == _recommended_model_id() else short_model_name(resolved_model)
+        self._connected_note = t("Connected. %(model)s is ready.", model=friendly)
         self._step = "theme"
         self._render_step()
 
@@ -511,7 +840,14 @@ class OnboardingScreen(CenteredModal):
             payload["provider"] = prov_id
             self.dismiss(payload)
             return
+        self._connected_note = t("Connected. %(model)s is ready.", model=short_model_name(model_id))
         self._step = "theme"
+        self._render_step()
+
+    def _choose_route(self, route):
+        """Pick ``route`` (``api`` or ``local``) and open its Connect step."""
+        self._route = route
+        self._step = "config"
         self._render_step()
 
     def on_key(self, event):
@@ -581,24 +917,24 @@ class OnboardingScreen(CenteredModal):
             self._on_palette_preview(self._selected_palette)
             self.dismiss(self._dismiss_payload(skipped=False))
         elif lid == "onb-or-list":
-            self._connect_openrouter(str(event.option.id))
+            self._choose_model(str(event.option.id))
 
     def on_input_submitted(self, event):
-        """Submit custom OpenRouter model id or API key on Enter."""
+        """Enter in the key field connects; Enter in the custom model field picks that model."""
         iid = event.input.id
         if iid == "onb-or-custom" and event.value.strip():
-            self._connect_openrouter(event.value.strip())
+            self._choose_model(event.value.strip())
         elif iid == "onb-api-key":
-            custom = ""
-            for inp in self.query("#onb-or-custom"):
-                custom = inp.value.strip()
-            self._connect_openrouter(custom or _recommended_model_id())
+            self._start_connect()
 
     def on_button_pressed(self, event):
         """Handle all onboarding buttons."""
         bid = event.button.id or event.button.name or ""
         if bid == "onb-skip":
             self.dismiss(self._dismiss_payload(skipped=True))
+        elif bid == "onb-get-started":
+            self._step = "language"
+            self._render_step()
         elif bid == "onb-lang-continue":
             self._advance_from_language()
         elif bid == "onb-back":
@@ -610,20 +946,19 @@ class OnboardingScreen(CenteredModal):
                 self._step = "language"
             self._render_step()
         elif bid == "onb-choose-api":
-            self._route = "api"
-            self._step = "config"
-            self._render_step()
+            self._choose_route("api")
         elif bid == "onb-choose-local":
-            self._route = "local"
-            self._step = "config"
-            self._render_step()
-        elif bid == "onb-use-recommended":
-            self._connect_openrouter(_recommended_model_id())
+            self._choose_route("local")
+        elif bid == "onb-connect":
+            self._start_connect()
+        elif bid == "onb-get-key":
+            self.app.open_url(OPENROUTER_KEYS_URL)
+            self._set_status(t("Opened openrouter.ai/keys in your browser. Create a key, copy it, and paste it above."))
         elif bid == "onb-alt-toggle":
             self._alt_expanded = not self._alt_expanded
             for panel in self.query("#onb-alt-panel"):
                 panel.set_class(not self._alt_expanded, "hidden")
-            event.button.label = (t("Hide other models") + " " + GLYPHS["caret"]) if self._alt_expanded else (t("Pick a different model") + " " + GLYPHS["caret"])
+            event.button.label = self._alt_toggle_label()
         elif bid == "onb-save-local":
             self._connect_local()
         elif bid == "onb-done":

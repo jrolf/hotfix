@@ -417,7 +417,14 @@ class NeoV7App(App):
             need_lang = self._saved_language is None and callable(self._save_settings)
             need_onboard = self._needs_onboarding()
             if need_lang or need_onboard:
-                start_step = "language" if need_lang else "route"
+                # A brand new install (no saved language and no model) opens on the splash
+                # with one "Get Started" button; an existing install goes straight to the step it lacks.
+                if need_lang and need_onboard:
+                    start_step = "welcome"
+                elif need_lang:
+                    start_step = "language"
+                else:
+                    start_step = "route"
                 self.push_screen(
                     OnboardingScreen(
                         self._settings,
