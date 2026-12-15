@@ -32,9 +32,13 @@ from hotfix_harness.roles.handoffs import (
     rewrite_scratchpad,
     verify_recipe_from_test_command,
 )
+from hotfix_harness.conversation.modes import (
+    get_mode_spec,
+    render_mode_notice,
+)
 from hotfix_harness.conversation.turns import (
     DEFAULT_MODE,
-    MODE_GUIDANCE,
+    MUTATING_TOOLS,
     PLAN_APPROVAL_KIND,
     PLAN_BUILD_CHOICE,
     PLAN_REVISE_CHOICE,
@@ -62,12 +66,14 @@ from hotfix_harness.mmu.tokens import TokenCalibrator, default_calibrator
 from hotfix_harness.prompt import (
     format_progressive_skill_catalog,
     load_always_rules,
+    load_interactive_strategist_disposition,
     load_project_instructions,
     load_project_role_addendum,
     load_role_disposition,
     make_rule_injector,
     resolve_slash_invocation,
 )
+from hotfix_harness.prompt.identity_router import pending_identity_records
 from hotfix_harness.roles.contracts import (
     build_contract_item_schema,
     strip_internal_verdict_markers,
@@ -2234,6 +2240,8 @@ class StrategistSession:
             self.config.update(config)
         self.team_config = dict(team_config) if isinstance(team_config, dict) else None
         self.hermetic_team = bool(hermetic_team)
+        # Zone 2 note about Cursor / Claude Code customizations not yet imported (None: not computed).
+        self._external_import_hint = None
         if self.team_config is not None:
             from hotfix_harness.team import apply_team_to_runtime_config
 
@@ -2264,6 +2272,11 @@ class StrategistSession:
         self.emit_event = emit_event
         self.cancel_event = cancel_event
         self.stream_events = bool(stream_events)
+        # What the attached interface can actually show, declared by the client through
+        # ``SessionEngine.declare_client_capabilities``. Empty by default, so a REPL, an RPC
+        # client, or an older interface is never offered a tool whose output it cannot draw
+        # (today only ``"next_steps"``, the chips behind ``suggest_next_steps``).
+        self.client_capabilities = set()
         self._steering_lock = threading.Lock()
         self._steering_queue = []
 
@@ -2372,21 +2385,43 @@ class StrategistSession:
         # is the person's live instruction (ask / agent / auto), enforced through the
         # shared policy engine so it binds every hop, not just the Strategist's prompt.
         self.profile = resolve_profile(self.config)
-        self.mode = DEFAULT_MODE
+        self.mode = None
+        self._pending_mode_transition = None
         self.set_mode(self.config.get("session_mode") or DEFAULT_MODE)
         if self.profile == "interactive" and self.mcp_servers:
             self.mcp_manager.connect_all(background=True)
 
     def set_mode(self, mode):
-        """Switch the session mode (``auto``, ``agent``, ``plan``, ``ask``) and return it.
+        """Switch the session mode and update the shared policy overlay.
 
-        The read-only modes (``ask``, ``plan``) install a policy overlay that denies every
-        mutating tool on every hop (it holds even when ``bare``); the other modes lift it.
-        Raises ``ValueError`` for an unknown mode.
+        In the interactive profile, guarded modes (``thinker`` and ``planner``) install a
+        policy overlay that denies mutating tools on every hop; the other modes clear it.
+        When switching mid-conversation after messages already exist, a pending transition
+        is recorded so the next turn injects a one-shot mode-switch control record.
         """
-        name = normalize_mode(mode)
+        prev_mode = self.mode
+        name = normalize_mode(mode, profile=self.profile)
+        spec = get_mode_spec(name)
+        if self.profile == "interactive":
+            if spec["guard"] in ("read_only", "plan_only"):
+                denied = list(MUTATING_TOOLS)
+            else:
+                denied = []
+        else:
+            denied = mode_denied_tools(name, profile=self.profile)
         self.mode = name
-        self.policy_engine.set_mode_overlay(name, mode_denied_tools(name))
+        self.policy_engine.set_mode_overlay(name, denied)
+        if (
+            self.profile == "interactive"
+            and prev_mode is not None
+            and name != prev_mode
+            and len(self.memory.get_msgs()) > 0
+        ):
+            origin = self._pending_mode_transition or prev_mode
+            if origin == name:
+                self._pending_mode_transition = None
+            else:
+                self._pending_mode_transition = origin
         return name
 
     def reset_conversation(self, session_id, memory=None, mode=None):
@@ -2409,6 +2444,7 @@ class StrategistSession:
         self.strategist_epochs_dir = os.path.join(tfc_dir, "epochs", self.session_id, "strategist")
         if mode:
             self.set_mode(mode)
+        self._pending_mode_transition = None
 
     def set_event_emitter(self, emit_fn, stream_events=True):
         """Bind ``emit_fn`` across Strategist, AdmissionGateway, and WorkGraph."""
@@ -2464,7 +2500,7 @@ class StrategistSession:
                     return (
                         "Error [MODE_READ_ONLY]: The session is in %s mode, so mutating specialists (%s) "
                         "cannot run and no file may change. Tell the person what you would change and that "
-                        "switching to agent mode is the one action that clears this. ask_user does not "
+                        "switching to Coder or Executor mode is the one action that clears this. ask_user does not "
                         "grant it." % (self.mode, ", ".join(sorted(set(blocked))))
                     )
 
@@ -2612,12 +2648,27 @@ class StrategistSession:
             _suspend_for_answer(q, cleaned_choices)
             return "Session suspended awaiting user answer: %s" % q
 
-        def _propose_plan(title, overview="", steps=None, risks=""):
-            # Plan mode's deliverable: a Markdown plan under .tfc/plans/ (Plane B, like
-            # write_contract, so the read-only overlay allows it), shown to the person,
-            # then an approval question. "Build it" is handled by the SessionEngine, which
-            # switches to agent mode before the answering turn starts.
-            markdown = render_plan_markdown(title, overview, steps or [], risks)
+        def _propose_plan(
+            title,
+            overview="",
+            steps=None,
+            risks="",
+            decisions="",
+            assumptions="",
+            acceptance="",
+        ):
+            # Plan mode's deliverable: a Markdown plan under .hotfix/plans/, shown to the
+            # person, then an approval question. "Build this plan" is handled by
+            # SessionEngine, which switches to executor mode before the answering turn starts.
+            markdown = render_plan_markdown(
+                title,
+                overview,
+                steps or [],
+                risks=risks,
+                decisions=decisions,
+                assumptions=assumptions,
+                acceptance=acceptance,
+            )
             plans_dir = os.path.join(project_hotfix_dir(self.cwd), "plans")
             os.makedirs(plans_dir, exist_ok=True)
             prefix = "%s-" % self.session_id
@@ -2895,13 +2946,54 @@ class StrategistSession:
             tools.append(make_manage_capability_tool(self, suspend_fn=_suspend_for_answer))
             tools.append(make_manage_workspace_trust_tool(self, suspend_fn=_suspend_for_answer))
             tools.append(self._make_set_workspace_tool())
-        # Tools are rebuilt every turn, so propose_plan exists only while in plan mode.
-        if self.profile == "interactive" and self.mode == "plan":
+
+            def _offer_mode_switch(mode, reason=""):
+                target = normalize_mode(mode, profile=self.profile)
+                target_spec = get_mode_spec(target)
+                cur_spec = get_mode_spec(self.mode)
+                switch_choice = "Switch to %s" % target_spec["label"]
+                stay_choice = "Stay in %s" % cur_spec["label"]
+                prompt = str(reason or "").strip() or (
+                    "Switch from %s to %s?" % (cur_spec["label"], target_spec["label"])
+                )
+                _suspend_for_answer(
+                    prompt,
+                    [switch_choice, stay_choice],
+                    extra={
+                        "kind": "mode_switch",
+                        "target_mode": target,
+                        "switch_choice": switch_choice,
+                    },
+                )
+                return "Session suspended awaiting user confirmation to switch to %s." % target_spec["label"]
+
+            tools.append(TOOL(
+                name="offer_mode_switch",
+                description=(
+                    "Offer the user a confirmation card to switch session mode (for example from "
+                    "Thinker or Planner to Coder or Executor when they ask you to make changes now)."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "mode": {"type": "string", "description": "Target mode ID (e.g. coder, executor)."},
+                        "reason": {"type": "string", "description": "Short reason shown on the confirmation card."},
+                    },
+                    "required": ["mode"],
+                },
+                fn=_offer_mode_switch,
+            ))
+            # Chips only exist where a client draws them; offering the tool anywhere else
+            # would let the agent believe it gave the person options nobody can see.
+            if get_mode_spec(self.mode)["next_steps"] and "next_steps" in self.client_capabilities:
+                tools.append(self._make_suggest_next_steps_tool())
+        # Tools are rebuilt every turn, so propose_plan exists only while in planner mode.
+        if self.profile == "interactive" and self.mode == "planner":
             tools.append(TOOL(
                 name="propose_plan",
                 description=(
-                    "Plan mode only: save the finished plan, show it to the person, and ask them to "
-                    "approve it ('Build it') or keep planning. Steps must be concrete and ordered."
+                    "Planner mode only: save the finished plan, show it to the person, and ask them to "
+                    "approve it ('Build this plan') or keep planning. Steps must be concrete and ordered."
                 ),
                 parameters={
                     "type": "object",
@@ -2909,6 +3001,9 @@ class StrategistSession:
                         "title": {"type": "string"},
                         "overview": {"type": "string", "description": "Two or three sentences: the goal and the approach."},
                         "steps": {"type": "array", "items": {"type": "string"}, "description": "Ordered steps naming files and functions."},
+                        "decisions": {"type": "string", "description": "Key design or scope decisions locked in."},
+                        "assumptions": {"type": "string", "description": "Assumptions the builder should know."},
+                        "acceptance": {"type": "string", "description": "How completion and verification will be judged."},
                         "risks": {"type": "string", "description": "Risks, open questions, or what is out of scope."},
                     },
                     "required": ["title", "steps"],
@@ -3066,11 +3161,17 @@ class StrategistSession:
         interactive profile no longer claims ``Turn Complexity Route: conversation`` on
         every turn while the eval loop keeps the classification it acts on.
         """
-        session_line = "Session: %s | Mode: %s | Workspace: %s" % (
-            self.profile,
-            self.mode,
-            self._workspace_kind(),
-        )
+        if self.profile == "interactive":
+            session_line = "Session: %s | Workspace: %s" % (
+                self.profile,
+                self._workspace_kind(),
+            )
+        else:
+            session_line = "Session: %s | Mode: %s | Workspace: %s" % (
+                self.profile,
+                self.mode,
+                self._workspace_kind(),
+            )
         if route_hint and str(route_hint).strip() not in ("", "conversation"):
             session_line = "%s | Route: %s" % (session_line, str(route_hint).strip())
         sections = [
@@ -3115,7 +3216,34 @@ class StrategistSession:
             custom_agents = self.agent_registry.custom_agents_catalog()
             if custom_agents:
                 sections.append(custom_agents)
+            if self.profile == "interactive" and not self.hermetic_team:
+                hint = self._external_import_note()
+                if hint:
+                    sections.append(hint)
         return "\n\n".join(sections)
+
+    def _external_import_note(self):
+        """Return the cached "found on this machine, not imported" line (interactive only).
+
+        Computed at most once per session (the scan reads a few directories under the
+        home folder) and reset by ``run_external_import``, so after an import the next
+        epoch no longer mentions what was brought in. It lives in Zone 2, never in the
+        byte-frozen Zone 1, and is empty when nothing new is found.
+        """
+        if getattr(self, "_external_import_hint", None) is None:
+            from hotfix_harness.ext.importer import external_import_hint, summarize_external
+
+            try:
+                summary = summarize_external(
+                    cwd=self.cwd,
+                    scope="both",
+                    home_dir=getattr(self, "_external_user_home", None),
+                    tfc_home_dir=self.home_dir,
+                )
+                self._external_import_hint = external_import_hint(summary)
+            except OSError:
+                self._external_import_hint = ""
+        return self._external_import_hint
 
     def _try_single_specialist_fast_path(self, user_prompt, turn_start_tree):
         """Execute localized ``single_specialist`` tasks directly in Python, escalating cleanly when needed."""
@@ -3655,6 +3783,25 @@ class StrategistSession:
                     )
             return text
 
+        if kind == "external_import_approval":
+            if text.lower() == "import" or self.capability_manager.mint_human_turn_token(text):
+                from hotfix_harness.tools.extensibility import run_external_import
+
+                res = run_external_import(
+                    self,
+                    names=pending.get("names") or None,
+                    kinds=pending.get("kinds") or None,
+                    scope=pending.get("scope") or "user",
+                )
+                self.memory.resolve_suspension(decision={"imported": res["summary"]["imported_count"]})
+                return "%s [Harness imported %d item(s), skipped %d: %s]" % (
+                    text,
+                    res["summary"]["imported_count"],
+                    res["summary"]["skipped_count"],
+                    json.dumps([item["dest_path"] for item in res["imported"]]),
+                )
+            return text
+
         if kind == "workspace_trust_approval":
             if text.lower() == "trust this workspace" or self.capability_manager.mint_human_turn_token(text):
                 self.grant_workspace_trust()
@@ -3747,6 +3894,80 @@ class StrategistSession:
             self._steering_queue.clear()
         return items
 
+    def _make_suggest_next_steps_tool(self):
+        """Build ``suggest_next_steps``: 2 or 3 inferred next moves shown as clickable chips.
+
+        Unlike ``ask_user`` and ``offer_mode_switch`` this never suspends the session. The
+        steps go out as one ``hotfix_next_steps`` event, and the client renders chips under
+        the finished turn whose click sends the label as the next message. If the person
+        types something else, the chips simply vanish, which is the "silence means drop it"
+        rule from ``prompt/identity/SOUL.md``.
+
+        Registered only for interactive sessions in modes whose spec has
+        ``next_steps=True`` (see ``conversation/modes.py``) and only when the attached
+        client declared the ``"next_steps"`` capability, so the chips are real wherever the
+        tool exists.
+
+        The call belongs at the end of the reply, in the same message as the reply text.
+        ``MMUAgent._process_calls`` then ends the turn right there with that text as the
+        reply (no second model call, so no filler line about the chips). Called alone, the
+        result asks for the reply and forbids mentioning the chips: the person sees them
+        below the turn, and prose that points at them ("the chips above") is noise.
+        """
+
+        def _suggest_next_steps(steps):
+            clean = []
+            for step in list(steps or []):
+                label = " ".join(str(step or "").split())
+                if label and label not in clean:
+                    clean.append(label[:80])
+            clean = clean[:3]
+            if not clean:
+                return "Error: give 2 or 3 short, concrete next steps."
+            if callable(self.emit_event):
+                self.emit_event({"type": "hotfix_next_steps", "steps": clean})
+            return (
+                "%d next steps will appear as clickable chips under your reply when the turn ends. "
+                "If you have not written your reply yet, write it now. Never mention, list, or point "
+                "at the chips in prose." % len(clean)
+            )
+
+        return TOOL(
+            name="suggest_next_steps",
+            description=(
+                "Progressive disclosure: after a meaningful answer or milestone, offer the person 2 "
+                "or 3 short, concrete next moves as clickable chips, including the deeper detail you "
+                "deliberately left out of your reply (each label is sent as their next message if "
+                "clicked). Use instead of listing next steps or offering more detail in prose. Call "
+                "it last, in the same message as your full reply; that ends the turn. Never refer to "
+                "the chips in your reply. Skip after trivial lookups. Does not pause the conversation."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "2 or 3 imperative labels under 60 characters, e.g. 'Run the full test suite'.",
+                    },
+                },
+                "required": ["steps"],
+            },
+            fn=_suggest_next_steps,
+        )
+
+    def _build_hop0_runtime_tail(self, agent, max_iters):
+        """Build the Zone 4 runtime tail dict for the Hop 0 Strategist."""
+        tail = {
+            "spec_accumulator": list(self.work_graph.state.get("spec_accumulator") or []),
+            "dag_summary": self.work_graph.format_dag_summary(),
+            "current_step": max(1, agent.iteration_count),
+            "max_steps": max_iters,
+        }
+        if self.profile == "interactive":
+            tail["mode_notice"] = render_mode_notice(self.mode, cwd=self.cwd, home_dir=self.home_dir)
+        return tail
+
     def _make_hop0_agent(self, llm, model_spec, tools, role_spec, zone2_text, max_iters):
         """Build the ``Hop 0`` Strategist ``MMUAgent`` shared by both turn loops."""
         return MMUAgent(
@@ -3755,12 +3976,7 @@ class StrategistSession:
             role_spec=role_spec,
             config=self.config,
             contract_or_rules=zone2_text,
-            runtime_tail_fn=lambda ag, _m: {
-                "spec_accumulator": list(self.work_graph.state.get("spec_accumulator") or []),
-                "dag_summary": self.work_graph.format_dag_summary(),
-                "current_step": max(1, ag.iteration_count),
-                "max_steps": max_iters,
-            },
+            runtime_tail_fn=lambda ag, _m: self._build_hop0_runtime_tail(ag, max_iters),
             max_iterations=max_iters,
             name="strategist",
             agent_id="strategist_hop0",
@@ -3776,6 +3992,9 @@ class StrategistSession:
             policy_engine=self.policy_engine,
             hook_bus=self.hook_bus,
             drain_steering_fn=self.drain_steering,
+            # Interactive only: lets a live steer be answered while specialists run
+            # (``MMUAgent._run_listening``); eval profiles never listen.
+            gateway=self.gateway,
         )
 
     def _fold_strategist_stats(self, agent):
@@ -3836,6 +4055,23 @@ class StrategistSession:
         self._last_execution_route = "hop0_interactive"
         self._last_verifier_tier = "none"
 
+        if self._pending_mode_transition:
+            old_label = get_mode_spec(self._pending_mode_transition)["label"]
+            new_label = get_mode_spec(self.mode)["label"]
+            add_control_record(
+                self.memory,
+                "Session mode changed from %s to %s. The conversation, decisions, and files so far "
+                "still stand. Anything discussed as hypothetical under %s is not authorization to "
+                "act now; act only on what the user asks from here." % (old_label, new_label, old_label),
+                "mode_switch",
+            )
+            self._pending_mode_transition = None
+
+        # Identity questions get their reference document attached in Zone 3 before the
+        # model speaks, once per document per session (see prompt/identity_router.py).
+        for _name, record_text in pending_identity_records(prompt_text, self.memory, home_dir=self.home_dir):
+            add_control_record(self.memory, record_text, "identity_context")
+
         self.memory.add_msg("user", prompt_text)
 
         orch_prompt = (
@@ -3843,15 +4079,17 @@ class StrategistSession:
             if self.team_config
             else ""
         )
-        disposition = orch_prompt or load_role_disposition(
-            "strategist_interactive", cwd=self.cwd, home_dir=self.home_dir, zone1_frozen=True
-        )
-        role_spec = {"role": "strategist", "hop": 0, "disposition": disposition}
-        zone2_text = (
-            self._build_zone2_strategist_context("conversation")
-            + "\n\n## Session Mode\n"
-            + MODE_GUIDANCE[self.mode]
-        )
+        # A team orchestrator prompt replaces the whole persona, so SOUL.md rides only
+        # with the default interactive disposition.
+        disposition = orch_prompt or load_interactive_strategist_disposition(home_dir=self.home_dir)
+        mode_spec = get_mode_spec(self.mode)
+        role_spec = {
+            "role": "strategist",
+            "hop": 0,
+            "disposition": disposition,
+            "soft_timebox": bool(mode_spec.get("soft_timebox", True)),
+        }
+        zone2_text = self._build_zone2_strategist_context("conversation")
         max_iters = list(self.config.get("hop_max_iterations") or [44, 44, 16, 8])[0]
         agent = self._make_hop0_agent(llm, model_spec, tools, role_spec, zone2_text, max_iters)
         # A clarifying question ends the turn; the next message answers it.

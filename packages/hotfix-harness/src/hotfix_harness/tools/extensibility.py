@@ -3,8 +3,10 @@
 Gives the interactive Strategist first-class structured tools to onboard MCP servers,
 collect missing secrets via masked UI prompts straight into ``0600`` ``~/.hotfix/secrets.json``
 (zero plaintext secrets in ``MEMORY``), author/hot-reload ``skill``, ``rule``, ``agent``,
-``tool``, ``hook``, and ``policy`` capabilities with ``ask_user`` preview cards, and inspect
-or request workspace trust.
+``tool``, ``hook``, and ``policy`` capabilities with ``ask_user`` preview cards, discover
+and import the skills, rules, agents, commands, and MCP configs that Cursor and Claude
+Code already keep on the machine (``discover_external`` / ``import_external``), and
+inspect or request workspace trust.
 """
 
 import json
@@ -14,7 +16,7 @@ from thoughtflow import TOOL
 
 from hotfix_harness.config import hotfix_home, project_hotfix_dir, project_legacy_tfc_dir
 from hotfix_harness.ext.capabilities import CAPABILITY_KINDS, resolve_capability_path
-from hotfix_harness.ext.importer import discover_external_mcp_servers
+from hotfix_harness.ext.importer import apply_import, discover_external_mcp_servers, summarize_external
 from hotfix_harness.sovereignty import AuditLedger, is_repo_trusted, revoke_repo_trust, trust_repo
 from hotfix_harness.sovereignty.redact import redact_object
 from hotfix_harness.tools.mcp_router import (
@@ -29,6 +31,8 @@ from hotfix_harness.tools.mcp_router import (
 CAPABILITY_APPROVE_CHOICE = "Approve & Hot-Reload"
 CAPABILITY_REVISE_CHOICE = "Revise"
 CAPABILITY_CANCEL_CHOICE = "Cancel"
+IMPORT_APPROVE_CHOICE = "Import"
+IMPORT_CANCEL_CHOICE = "Cancel"
 TRUST_APPROVE_CHOICE = "Trust this workspace"
 TRUST_CANCEL_CHOICE = "Keep untrusted"
 
@@ -412,8 +416,66 @@ def make_manage_mcp_tool(session, suspend_fn=None):
     )
 
 
+def run_external_import(session, names=None, kinds=None, scope="user"):
+    """Import external customizations into Hotfix, hot-reload, and return the result dict.
+
+    Shared by ``manage_capability(action="import_external")`` when the person's own
+    message already approved it, and by the Strategist when the person answers the
+    import approval card. ``names=None`` imports every available item in ``scope``.
+    Imported skills are readable at once (``read_slice`` on their paths) and appear in
+    the skill catalog from the next session, because that catalog is pinned in Zone 2.
+    """
+    sc = "project" if str(scope or "").strip().lower() == "project" else "user"
+    result = apply_import(
+        cwd=session.cwd,
+        scope=sc,
+        home_dir=getattr(session, "_external_user_home", None),
+        tfc_home_dir=session.home_dir,
+        kinds=list(kinds) if kinds else None,
+        names=list(names) if names else None,
+    )
+    if result["summary"]["imported_count"]:
+        session.hot_reload_extensions()
+    # The Zone 2 "found, not imported" note is recomputed for the next epoch.
+    session._external_import_hint = None
+    result["note"] = (
+        "Rules, agents, hooks, and MCP configs are live now. Imported skills can be read "
+        "with read_slice at their dest_path now and join the skill catalog next session."
+    )
+    return result
+
+
+def _select_external_items(session, names, kinds, scope):
+    """Return the available items matching ``names`` (or every one for ``["all"]``) and ``kinds``."""
+    wanted = [str(name).strip() for name in (names or []) if str(name).strip()]
+    take_all = not wanted or [name.lower() for name in wanted] == ["all"]
+    allowed_kinds = set(kinds) if kinds else None
+    summary = summarize_external(
+        cwd=session.cwd,
+        scope=scope,
+        home_dir=getattr(session, "_external_user_home", None),
+        tfc_home_dir=session.home_dir,
+    )
+    chosen = []
+    for group in summary["groups"]:
+        if allowed_kinds and group["kind"] not in allowed_kinds:
+            continue
+        for item in group["items"]:
+            if item["status"] != "available":
+                continue
+            if take_all or item["name"] in wanted:
+                chosen.append(dict(item, kind=group["kind"], ecosystem=group["ecosystem"]))
+    return chosen
+
+
 def make_manage_capability_tool(session, suspend_fn=None):
-    """Build ``manage_capability`` (`list | propose | install | remove` across all 6 capability kinds)."""
+    """Build ``manage_capability``: list, author, and remove extensions, and import outside ones.
+
+    Actions: ``list``, ``propose`` / ``install`` / ``commit`` / ``remove`` across the six
+    capability kinds, plus ``discover_external`` (what Cursor and Claude Code keep on
+    this machine, grouped, with what is already imported) and ``import_external``
+    (copy chosen items in; the person approves through their own message or a card).
+    """
 
     def _run_manage_capability(
         action="list",
@@ -423,11 +485,64 @@ def make_manage_capability_tool(session, suspend_fn=None):
         scope="user",
         rationale="",
         proposal_id="",
+        names=None,
+        kinds=None,
     ):
         act = str(action or "list").strip().lower()
 
         if act == "list":
             return json.dumps(redact_object(session.introspect_extensions()), indent=2, sort_keys=True)
+
+        if act == "discover_external":
+            # Always both scopes: the person wants to see everything, and each item
+            # carries the scope to pass back to import_external.
+            summary = summarize_external(
+                cwd=session.cwd,
+                scope="both",
+                home_dir=getattr(session, "_external_user_home", None),
+                tfc_home_dir=session.home_dir,
+            )
+            return json.dumps(redact_object(summary), indent=2, sort_keys=True)
+
+        if act == "import_external":
+            sc = "project" if str(scope or "").strip().lower() == "project" else "user"
+            chosen = _select_external_items(session, names, kinds, sc)
+            if not chosen:
+                return json.dumps({
+                    "ok": False,
+                    "error": "Nothing available to import in %s scope for those names and kinds. "
+                    "Run discover_external to see names, statuses, and scopes." % sc,
+                }, indent=2)
+            chosen_names = sorted(set(item["name"] for item in chosen))
+            chosen_kinds = sorted(set(item["kind"] for item in chosen))
+            htok = session.capability_manager.active_human_turn_token()
+            if htok:
+                result = run_external_import(session, names=chosen_names, kinds=chosen_kinds, scope=sc)
+                return json.dumps(redact_object(result), indent=2, sort_keys=True)
+            if callable(suspend_fn):
+                lines = []
+                for item in chosen[:40]:
+                    lines.append("- %s %s (%s)" % (item["ecosystem"], item["kind"], item["name"]))
+                if len(chosen) > 40:
+                    lines.append("- ... and %d more" % (len(chosen) - 40))
+                target = "~/.hotfix" if sc == "user" else "this project's .hotfix"
+                question = "Copy %d item(s) into %s?\n\n%s" % (len(chosen), target, "\n".join(lines))
+                suspend_fn(
+                    question,
+                    [IMPORT_APPROVE_CHOICE, IMPORT_CANCEL_CHOICE],
+                    extra={
+                        "kind": "external_import_approval",
+                        "names": chosen_names,
+                        "kinds": chosen_kinds,
+                        "scope": sc,
+                    },
+                )
+            return json.dumps({
+                "ok": False,
+                "approval_required": True,
+                "scope": sc,
+                "items": chosen,
+            }, indent=2, sort_keys=True)
 
         if act in ("propose", "install"):
             staged = session.capability_manager.stage_proposal(
@@ -498,20 +613,37 @@ def make_manage_capability_tool(session, suspend_fn=None):
         description=(
             "List, propose/install, or remove Hotfix extensions (`skill`, `rule`, `agent`, `tool`, "
             "`hook`, `policy`) in `user` (`~/.hotfix/`) or `project` (`.hotfix/`) scope with live "
-            "approval preview and instant hot-reload. A custom `tool` mounts on the specialists that "
-            "declare it, not on you at Depth 0: never present installing one as a way to reach a "
-            "server or file you can already reach with `mcp_call` or `read_slice`."
+            "approval preview and instant hot-reload. For skills, rules, agents, commands, or MCP "
+            "servers the person already has in Cursor or Claude Code, call `discover_external` first "
+            "(one call lists everything, grouped, with what is already imported), then "
+            "`import_external` with `names` (or [\"all\"]), optional `kinds`, and the item's `scope` "
+            "(default `user`); never search the disk for them by hand. A custom `tool` mounts on the "
+            "specialists that declare it, not on you at Depth 0: never present installing one as a way "
+            "to reach a server or file you can already reach with `mcp_call` or `read_slice`."
         ),
         parameters={
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["list", "propose", "install", "commit", "remove"]},
+                "action": {
+                    "type": "string",
+                    "enum": ["list", "propose", "install", "commit", "remove", "discover_external", "import_external"],
+                },
                 "kind": {"type": "string", "enum": list(CAPABILITY_KINDS)},
                 "name": {"type": "string", "description": "Slug matching ^[a-z0-9][a-z0-9_-]{0,63}$."},
                 "content": {"type": "string", "description": "Markdown (with frontmatter), Python tool source, or hook/policy JSON."},
                 "scope": {"type": "string", "enum": ["user", "project"]},
                 "rationale": {"type": "string"},
                 "proposal_id": {"type": "string"},
+                "names": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "import_external: item names from discover_external, or [\"all\"].",
+                },
+                "kinds": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["skill", "rule", "agent", "command", "mcp"]},
+                    "description": "import_external: limit to these kinds.",
+                },
             },
             "required": ["action"],
         },

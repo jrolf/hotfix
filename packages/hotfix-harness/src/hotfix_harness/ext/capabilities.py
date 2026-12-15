@@ -31,7 +31,7 @@ SUPPORTED_HOOK_EVENTS = ("session_start", "before_tool", "after_tool", "before_s
 CAPABILITY_KINDS = ("rule", "skill", "agent", "tool", "hook", "policy")
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _HUMAN_APPROVAL_RE = re.compile(
-    r"\b(approve\s+(this|the|that|proposal|install|installation|it)|yes,?\s*(install|apply|commit|proceed|go ahead|approve)|confirm\s+(proposal|install|installation)|install\s+it|go\s+ahead\s+and\s+(install|apply|commit))\b",
+    r"\b(approve\s+(this|the|that|proposal|install|installation|import|it)|yes,?\s*(install|apply|commit|proceed|go ahead|approve|import)|confirm\s+(proposal|install|installation|import)|install\s+it|go\s+ahead\s+and\s+(install|apply|commit|import))\b",
     re.IGNORECASE,
 )
 

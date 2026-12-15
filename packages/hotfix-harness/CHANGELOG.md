@@ -1,5 +1,11 @@
 # Changelog (`hotfix-harness`)
 
+## [0.14.3] - 2026-12-15
+
+### Changed
+
+- **Live steering and honest next-step chips**: interactive strategist sessions poll the steering queue while specialists or tools run and stream a side reply on the `steer` channel (`hotfix_steer_reply`), optionally recalling running specialists so the strategist can replan. `SessionEngine.declare_client_capabilities` gates `suggest_next_steps` so only chip-capable clients receive it, calling it alongside a reply ends the turn without a filler call, and `note_next_steps_shown` logs `hotfix_next_steps_shown`. `eval` profile and `HFX-V7A` generation are unchanged.
+
 ## [0.14.2] - 2026-12-11
 
 ### Added

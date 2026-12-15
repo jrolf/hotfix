@@ -44,6 +44,69 @@ from hotfix_harness.roles.phase_governor import evaluate_phase_governor
 from hotfix_harness.sovereignty.redact import redact_object
 
 
+# Live steering while specialists run (interactive Hop 0 only; see ``MMUAgent._run_listening``).
+# The strategist thread polls for a steer this often while a tool batch runs on a worker.
+STEER_POLL_SECONDS = 0.25
+# Output ceiling for one side reply: a decision line and a few sentences, with headroom
+# for models that think before answering. Never raises a smaller configured ceiling.
+STEER_REPLY_MAX_TOKENS = 2048
+_STEER_DECISION_RE = re.compile(r"^\s*DECISION:\s*(continue|recall)\b[^\n]*\n?", re.IGNORECASE)
+# Shown (and recorded) when the side call fails, so a steer is never silently dropped:
+# the steering record still delivers it before the strategist's next call.
+STEER_REPLY_FALLBACK = "Got it. I could not answer right away; I will act on this as soon as the specialists report back."
+
+
+def split_steer_decision(text):
+    """Split a side reply into ``(decision, reply_text)``.
+
+    The side reply is asked to open with ``DECISION: continue`` or ``DECISION: recall``.
+    Anything else (no line, a typo, an unknown word) means ``continue``, the safe default,
+    and the text is returned whole. Examples:
+
+        split_steer_decision("DECISION: recall\\nStopping the scout.") -> ("recall", "Stopping the scout.")
+        split_steer_decision("Sure, noted.") -> ("continue", "Sure, noted.")
+    """
+    raw = str(text or "")
+    match = _STEER_DECISION_RE.match(raw)
+    if match is None:
+        return "continue", raw.strip()
+    return match.group(1).lower(), raw[match.end():].strip()
+
+
+def build_steer_instruction(steers, can_recall):
+    """Return the user message that asks the strategist for a side reply to ``steers``.
+
+    ``can_recall`` is False when no specialist is running (a plain read-only tool batch),
+    so only ``continue`` is offered.
+    """
+    lines = ["[Live steering - the person wrote this while your work is still running]"]
+    for steer in steers:
+        lines.append(str(steer))
+    lines.append("")
+    lines.append("Answer the person now, while the work keeps running. Do not call any tools.")
+    if can_recall:
+        lines.append('Start with exactly one line: "DECISION: continue" or "DECISION: recall".')
+        lines.append("- continue: the running specialists' work is still useful; you will apply the steer when they report back.")
+        lines.append("- recall: the steer makes the running work wrong or unwanted; the specialists are stopped now and you replan right after.")
+    else:
+        lines.append('Start with exactly one line: "DECISION: continue".')
+    lines.append("Then write two to four plain sentences to the person: acknowledge the steer and say what happens next.")
+    return "\n".join(lines)
+
+
+def format_steering_record(exchange):
+    """Return the user-message text that records one side exchange for the strategist's next call."""
+    lines = ["[Live steering while your work was running]"]
+    for steer in exchange["steers"]:
+        lines.append('The person said: "%s"' % steer)
+    lines.append('You replied at the time: "%s"' % exchange["reply"])
+    if exchange["decision"] == "recall":
+        lines.append("You recalled the running specialists before they finished. Replan now with the person's steer.")
+    else:
+        lines.append("The work kept running and has now reported back. Apply the person's steer from here.")
+    return "\n".join(lines)
+
+
 READONLY_CONCURRENT_TOOLS = frozenset({
     "read_slice",
     "unpack_context",
@@ -475,10 +538,19 @@ class _MMUChatProxy:
         agent.last_call_elapsed_s = round(time.monotonic() - call_t0, 2)
         agent.consecutive_ceiling_aborts = 0
         agent.last_partial_stream_text = ""
+        if agent.listens_for_steering():
+            # The exact prompt this call sent: a live-steering side reply reuses it as its
+            # prefix (provider prefix cache) instead of recompiling or compacting memory.
+            agent.last_wire_frame = {"messages": list(messages), "tools": tools, "params": dict(params or {})}
         return self._finalize(prompt_chars, final_msg)
 
-    def _invoke(self, messages, tools, params, use_stream, cancel_ev):
-        """Run one underlying ``chat()`` while buffering streamed chunks for diagnostic recovery."""
+    def _invoke(self, messages, tools, params, use_stream, cancel_ev, on_text=None):
+        """Run one underlying ``chat()`` while buffering streamed chunks for diagnostic recovery.
+
+        ``on_text`` (live-steering side replies only) receives each streamed text delta
+        instead of the usual ``message_update`` text event, and reasoning deltas are not
+        shown, so the side reply never streams into the turn's main prose or thinking.
+        """
         agent = self._agent
         final_msg = None
         stream_chunks = []
@@ -488,6 +560,12 @@ class _MMUChatProxy:
                 if not isinstance(ev, dict):
                     return
                 kind = ev.get("type")
+                if on_text is not None:
+                    if kind == "text_delta" and ev.get("delta"):
+                        on_text(str(ev["delta"]))
+                    elif kind == "done":
+                        final_msg = ev.get("message")
+                    return
                 if kind == "text_delta" and ev.get("delta"):
                     stream_chunks.append(str(ev["delta"]))
                     agent.last_partial_stream_text = "".join(stream_chunks)[-1600:]
@@ -600,6 +678,7 @@ class MMUAgent(AGENT):
         stage_deadline_monotonic=None,
         stage_token_limit=None,
         drain_steering_fn=None,
+        gateway=None,
     ):
         sorted_tools = sorted(list(tools or []), key=lambda t: t.name)
         self._frozen_tool_schemas = [t.to_schema() for t in sorted_tools]
@@ -654,6 +733,13 @@ class MMUAgent(AGENT):
         self._sent_soft_wrapup = False
         self._active_memory = None
         self.drain_steering_fn = drain_steering_fn
+        # Live steering while specialists run (interactive Hop 0 only, see
+        # ``_run_listening``): the gateway whose cancel event and running-run registry
+        # the side reply uses, the last model call's wire frame it reuses as its prompt
+        # prefix, and the side exchanges waiting to be recorded before the next call.
+        self.gateway = gateway
+        self.last_wire_frame = None
+        self._steer_exchanges = []
         self.forced_drafts = 0
         self.tool_turns = 0
         self.multi_call_turns = 0
@@ -674,6 +760,7 @@ class MMUAgent(AGENT):
         }
 
         wrapped_llm = _MMUChatProxy(llm, self) if llm is not None else None
+        self._chat_proxy = wrapped_llm
         super().__init__(
             llm=wrapped_llm,
             tools=sorted_tools,
@@ -902,13 +989,24 @@ class MMUAgent(AGENT):
         """
         if not batch:
             return
+        # Every execution below goes through ``_run_listening``: for the interactive
+        # strategist it runs on a worker so a live steer is answered at once (and may
+        # recall running specialists); for every other agent it runs inline, unchanged.
+        batch_ids = [item["call_id"] for item in batch]
         if len(batch) == 1:
             item = batch[0]
-            res = self._execute_tool(
-                item["name"],
-                item["arguments"],
-                context={"call_id": item["call_id"], "memory": memory, "agent": self},
+            res, recalled = self._run_listening(
+                lambda: self._execute_tool(
+                    item["name"],
+                    item["arguments"],
+                    context={"call_id": item["call_id"], "memory": memory, "agent": self},
+                ),
+                memory,
+                batch_ids,
+                can_recall=item["name"] == "delegate_task",
             )
+            if recalled is not None:
+                res = recalled
             state["tool_calls"] += 1
             memory.add_msg("tool", self._format_tool_answer(res), tool_call_id=item["call_id"], name=item["name"])
             self._run_checkpoint(memory)
@@ -930,18 +1028,30 @@ class MMUAgent(AGENT):
 
             if len(prepared) == 1:
                 idx, item, active_args = prepared[0]
-                raw = super()._execute_tool(
-                    "delegate_task",
-                    active_args,
-                    context={"call_id": item["call_id"], "memory": memory, "agent": self},
+                raw, recalled = self._run_listening(
+                    lambda: super(MMUAgent, self)._execute_tool(
+                        "delegate_task",
+                        active_args,
+                        context={"call_id": item["call_id"], "memory": memory, "agent": self},
+                    ),
+                    memory,
+                    [item["call_id"]],
                 )
+                if recalled is not None:
+                    raw = recalled
                 results[idx] = self._finalize_tool_execution("delegate_task", active_args, item["call_id"], raw)
             elif len(prepared) >= 2:
                 coalesce_inputs = [
                     {"call_id": item["call_id"], "args": active_args}
                     for _idx, item, active_args in prepared
                 ]
-                wave_outputs = coalescer(coalesce_inputs)
+                wave_outputs, recalled = self._run_listening(
+                    lambda: coalescer(coalesce_inputs),
+                    memory,
+                    [item["call_id"] for _idx, item, _args in prepared],
+                )
+                if recalled is not None:
+                    wave_outputs = [recalled for _ in prepared]
                 for (idx, item, active_args), raw in zip(prepared, wave_outputs):
                     results[idx] = self._finalize_tool_execution("delegate_task", active_args, item["call_id"], raw)
 
@@ -962,19 +1072,23 @@ class MMUAgent(AGENT):
                 context={"call_id": item["call_id"], "memory": memory, "agent": self},
             )
 
-        with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            futures = [pool.submit(_run_slot, idx) for idx in range(len(batch))]
-            for fut in futures:
-                while not fut.done():
-                    if self.cancel_event is not None and self.cancel_event.is_set():
-                        for pending_fut in futures:
-                            pending_fut.cancel()
-                        raise TurnCancelled("Turn cancelled during parallel tool execution.")
-                    try:
-                        fut.result(timeout=0.25)
-                    except TimeoutError:
-                        continue
-                fut.result()
+        def _run_pool():
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                futures = [pool.submit(_run_slot, idx) for idx in range(len(batch))]
+                for fut in futures:
+                    while not fut.done():
+                        if self.cancel_event is not None and self.cancel_event.is_set():
+                            for pending_fut in futures:
+                                pending_fut.cancel()
+                            raise TurnCancelled("Turn cancelled during parallel tool execution.")
+                        try:
+                            fut.result(timeout=0.25)
+                        except TimeoutError:
+                            continue
+                    fut.result()
+
+        # Read-only batches run no specialists, so a steer here can be answered but never recalls.
+        self._run_listening(_run_pool, memory, batch_ids, can_recall=False)
 
         for item, res in zip(batch, results):
             state["tool_calls"] += 1
@@ -1107,7 +1221,47 @@ class MMUAgent(AGENT):
         flush()
         if self.stop_on_suspend and memory.is_suspended():
             return "suspended"
+        if self._closes_turn_with_reply(memory, calls):
+            return "final"
         return None
+
+    def _closes_turn_with_reply(self, memory, calls):
+        """Return True when this batch was only ``suggest_next_steps`` riding on a written reply.
+
+        The chips tool is meant to be called last, in the same assistant message as the
+        reply. Asking the model again after it would only produce a filler line ("click
+        one of the chips above"), cost a call, and, because the turn's reply is its last
+        assistant text, push the real answer out of the reply, the restored transcript,
+        and ``/copy``. So the turn ends here with ``"final"``: the assistant message that
+        carried the call is already the last assistant text, which is exactly what the
+        Strategist reads as the reply and what ``turns.visible_messages`` keeps.
+
+        Only a batch made solely of successful ``suggest_next_steps`` calls on a message
+        with reply text qualifies; anything else (other tools in the batch, a call with no
+        reply text yet, an error result) continues the loop as before.
+        """
+        names = [_normalize_raw_call(raw)[1] for raw in calls or []]
+        if not names or any(name != "suggest_next_steps" for name in names):
+            return False
+        msgs = memory.get_msgs(include=["assistant", "tool"])
+        carrier_idx = None
+        for idx in range(len(msgs) - 1, -1, -1):
+            if msgs[idx].get("role") == "assistant" and msgs[idx].get("tool_calls"):
+                carrier_idx = idx
+                break
+        if carrier_idx is None:
+            return False
+        reply_text = str(msgs[carrier_idx].get("content") or "").strip()
+        if not reply_text:
+            return False
+        for msg in msgs[carrier_idx + 1:]:
+            if msg.get("role") == "tool" and str(msg.get("content") or "").startswith("Error"):
+                return False
+        memory.set_var(
+            "{}_result".format(self.name), reply_text,
+            desc="Final response from agent: {}".format(self.name),
+        )
+        return True
 
     def _prepare_tool_execution(self, tool_name, arguments, call_id):
         """Run PolicyEngine + HookBus ``before_tool`` checks and emit ``tool_execution_start``."""
@@ -1482,9 +1636,28 @@ class MMUAgent(AGENT):
         return self.last_edit_step > self.last_test_exec_step
 
     def _drain_steering_into(self, messages):
-        """Inject any live user steering notes into ``messages`` and ``self._active_memory``."""
+        """Inject any live user steering notes into ``messages`` and ``self._active_memory``.
+
+        Side exchanges from ``_run_listening`` (a steer answered while work was running)
+        are recorded first, as one user message each. This is the earliest point where
+        that is wire-safe: every tool result of the previous assistant message is in
+        memory by now, so ``assistant tool_calls -> tool results -> user`` stays valid
+        even when that message's calls ran in several batches.
+        """
         if not self._is_interactive_strategist() or not callable(self.drain_steering_fn):
             return
+        exchanges = self._steer_exchanges
+        self._steer_exchanges = []
+        for exchange in exchanges:
+            record = format_steering_record(exchange)
+            messages.append({"role": "user", "content": record})
+            if self._active_memory is not None:
+                # ``internal`` makes it a control record (``turns.is_control_message``): the
+                # model sees it, but restored transcripts and Undo's person-message count
+                # do not, because the live view showed it inside the turn, not as a turn.
+                self._active_memory.add_msg("user", record, metadata={"steering": True, "internal": True})
+        if exchanges:
+            self.reset_interactive_timers()
         steers = self.drain_steering_fn() or []
         if not steers:
             return
@@ -1513,9 +1686,274 @@ class MMUAgent(AGENT):
             return False
         return bool(self.role_spec.get("interactive")) or str(self.config.get("profile") or "") == "interactive"
 
+    def listens_for_steering(self):
+        """Return True when tool batches run on a worker so a steer can be answered mid-batch.
+
+        Only the interactive Hop 0 strategist with a steering queue and a gateway listens.
+        Every other agent (specialists, eval profiles) runs its tools exactly as before.
+        """
+        if not self._is_interactive_strategist():
+            return False
+        return callable(self.drain_steering_fn) and self.gateway is not None
+
+    def _run_listening(self, work, memory, pending_calls, can_recall=True):
+        """Run ``work()`` on a worker thread and answer live steers until it finishes.
+
+        Returns ``(result, recalled_text)``. ``recalled_text`` is None unless a side reply
+        chose ``recall``; then it is the tool result every pending call should receive in
+        place of whatever the stopped work returned. Agents that do not listen run
+        ``work()`` inline, so their behavior is unchanged.
+
+        While the worker runs, the gateway's cancel event is swapped for a delegation
+        event: Stop sets it (so specialists unwind with the turn), and so does a recall
+        (so only the specialist tree stops and the turn continues). Specialists read the
+        gateway's event when they spawn, which is why the swap covers depth-2 children.
+        """
+        if not self.listens_for_steering():
+            return work(), None
+
+        gateway = self.gateway
+        turn_cancel = self.cancel_event
+        delegation_cancel = threading.Event()
+        prior_gateway_cancel = gateway.cancel_event
+        gateway.cancel_event = delegation_cancel
+        completed_before = len(gateway.completed_runs)
+        outcome = {}
+
+        def _target():
+            try:
+                outcome["result"] = work()
+            except BaseException as exc:  # handed back to the strategist thread below
+                outcome["error"] = exc
+
+        worker = threading.Thread(target=_target, name="hotfix-steer-wait", daemon=True)
+        worker.start()
+        recalled_runs = None
+        try:
+            while worker.is_alive():
+                worker.join(STEER_POLL_SECONDS)
+                if turn_cancel is not None and turn_cancel.is_set():
+                    delegation_cancel.set()
+                if not worker.is_alive() or delegation_cancel.is_set():
+                    continue
+                steers = self._take_steering()
+                if not steers:
+                    continue
+                running = gateway.running_summary()
+                try:
+                    exchange = self._steer_side_reply(steers, memory, pending_calls, running, can_recall and bool(running))
+                except TurnCancelled:
+                    # Stop during the side reply: unwind the specialists before re-raising,
+                    # so no worker outlives the turn with a stale cancel event.
+                    delegation_cancel.set()
+                    worker.join()
+                    raise
+                self._steer_exchanges.append(exchange)
+                if exchange["decision"] == "recall":
+                    with gateway._lock:
+                        recalled_runs = dict(gateway.running_runs)
+                    delegation_cancel.set()
+        finally:
+            gateway.cancel_event = prior_gateway_cancel
+
+        if recalled_runs is not None and not (turn_cancel is not None and turn_cancel.is_set()):
+            return outcome.get("result"), self._recalled_tool_result(gateway, recalled_runs, completed_before)
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome.get("result"), None
+
+    def _take_steering(self):
+        """Drain pending live steers, announce each as applied, and return their texts."""
+        steers = []
+        for text in self.drain_steering_fn() or []:
+            msg = str(text or "").strip()
+            if not msg:
+                continue
+            steers.append(msg)
+            if callable(self.emit_event):
+                self.emit_event({"type": "steering_applied", "text": msg})
+        if steers:
+            self.reset_interactive_timers()
+        return steers
+
+    def _steer_side_frame(self, memory, pending_calls, running, instruction):
+        """Build the side reply's messages: last prompt, the pending tool turn, and the steer.
+
+        The prefix is the exact wire frame of the strategist's last model call, followed
+        by the assistant message that issued the running tool calls and any results
+        already committed. Every call id still without a result gets a synthetic tool
+        message (``[still running]`` with the live specialist summary, or ``[queued]``)
+        so the frame is valid for providers that require a result per call id.
+        """
+        frame = self.last_wire_frame or {}
+        messages = list(frame.get("messages") or [])
+        history = memory.get_llm_msgs(format="openai") if memory is not None else []
+        tail_start = None
+        for idx in range(len(history) - 1, -1, -1):
+            if history[idx].get("role") == "assistant" and history[idx].get("tool_calls"):
+                tail_start = idx
+                break
+        tail = []
+        if tail_start is not None:
+            for msg in history[tail_start:]:
+                clean = dict(msg)
+                clean.pop("reasoning", None)
+                clean.pop("reasoning_content", None)
+                tail.append(clean)
+        answered = set(str(m.get("tool_call_id") or "") for m in tail if m.get("role") == "tool")
+        running_ids = set(str(c) for c in pending_calls)
+        status = "\n".join(running) if running else "the tool is still running"
+        if tail:
+            for call in tail[0].get("tool_calls") or []:
+                call_id = str(call.get("id") or "")
+                if not call_id or call_id in answered:
+                    continue
+                if call_id in running_ids:
+                    content = "[still running]\n" + status
+                else:
+                    content = "[queued, not started yet]"
+                tail.append({"role": "tool", "tool_call_id": call_id, "content": content})
+        service = getattr(self._raw_llm, "service", None) or "openai"
+        messages.extend(prepare_wire_messages(tail, service=service))
+        messages.append({"role": "user", "content": instruction})
+        return messages
+
+    def _steer_side_reply(self, steers, memory, pending_calls, running, can_recall):
+        """Answer ``steers`` with one short streamed call while the work keeps running.
+
+        Text streams as ``message_update`` events on the ``steer`` channel, with the
+        decision line held back; tool calls in the reply are ignored. Returns the
+        exchange dict ``{"steers", "reply", "decision"}`` and emits it as
+        ``hotfix_steer_reply``. A failed call falls back to ``STEER_REPLY_FALLBACK`` and
+        ``continue``, so the steer still reaches the next main call through the record.
+        """
+        instruction = build_steer_instruction(steers, can_recall)
+        frame = self.last_wire_frame or {}
+        params = dict(frame.get("params") or {})
+        for key in ("max_tokens", "max_output_tokens"):
+            if key in params:
+                params[key] = min(int(params[key] or STEER_REPLY_MAX_TOKENS), STEER_REPLY_MAX_TOKENS)
+        if not any(key in params for key in ("max_tokens", "max_output_tokens")):
+            params["max_tokens"] = STEER_REPLY_MAX_TOKENS
+
+        held = {"buffer": "", "released": False}
+
+        def _emit_text(delta):
+            if callable(self.emit_event) and delta:
+                self.emit_event({
+                    "type": "message_update",
+                    "agent_id": self.agent_id,
+                    "role": self.role_name,
+                    "hop": self.hop,
+                    "delta": delta,
+                    "channel": "steer",
+                })
+
+        def _on_text(delta):
+            # Hold text until the first line is complete, so the decision line never shows.
+            if held["released"]:
+                _emit_text(delta)
+                return
+            held["buffer"] += delta
+            if "\n" not in held["buffer"] and len(held["buffer"]) < 200:
+                return
+            held["released"] = True
+            _decision, rest = split_steer_decision(held["buffer"])
+            _emit_text(rest)
+
+        reply_text = ""
+        decision = "continue"
+        try:
+            messages = self._steer_side_frame(memory, pending_calls, running, instruction)
+            use_stream = bool(self.stream_events and hasattr(self._raw_llm, "chat"))
+            saved_partial = self.last_partial_stream_text
+            final_msg = self._chat_proxy._invoke(
+                messages,
+                frame.get("tools"),
+                params,
+                use_stream,
+                self.cancel_event,
+                on_text=_on_text,
+            )
+            self.last_partial_stream_text = saved_partial
+            if not held["released"] and held["buffer"]:
+                held["released"] = True
+                _emit_text(split_steer_decision(held["buffer"])[1])
+            content = final_msg.get("content") if isinstance(final_msg, dict) else final_msg
+            decision, reply_text = split_steer_decision(content)
+            self._record_side_call_usage(final_msg)
+        except TurnCancelled:
+            raise
+        except Exception as exc:  # provider failure must never lose the steer
+            if callable(self.emit_event):
+                self.emit_event({"type": "hotfix_steer_reply_error", "error": str(exc)[:300]})
+            reply_text = ""
+            decision = "continue"
+        if not can_recall:
+            decision = "continue"
+        if not reply_text:
+            reply_text = STEER_REPLY_FALLBACK
+            if not held["released"] or not held["buffer"].strip():
+                _emit_text(reply_text)
+        exchange = {"steers": list(steers), "reply": reply_text, "decision": decision}
+        if callable(self.emit_event):
+            self.emit_event({"type": "hotfix_steer_reply", "text": reply_text, "decision": decision, "steers": list(steers)})
+        return exchange
+
+    def _record_side_call_usage(self, message):
+        """Count a side reply's tokens and cost in this agent's stats (no pacing heuristics)."""
+        usage = message.get("usage") if isinstance(message, dict) else None
+        usage = usage if isinstance(usage, dict) else {}
+        self.stats["calls"] += 1
+        self.stats["prompt_tokens"] += int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+        self.stats["completion_tokens"] += int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+        self.stats["cached_tokens"] += int(usage.get("cached_tokens") or 0)
+        self.stats["cost_usd"] = round(self.stats["cost_usd"] + price_usage(usage, self.model_spec), 6)
+
+    def _recalled_tool_result(self, gateway, recalled_runs, completed_before):
+        """Close the recalled lanes and return the tool result that tells the strategist what stopped.
+
+        Runs that ended on their own after the recall keep their real verdicts; every
+        other recalled run gets a ``recalled`` finish event so its lane closes.
+        """
+        finished = gateway.completed_runs[completed_before:]
+        finished_ids = set(run.get("run_id") for run in finished)
+        stopped = []
+        for run_id, run in recalled_runs.items():
+            if run_id in finished_ids:
+                continue
+            objective_lines = str(run.get("objective") or "").strip().splitlines()
+            objective = objective_lines[0][:80] if objective_lines else ""
+            stopped.append("%s (%s)" % (run["role"], objective) if objective else run["role"])
+            if callable(self.emit_event):
+                self.emit_event({
+                    "type": "hotfix_delegation_node",
+                    "phase": "finished",
+                    "run_id": run_id,
+                    "role": run["role"],
+                    "hop": 1,
+                    "status": "recalled",
+                })
+        lines = ["[Recalled] The person steered while specialists were running, and you recalled them."]
+        if stopped:
+            lines.append("Stopped before reporting: " + "; ".join(stopped) + ".")
+        changed = []
+        for run in finished:
+            lines.append("Finished before the recall: %s %s (%s)." % (run.get("role"), run.get("run_id"), (run.get("verdict") or {}).get("status")))
+            for path in run.get("mutated_paths") or []:
+                if path not in changed:
+                    changed.append(path)
+        if changed:
+            lines.append("Files changed by finished runs: " + ", ".join(changed) + ".")
+        lines.append("Stopped specialists may have changed files before stopping; check before assuming a clean tree.")
+        lines.append("Replan now with the person's steer (recorded next).")
+        return "\n".join(lines)
+
     def _maybe_inject_interactive_timebox(self, messages):
         """In interactive mode, nudge the Strategist at soft check-in (3m) and wrap-up (5m) thresholds."""
         if not self._is_interactive_strategist():
+            return
+        if self.role_spec.get("soft_timebox") is False:
             return
         elapsed_s = time.monotonic() - float(self.interactive_timer_start or time.monotonic())
         checkin_s = float(self.config.get("interactive_soft_checkin_s", 180.0) or 180.0)

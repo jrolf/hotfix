@@ -6,7 +6,26 @@
 - ``terminal``: the plain REPL renderer over the engine.
 """
 
+from hotfix_harness.conversation.modes import (
+    LEGACY_MODES,
+    MODE_SPECS,
+    canonical_mode,
+    get_mode_spec,
+    public_mode_catalog,
+    render_mode_notice,
+)
 from hotfix_harness.conversation.turns import INTERACTIVE_CONFIG, MODES, PROFILES
 from hotfix_harness.conversation.engine import SessionEngine
 
-__all__ = ["INTERACTIVE_CONFIG", "MODES", "PROFILES", "SessionEngine"]
+__all__ = [
+    "INTERACTIVE_CONFIG",
+    "LEGACY_MODES",
+    "MODES",
+    "MODE_SPECS",
+    "PROFILES",
+    "SessionEngine",
+    "canonical_mode",
+    "get_mode_spec",
+    "public_mode_catalog",
+    "render_mode_notice",
+]

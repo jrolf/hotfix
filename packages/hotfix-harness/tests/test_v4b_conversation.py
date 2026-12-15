@@ -47,7 +47,7 @@ def _last_real_user_index(messages):
         if msg.get("role") != "user":
             continue
         text = str(msg.get("content") or "")
-        if text.startswith("<epoch_context>") or text.startswith(CONTROL_PREFIX):
+        if text.startswith("<epoch_context>") or text.startswith("<live_tail>") or text.startswith(CONTROL_PREFIX):
             continue
         return idx
     return -1
@@ -357,7 +357,7 @@ class V4bConversationTests(unittest.TestCase):
 
             state = rpc.send({"type": "get_state"})["data"]
             self.assertEqual(state["profile"], "interactive")
-            self.assertEqual(state["mode"], "agent")
+            self.assertEqual(state["mode"], "coder")
             self.assertTrue(state["sessionId"])
 
             # 1. A repository question: Depth 0 Strategist uses bounded repo_outline (<1.5k tokens).
@@ -422,13 +422,13 @@ class V4bConversationTests(unittest.TestCase):
             # 6. Ask mode: the delegation is refused and the file stays unchanged.
             mode_resp = rpc.send({"type": "set_mode", "mode": "ask"})
             self.assertTrue(mode_resp["success"])
-            self.assertTrue([r for r in rpc.records() if r.get("type") == "mode_changed" and r.get("mode") == "ask"])
+            self.assertTrue([r for r in rpc.records() if r.get("type") == "mode_changed" and r.get("mode") == "thinker"])
             recs = rpc.turn("Set RATE to 3 in calc.py")
             self.assertIn("ask mode", _final_reply(recs))
             self.assertIn("RATE = 2", _read(tmp, "calc.py"))
             self.assertEqual(len(llm.specialist_tasks["builder"]), 1)
             refusal_wire = json.dumps(llm.strategist_calls[-1]["messages"])
-            self.assertIn("ask mode", refusal_wire)
+            self.assertIn("thinker mode", refusal_wire)
 
             # The visible transcript holds only what the person and the Strategist said.
             messages = rpc.send({"type": "get_messages"})["data"]["messages"]
@@ -449,7 +449,7 @@ class V4bConversationTests(unittest.TestCase):
             loaded = rpc2.send({"type": "load_session", "sessionId": session_id})
             self.assertTrue(loaded["success"])
             self.assertEqual(len(loaded["data"]["messages"]), 14)
-            self.assertEqual(rpc2.send({"type": "get_state"})["data"]["mode"], "ask")
+            self.assertEqual(rpc2.send({"type": "get_state"})["data"]["mode"], "thinker")
 
             recs = rpc2.turn("Remind me what we changed")
             self.assertIn("set RATE to 2", _final_reply(recs))
@@ -470,8 +470,7 @@ class V4bEngineGuaranteeTests(unittest.TestCase):
             self.assertEqual(sess.policy_engine.evaluate("read_slice", {})["decision"], "allow")
             sess.set_mode("agent")
             self.assertEqual(sess.policy_engine.evaluate("edit", {})["decision"], "allow")
-            with self.assertRaises(ValueError):
-                sess.set_mode("yolo")
+            self.assertEqual(sess.set_mode("yolo"), "coder")
 
     def test_gate_notice_is_a_control_record(self):
         # The Strategist tries to finish right after an unverified build; the completion
@@ -546,7 +545,7 @@ PLAN_SCRIPT = [
         }),
         _final("(not reached while the plan awaits approval)"),
     ]),
-    ("Build it", [
+    ("Build this plan", [
         _call("b1", "delegate_task", {
             "verified_workflow": True,
             "assignments": [{
@@ -582,7 +581,7 @@ class V4bYoloAndPlanModeTests(unittest.TestCase):
 
     def test_interactive_defaults_to_agent_and_policy_ask_proceeds(self):
         sess, result = self._policy_ask_turn()
-        self.assertEqual(sess.mode, "agent")
+        self.assertEqual(sess.mode, "coder")
         self.assertNotIn("explicit user approval", result)
         self.assertIn("RATE", result)
         _, refused = self._policy_ask_turn({"policy_ask_as_allow": False})
@@ -597,7 +596,7 @@ class V4bYoloAndPlanModeTests(unittest.TestCase):
             events = []
             engine.add_listener(events.append)
 
-            self.assertEqual(engine.handle_slash("/plan")["output"], "Mode: plan")
+            self.assertTrue(engine.handle_slash("/plan")["output"].startswith("Mode: Planner"))
             self.assertEqual(sess.policy_engine.evaluate("edit")["decision"], "deny")
             self.assertIn("No plan is waiting", engine.handle_slash("/build")["output"])
 
@@ -617,21 +616,21 @@ class V4bYoloAndPlanModeTests(unittest.TestCase):
             self.assertEqual(plan_events[0]["path"], plan_path)
             question = [e for e in events if e.get("type") == "extension_ui_request"][0]
             self.assertEqual(question["kind"], "plan_approval")
-            self.assertEqual(question["options"], ["Build it", "Keep planning"])
+            self.assertEqual(question["options"], ["Build this plan", "Keep planning"])
             first_result = [e for e in events if e.get("type") == "tfc_turn_result"][0]
             self.assertTrue(first_result["reply"].startswith("Plan ready: Set RATE to 2"))
             self.assertEqual(first_result["changed_files"], [])
 
-            # 2. "/build" approves: agent mode, the visible message is "Build it", and it builds.
+            # 2. "/build" approves: executor mode, the visible message is "Build this plan", and it builds.
             self.assertIsNone(engine.handle_slash("/build"))
             engine.submit("/build")
             engine.wait_idle(30)
-            self.assertEqual(sess.mode, "agent")
+            self.assertEqual(sess.mode, "executor")
             self.assertEqual(engine.plan_pending(), "")
             self.assertIn("RATE = 2", _read(tmp, "calc.py"))
             self.assertNotIn("propose_plan", llm.strategist_calls[-1]["tools"])
             visible = engine.visible_messages()
-            self.assertEqual(visible[-2], {"role": "user", "content": "Build it"})
+            self.assertEqual(visible[-2], {"role": "user", "content": "Build this plan"})
             self.assertIn("Built the plan", visible[-1]["content"])
 
 

@@ -13,6 +13,13 @@ Static site assets for `https://hotfixcoder.com`:
 - [`uninstall.sh`](uninstall.sh): POSIX removal script. `--yes` removes the program and keeps `~/.hotfix`. `--yes --purge` also deletes that directory.
 - [`uninstall.ps1`](uninstall.ps1): PowerShell removal script with the same `--yes` and `--purge` behavior.
 - [`version.json`](version.json): Machine-readable current version and install metadata.
+- [`robots.txt`](robots.txt) and [`sitemap.xml`](sitemap.xml): Crawl rules and the four public pages. Installers, `version.json`, the CSV, and the 404 page stay out of the sitemap.
+- [`404.html`](404.html): HTML not-found page with `noindex`. CloudFront serves it, with status 404, for missing objects.
+- [`og-image.png`](og-image.png), [`favicon.svg`](favicon.svg), [`favicon.ico`](favicon.ico), [`apple-touch-icon.png`](apple-touch-icon.png), and [`site.webmanifest`](site.webmanifest): Share card, tab icons, and manifest. They are not placed in the page layout.
+
+## Search engines
+
+After a production deploy, register the property `https://hotfixcoder.com/` in Google Search Console and Bing Webmaster Tools. Submit `https://hotfixcoder.com/sitemap.xml` and request indexing for `/`, `/benchmarks.html`, `/architecture.html`, and `/docs.html`. This step needs those accounts. When the public copy changes, bump `lastmod` in `sitemap.xml` in the same change.
 
 ## Reset on another machine
 
@@ -34,4 +41,4 @@ Once the installed package includes the CLI commands, the same split is `hotfix 
 
 ## Deployment
 
-Point Cloudflare Pages or GitHub Pages at this `site/` directory with custom domain `hotfixcoder.com`. Serve `install.sh`, `install.ps1`, `uninstall.sh`, and `uninstall.ps1` as `text/plain; charset=utf-8` with `Cache-Control: public, max-age=300` so installer updates propagate within 5 minutes.
+Production deploys through `scripts/deploy_site.py`. It validates the SEO head and crawl files, uploads this directory to S3, keeps the www-to-apex redirect and security headers on the CloudFront distribution, and invalidates the changed paths. Serve `install.sh`, `install.ps1`, `uninstall.sh`, and `uninstall.ps1` as `text/plain; charset=utf-8` with `Cache-Control: public, max-age=300` so installer updates propagate within 5 minutes.

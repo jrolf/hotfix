@@ -240,9 +240,22 @@ _INTERACTIVE_HANG_RE = re.compile(
     r"(?:^|[;&|]\s*)(?:vim|nvim|vi|nano|emacs|less|more|top|htop|man|watch\s+|tail\s+-[a-zA-Z]*f\b)"
 )
 _BARE_REPL_RE = re.compile(r"^\s*(?:python|python3|node|irb|psql|sqlite3)\s*$")
-_UNPRUNED_ROOT_SCAN_RE = re.compile(
-    r"(?:^|[;&|]\s*)(?:find\s+(?:/|~|\$HOME)(?:\s|$)|grep\s+-[a-zA-Z]*r[a-zA-Z]*\s+\S+\s+(?:/|~|\$HOME)(?:\s|$))"
-)
+# Recursive scanners and how they take a search root. ``always`` scanners recurse by
+# default; ``flag`` scanners recurse only with one of the listed short flags (or the
+# ``--recursive`` long flag). ``pattern_first`` scanners take a pattern before any root.
+_RECURSIVE_SCANNERS = {
+    "grep": {"recurse": "flag", "flags": "rR", "pattern_first": True},
+    "egrep": {"recurse": "flag", "flags": "rR", "pattern_first": True},
+    "fgrep": {"recurse": "flag", "flags": "rR", "pattern_first": True},
+    "rg": {"recurse": "always", "pattern_first": True},
+    "ag": {"recurse": "always", "pattern_first": True},
+    "fd": {"recurse": "always", "pattern_first": True},
+    "find": {"recurse": "always", "pattern_first": False},
+    "du": {"recurse": "always", "pattern_first": False},
+    "ls": {"recurse": "flag", "flags": "R", "pattern_first": False},
+}
+# Wrappers that run the next word as the real command.
+_COMMAND_WRAPPERS = ("sudo", "nice", "time", "command", "exec", "nohup")
 _INTERNAL_META_PROBE_RE = re.compile(r"(?:^|[\s/'\"])(?:\.hotfix|\.tfc|\.sage_baseline_tests\.json)(?:$|[\s/'\"])")
 _HOST_PIP_MUTATION_RE = re.compile(
     r"(?:^|[;&|]\s*)(?:(?:(?:python3?|py)\s+-m\s+pip|pip3?|conda)\s+(?:install|uninstall)\b|(?:python3?|py)\s+setup\.py\s+(?:install|develop)\b)"
@@ -778,6 +791,89 @@ def _mask_own_paths(cmd_str, cwd, config):
     return masked
 
 
+def _scan_roots(name, args):
+    """Return the search roots a recursive scanner was given (empty means "current dir")."""
+    spec = _RECURSIVE_SCANNERS[name]
+    if name == "find":
+        roots = []
+        for arg in args:
+            if arg.startswith("-") or arg in ("(", ")", "!"):
+                break
+            roots.append(arg)
+        return roots
+    positional = [a for a in args if not a.startswith("-")]
+    explicit_pattern = any(a in ("-e", "-f", "--regexp", "--file") or a.startswith("--regexp=") for a in args)
+    if spec["pattern_first"] and not explicit_pattern:
+        return positional[1:]
+    return positional
+
+
+def _is_recursive(name, args):
+    """Return True when this scanner invocation walks directories recursively."""
+    spec = _RECURSIVE_SCANNERS[name]
+    if spec["recurse"] == "always":
+        return True
+    for arg in args:
+        if arg in ("--recursive", "--dereference-recursive"):
+            return True
+        if arg.startswith("-") and not arg.startswith("--"):
+            if any(flag in arg[1:] for flag in spec["flags"]):
+                return True
+    return False
+
+
+def recursive_scan_refusal(command, cwd):
+    """Return a refusal when ``command`` recursively scans ``/`` or the home directory, else ``""``.
+
+    A recursive ``grep -r`` / ``rg`` / ``find`` / ``fd`` / ``ag`` / ``du`` / ``ls -R``
+    rooted at the filesystem root or the user's home walks every file on the machine,
+    can run for many minutes, and ignores the project entirely. Roots are resolved like
+    the shell would: ``~`` and ``$HOME`` expand, relative roots join the working
+    directory, ``cd`` earlier in the same command moves that directory, and a scanner
+    given no root searches the working directory. Nothing personal is hardcoded: home
+    is whatever ``~`` expands to for the current user.
+
+    Example: ``recursive_scan_refusal("grep -r TODO ~", "/repo")`` returns a refusal;
+    ``recursive_scan_refusal("grep -rn TODO src", "/repo")`` returns ``""``.
+    """
+    home = os.path.realpath(os.path.expanduser("~"))
+    forbidden = {os.path.realpath(os.sep), home}
+    here = os.path.realpath(str(cwd or "."))
+
+    def resolve(path):
+        expanded = os.path.expanduser(path.replace("$HOME", "~").replace("${HOME}", "~"))
+        if not os.path.isabs(expanded):
+            expanded = os.path.join(here, expanded)
+        return os.path.realpath(expanded)
+
+    for segment in _split_shell_segments_quote_aware(str(command or "")):
+        try:
+            tokens = shlex.split(segment)
+        except ValueError:
+            continue
+        while tokens and ("=" in tokens[0] and not tokens[0].startswith("-") or tokens[0] in _COMMAND_WRAPPERS):
+            tokens = tokens[1:]
+        if not tokens:
+            continue
+        name = os.path.basename(tokens[0])
+        args = tokens[1:]
+        if name == "cd":
+            here = resolve(args[0]) if args else home
+            continue
+        if name not in _RECURSIVE_SCANNERS or not _is_recursive(name, args):
+            continue
+        roots = _scan_roots(name, args) or ["."]
+        for root in roots:
+            if resolve(root) in forbidden:
+                return (
+                    "Error: Unpruned recursive scan of %s is blocked: `%s` would walk every file on "
+                    "the machine and may never finish. Use the `grep` tool with a project subpath "
+                    "(for example path=\"src\"), or scope the command to a directory inside the workspace."
+                    % ("the home directory" if resolve(root) == home else "the filesystem root", segment.strip())
+                )
+    return ""
+
+
 def calibrate_bash_command(command, cwd, config=None):
     """Pre-flight shell command governor blocking interactive hangs and catastrophic megabyte dumps.
 
@@ -791,11 +887,9 @@ def calibrate_bash_command(command, cwd, config=None):
             "Error: Interactive editors, pagers, follow-mode tails (`tail -f`), and bare REPLs are "
             "blocked in non-interactive `bash_scoped`. Use `read_slice`, `head -n`, `tail -n 80`, or `python3 -c`."
         )
-    if _UNPRUNED_ROOT_SCAN_RE.search(cmd_str):
-        return (
-            "Error: Unpruned recursive scan over `/` or `~` is blocked. Scope searches to the workspace "
-            "directory or use the `grep` / `find` tools."
-        )
+    scan_refusal = recursive_scan_refusal(cmd_str, cwd)
+    if scan_refusal:
+        return scan_refusal
     if eval_enforced(config) and _INTERNAL_META_PROBE_RE.search(cmd_str):
         return (
             "Error [CALIBRATION_REFUSED]: Internal harness metadata (`.hotfix/`, `.tfc/`, `.sage_baseline_tests.json`) is "

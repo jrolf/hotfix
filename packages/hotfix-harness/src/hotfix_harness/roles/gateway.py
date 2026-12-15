@@ -133,6 +133,27 @@ class AdmissionGateway:
         self._run_seq = 0
         self.completed_runs = []
         self._parent_child_counts = {}
+        # Specialists at work right now: run id -> {"role", "objective", "started"}.
+        # Read by the interactive strategist's live-steering side reply (see
+        # ``running_summary``); entries are removed when a run ends for any reason.
+        self.running_runs = {}
+
+    def running_summary(self):
+        """Return one plain line per running specialist, oldest first.
+
+        Example: ``["scout: map retry paths in runner.py (42s)"]``. The objective is cut
+        to its first line and 80 characters so the summary stays a status, not a brief.
+        """
+        now = time.monotonic()
+        with self._lock:
+            runs = sorted(self.running_runs.values(), key=lambda run: run["started"])
+        lines = []
+        for run in runs:
+            objective = str(run.get("objective") or "").strip().splitlines()
+            first = objective[0][:80] if objective else ""
+            seconds = int(now - run["started"])
+            lines.append("%s: %s (%ds)" % (run["role"], first, seconds))
+        return lines
 
     def _next_run_id(self, role, hop):
         """Allocate a monotonic run identifier such as ``r003_h1_scout``."""
@@ -375,35 +396,46 @@ class AdmissionGateway:
                 resolved_mcp = self.mcp_servers
 
         stage_t0 = self._stage_start(stage, role, run_id, deadline_monotonic)
-        exec_out = execute_specialist_loop(
-            contract=contract,
-            hop=child_hop,
-            run_id=run_id,
-            llm=llm,
-            model_spec=model_spec,
-            config=self.config,
-            cwd=target_cwd,
-            artifact_store=self.artifact_store,
-            vector_index=self.vector_index,
-            delegate_tool=delegate_tool,
-            mcp_servers=resolved_mcp,
-            base_tree_hash=pre_tree_hash,
-            epochs_dir=self.epochs_dir,
-            home_dir=self.home_dir,
-            trusted=self.trusted,
-            calibrator=self.calibrator,
-            emit_event=self.emit_event,
-            cancel_event=self.cancel_event,
-            stream_events=self.stream_events,
-            agent_spec=agent_spec,
-            policy_engine=self.policy_engine,
-            hook_bus=self.hook_bus,
-            team_config=self.team_config,
-            hermetic_team=self.hermetic_team,
-            stage_deadline_monotonic=deadline_monotonic,
-            stage_token_limit=token_limit,
-            max_iterations_override=max_iterations_override,
-        )
+        with self._lock:
+            self.running_runs[run_id] = {
+                "role": role,
+                "objective": contract["objective"],
+                "started": time.monotonic(),
+            }
+        try:
+            exec_out = execute_specialist_loop(
+                contract=contract,
+                hop=child_hop,
+                run_id=run_id,
+                llm=llm,
+                model_spec=model_spec,
+                config=self.config,
+                cwd=target_cwd,
+                artifact_store=self.artifact_store,
+                vector_index=self.vector_index,
+                delegate_tool=delegate_tool,
+                mcp_servers=resolved_mcp,
+                base_tree_hash=pre_tree_hash,
+                epochs_dir=self.epochs_dir,
+                home_dir=self.home_dir,
+                trusted=self.trusted,
+                calibrator=self.calibrator,
+                emit_event=self.emit_event,
+                cancel_event=self.cancel_event,
+                stream_events=self.stream_events,
+                agent_spec=agent_spec,
+                policy_engine=self.policy_engine,
+                hook_bus=self.hook_bus,
+                team_config=self.team_config,
+                hermetic_team=self.hermetic_team,
+                stage_deadline_monotonic=deadline_monotonic,
+                stage_token_limit=token_limit,
+                max_iterations_override=max_iterations_override,
+            )
+        finally:
+            # A cancelled or recalled specialist raises out of its loop; it is no longer running either way.
+            with self._lock:
+                self.running_runs.pop(run_id, None)
         self._stage_end(stage, role, run_id, deadline_monotonic, stage_t0, exec_out)
 
         trace_path = os.path.join(self.traces_dir, "%s.json" % run_id)

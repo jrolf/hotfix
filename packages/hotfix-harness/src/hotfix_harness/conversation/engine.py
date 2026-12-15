@@ -19,6 +19,14 @@ tfc_user_message  {text}                       before a turn starts
 tfc_turn_result   {reply, suspended, aborted, error, mode, changed_files,
                    metrics, turn_cost_usd}       after a turn ends (always, even on error)
 queue_update      {steering, followUp}          a follow-up was queued or the queue cleared
+steering_queued   {text}                        a message sent mid-turn (interactive profile) is
+                                                waiting for the Strategist
+steering_applied  {text}                        the Strategist took the steer (session telemetry)
+hotfix_steer_reply {text, decision, steers}     the Strategist answered a steer while tools or
+                                                specialists kept running; decision is "continue"
+                                                or "recall" (specialists stopped, turn goes on).
+                                                The reply streams first as message_update deltas
+                                                with channel "steer" (session telemetry)
 mode_changed      {mode}
 session_changed   {sessionId, title}            new or resumed conversation
 harness_switch    {target, bin, sessionId, mode} the person chose another TFC build (see switch_harness)
@@ -56,11 +64,19 @@ from hotfix_harness.config import (
     save_user_settings,
 )
 from hotfix_harness.conversation import store
+from hotfix_harness.conversation.modes import (
+    LEGACY_MODES,
+    get_mode_spec,
+    public_mode_catalog,
+)
 from hotfix_harness.conversation.turns import (
     MODES,
     PLAN_APPROVAL_KIND,
     PLAN_BUILD_CHOICE,
+    PLAN_BUILD_LEGACY,
+    add_control_record,
     normalize_mode,
+    rewind_memory,
     session_title,
     visible_messages,
 )
@@ -69,12 +85,15 @@ from hotfix_harness.conversation.themes import THEMES, next_theme, normalize_the
 
 HELP_TEXT = "\n".join([
     "Commands:",
-    "  /agent                act on requests without asking (the default)",
-    "  /plan                 research, ask, and propose a plan before any change",
-    "  /build                approve the proposed plan and build it in agent mode",
-    "  /auto                 answer questions; change files only when asked to",
-    "  /ask                  read-only questions and explanations",
-    "  /mode                 show the current mode",
+    "  /coder                Collaborate and execute. (default)",
+    "  /thinker              Discuss and understand. (read only)",
+    "  /planner              Clarify and organize. (plan only)",
+    "  /inventor             Imagine and create.",
+    "  /explorer             Investigate and discover.",
+    "  /executor             Execute without interruption.",
+    "  /breaker              Challenge and strengthen.",
+    "  /build                approve the proposed plan and build it in Executor mode",
+    "  /mode [name]          list all modes or switch to a named mode",
     "  /cd [path]            show or switch the working directory; the conversation carries over",
     "  /pwd                  print the working directory",
     "  /model [id]           pick or switch the active model (e.g. /model z-ai/glm-5.3)",
@@ -182,6 +201,35 @@ class SessionEngine:
         """Register ``fn(event_dict)`` for every engine and session event; return ``fn``."""
         self.listeners.append(fn)
         return fn
+
+    def declare_client_capabilities(self, capabilities):
+        """Record what the attached interface can show, so the agent only offers what is real.
+
+        ``capabilities`` is an iterable of names. Today the only one is ``"next_steps"``:
+        the client renders ``hotfix_next_steps`` as clickable chips, which is what lets the
+        Strategist mount ``suggest_next_steps``. A client that declares nothing (the REPL,
+        ``--plain``, RPC, older interfaces) never gets the tool, so the agent can never
+        believe it offered options nobody sees. Takes effect from the next turn's tool
+        list and survives a workspace switch (see ``set_workspace``).
+
+        Example: ``engine.declare_client_capabilities(["next_steps"])`` from Neo V7's launch.
+        """
+        self.session.client_capabilities = set(capabilities or ())
+
+    def note_next_steps_shown(self, steps):
+        """Log that the interface actually drew next-step chips (``hotfix_next_steps_shown``).
+
+        The harness emits ``hotfix_next_steps`` when the agent offers steps; this is the
+        client's receipt that they reached the screen. Log only, never fanned out (like the
+        coalesced reasoning record), so a trace can tell "offered" from "seen" without every
+        client having to learn a new event.
+        """
+        record = self._identity({
+            "type": "hotfix_next_steps_shown",
+            "steps": [str(step) for step in steps or []],
+        })
+        self._record_event(record)
+        return record
 
     def remove_listener(self, fn):
         if fn in self.listeners:
@@ -315,6 +363,7 @@ class SessionEngine:
         if not message:
             raise ValueError("Empty message.")
         message = self._apply_plan_approval(message)
+        message = self._apply_mode_switch_approval(message)
         with self._lock:
             if self._running:
                 if getattr(self.session, "profile", "") == "interactive" and hasattr(self.session, "push_steering"):
@@ -443,19 +492,40 @@ class SessionEngine:
         return str(pending.get("plan_path") or "(plan)")
 
     def _apply_plan_approval(self, message):
-        """Switch to agent mode when ``message`` approves a pending plan; return the message.
+        """Switch to executor mode when ``message`` approves a pending plan; return the message.
 
         Every client answers through ``submit`` (the REPL and TUI directly, RPC through
-        ``answer``), so this one check makes "Build it" (or ``/build``) mean the same thing
-        everywhere. The person's visible message is always "Build it"; the plan itself is
-        already in memory from the ``propose_plan`` call. Only an idle engine can hold a
-        pending plan, so the mode switch never lands mid-turn.
+        ``answer``), so this one check makes "Build this plan", "Build it", or ``/build``
+        mean the same thing everywhere. Only an idle engine can hold a pending plan, so
+        the mode switch never lands mid-turn.
         """
-        approves = message.lower() in (PLAN_BUILD_CHOICE.lower(), "/build")
-        if not approves or not self.plan_pending() or self.is_running():
+        approves = message.lower() in (PLAN_BUILD_CHOICE.lower(), PLAN_BUILD_LEGACY.lower(), "/build")
+        plan_path = self.plan_pending()
+        if not approves or not plan_path or self.is_running():
             return message
-        self.set_mode("agent")
+        self.set_mode("executor")
+        add_control_record(
+            self.session.memory,
+            "The user approved the plan at %s. Treat it as the implementation brief: "
+            "follow its steps, honor its decisions and acceptance criteria, and report deviations."
+            % plan_path,
+            "plan_approved",
+        )
         return PLAN_BUILD_CHOICE
+
+    def _apply_mode_switch_approval(self, message):
+        """Switch mode when ``message`` accepts a pending ``offer_mode_switch`` card."""
+        memory = self.session.memory
+        if not memory.is_suspended() or self.is_running():
+            return message
+        pending = (memory.get_suspension() or {}).get("pending") or {}
+        if pending.get("kind") != "mode_switch":
+            return message
+        switch_choice = str(pending.get("switch_choice") or "")
+        target_mode = str(pending.get("target_mode") or "")
+        if target_mode and switch_choice and message.strip().lower() == switch_choice.strip().lower():
+            self.set_mode(target_mode)
+        return message
 
     def abort(self):
         """Stop the running turn at the next safe point and drop queued follow-ups."""
@@ -490,9 +560,16 @@ class SessionEngine:
 
     def set_mode(self, mode):
         """Switch the session mode, persist it, and emit ``mode_changed``."""
-        name = self.session.set_mode(normalize_mode(mode))
+        name = self.session.set_mode(normalize_mode(mode, profile=self.session.profile))
         self.save()
-        self._dispatch({"type": "mode_changed", "mode": name})
+        spec = get_mode_spec(name)
+        self._dispatch({
+            "type": "mode_changed",
+            "mode": name,
+            "label": spec["label"],
+            "summary": spec["summary"],
+            "badge": spec["badge"],
+        })
         return name
 
     def list_models(self):
@@ -820,6 +897,8 @@ class SessionEngine:
         # for a live one). Carrying it keeps "same model, same provider" true by identity.
         fresh.llm_builder = previous.llm_builder
         fresh.gateway.llm_builder = previous.llm_builder
+        # The same interface is still attached, so what it declared it can show carries over.
+        fresh.client_capabilities = set(getattr(previous, "client_capabilities", None) or ())
         fresh._bound_engine = self
         self.session = fresh
 
@@ -902,7 +981,14 @@ class SessionEngine:
         self.turns = meta["turns"]
         self.created_at = meta["created_at"] or time.time()
         self._dispatch({"type": "session_changed", "sessionId": meta["session_id"], "title": meta["title"]})
-        self._dispatch({"type": "mode_changed", "mode": self.session.mode})
+        spec = get_mode_spec(self.session.mode)
+        self._dispatch({
+            "type": "mode_changed",
+            "mode": self.session.mode,
+            "label": spec["label"],
+            "summary": spec["summary"],
+            "badge": spec["badge"],
+        })
         return meta
 
     def list_sessions(self):
@@ -932,6 +1018,96 @@ class SessionEngine:
         """Return the person-visible transcript derived from session memory."""
         return visible_messages(self.session.memory)
 
+    def rewind(self, turn_index):
+        """Undo person message ``turn_index`` (1-based) and everything after it; return a summary.
+
+        The Strategist memory is rebuilt from the events recorded before that message
+        (see ``turns.rewind_memory``), so the next message continues from the previous
+        reply as if the removed exchanges never happened. Only an idle engine can
+        rewind. The rewound conversation is saved (even when nothing is left, so a
+        resumed session never resurrects removed turns), and a ``session_rewound`` event
+        is dispatched so every client and the event log record the moment.
+
+        Workspace files are not touched: Undo removes conversation, not edits.
+
+        Returns ``{"turn_index", "removed_text", "turns"}``. Raises ``ValueError`` when
+        ``turn_index`` does not name a person message.
+        """
+        self._require_idle()
+        rebuilt, removed_text = rewind_memory(self.session.memory, turn_index)
+        if rebuilt is None:
+            raise ValueError("No person message %r to undo." % (turn_index,))
+        self.session.memory = rebuilt
+        remaining = [m for m in visible_messages(rebuilt) if m["role"] == "user"]
+        self.turns = len(remaining)
+        self._turn_index = self.turns
+        if self.sessions_dir:
+            store.save_session(
+                self.sessions_dir,
+                self.session.cwd,
+                self.session.session_id,
+                rebuilt,
+                title=session_title(rebuilt),
+                mode=self.session.mode,
+                turns=self.turns,
+                created_at=self.created_at,
+            )
+        self._dispatch({
+            "type": "session_rewound",
+            "turn_index": int(turn_index),
+            "turns": self.turns,
+            "removed_chars": len(removed_text),
+        })
+        return {"turn_index": int(turn_index), "removed_text": removed_text, "turns": self.turns}
+
+    def fork(self, turn_index):
+        """Save a copy of the conversation through exchange ``turn_index`` as a new session.
+
+        ``turn_index`` is 1-based and counts person messages, like ``rewind``. The copy
+        holds that message, its reply, and everything before it (the memory is rebuilt
+        from the recorded events, so tools, variables, and suspensions come along), under
+        a fresh session id and memory id titled ``Fork: <title>``. This session is not
+        changed, and a turn may still be running here: the cut always falls before the
+        next person message, so a running exchange never leaks into the copy.
+
+        A client opens the copy with ``--resume <session_id>`` (Neo opens it in a new
+        terminal window). Dispatches ``session_forked``. Returns ``{"session_id",
+        "turns", "title"}``. Raises ``ValueError`` when ``turn_index`` does not name a
+        person message or when sessions are not being saved (nothing could resume it).
+        """
+        if not self.sessions_dir:
+            raise ValueError("Sessions are not being saved, so a fork could not be resumed.")
+        memory = self.session.memory
+        target = int(turn_index)
+        person_turns = [m for m in visible_messages(memory) if m["role"] == "user"]
+        if target < 1 or target > len(person_turns):
+            raise ValueError("No person message %r to fork from." % (turn_index,))
+        if target == len(person_turns):
+            events = list(memory.get_events())
+        else:
+            through, _next_text = rewind_memory(memory, target + 1)
+            events = list(through.get_events())
+        # No memory_id: the copy gets its own, so traces never confuse the two sessions.
+        forked = type(memory).from_events(events, objects=dict(memory.objects))
+        fork_id = store.new_session_id()
+        title = "Fork: " + (session_title(forked) or "conversation")
+        store.save_session(
+            self.sessions_dir,
+            self.session.cwd,
+            fork_id,
+            forked,
+            title=title,
+            mode=self.session.mode,
+            turns=target,
+        )
+        self._dispatch({
+            "type": "session_forked",
+            "turn_index": target,
+            "fork_session_id": fork_id,
+            "turns": target,
+        })
+        return {"session_id": fork_id, "turns": target, "title": title}
+
     def state(self):
         """Return a small status dict for clients (ids, mode, profile, busy flags)."""
         with self._lock:
@@ -941,6 +1117,7 @@ class SessionEngine:
             "sessionId": self.session.session_id,
             "title": session_title(self.session.memory),
             "mode": self.session.mode,
+            "mode_catalog": public_mode_catalog(),
             "profile": self.session.profile,
             "running": running,
             "queued": queued,
@@ -968,15 +1145,12 @@ class SessionEngine:
             return {"output": "", "quit": True}
         if name == "help":
             return {"output": HELP_TEXT, "quit": False}
-        if name in MODES:
-            return {"output": "Mode: %s" % self.set_mode(name), "quit": False}
+        if name in MODES or name in LEGACY_MODES:
+            return {"output": self._format_mode_switch(self.set_mode(name)), "quit": False}
         if name == "mode":
             if arg:
-                try:
-                    return {"output": "Mode: %s" % self.set_mode(arg), "quit": False}
-                except ValueError as exc:
-                    return {"output": str(exc), "quit": False}
-            return {"output": "Mode: %s" % self.session.mode, "quit": False}
+                return {"output": self._format_mode_switch(self.set_mode(arg)), "quit": False}
+            return {"output": self._format_mode_list(), "quit": False}
         if name == "model":
             return {"output": self._model_command(parts[1:]), "quit": False}
         if name == "theme":
@@ -1009,6 +1183,23 @@ class SessionEngine:
         if name == "resume":
             return {"output": self._resume_command(arg), "quit": False}
         return None
+
+    def _format_mode_switch(self, mode_id):
+        """Format the confirmation line for a mode switch."""
+        spec = get_mode_spec(mode_id)
+        line = "Mode: %s - %s" % (spec["label"], spec["summary"])
+        if spec["badge"]:
+            line += " (%s)" % spec["badge"]
+        return line
+
+    def _format_mode_list(self):
+        """Format all available modes with summaries and mark the active mode."""
+        lines = ["Modes:"]
+        for spec in public_mode_catalog():
+            mark = "*" if spec["id"] == self.session.mode else " "
+            badge = " (%s)" % spec["badge"] if spec["badge"] else ""
+            lines.append("  %s %-10s %s%s" % (mark, spec["id"], spec["summary"], badge))
+        return "\n".join(lines)
 
     def _cd_command(self, arg):
         """Handle ``/cd``: report the current directory, or switch to ``arg`` in place.

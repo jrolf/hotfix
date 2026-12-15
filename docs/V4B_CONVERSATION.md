@@ -65,16 +65,11 @@ Specialists still start from a blank memory. In the interactive profile the harn
 
 The harness sometimes needs to steer the model mid-turn: the completion gate, the reply-now nudge, and the MMU's length and ceiling recovery notices. These must reach the model as messages, but they are not things the person said. V4b stores them as control records: messages with `metadata={"internal": true, "control": <kind>}`. The model still sees them (the MMU compiles every message), while the visible transcript, the conversation brief, session listings, and resumed views all skip them. In the interactive profile the text also says plainly that it is a harness notice and not a message from the user. In the eval profile only the metadata is added; the text the model sees is unchanged.
 
-## Modes: agent, plan, auto, ask
+## Modes: coder, thinker, planner, inventor, explorer, executor, breaker
 
-Each session has a mode, set with `/agent`, `/plan`, `/auto`, `/ask` in the REPL and TUI and `set_mode` over RPC. The mode is persisted with the session, and a resumed session keeps its saved mode.
+Each interactive session starts in `coder` mode and supports all seven canonical modes defined in `hotfix_harness/conversation/modes.py` (with legacy aliases `agent` -> `coder`, `auto` -> `coder`, `plan` -> `planner`, `ask` -> `thinker`). See [`docs/MODES.md`](MODES.md) for the full specification.
 
-- `agent` (default for interactive sessions): the person expects changes; the Strategist delegates edits without asking first.
-- `plan`: read-only research that ends in a written plan the person approves before anything changes (see below).
-- `auto`: the Strategist decides. It answers questions directly and only changes files when the person asks for a change.
-- `ask`: read-only. The Strategist explains and inspects, but nothing in the workspace may change.
-
-The read-only modes (`READ_ONLY_MODES` in `hotfix_harness/conversation/turns.py`: `ask` and `plan`) are enforced by the policy engine, not by the prompt. `PolicyEngine` carries a mode overlay that denies `edit`, `write`, `bash_scoped`, and `run_checks`. The overlay is checked before the `bare` shortcut, so a read-only mode holds even in a bare session, and it applies to every hop because specialists share the session's policy engine. The Strategist's `delegate_task` also refuses mutating roles in a read-only mode and says why, which keeps the refusal cheap and legible.
+The active mode's prompt card is delivered in the Zone 4 `<live_tail>` on every interactive Strategist call so mid-conversation switches take effect immediately without mutating Zone 1 or Zone 2. Only `thinker` and `planner` (plus legacy `ask` and `plan` in eval) install the `PolicyEngine` read-only overlay (`READ_ONLY_MODES`). The remaining five modes retain full tools and follow their card's default stance.
 
 ## YOLO: no permission prompts
 

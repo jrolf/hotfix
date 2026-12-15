@@ -66,6 +66,13 @@ _SLATE_PAPER_FULL = {
     "role_debugger": "#f87171",
     "role_reviewer": "#93c5fd",
     "role_other": "#a5b4fc",
+    "mode_coder": "#6ee7a8",
+    "mode_thinker": "#f5c06b",
+    "mode_planner": "#c4b5fd",
+    "mode_inventor": "#f0abfc",
+    "mode_explorer": "#93c5fd",
+    "mode_executor": "#fbbf24",
+    "mode_breaker": "#f87171",
     "mode_agent": "#6ee7a8",
     "mode_plan": "#c4b5fd",
     "mode_auto": "#93c5fd",
@@ -331,6 +338,13 @@ def build_palette(theme_id=DEFAULT_THEME):
         derived["diff_add"] = "%s on %s" % (blend(ok, "#000000", 0.30), blend(canvas, ok, 0.16))
         derived["diff_remove"] = "%s on %s" % (blend(err, "#000000", 0.30), blend(canvas, err, 0.16))
     derived.update(_DARK_ROLES if dark else _LIGHT_ROLES)
+    derived["mode_coder"] = ok
+    derived["mode_thinker"] = warn
+    derived["mode_planner"] = derived["role_architect"]
+    derived["mode_inventor"] = derived["role_researcher"]
+    derived["mode_explorer"] = derived["role_reviewer"]
+    derived["mode_executor"] = derived["role_builder"]
+    derived["mode_breaker"] = derived["role_debugger"]
     derived["mode_agent"] = ok
     derived["mode_plan"] = derived["role_architect"]
     derived["mode_auto"] = derived["role_reviewer"]

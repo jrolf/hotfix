@@ -169,5 +169,31 @@ if (agent.meta.thinking !== 'high') throw new Error('missing thinking level');
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 
 
+class StudioDriverModeCatalogTests(unittest.TestCase):
+    """Verify per-driver mode catalogs and cross-harness mode mapping."""
+
+    def test_hotfix_vs_acp_mode_catalogs_and_fallback(self):
+        """Hotfix exposes seven modes, ACP exposes four, and explorer maps to ask on ACP."""
+        ctx = {"harness_id": "hotfix", "workspace_dir": ".", "mode": "explorer"}
+        h_driver = session_hub.HotfixDriver(ctx)
+        h_modes = h_driver.mode_catalog()
+        self.assertEqual(len(h_modes), 7)
+        self.assertEqual(h_driver.mode, "explorer")
+
+        acp_ctx = {"harness_id": "qwen-code", "workspace_dir": ".", "mode": "explorer"}
+        a_driver = session_hub.AcpDriver(acp_ctx)
+        a_driver.capabilities["modes"] = True
+        a_modes = a_driver.mode_catalog()
+        self.assertEqual(len(a_modes), 4)
+        self.assertEqual(
+            session_hub.normalize_mode("explorer", allowed_ids=[m["id"] for m in a_modes]),
+            "ask",
+        )
+        self.assertEqual(
+            session_hub.normalize_mode("executor", allowed_ids=[m["id"] for m in a_modes]),
+            "agent",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

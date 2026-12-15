@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 FORMULA_TEMPLATE = """class Hotfix < Formula
-  desc "Terminal coding agent, Slate and Warm Paper TUI, and Rich REPL"
+  desc "Terminal coding agent, Neo V7 full-screen TUI, and Rich REPL"
   homepage "https://hotfixcoder.com"
   url "{url}"
   sha256 "{sha256}"

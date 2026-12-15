@@ -139,6 +139,10 @@ A read-only lean review found `stage_clock.py` and the ceiling helpers lean and 
 
 Deliberately left as is: the stage-deadline refusal exists both in the MMU chat proxy and in `ResilientTimeoutLLM` (the proxy covers LLMs without `bind_stage`, the wrapper covers direct callers); the ceiling-recovery loop does not reuse `_reenter` (reusing it would nest recovery loops); repair deadlines are computed inline in `run_verify_repair_rounds` rather than as a named stage; and each re-entry path keeps its own bounded budget. Revisit these only if Phase 3 telemetry shows a problem.
 
+## Interactive Modes
+
+Interactive sessions use the seven-mode catalog in `packages/hotfix-harness/src/hotfix_harness/conversation/modes.py` (`coder`, `thinker`, `planner`, `inventor`, `explorer`, `executor`, `breaker`) and per-mode prompt cards under `packages/hotfix-harness/src/hotfix_harness/prompt/modes/`. See [MODES.md](MODES.md).
+
 ## Tests
 
 `tests/test_v4a_stage_clock.py`, `tests/test_v4a_call_ceiling.py`, `tests/test_v4a_green_closure.py`, and `tests/test_v4a_verifier_verdict.py` cover the slices; see [`tests/README.md`](../tests/README.md). Run the suite with `.venv/bin/python -m pytest -q tests`.

@@ -4,13 +4,20 @@ Detects external agent configurations from Cursor (``.cursor/``), Agents (``.age
 and Claude Code (``.claude/``, ``CLAUDE.md``, ``.mcp.json``) across user and project scopes,
 resolves collisions with deterministic precedence:
 
-    .tfc  >  .cursor  >  .agents  >  .claude
+    native (.hotfix or legacy .tfc)  >  .cursor  >  .agents  >  .claude
 
 and copies normalized artifacts into isolated ``<HOTFIX_HOME>`` (``~/.hotfix/``) and
-``<cwd>/.tfc/`` directories with SHA-256 provenance recorded in ``imports.json``.
+project (``project_hotfix_dir(cwd)``, normally ``<cwd>/.hotfix/``) directories with
+SHA-256 provenance recorded in ``imports.json``.
 
-At runtime, TFC V3 reads ONLY from ``.tfc/`` (and ``AGENTS.md``), never directly from
-``.cursor/``, ``.agents/``, or ``.claude/``. Source directories are strictly read-only.
+Project imports land where the loaders look first (``.hotfix``), so they also work for
+a home-directory launch, whose project state lives in a scratch workspace. A file the
+person already keeps in either ``.hotfix`` or the legacy ``.tfc`` mirror counts as
+native and is never shadowed by an import (the loaders read ``.hotfix`` before ``.tfc``,
+so writing over a legacy file's name in ``.hotfix`` would silently replace it).
+
+At runtime, Hotfix reads ONLY from its own directories (and ``AGENTS.md``), never directly
+from ``.cursor/``, ``.agents/``, or ``.claude/``. Source directories are strictly read-only.
 """
 
 import datetime
@@ -20,7 +27,7 @@ import os
 import re
 import shutil
 
-from hotfix_harness.config import BANNED_PROVIDER_WORDS, tfc_home
+from hotfix_harness.config import BANNED_PROVIDER_WORDS, hotfix_home, project_hotfix_dir, project_legacy_tfc_dir
 from hotfix_harness.prompt.frontmatter import dump_frontmatter, first_summary_line, parse_frontmatter
 
 
@@ -269,8 +276,12 @@ def _scrub_mcp_secret_list(server_name, field_name, items, warnings):
     return cleaned
 
 
-def _discover_scope_candidates(root_dir, target_tfc_dir, scope_label):
-    """Collect candidate import items from ``root_dir`` targeting ``target_tfc_dir``."""
+def _discover_scope_candidates(root_dir, target_tfc_dir, scope_label, legacy_dir=None):
+    """Collect candidate import items from ``root_dir`` targeting ``target_tfc_dir``.
+
+    ``legacy_dir`` is the legacy ``.tfc`` mirror for project scope (None when there is
+    none); a file there counts as native exactly like one in ``target_tfc_dir``.
+    """
     # Map rel_dest -> winning candidate dict; conflicts recorded separately.
     winners = {}
     conflicts = []
@@ -278,6 +289,8 @@ def _discover_scope_candidates(root_dir, target_tfc_dir, scope_label):
     def _register(rel_dest, item):
         dest_abs = os.path.join(target_tfc_dir, rel_dest)
         native_exists = os.path.exists(dest_abs)
+        if legacy_dir and os.path.exists(os.path.join(legacy_dir, rel_dest)):
+            native_exists = True
         item["scope"] = scope_label
         item["rel_dest"] = rel_dest
         item["dest_path"] = dest_abs
@@ -408,15 +421,25 @@ def _discover_scope_candidates(root_dir, target_tfc_dir, scope_label):
 
 
 def _resolve_scopes(cwd, scope, home_dir, tfc_home_dir):
-    """Return list of ``(scope_label, root_dir, target_tfc_dir)`` tuples for ``scope``."""
+    """Return ``(scope_label, root_dir, target_dir, legacy_dir)`` tuples for ``scope``.
+
+    The project target is ``project_hotfix_dir(cwd)``, the directory the loaders read
+    first. ``legacy_dir`` is the older ``<cwd>/.tfc`` mirror when it is a different
+    place (still read by the loaders, and where earlier imports recorded their ledger),
+    else None. User scope has no legacy mirror.
+    """
     scopes = []
     h_dir = os.path.abspath(home_dir or os.path.expanduser("~"))
     u_tfc = os.path.abspath(tfc_home_dir or hotfix_home())
     if scope in ("user", "both"):
-        scopes.append(("user", h_dir, u_tfc))
-    if scope in ("project", "both") and cwd:
+        scopes.append(("user", h_dir, u_tfc, None))
+    # Launched in the home directory, the project root is the user root: scanning it
+    # twice would list every user item a second time under "project".
+    if scope in ("project", "both") and cwd and os.path.abspath(cwd) != h_dir:
         p_dir = os.path.abspath(cwd)
-        scopes.append(("project", p_dir, os.path.join(p_dir, ".tfc")))
+        target = os.path.abspath(project_hotfix_dir(p_dir))
+        legacy = os.path.abspath(project_legacy_tfc_dir(p_dir))
+        scopes.append(("project", p_dir, target, legacy if legacy != target else None))
     return scopes
 
 
@@ -427,8 +450,8 @@ def scan_external_configs(cwd=None, scope="both", home_dir=None, tfc_home_dir=No
     by_kind = {}
     by_eco = {}
 
-    for scope_label, root_dir, target_tfc in _resolve_scopes(cwd, scope, home_dir, tfc_home_dir):
-        items, conflicts = _discover_scope_candidates(root_dir, target_tfc, scope_label)
+    for scope_label, root_dir, target_tfc, legacy_dir in _resolve_scopes(cwd, scope, home_dir, tfc_home_dir):
+        items, conflicts = _discover_scope_candidates(root_dir, target_tfc, scope_label, legacy_dir=legacy_dir)
         all_items.extend(items)
         all_conflicts.extend(conflicts)
 
@@ -438,7 +461,7 @@ def scan_external_configs(cwd=None, scope="both", home_dir=None, tfc_home_dir=No
 
     return {
         "scope": scope,
-        "precedence": [".tfc", ".cursor", ".agents", ".claude"],
+        "precedence": [".hotfix", ".tfc", ".cursor", ".agents", ".claude"],
         "items": all_items,
         "conflicts": all_conflicts,
         "summary": {
@@ -498,10 +521,20 @@ def _copy_skill_support_files(source_dir, dest_dir):
     return copied
 
 
-def apply_import(cwd=None, scope="both", force=False, home_dir=None, tfc_home_dir=None, kinds=None):
-    """Copy and normalize external configs into isolated ``.tfc/`` homes with SHA-256 provenance."""
+def apply_import(cwd=None, scope="both", force=False, home_dir=None, tfc_home_dir=None, kinds=None, names=None):
+    """Copy and normalize external configs into Hotfix's own directories with SHA-256 provenance.
+
+    ``kinds`` (for example ``["skill", "rule"]``) and ``names`` (item names as listed by
+    ``scan_external_configs``, for example ``["review"]``) each narrow the import; when
+    both are given an item must match both. An existing native file (in the target or
+    the legacy ``.tfc`` mirror) is skipped unless ``force`` is set.
+
+    Example: ``apply_import(cwd, scope="user", names=["review"])`` copies only the
+    ``review`` skill from ``~/.cursor/skills`` or ``~/.claude/skills`` into ``~/.hotfix``.
+    """
     scan = scan_external_configs(cwd=cwd, scope=scope, home_dir=home_dir, tfc_home_dir=tfc_home_dir)
     allowed_kinds = set(kinds) if kinds else None
+    allowed_names = set(str(name) for name in names) if names else None
     ledgers = {}
     imported = []
     skipped = []
@@ -509,6 +542,8 @@ def apply_import(cwd=None, scope="both", force=False, home_dir=None, tfc_home_di
 
     for item in scan["items"]:
         if allowed_kinds and item["kind"] not in allowed_kinds:
+            continue
+        if allowed_names and item["name"] not in allowed_names:
             continue
 
         dest_path = item["dest_path"]
@@ -523,8 +558,8 @@ def apply_import(cwd=None, scope="both", force=False, home_dir=None, tfc_home_di
             ledgers[target_tfc] = _load_imports_ledger(target_tfc)
         ledger = ledgers[target_tfc]
 
-        # .tfc native files always win unless --force is explicitly passed.
-        if os.path.exists(dest_path) and not force:
+        # Native files (here or in the legacy .tfc mirror) always win unless --force is passed.
+        if item["native_exists"] and not force:
             skipped.append({
                 "rel_dest": rel_dest,
                 "scope": item["scope"],
@@ -606,6 +641,81 @@ def apply_import(cwd=None, scope="both", force=False, home_dir=None, tfc_home_di
     }
 
 
+ECOSYSTEM_LABELS = {"cursor": "Cursor", "claude": "Claude Code", "agents": "Agents"}
+KIND_LABELS = {"skill": "skill", "rule": "rule", "agent": "agent", "command": "command", "mcp": "MCP config"}
+
+
+def summarize_external(cwd=None, scope="both", home_dir=None, tfc_home_dir=None):
+    """Return what other tools keep on this machine, grouped, with what is already imported.
+
+    One group per ``(ecosystem, kind)``, for example Cursor skills, each listing its
+    items as ``{"name", "scope", "status"}`` where ``status`` is ``imported`` (recorded
+    in an ``imports.json`` ledger), ``native`` (a Hotfix file of that name already
+    exists, so an import would skip it), or ``available``. ``not_imported`` counts the
+    ``available`` items. Read-only.
+
+    Example result::
+
+        {"total": 3, "not_imported": 2, "groups": [
+            {"ecosystem": "cursor", "kind": "skill", "count": 2, "not_imported": 1,
+             "items": [{"name": "a", "scope": "user", "status": "available"}, ...]}]}
+    """
+    scan = scan_external_configs(cwd=cwd, scope=scope, home_dir=home_dir, tfc_home_dir=tfc_home_dir)
+    recorded = set()
+    for scope_label, _root_dir, target_dir, legacy_dir in _resolve_scopes(cwd, scope, home_dir, tfc_home_dir):
+        for ledger_dir in (target_dir, legacy_dir):
+            if not ledger_dir:
+                continue
+            for rel_dest in _load_imports_ledger(ledger_dir).get("entries", {}):
+                recorded.add((scope_label, rel_dest))
+    groups = {}
+    for item in scan["items"]:
+        key = (item["ecosystem"], item["kind"])
+        group = groups.setdefault(key, {
+            "ecosystem": item["ecosystem"],
+            "kind": item["kind"],
+            "count": 0,
+            "not_imported": 0,
+            "items": [],
+        })
+        if (item["scope"], item["rel_dest"]) in recorded:
+            status = "imported"
+        elif item["native_exists"]:
+            status = "native"
+        else:
+            status = "available"
+            group["not_imported"] += 1
+        group["count"] += 1
+        group["items"].append({"name": item["name"], "scope": item["scope"], "status": status})
+    ordered = [groups[key] for key in sorted(groups)]
+    return {
+        "total": sum(group["count"] for group in ordered),
+        "not_imported": sum(group["not_imported"] for group in ordered),
+        "groups": ordered,
+    }
+
+
+def external_import_hint(summary):
+    """Return a one-line note about customizations found but not imported, or ``""``.
+
+    Example: ``"Found on this machine, not imported: 20 Cursor skills, 1 Claude Code
+    skill. Use manage_capability(action='discover_external')."``
+    """
+    parts = []
+    for group in summary.get("groups") or []:
+        count = int(group.get("not_imported") or 0)
+        if count < 1:
+            continue
+        noun = KIND_LABELS.get(group["kind"], group["kind"])
+        if count != 1:
+            noun += "s"
+        ecosystem = ECOSYSTEM_LABELS.get(group["ecosystem"], group["ecosystem"])
+        parts.append("%d %s %s" % (count, ecosystem, noun))
+    if not parts:
+        return ""
+    return "Found on this machine, not imported: %s. Use manage_capability(action='discover_external')." % ", ".join(parts)
+
+
 def diff_imports(cwd=None, scope="both", home_dir=None, tfc_home_dir=None):
     """Compare SHA-256 digests in ``imports.json`` against current upstream and ``.tfc/`` files."""
     entries_report = []
@@ -618,7 +728,13 @@ def diff_imports(cwd=None, scope="both", home_dir=None, tfc_home_dir=None):
         "missing_dest": 0,
     }
 
-    for scope_label, _root_dir, target_tfc in _resolve_scopes(cwd, scope, home_dir, tfc_home_dir):
+    ledger_dirs = []
+    for scope_label, _root_dir, target_tfc, legacy_dir in _resolve_scopes(cwd, scope, home_dir, tfc_home_dir):
+        ledger_dirs.append((scope_label, target_tfc))
+        # Imports made before project scope moved to .hotfix kept their ledger in .tfc.
+        if legacy_dir and os.path.isfile(os.path.join(legacy_dir, "imports.json")):
+            ledger_dirs.append((scope_label, legacy_dir))
+    for scope_label, target_tfc in ledger_dirs:
         ledger = _load_imports_ledger(target_tfc)
         for rel_dest, rec in sorted(ledger.get("entries", {}).items()):
             src_path = rec.get("source_path") or ""

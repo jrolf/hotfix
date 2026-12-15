@@ -387,7 +387,7 @@ class ZoneTwoSessionLineTests(unittest.TestCase):
             session = _session(cwd, home)
             zone2 = session._build_zone2_strategist_context("conversation")
             self.assertIn("Session: interactive", zone2)
-            self.assertIn("Mode: agent", zone2)
+            self.assertNotIn("Mode:", zone2.split("\n\n")[2])
             self.assertIn("Workspace: directory", zone2)
             self.assertNotIn("Turn Complexity Route", zone2)
 
@@ -525,10 +525,13 @@ class SessionWorkspaceSwitchTests(unittest.TestCase):
                 session.memory.add_msg("user", "What does this repo do?")
                 session_id = session.session_id
                 before_memory = len(session.memory.get_msgs())
+                engine.declare_client_capabilities(["next_steps"])
 
                 result = engine.set_workspace(second)
 
                 self.assertTrue(result["changed"])
+                # Same interface, same abilities: the chips capability survives the switch.
+                self.assertEqual(engine.session.client_capabilities, {"next_steps"})
                 self.assertEqual(result["cwd"], os.path.realpath(second))
                 self.assertEqual(engine.session.cwd, os.path.realpath(second))
                 self.assertEqual(engine.session.session_id, session_id)
@@ -541,6 +544,26 @@ class SessionWorkspaceSwitchTests(unittest.TestCase):
                 self.assertEqual(len(changed), 1)
                 self.assertEqual(changed[0]["cwd"], os.path.realpath(second))
                 self.assertEqual(changed[0]["sessionId"], session_id)
+
+    def test_next_steps_shown_receipt_is_logged_but_not_fanned_out(self):
+        """A trace can tell steps the agent offered from steps the interface drew."""
+        with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryDirectory() as home:
+            with tempfile.TemporaryDirectory() as sessions:
+                session = _session(cwd, home)
+                engine = SessionEngine(session, sessions_dir=sessions)
+                heard = []
+                engine.add_listener(heard.append)
+                record = engine.note_next_steps_shown(["Run the tests"])
+                self.assertEqual(record["type"], "hotfix_next_steps_shown")
+                self.assertFalse(heard)
+                logged = []
+                for root, _dirs, files in os.walk(sessions):
+                    for name in files:
+                        if name.endswith(".events.jsonl"):
+                            with open(os.path.join(root, name), encoding="utf-8") as handle:
+                                logged.extend(json.loads(line) for line in handle if line.strip())
+                shown = [event for event in logged if event.get("type") == "hotfix_next_steps_shown"]
+                self.assertEqual([event["steps"] for event in shown], [["Run the tests"]])
 
     def test_unknown_or_file_paths_are_refused_and_the_session_stays_put(self):
         with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryDirectory() as home:

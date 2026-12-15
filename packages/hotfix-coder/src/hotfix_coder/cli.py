@@ -1,6 +1,7 @@
 """CLI entrypoint for the Hotfix terminal client (``hotfix`` / ``hfx``)."""
 
 import argparse
+import importlib
 import json
 import os
 import sys
@@ -30,6 +31,16 @@ from hotfix_harness.session_factory import (
     switch_argv,
 )
 from hotfix_harness.sovereignty import is_repo_trusted
+
+
+# Subcommand -> package for the Neo interfaces that run on a live ``SessionEngine``.
+# Each package exposes ``app.main(argv)`` (``--shots`` captures) and
+# ``app.launch_<package>(engine)``. A new Neo version is one more line here.
+ENGINE_BOUND_NEO = {
+    "neo-v5": "neo_v5",
+    "neo-v6": "neo_v6",
+    "neo-v7": "neo_v7",
+}
 
 
 def _version_line():
@@ -110,9 +121,16 @@ def build_arg_parser():
     parser.add_argument("--self-check", action="store_true")
     parser.add_argument("--session", default="default")
     parser.add_argument("--profile", choices=["interactive", "eval"], default="interactive")
-    parser.add_argument("--session-mode", dest="session_mode", choices=["agent", "plan", "auto", "ask"])
+    from hotfix_harness.conversation.modes import LEGACY_MODES, mode_ids
+
+    parser.add_argument(
+        "--session-mode",
+        dest="session_mode",
+        choices=list(mode_ids()) + list(LEGACY_MODES),
+    )
     parser.add_argument("--resume", nargs="?", const="latest", default=None)
     parser.add_argument("--tui", action="store_true", help="Launch the 3-pane Textual workbench.")
+    parser.add_argument("--classic", action="store_true", help="Launch the classic full-screen interface.")
     parser.add_argument("--repl", action="store_true", help="Use the scrolling terminal REPL.")
     parser.add_argument("--plain", action="store_true", help="Plain output (alias for --repl on a TTY).")
     parser.add_argument("--version", action="store_true")
@@ -155,6 +173,32 @@ def main(argv=None):
 
     if raw_args and raw_args[0] == "studio":
         return _dispatch_studio(raw_args[1:])
+
+    if raw_args and raw_args[0] == "neo-demo":
+        from hotfix_coder.neo.app import main as neo_main
+        return neo_main(raw_args[1:])
+
+    if raw_args and raw_args[0] == "neo-v2":
+        from hotfix_coder.neo_v2.app import main as neo_v2_main
+        return neo_v2_main(raw_args[1:])
+
+    if raw_args and raw_args[0] == "neo-v3":
+        from hotfix_coder.neo_v3.app import main as neo_v3_main
+        return neo_v3_main(raw_args[1:])
+
+    if raw_args and raw_args[0] == "neo-v4":
+        from hotfix_coder.neo_v4.app import main as neo_v4_main
+        return neo_v4_main(raw_args[1:])
+
+    # Engine-bound Neo interfaces share the normal session setup below and only swap
+    # the final launcher. ``--shots`` runs the interface's own headless capture instead.
+    neo_package = None
+    if raw_args and raw_args[0] in ENGINE_BOUND_NEO:
+        neo_package = ENGINE_BOUND_NEO[raw_args[0]]
+        if "--shots" in raw_args[1:]:
+            neo_app = importlib.import_module("hotfix_coder.%s.app" % neo_package)
+            return neo_app.main(raw_args[1:])
+        raw_args = raw_args[1:]
 
     if raw_args and raw_args[0] in ("setup", "onboard"):
         if any(flag in raw_args[1:] for flag in ("-h", "--help")):
@@ -317,14 +361,28 @@ def main(argv=None):
         print(out.get("reply") or "")
         return 0
 
+    if neo_package:
+        neo_app = importlib.import_module("hotfix_coder.%s.app" % neo_package)
+        launch = getattr(neo_app, "launch_%s" % neo_package)
+        launch(engine)
+        exec_pending_switch(engine, cwd)
+        return 0
+
     use_repl = args.repl or args.plain or not (sys.stdin.isatty() and sys.stdout.isatty())
     if not use_repl:
-        try:
-            from hotfix_coder.interface import launch_interface
-        except ImportError:
-            launch_interface = None
-        if launch_interface is not None:
-            launch_interface(engine)
+        launcher = None
+        if args.classic:
+            try:
+                from hotfix_coder.interface import launch_interface as launcher
+            except ImportError:
+                launcher = None
+        else:
+            try:
+                from hotfix_coder.neo_v7.app import launch_neo_v7 as launcher
+            except ImportError:
+                launcher = None
+        if launcher is not None:
+            launcher(engine)
             exec_pending_switch(engine, cwd)
             return 0
         use_repl = True

@@ -12,6 +12,12 @@ Everything here is plain functions over plain data and a ThoughtFlow ``MEMORY``:
 See ``docs/V4B_CONVERSATION_DESIGN.md`` for the design these implement.
 """
 
+from hotfix_harness.conversation.modes import (
+    LEGACY_MODES,
+    canonical_mode,
+    mode_ids,
+)
+
 PROFILES = ("interactive", "eval")
 
 # The library default is ``eval`` so direct ``StrategistSession`` callers (the HARNESS
@@ -33,54 +39,38 @@ INTERACTIVE_CONFIG = {
     "per_call_ceiling_enabled": False,
     # V4c: benchmark-only enforcement (see tfc.config.eval_enforced) is never on in a conversation.
     "eval_enforcement": False,
-    "session_mode": "agent",
+    "session_mode": "coder",
     "policy_ask_as_allow": True,
+    # Zone 1 holds the tool schemas (about 4,200 tokens for the interactive Depth 0 set)
+    # plus the disposition: strategist_interactive.md and prompt/identity/SOUL.md (about
+    # 4,200 tokens together). Text gets whatever the tools leave, and overflow is cut from
+    # the end, which is where SOUL.md sits. The eval cap of 3,200 once dropped SOUL.md
+    # entirely; 10,000 leaves about 1,600 tokens of headroom, and test_identity.py fails
+    # if Zone 1 is ever trimmed again. Zone 1 is frozen and KV-cached, so the larger cap
+    # costs prefill once per session, not per turn. Eval keeps DEFAULT_CONFIG's 3,200 so
+    # SAGE frames stay byte-identical.
+    "zone1_frozen_cap_tokens": 10000,
 }
 
-MODES = ("auto", "agent", "plan", "ask")
+MODES = mode_ids()
 DEFAULT_MODE = "auto"
 
 # Modes in which nothing in the workspace may change. Both deny every mutating tool on
 # every hop and refuse mutating specialists; they differ only in what the Strategist is
-# asked to produce (an explanation in ask mode, an approvable plan in plan mode).
-READ_ONLY_MODES = ("ask", "plan")
+# asked to produce (an explanation in thinker/ask mode, an approvable plan in planner/plan mode).
+READ_ONLY_MODES = ("ask", "plan", "thinker", "planner")
 
 # Tools that can change the workspace. Read-only modes deny all of them on every hop
 # through the shared ``PolicyEngine`` overlay; ``write_contract`` only writes Plane B notes
 # under ``.tfc/`` and stays allowed so an architect can still plan.
 MUTATING_TOOLS = ("edit", "write", "bash_scoped", "run_checks")
 
-# The approval question ``propose_plan`` ends a plan-mode turn with. Answering with the
-# first choice (or typing ``/build``) switches the session to agent mode and builds.
+# The approval question ``propose_plan`` ends a planner-mode turn with. Answering with
+# the first choice (or typing ``/build``) switches the session to executor mode and builds.
 PLAN_APPROVAL_KIND = "plan_approval"
-PLAN_BUILD_CHOICE = "Build it"
+PLAN_BUILD_CHOICE = "Build this plan"
+PLAN_BUILD_LEGACY = "Build it"
 PLAN_REVISE_CHOICE = "Keep planning"
-
-MODE_GUIDANCE = {
-    "auto": (
-        "auto - answer questions directly from evidence. Change files only when the person "
-        "asks for a change; then delegate it with verified_workflow=true."
-    ),
-    "agent": (
-        "agent - the person expects you to make changes. Delegate the edits they ask for "
-        "without asking permission first, then report what changed and how it was verified. "
-        "If the person just answered 'Build it' to a plan you proposed, implement that plan "
-        "step by step (its file path is in your propose_plan result) and report per step."
-    ),
-    "plan": (
-        "plan - read-only planning for high alignment before any change. Research with your "
-        "read-only tools and read-only specialists (scout, researcher, architect). When a "
-        "genuine ambiguity would change the plan, ask at most three sharp questions with "
-        "ask_user, one per turn. Then call propose_plan with a title, a short overview, "
-        "concrete ordered steps (files and functions named), and risks. Never edit files. "
-        "If the person answers 'Keep planning' or gives feedback, revise and propose again."
-    ),
-    "ask": (
-        "ask - read-only. Explain, inspect, and plan, but nothing in the workspace may change. "
-        "Edit tools and mutating specialists are denied; if the person asks for a change, say "
-        "what you would do and that they can switch to agent mode."
-    ),
-}
 
 CONTROL_PREFIX = "[Harness control"
 
@@ -104,28 +94,30 @@ def resolve_profile(config):
     return name
 
 
-def normalize_mode(mode):
-    """Return ``mode`` lower-cased, or raise ``ValueError`` when it is not a known mode."""
-    name = str(mode or "").strip().lower()
-    if name not in MODES:
-        raise ValueError("Unknown mode %r; expected one of %s." % (mode, ", ".join(MODES)))
-    return name
+def normalize_mode(mode, profile="interactive"):
+    """Normalize ``mode`` for ``profile`` (interactive canonicalizes to seven modes; eval keeps legacy IDs)."""
+    raw = str(mode or "").strip().lower()
+    if str(profile or "interactive").strip().lower() == "eval":
+        if raw in LEGACY_MODES:
+            return raw
+        return DEFAULT_MODE
+    return canonical_mode(raw)
 
 
-def mode_denied_tools(mode):
+def mode_denied_tools(mode, profile=None):
     """Return the tool names the policy overlay must deny in ``mode`` (empty unless read-only)."""
-    if is_read_only_mode(mode):
+    if is_read_only_mode(mode, profile=profile):
         return list(MUTATING_TOOLS)
     return []
 
 
-def is_read_only_mode(mode):
-    """Return True for modes in which nothing may change (``ask`` and ``plan``)."""
-    return normalize_mode(mode) in READ_ONLY_MODES
+def is_read_only_mode(mode, profile=None):
+    """Return True for modes in which nothing may change (``thinker``/``ask`` and ``planner``/``plan``)."""
+    return normalize_mode(mode, profile=profile or "interactive") in READ_ONLY_MODES
 
 
-def render_plan_markdown(title, overview, steps, risks=""):
-    """Return the Markdown document ``propose_plan`` saves under ``.tfc/plans/``.
+def render_plan_markdown(title, overview, steps, risks="", decisions="", assumptions="", acceptance=""):
+    """Return the Markdown document ``propose_plan`` saves under ``.hotfix/plans/``.
 
     ``steps`` is a list of strings (a single string is treated as one step). Empty
     sections are left out.
@@ -153,6 +145,12 @@ def render_plan_markdown(title, overview, steps, risks=""):
         for idx, step in enumerate(step_lines, start=1):
             lines.append("%d. %s" % (idx, step))
         lines.append("")
+    if str(decisions or "").strip():
+        lines.extend(["## Decisions", "", str(decisions).strip(), ""])
+    if str(assumptions or "").strip():
+        lines.extend(["## Assumptions", "", str(assumptions).strip(), ""])
+    if str(acceptance or "").strip():
+        lines.extend(["## Acceptance criteria", "", str(acceptance).strip(), ""])
     if str(risks or "").strip():
         lines.extend(["## Risks", "", str(risks).strip(), ""])
     return "\n".join(lines).rstrip() + "\n"
@@ -223,6 +221,41 @@ def visible_messages(memory):
     if pending_reply is not None:
         out.append({"role": "assistant", "content": pending_reply})
     return out
+
+
+def rewind_memory(memory, turn_index):
+    """Return ``(memory, removed_text)`` with person message ``turn_index`` and everything after it removed.
+
+    ``turn_index`` is 1-based and counts only messages the person wrote (the same
+    entries ``visible_messages`` shows as ``user``; control records never count), so
+    "turn 3" is the third thing the person said. The returned memory is rebuilt from
+    every event recorded strictly before that message (messages, tool results,
+    variables, suspensions), so the conversation continues exactly as it stood after
+    the previous reply. The input memory is not modified. Returns ``(None, "")`` when
+    ``turn_index`` is out of range.
+
+    Example::
+
+        new_memory, text = rewind_memory(memory, 2)
+        # visible_messages(new_memory) now ends with the reply to the first message,
+        # and text is the second message the person sent.
+    """
+    target = int(turn_index)
+    if target < 1:
+        return None, ""
+    events = memory.get_events()
+    seen = 0
+    for position, event in enumerate(events):
+        if event.get("type") != "msg" or event.get("role") != "user":
+            continue
+        if is_control_message(event) or not str(event.get("content") or "").strip():
+            continue
+        seen += 1
+        if seen == target:
+            kept = events[:position]
+            rebuilt = type(memory).from_events(kept, memory_id=memory.id, objects=dict(memory.objects))
+            return rebuilt, str(event.get("content") or "").strip()
+    return None, ""
 
 
 def session_title(memory, max_chars=60):

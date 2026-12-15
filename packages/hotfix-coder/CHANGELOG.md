@@ -1,5 +1,11 @@
 # Changelog (`hotfix-coder`)
 
+## [0.14.3] - 2026-12-15
+
+### Changed
+
+- **Neo V7 is the default interface**: `hotfix` on a terminal now opens Neo V7 (`hotfix neo-v7` still works; the previous screen stays available as `hotfix --classic`). Send stays Send for the whole run, Stop lives as a quiet link inside the running turn (plus `Esc`), a message sent mid-turn shows a live steer card with the strategist's side reply while specialists run, welcome modes use one line or a fixed 4 + 3 split, and Neo V7 declares `next_steps` on attach and logs `hotfix_next_steps_shown` once chips are on screen.
+
 ## [0.14.2] - 2026-12-11
 
 ### Added

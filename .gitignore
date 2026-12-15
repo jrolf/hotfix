@@ -11,3 +11,4 @@ __pycache__/
 .tfc/
 packages/hotfix-coder/playtests/generated/
 *.pyc
+.notes/

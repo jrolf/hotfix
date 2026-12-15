@@ -257,8 +257,8 @@ def _project_zone3_messages(
     return projected, snipped_count
 
 
-def _should_emit_zone4_tail(runtime_tail, used_tokens, cap_tokens, config):
-    """Return True only when budget usage >= lazy_ratio, steps are scarce, or a gate/phase notice exists."""
+def _zone4_budget_due(runtime_tail, used_tokens, cap_tokens, config):
+    """Return True when budget usage >= lazy_ratio, steps are scarce, or a gate/phase notice exists."""
     tail = dict(runtime_tail or {})
     if tail.get("gate_notice") or tail.get("phase_notice"):
         return True
@@ -274,43 +274,58 @@ def _should_emit_zone4_tail(runtime_tail, used_tokens, cap_tokens, config):
     return False
 
 
+def _should_emit_zone4_tail(runtime_tail, used_tokens, cap_tokens, config):
+    """Return True when ``mode_notice`` is present or budget/step/gate notices are due."""
+    tail = dict(runtime_tail or {})
+    if tail.get("mode_notice"):
+        return True
+    return _zone4_budget_due(runtime_tail, used_tokens, cap_tokens, config)
+
+
 def _build_zone4_tail_text(runtime_tail, used_tokens, cap_tokens, epoch, zone4_cap, config=None, model_id=None, calibrator=None):
-    """Render the uncached Zone 4 live spec, DAG status, and ``X / 50,000`` budget tail when needed."""
+    """Render the uncached Zone 4 mode notice, live spec, DAG status, and ``X / 50,000`` budget tail."""
     if not _should_emit_zone4_tail(runtime_tail, used_tokens, cap_tokens, config):
         return ""
 
     tail = dict(runtime_tail or {})
     lines = []
 
-    spec_items = tail.get("spec_accumulator") or []
-    if spec_items:
-        lines.append("Active Spec Constraints:")
-        for item in spec_items[-8:]:
-            lines.append("- %s" % str(item))
+    mode_notice = tail.get("mode_notice")
+    if mode_notice:
+        lines.append(str(mode_notice))
 
-    dag_summary = tail.get("dag_summary")
-    if dag_summary:
-        lines.append("Work Graph: %s" % str(dag_summary))
+    if _zone4_budget_due(runtime_tail, used_tokens, cap_tokens, config):
+        if lines:
+            lines.append("")
+        spec_items = tail.get("spec_accumulator") or []
+        if spec_items:
+            lines.append("Active Spec Constraints:")
+            for item in spec_items[-8:]:
+                lines.append("- %s" % str(item))
 
-    step = int(tail.get("current_step") or 1)
-    max_steps = int(tail.get("max_steps") or 24)
-    remaining_steps = max(0, max_steps - step + 1)
-    lines.append(
-        "[MMU: %d / %d tokens | Epoch %d | Remaining steps: %d/%d]"
-        % (used_tokens, cap_tokens, epoch, remaining_steps, max_steps)
-    )
-    if remaining_steps <= 3:
+        dag_summary = tail.get("dag_summary")
+        if dag_summary:
+            lines.append("Work Graph: %s" % str(dag_summary))
+
+        step = int(tail.get("current_step") or 1)
+        max_steps = int(tail.get("max_steps") or 24)
+        remaining_steps = max(0, max_steps - step + 1)
         lines.append(
-            "[Wrap-Up Cue: <=3 steps remain. Finish verification or return a concise synthesis with explicit uncertainties now.]"
+            "[MMU: %d / %d tokens | Epoch %d | Remaining steps: %d/%d]"
+            % (used_tokens, cap_tokens, epoch, remaining_steps, max_steps)
         )
+        if remaining_steps <= 3:
+            lines.append(
+                "[Wrap-Up Cue: <=3 steps remain. Finish verification or return a concise synthesis with explicit uncertainties now.]"
+            )
 
-    phase_note = tail.get("phase_notice")
-    if phase_note:
-        lines.append(str(phase_note))
+        phase_note = tail.get("phase_notice")
+        if phase_note:
+            lines.append(str(phase_note))
 
-    extra_note = tail.get("gate_notice")
-    if extra_note:
-        lines.append(str(extra_note))
+        extra_note = tail.get("gate_notice")
+        if extra_note:
+            lines.append(str(extra_note))
 
     joined = "<live_tail>\n%s\n</live_tail>" % "\n".join(lines)
     return _truncate_to_token_cap(joined, zone4_cap, model_id=model_id, calibrator=calibrator)

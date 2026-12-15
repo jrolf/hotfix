@@ -1,6 +1,8 @@
 """Prompt assembly, frontmatter parsing, two-trigger rules, and unified skills for TFC V3."""
 
 from hotfix_harness.prompt.assemble import (
+    load_identity_doc,
+    load_interactive_strategist_disposition,
     load_project_instructions,
     load_project_role_addendum,
     load_role_disposition,
@@ -20,6 +22,8 @@ __all__ = [
     "first_summary_line",
     "format_progressive_skill_catalog",
     "load_always_rules",
+    "load_identity_doc",
+    "load_interactive_strategist_disposition",
     "load_project_instructions",
     "load_project_role_addendum",
     "load_role_disposition",

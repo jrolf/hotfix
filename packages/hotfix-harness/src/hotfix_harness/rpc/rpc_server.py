@@ -251,6 +251,7 @@ class StudioRPCServer:
                 "title": engine_state["title"],
                 "mode": engine_state["mode"],
                 "modes": list(MODES),
+                "mode_catalog": engine_state["mode_catalog"],
                 "profile": engine_state["profile"],
                 "isStreaming": engine_state["running"],
                 "suspended": engine_state["suspended"],

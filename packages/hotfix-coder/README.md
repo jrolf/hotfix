@@ -23,7 +23,16 @@ Modules: `cli`, `onboarding`, `interface`, `panels`, `workbench`, `repl`, `rich_
 
 ## The full-screen interface
 
-`hotfix` opens `interface.py`. The parts a person interacts with:
+`hotfix` opens Neo V7 (`neo_v7/app.py`; `hotfix neo-v7` opens the same interface). See [neo_v7/README.md](src/hotfix_coder/neo_v7/README.md) and [neo_v6/README.md](src/hotfix_coder/neo_v6/README.md) for the full design. Key parts a person interacts with:
+
+- **Live turns and quiet Stop.** Specialist lanes, tool rows, diffs, and streamed prose render in order inside a turn pipe. Send stays Send for the whole run; Stop lives as a muted `Stop  esc` link inside the running turn's live row (and `Esc` stops at any time).
+- **Live steering.** A message sent while a turn runs becomes a steer card inside the turn, streams the strategist's side reply even while specialists are running, and can recall specialists so the strategist replans without ending the turn.
+- **Next-step chips.** Neo V7 declares the `next_steps` capability on attach, so clickable chips appear below finished turns only when the interface can draw them.
+- **Welcome, themes, and fork.** The Forge welcome screen shows the seven modes on one line or in a fixed 4 + 3 split, `Ctrl+T` cycles themes, and each turn footer can fork the conversation into a new terminal window.
+
+## Classic interface (`hotfix --classic`)
+
+`hotfix --classic` opens the previous full-screen UI (`interface.py`):
 
 - **Top bar.** Row one is the workspace on the left, the model and session cost on the right, and the action links `logs`, `settings`, and `copy chat`. Row two is the version line: hotfix coder, the harness generation and package version, ThoughtFlow, and Python. Both versions are always visible, at any terminal width.
 - **Status strip.** Below the composer: a clickable mode chip (opens a mode picker), a clickable thinking chip (cycles the level), and the live status. The mode and thinking labels live nowhere else, which is what freed the top bar.
@@ -32,6 +41,18 @@ Modules: `cli`, `onboarding`, `interface`, `panels`, `workbench`, `repl`, `rich_
 - **A turn** draws reasoning in a collapsed thought group that opens on click, tool rows in collapsible groups, and the reply as Markdown. Once a reply is finished, each fenced code block becomes a card with its own copy control, and the footer carries elapsed time, per-turn and session cost, changed files, a local timestamp, the turn's 16-character event id, and a second copy control.
 - **Copy** is everywhere it is useful: per message (header and footer), per code block, per event, the whole chat as Markdown, and the whole run as machine-readable metadata. Highlighting text auto-copies it and offers `Copy` and `Quote & Reply` in the selection bar.
 - **Keys.** Enter send, Shift+Enter / Option+Enter / Ctrl+J newline, Shift+Tab next mode, Ctrl+G quote, Ctrl+V paste, Esc stop, Ctrl+Q quit. Terminal.app and iTerm2 intercept `Cmd+S` and `Cmd+L` before they reach the app, so the buttons are the reliable path there; the Settings Environment tab lists the exact remap for each.
+
+## Neo interfaces
+
+The Neo interfaces are the next-generation full-screen UI, built side by side so each version can be compared with the one before it. The engine-bound versions run a live `SessionEngine` and are listed in `ENGINE_BOUND_NEO` in `cli.py`:
+
+```bash
+hotfix neo-v7     # default full-screen UI (same as bare `hotfix`)
+hotfix neo-v6     # sharper visuals, pipes, Undo, Stop, and clipboard
+hotfix neo-v5     # first engine-bound Neo
+```
+
+Each accepts `--shots <dir>` for headless SVG captures. See [neo_v7/README.md](src/hotfix_coder/neo_v7/README.md) and [neo_v6/README.md](src/hotfix_coder/neo_v6/README.md).
 
 ## Playtests
 

@@ -352,7 +352,7 @@ class DelegationRefusalReasonCodeTests(unittest.TestCase):
             self.assertTrue(output.startswith("Error [MODE_READ_ONLY]:"), output)
             self.assertEqual(extract_tool_error_code(output), "MODE_READ_ONLY")
             # The sentence after the tag still tells the person what clears it.
-            self.assertIn("agent mode", output)
+            self.assertIn("Coder or Executor mode", output)
             self.assertIn("ask_user does not", output)
 
 

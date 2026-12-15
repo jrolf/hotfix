@@ -108,12 +108,9 @@ GLYPHS = {
     "more": "\u2506",         # light triple dash vertical
 }
 
-MODE_HINTS = {
-    "agent": "acts on what you ask, no confirmations",
-    "plan": "researches and proposes a plan; nothing changes until you build it",
-    "auto": "answers questions; edits only when you ask for a change",
-    "ask": "read-only questions and explanations",
-}
+from hotfix_harness.conversation.modes import public_mode_catalog
+
+MODE_HINTS = {m["id"]: m["summary"] for m in public_mode_catalog()}
 
 # Bookkeeping tools drawn some other way (dispatch lines, question and plan panels).
 HIDDEN_TOOLS = ("delegate_task", "ask_user", "propose_plan", "update_work_graph", "turn_route")

@@ -1,5 +1,5 @@
 ---
-name: filesystem-reconnaissance
+name: filesystem-recon
 description: Progressive 30-command context acquisition protocol (orient shallowly -> discover paths -> localize lines/AST -> read bounded scopes -> verify callers).
 user-invocable: true
 ---

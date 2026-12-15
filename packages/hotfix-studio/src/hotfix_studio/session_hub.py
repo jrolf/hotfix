@@ -49,13 +49,25 @@ import subprocess
 import threading
 import uuid
 
+from hotfix_harness.conversation.modes import canonical_mode, public_mode_catalog
 from hotfix_harness.onboarding import classify_turn_failure
 
 from hotfix_studio import catalog, gateway, vault_bridge
 from hotfix_studio import task_runner
 
 
-MODES = ["agent", "plan", "auto", "ask"]
+LEGACY_MODES = ["agent", "plan", "auto", "ask"]
+MODES = LEGACY_MODES
+
+LEGACY_FROM_CANONICAL = {
+    "coder": "agent",
+    "executor": "agent",
+    "planner": "plan",
+    "thinker": "ask",
+    "inventor": "ask",
+    "explorer": "ask",
+    "breaker": "ask",
+}
 
 PROTOCOL_LABELS = {
     "jsonl": "Session",
@@ -101,12 +113,21 @@ JSONL_DIALOG_METHODS = ("select", "confirm", "input", "editor")
 JSONL_PASSTHROUGH_PREFIXES = ("hotfix_", "tfc_", "queue_update", "compaction_", "auto_retry")
 
 
-def normalize_mode(mode):
-    """Return a valid IDE mode (see ``MODES``), defaulting to "agent" (sessions are YOLO)."""
+def normalize_mode(mode, allowed_ids=None):
+    """Normalize ``mode`` against ``allowed_ids`` (defaults to ``LEGACY_MODES``)."""
+    allowed = list(allowed_ids) if allowed_ids is not None else list(LEGACY_MODES)
+    if not allowed:
+        return "agent"
     value = str(mode or "").strip().lower()
-    if value in MODES:
+    if value in allowed:
         return value
-    return "agent"
+    cand = canonical_mode(value)
+    if cand in allowed:
+        return cand
+    legacy = LEGACY_FROM_CANONICAL.get(cand)
+    if legacy in allowed:
+        return legacy
+    return allowed[0]
 
 
 def harness_protocol(harness_id):
@@ -364,10 +385,21 @@ class JsonlDriver:
         state = self.request("get_state", timeout=60)
         self.session_id = str(state.get("sessionId") or "")
         if state.get("mode"):
-            self.mode = normalize_mode(state.get("mode"))
+            self.mode = normalize_mode(state.get("mode"), allowed_ids=self._allowed_mode_ids())
             self.native_mode = str(state.get("mode"))
         self.ctx["emit"]("started", self._started_payload())
         self.refresh_history()
+
+    def _allowed_mode_ids(self):
+        """Return the mode IDs supported by this driver."""
+        cat = self.mode_catalog()
+        return [m["id"] for m in cat] if cat else list(LEGACY_MODES)
+
+    def mode_catalog(self):
+        """Return the mode catalog list of dicts for this driver."""
+        if not self.capabilities.get("modes"):
+            return []
+        return [{"id": m, "label": m, "summary": "", "badge": ""} for m in LEGACY_MODES]
 
     def _started_payload(self):
         """Describe this session for the UI header."""
@@ -378,7 +410,7 @@ class JsonlDriver:
             "session_id": self.session_id,
             "mode": self.mode,
             "native_mode": self.native_mode,
-            "modes": MODES if self.capabilities["modes"] else [],
+            "modes": self.mode_catalog(),
             "capabilities": dict(self.capabilities),
         }
 
@@ -515,7 +547,7 @@ class JsonlDriver:
             return
 
         if rtype == "mode_changed":
-            self.mode = normalize_mode(rec.get("mode"))
+            self.mode = normalize_mode(rec.get("mode"), allowed_ids=self._allowed_mode_ids())
             self.native_mode = str(rec.get("mode") or "")
             emit("mode", {"mode": self.mode, "native_mode": self.native_mode})
             emit("harness", {"event": rec})
@@ -574,8 +606,8 @@ class JsonlDriver:
         """Ask the harness to switch mode; the harness confirms with mode_changed."""
         if not self.capabilities["modes"]:
             raise RuntimeError("%s has no ask/agent/auto modes." % self.harness_id)
-        data = self.request("set_mode", mode=normalize_mode(mode))
-        self.mode = normalize_mode(data.get("mode") or mode)
+        data = self.request("set_mode", mode=normalize_mode(mode, allowed_ids=self._allowed_mode_ids()))
+        self.mode = normalize_mode(data.get("mode") or mode, allowed_ids=self._allowed_mode_ids())
         return self.mode
 
     def list_sessions(self):
@@ -648,6 +680,11 @@ class HotfixDriver(JsonlDriver):
             "questions": True,
             "queue": True,
         }
+        self.mode = normalize_mode(ctx.get("mode"), allowed_ids=self._allowed_mode_ids())
+
+    def mode_catalog(self):
+        """Return the seven-mode catalog from ``hotfix_harness``."""
+        return public_mode_catalog()
 
     def _build_command(self):
         import sys
@@ -694,7 +731,7 @@ class HotfixDriver(JsonlDriver):
         if pp:
             self.ctx["forged_pythonpath"] = pp
         if rec.get("mode"):
-            self.mode = normalize_mode(rec.get("mode"))
+            self.mode = normalize_mode(rec.get("mode"), allowed_ids=self._allowed_mode_ids())
         old_child = self._child
         self._closing = True
         try:
@@ -809,6 +846,12 @@ class AcpDriver:
             self.new_session(announce=False)
         self.ctx["emit"]("started", self._started_payload())
 
+    def mode_catalog(self):
+        """Return the legacy four-mode catalog when ACP modes are supported."""
+        if not self.capabilities.get("modes"):
+            return []
+        return [{"id": m, "label": m, "summary": "", "badge": ""} for m in LEGACY_MODES]
+
     def _started_payload(self):
         """Describe this session for the UI header."""
         return {
@@ -818,7 +861,7 @@ class AcpDriver:
             "session_id": self.session_id,
             "mode": self.mode,
             "native_mode": self.native_mode,
-            "modes": MODES if self.capabilities["modes"] else [],
+            "modes": self.mode_catalog(),
             "capabilities": dict(self.capabilities),
         }
 
@@ -992,7 +1035,7 @@ class AcpDriver:
         modes = result.get("modes") or {}
         native_modes = [str(m.get("id") or "") for m in modes.get("availableModes") or []]
         self.native_mode = str(modes.get("currentModeId") or "")
-        self.capabilities["modes"] = all(ACP_MODE_MAP[m] in native_modes for m in MODES)
+        self.capabilities["modes"] = all(ACP_MODE_MAP[m] in native_modes for m in LEGACY_MODES)
 
     def _apply_ide_mode(self):
         """Push the IDE's mode into the agent when the agent offers the mapped modes."""
@@ -1239,6 +1282,10 @@ class TaskDriver:
         """Task-only harnesses cannot ask questions."""
         raise RuntimeError("Task-only harnesses cannot receive answers.")
 
+    def mode_catalog(self):
+        """Task-only harnesses have no modes."""
+        return []
+
     def set_mode(self, mode):
         """Task-only harnesses have no modes."""
         raise RuntimeError("Task-only harnesses have no modes.")
@@ -1391,17 +1438,18 @@ class SessionHub:
 
     # Lifecycle.
 
-    def start(self, workspace_dir, harness_id, endpoint_id, model_id, mode="agent", resume_session_id=None):
+    def start(self, workspace_dir, harness_id, endpoint_id, model_id, mode=None, resume_session_id=None):
         """Close any current session and start harness_id fresh (or resumed)."""
         self.close(reason="switch")
         protocol = harness_protocol(harness_id)
         user_cfg = vault_bridge.merge_user_config()
+        default_mode = "coder" if str(harness_id) == "hotfix" else "agent"
         config = {
             "workspace_dir": str(Path(workspace_dir).expanduser().resolve()),
             "harness_id": str(harness_id),
             "endpoint_id": str(endpoint_id),
             "model_id": str(model_id),
-            "mode": normalize_mode(mode),
+            "mode": str(mode or default_mode),
             "protocol": protocol,
         }
         ctx = dict(config)
@@ -1418,6 +1466,7 @@ class SessionHub:
         if driver_cls is None:
             raise ValueError('No driver for protocol %s' % protocol)
         driver = driver_cls(ctx)
+        config["mode"] = driver.mode
         with self._lock:
             self._reset_display()
             self.config = config
@@ -1431,7 +1480,7 @@ class SessionHub:
             raise
         return self.snapshot()
 
-    def ensure(self, workspace_dir, harness_id, endpoint_id, model_id, mode="agent"):
+    def ensure(self, workspace_dir, harness_id, endpoint_id, model_id, mode=None):
         """Start a session unless one already matches this workspace, harness, and model."""
         wanted = {
             "workspace_dir": str(Path(workspace_dir).expanduser().resolve()),
@@ -1499,7 +1548,9 @@ class SessionHub:
 
     def set_mode(self, mode):
         """Ask the harness to change mode."""
-        new_mode = self._require().set_mode(normalize_mode(mode))
+        driver = self._require()
+        allowed = [m["id"] for m in driver.mode_catalog()]
+        new_mode = driver.set_mode(normalize_mode(mode, allowed_ids=allowed or None))
         with self._lock:
             self.config["mode"] = new_mode
             self.info["mode"] = new_mode

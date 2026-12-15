@@ -2,6 +2,14 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [0.14.3] - 2026-12-15
+
+### Changed
+
+- **Neo V7 is the default interface (`hotfix-coder` 0.14.3)**: running `hotfix` on a terminal now opens Neo V7 instead of the classic screen. Send stays Send, Stop lives inside the running turn (plus `Esc`), a message sent mid-turn gets an immediate side reply while specialists keep running (or recalls them so the strategist can replan), and clickable next-step chips appear only when the interface can draw them. The previous screen remains available as `hotfix --classic`.
+- **Live steering and honest next-step chips (`hotfix-harness` 0.14.3)**: `SessionEngine` accepts `declare_client_capabilities` (Neo V7 declares `next_steps` on attach) so `suggest_next_steps` is offered only to chip-capable clients, ends the turn on the chips call when a reply rides with it, and logs `hotfix_next_steps_shown` once chips reach the screen. Interactive strategist sessions also listen for mid-turn steering while tools or specialists run on a worker thread (`eval` profile unchanged).
+- **Synchronized workspace release (`hotfix-studio` 0.14.3)**: aligned package version to `0.14.3` alongside `hotfix-harness` and `hotfix-coder` (`HFX-V7A`).
+
 ## [0.14.2] - 2026-12-11
 
 ### Added

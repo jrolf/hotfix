@@ -192,7 +192,7 @@ In `hotfix_harness/tools/bash_scoped.py`, add deterministic pre-flight validatio
 | **In-place blind regex mutation (`sed -i`, `perl -pi`) on source code** | **Gate**: steer single/few-file edits to the verified `edit` tool; reserve scripted transforms for verified bulk refactors. |
 | **Streaming runaway output flood (`> 256 KB` stdout before timeout)** | **Live pipe byte-cap (`256 KB`) + early SIGTERM** in `< 0.5 s`. |
 
-### 4.4 Layer 4: Progressive Context Acquisition Skill (`filesystem-reconnaissance`)
+### 4.4 Layer 4: Progressive Context Acquisition Skill (`filesystem-recon`)
 
 Expose [`FILESYSTEM_RECONNAISSANCE_PLAYBOOK.md`](FILESYSTEM_RECONNAISSANCE_PLAYBOOK.md) via `skill_loader` while embedding a compact 12-line Constitutional Reconnaissance Protocol into `scout`, `architect`, `builder`, and `debugger`: orient shallowly -> narrow candidate files (`grep(mode="files_only", fixed_strings=True)`) -> locate structural definitions & callers (`ast_search` / `grep(mode="content")`) -> read enclosing definitions (`read_slice`) -> verify cross-file callers, exports, and tests before editing.
 

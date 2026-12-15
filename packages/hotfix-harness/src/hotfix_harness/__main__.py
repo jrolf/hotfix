@@ -91,7 +91,13 @@ def build_arg_parser():
     parser.add_argument("--self-check", action="store_true", help="Verify wiring without calling an LLM.")
     parser.add_argument("--session", default="default", help="Session identifier.")
     parser.add_argument("--profile", choices=["interactive", "eval"], default="interactive")
-    parser.add_argument("--session-mode", dest="session_mode", choices=["agent", "plan", "auto", "ask"])
+    from hotfix_harness.conversation.modes import LEGACY_MODES, mode_ids
+
+    parser.add_argument(
+        "--session-mode",
+        dest="session_mode",
+        choices=list(mode_ids()) + list(LEGACY_MODES),
+    )
     parser.add_argument("--resume", nargs="?", const="latest", default=None, help="Resume a saved session.")
     parser.add_argument("--version", action="store_true", help="Print version and exit.")
     return parser

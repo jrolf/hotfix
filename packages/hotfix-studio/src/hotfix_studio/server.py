@@ -17,6 +17,7 @@ from hotfix_harness.onboarding import (
     save_custom_local_provider,
     verify_provider_connection,
 )
+from hotfix_harness.conversation.modes import public_mode_catalog
 from hotfix_harness.conversation.themes import theme_catalog
 from hotfix_harness.sovereignty.credentials import save_credential
 
@@ -201,6 +202,7 @@ def make_handler_class(ide_state):
                             "tree": workspace_fs.list_file_tree(ws),
                             "git": workspace_fs.get_git_status(ws),
                             "session": ide_state.sessions.snapshot(),
+                            "modes": public_mode_catalog(),
                             "terminal": ide_state.terminal.get_state(),
                             "arena": vault_bridge.load_arena_runs(),
                             "recent_events": ide_state.event_bus.recent(40),
@@ -481,7 +483,7 @@ def make_handler_class(ide_state):
                         harness_id=str(body.get("harness_id") or "hotfix"),
                         endpoint_id=str(body.get("endpoint_id") or "openrouter"),
                         model_id=str(body.get("model_id") or ""),
-                        mode=body.get("mode") or "agent",
+                        mode=body.get("mode") or None,
                         resume_session_id=body.get("session_id") or None,
                     )
                     self._send_json(200, {"ok": True, "session": snap})
@@ -493,7 +495,7 @@ def make_handler_class(ide_state):
                         harness_id=str(body.get("harness_id") or "hotfix"),
                         endpoint_id=str(body.get("endpoint_id") or "openrouter"),
                         model_id=str(body.get("model_id") or ""),
-                        mode=body.get("mode") or "agent",
+                        mode=body.get("mode") or None,
                     )
                     res = ide_state.sessions.send(body.get("text"), pinned_files=body.get("pinned_files") or [])
                     self._send_json(200, res)

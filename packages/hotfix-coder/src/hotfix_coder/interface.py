@@ -123,7 +123,9 @@ from hotfix_coder.surface import (
 )
 from hotfix_coder.themes import DEFAULT_THEME, THEMES, build_palette, normalize_theme, textual_theme, theme_ids
 
-MODE_ORDER = ("agent", "plan", "auto", "ask")
+from hotfix_harness.conversation.modes import public_mode_catalog
+
+MODE_ORDER = tuple(m["id"] for m in public_mode_catalog())
 THINKING_CYCLE = ("off", "low", "medium", "high")
 # The reading column's maximum width, restored to the original 108-column measure.
 COLUMN_WIDTH = 108

@@ -1,0 +1,1348 @@
+"""Transcript widgets for Neo V7: left-aligned nested trees, streamed code/diffs, slim footer."""
+
+from datetime import datetime
+import time
+
+from rich.segment import Segment
+from rich.style import Style
+from rich.syntax import Syntax
+from rich.text import Text
+from textual.containers import Horizontal, Vertical
+from textual.strip import Strip
+from textual.widgets import Button, Input, OptionList, Static
+from textual.widgets.option_list import Option
+
+from hotfix_coder.neo_v7.markdown import NeoMarkdown
+from hotfix_coder.neo_v7.onboarding import pack_rows
+from hotfix_coder.neo_v7.tokens import (
+    GLYPHS,
+    OUTER_PIPE_COLOR_KEY,
+    STREAM_TICK_SECONDS,
+    cyclic_gradient,
+    get_palette,
+    role_color,
+    status_glyph,
+)
+
+
+def local_hhmmss_cc():
+    """Return local ``HH:MM:SS.cc`` (seconds and hundredths, no calendar date)."""
+    now = datetime.now()
+    return "%s.%02d" % (now.strftime("%H:%M:%S"), now.microsecond // 10000)
+
+
+class UserMessage(Vertical):
+    """Rounded brass user message card: one ``YOU  hh:mm:ss`` header row, Undo, Copy Msg, body.
+
+    The header row is the only place the speaker and time appear (no border title or
+    subtitle), so the card never says "YOU" twice. Undo asks the app to remove this
+    message and everything after it (``app.undo_from``).
+
+    The rounded border is drawn here (``render_line``) rather than by CSS, because a
+    CSS border is one color. Each perimeter cell is numbered clockwise from the top-left
+    corner and colored at ``index / perimeter - phase`` on the closed loop
+    ``app.user_border_stops()`` (brass, dark red, dark yellow, back to brass). The app
+    advances ``app.user_border_phase`` on a timer and repaints only visible cards, so
+    the colors travel clockwise; with motion off the phase stays 0 and it is static.
+    ``neo.tcss`` gives this card no padding and gives its children the margins that
+    keep their text where the old border and padding put it.
+    """
+
+    def __init__(self, text, turn_id=0, stamp="", allow_undo=False, **kwargs):
+        super().__init__(classes="neo-user-msg", **kwargs)
+        self._text = str(text or "")
+        self.turn_id = turn_id
+        self._stamp = str(stamp or local_hhmmss_cc())
+        self._allow_undo = bool(allow_undo)
+
+    @property
+    def text(self):
+        """The original prompt text (used by Undo to report what was removed)."""
+        return self._text
+
+    def compose(self):
+        """Compose the single header row (YOU, time, actions) and the body."""
+        with Horizontal(classes="neo-msg-head"):
+            yield Static("YOU", classes="neo-who-user")
+            yield Static(self._stamp, classes="neo-time")
+            with Horizontal(classes="neo-inline-actions"):
+                if self._allow_undo:
+                    yield Button("Undo", classes="neo-inline-btn neo-undo-msg")
+                yield Button("Copy Msg", classes="neo-inline-btn neo-copy-msg")
+        yield Static(self._text, classes="neo-user-body")
+
+    def border_color_at(self, x, y):
+        """Return the perimeter color for cell ``(x, y)``, or None off the perimeter."""
+        width = int(self.size.width)
+        height = int(self.size.height)
+        if width < 2 or height < 2:
+            return None
+        right = width - 1
+        bottom = height - 1
+        # Clockwise index: top edge, right edge, bottom edge (right to left), left edge.
+        if y == 0:
+            index = x
+        elif x == right:
+            index = right + y
+        elif y == bottom:
+            index = right + bottom + (right - x)
+        elif x == 0:
+            index = 2 * right + bottom + (bottom - y)
+        else:
+            return None
+        perimeter = 2 * right + 2 * bottom
+        phase = float(getattr(self.app, "user_border_phase", 0.0) or 0.0)
+        stops = self.app.user_border_stops()
+        return cyclic_gradient(index / perimeter - phase, stops)
+
+    def render_line(self, y):
+        """Draw row ``y`` of the rounded gradient perimeter; children paint over the inside."""
+        width = int(self.size.width)
+        height = int(self.size.height)
+        base = self.rich_style
+        if width < 2 or height < 2:
+            return Strip([Segment(" " * width, base)], width)
+        if y == 0:
+            glyphs = "\u256d" + "\u2500" * (width - 2) + "\u256e"
+        elif y == height - 1:
+            glyphs = "\u2570" + "\u2500" * (width - 2) + "\u256f"
+        else:
+            glyphs = "\u2502" + " " * (width - 2) + "\u2502"
+        segments = []
+        for x, glyph in enumerate(glyphs):
+            color = self.border_color_at(x, y)
+            style = base if color is None else base + Style(color=color)
+            segments.append(Segment(glyph, style))
+        return Strip(Segment.simplify(segments), width)
+
+    def on_button_pressed(self, event):
+        """Handle Copy Msg and Undo buttons."""
+        if event.button.has_class("neo-copy-msg"):
+            event.stop()
+            self.app.copy_text_with_toast(self._text, "Message copied")
+        elif event.button.has_class("neo-undo-msg"):
+            event.stop()
+            undo = getattr(self.app, "undo_from", None)
+            if callable(undo):
+                undo(self.turn_id)
+
+
+class ProseBlock(Vertical):
+    """Agent prose block: bright text, streaming rail, Copy Msg, and the laser-etch edge.
+
+    Text streams in through ``NeoMarkdown.feed`` (append-only; earlier blocks are never
+    remounted). While motion is on, every new visible cell is stamped by the document's
+    etch clock and ages through the gradient (background, primary, its own final color)
+    over ``ETCH_SECONDS``. A timer ticks while anything is young or still being
+    appended and stops, clearing every tint, once all has settled, so a finished reply
+    is exactly the plain render. Text added before the block mounts (a restored
+    session) never etches. Colors come from ``app.etch_colors()``, None when motion is off.
+    """
+
+    def __init__(self, turn_id=0, **kwargs):
+        super().__init__(classes="neo-prose-wrap streaming", **kwargs)
+        self.turn_id = turn_id
+        self._buffer = ""
+        self._stream = None
+        self._mounted = False
+        self._finished = False
+        self._etch_timer = None
+
+    def compose(self):
+        """Compose subtle always-visible actions and the Markdown body."""
+        with Horizontal(classes="neo-msg-head"):
+            yield Static("", classes="neo-time")
+            with Horizontal(classes="neo-inline-actions"):
+                yield Button("Copy Msg", classes="neo-inline-btn neo-copy-prose")
+        yield NeoMarkdown("", classes="neo-prose-md")
+
+    def on_mount(self):
+        """Render any buffered markdown text on mount (without etching it)."""
+        self._mounted = True
+        if self._buffer:
+            self.query_one(NeoMarkdown).feed(self._buffer)
+
+    def append_delta(self, delta):
+        """Append streamed text to the Markdown widget and etch its newest cells."""
+        chunk = str(delta or "")
+        self._buffer += chunk
+        if not self._mounted or not chunk:
+            return
+        md = self.query_one(NeoMarkdown)
+        # ``feed`` only queues (the append runs on the event loop), so the tick below
+        # still counts the cells already on screen: it fixes the watermark there, every
+        # cell the append is about to mount renders at t = 0 (never white first), and
+        # the queued append keeps the etch alive until those cells are stamped.
+        md.feed(chunk)
+        colors = self._etch_colors()
+        if colors is not None:
+            md.etch_tick(colors)
+            if self._etch_timer is None:
+                self._etch_timer = self.set_interval(STREAM_TICK_SECONDS, self._paint_etch)
+
+    def finish(self):
+        """Stop the streaming rail (the etch settles on its own; nothing is remounted)."""
+        self._finished = True
+        self.remove_class("streaming")
+
+    def _etch_colors(self):
+        """Return ``(background, primary, text)`` from the app, or None (motion off)."""
+        getter = getattr(self.app, "etch_colors", None)
+        return getter() if callable(getter) else None
+
+    def _paint_etch(self):
+        """Advance the etch one tick; stop the timer once everything has settled."""
+        colors = self._etch_colors()
+        md = self.query_one(NeoMarkdown)
+        if colors is None or not md.etch_tick(colors):
+            self.clear_etch()
+
+    def clear_etch(self):
+        """Stop the etch timer and remove every tint now."""
+        if self._etch_timer is not None:
+            self._etch_timer.stop()
+            self._etch_timer = None
+        if self._mounted:
+            self.query_one(NeoMarkdown).clear_etch()
+
+    def plain_text(self):
+        """Return the accumulated markdown prose."""
+        return self._buffer
+
+    def on_button_pressed(self, event):
+        """Handle Copy Msg button."""
+        if event.button.has_class("neo-copy-prose"):
+            event.stop()
+            self.app.copy_text_with_toast(self._buffer, "Reply copied")
+
+
+class PipeFrame(Vertical):
+    """A container that draws its own curved left pipe, so children can never misalign it.
+
+    The frame paints a three-column gutter in ``render_line``: a rounded top corner and
+    dash on the first row, a vertical pipe on every middle row, and a rounded bottom
+    corner on the last row once the frame is closed. Every child (head label, body,
+    tail) carries ``margin-left: 3`` from ``neo.tcss``, so children start exactly at
+    column 3 and never cover the gutter. Alignment is therefore a property of the
+    layout itself rather than of each child's padding or border:
+
+        \u256d\u2500 Strategist          <- head label child at column 3
+        \u2502  body child...       <- body children at column 3
+        \u2570\u2500 Done 2s . $0.0006  <- tail child at column 3, on the last row
+
+    Nested frames sit inside the body, so their own corner lands on column 3 of the
+    parent and their children on column 6, and so on for any depth.
+
+    Subclasses override ``pipe_color`` and ``head_text``. Widgets mounted before the
+    frame itself is mounted are buffered and attached in ``on_mount`` (Textual cannot
+    mount into an unmounted parent).
+    """
+
+    def __init__(self, palette_name="crimson", frame_classes="", **kwargs):
+        """Initialize an open (not yet closed) pipe frame."""
+        classes = ("neo-pipe-frame " + str(frame_classes or "")).strip()
+        super().__init__(classes=classes, **kwargs)
+        self._palette_name = palette_name
+        self._mounted = False
+        self._pending = []
+        self._pending_tail = None
+        self._pipe_closed = False
+        # A "live row" (the thinking pulse) always stays the last line of the body:
+        # ``mount_block`` inserts new children above it.
+        self._live_row = None
+
+    def compose(self):
+        """Compose the head label row, the body container, and the hidden tail row."""
+        yield _PipeHead("", classes="neo-pipe-head")
+        yield Vertical(classes="neo-pipe-body")
+        yield Vertical(classes="neo-pipe-tail")
+
+    def on_mount(self):
+        """Attach buffered children, paint the head, and hide the tail until close."""
+        self._mounted = True
+        body = self.pipe_body()
+        for widget in self._pending:
+            body.mount(widget)
+        self._pending = []
+        if self._pending_tail is not None:
+            tail_widget = self._pending_tail
+            self._pending_tail = None
+            self.set_tail(tail_widget)
+        self._sync_tail()
+        self.paint_head()
+
+    def pipe_color(self):
+        """Return the hex color of this frame's pipe (subclasses override)."""
+        return get_palette(self._palette_name)["faint"]
+
+    def head_text(self):
+        """Return the Rich ``Text`` shown on the head row after the corner (override)."""
+        return Text("")
+
+    def pipe_body(self):
+        """Return the inner body container that holds this frame's children."""
+        return self.query_one(".neo-pipe-body", Vertical)
+
+    def pipe_tail(self):
+        """Return the tail container that sits on the frame's last row once closed."""
+        return self.query_one(".neo-pipe-tail", Vertical)
+
+    def mount_block(self, widget):
+        """Mount ``widget`` at the end of the body, above the live row if one is shown.
+
+        Widgets added before the frame mounts are buffered (in order) and attached in
+        ``on_mount``.
+        """
+        live = self._live_row
+        if not self._mounted:
+            if live is not None and live in self._pending:
+                self._pending.insert(self._pending.index(live), widget)
+            else:
+                self._pending.append(widget)
+            return
+        body = self.pipe_body()
+        if live is not None and live.parent is body:
+            body.mount(widget, before=live)
+        else:
+            body.mount(widget)
+
+    def set_live_row(self, widget):
+        """Show ``widget`` as the body's last line until ``clear_live_row`` (replaces any old one)."""
+        self.clear_live_row()
+        self.mount_block(widget)
+        self._live_row = widget
+
+    def clear_live_row(self):
+        """Remove the live row, if any."""
+        live = self._live_row
+        self._live_row = None
+        if live is None:
+            return
+        if live in self._pending:
+            self._pending.remove(live)
+        elif live.parent is not None:
+            live.remove()
+
+    def set_tail(self, widget):
+        """Replace the tail row content with ``widget`` (for example a ``TurnFooter``)."""
+        if not self._mounted:
+            self._pending_tail = widget
+            return
+        tail = self.pipe_tail()
+        for child in list(tail.children):
+            child.remove()
+        tail.mount(widget)
+        self._sync_tail()
+
+    def set_tail_text(self, text):
+        """Show ``text`` (a Rich ``Text`` or string) as a one-row quiet tail."""
+        self.set_tail(Static(text, classes="neo-pipe-tail-text"))
+
+    def close_pipe(self):
+        """Mark the frame closed so the last row draws the rounded bottom corner."""
+        self._pipe_closed = True
+        if self._mounted:
+            self._sync_tail()
+            self.refresh()
+
+    def restyle(self, palette_name):
+        """Repaint the gutter and head for ``palette_name``."""
+        self._palette_name = palette_name
+        if self._mounted:
+            self.paint_head()
+            self.refresh()
+
+    def paint_head(self):
+        """Render ``head_text`` into the head row."""
+        if not self._mounted:
+            return
+        for head in self.query(".neo-pipe-head"):
+            if head.parent is self:
+                head.update(self.head_text())
+
+    def _sync_tail(self):
+        """Show the tail row only when the frame is closed and has tail content."""
+        if not self._mounted:
+            return
+        tail = self.pipe_tail()
+        tail.display = self._pipe_closed and len(tail.children) > 0
+
+    def _gutter_glyphs(self, y, height):
+        """Return the three gutter characters for row ``y`` of a frame ``height`` rows tall."""
+        if y == 0:
+            return GLYPHS["pipe_tl"] + GLYPHS["pipe_h"] + " "
+        if self._pipe_closed and y == height - 1:
+            return GLYPHS["pipe_bl"] + GLYPHS["pipe_h"] + " "
+        return GLYPHS["pipe_v"] + "  "
+
+    def render_line(self, y):
+        """Draw the gutter for row ``y``; children are composited over columns 3+."""
+        width = int(self.size.width)
+        height = int(self.size.height)
+        base = self.rich_style
+        glyphs = self._gutter_glyphs(y, height)
+        pipe_style = base + Style(color=self.pipe_color())
+        segments = [
+            Segment(glyphs[:width], pipe_style),
+            Segment(" " * max(width - len(glyphs), 0), base),
+        ]
+        return Strip(segments, width)
+
+
+class _PipeHead(Static):
+    """Head label row of a ``PipeFrame``; a click toggles the owning frame when foldable."""
+
+    def on_click(self):
+        """Toggle the owning frame's body if it supports folding."""
+        toggle = getattr(self.parent, "toggle_fold", None)
+        if callable(toggle):
+            toggle()
+
+
+class TurnPipe(PipeFrame):
+    """Outer strategist pipe wrapping all activities, lanes, prose, and footer of one turn."""
+
+    def __init__(self, turn_id=0, palette_name="crimson", **kwargs):
+        """Initialize the strategist pipe for ``turn_id``."""
+        super().__init__(palette_name=palette_name, frame_classes="neo-turn-pipe", **kwargs)
+        self.turn_id = turn_id
+
+    def pipe_color(self):
+        """The strategist pipe uses the palette's ``ice`` so it never collides with a role."""
+        return get_palette(self._palette_name)[OUTER_PIPE_COLOR_KEY]
+
+    def head_text(self):
+        """Return the bold ``Strategist`` label."""
+        line = Text(no_wrap=True, overflow="ellipsis")
+        line.append("Strategist", style="bold " + self.pipe_color())
+        return line
+
+    def close_turn(self, status="Done", ok=True, footer=None):
+        """Close the pipe with ``footer`` as the tail row, or a plain status when absent."""
+        if footer is not None:
+            self.set_tail(footer)
+        elif not self._has_tail():
+            pal = get_palette(self._palette_name)
+            line = Text(no_wrap=True)
+            line.append(str(status or "Done"), style=pal["ok"] if ok else pal["warn"])
+            self.set_tail_text(line)
+        self.close_pipe()
+
+    def _has_tail(self):
+        """Return True when a tail widget is already set or pending."""
+        if self._pending_tail is not None:
+            return True
+        if not self._mounted:
+            return False
+        return len(self.pipe_tail().children) > 0
+
+
+class DelegationGroup(PipeFrame):
+    """Muted pipe grouping lanes that run in parallel (``Parallel . 5 specialists``)."""
+
+    def __init__(self, group_id, label="", palette_name="crimson", turn_id=0, **kwargs):
+        """Initialize the group frame; ``label`` overrides the computed specialist count."""
+        super().__init__(palette_name=palette_name, frame_classes="neo-delegation-group", **kwargs)
+        self.group_id = group_id
+        self.turn_id = turn_id
+        self._label = str(label or "")
+        self.lanes = []
+
+    def pipe_color(self):
+        """Groups use the muted palette tone so role colors stay the focus."""
+        return get_palette(self._palette_name)["muted"]
+
+    def head_text(self):
+        """Return ``Parallel . N specialists`` (or the explicit label)."""
+        pal = get_palette(self._palette_name)
+        line = Text(no_wrap=True, overflow="ellipsis")
+        line.append("Parallel", style="bold " + pal["muted"])
+        count = len(self.lanes)
+        if count:
+            noun = "specialist" if count == 1 else "specialists"
+            line.append(" %s %d %s" % (GLYPHS["dot"], count, noun), style=pal["faint"])
+            running = sum(1 for lane in self.lanes if not lane.closed)
+            progress = "%d running" % running if running else "all done"
+            line.append(" %s %s" % (GLYPHS["dot"], progress), style=pal["faint"])
+        elif self._label:
+            line.append(" %s %s" % (GLYPHS["dot"], self._label), style=pal["faint"])
+        return line
+
+    def add_lane(self, lane):
+        """Mount ``lane`` inside the group and refresh the specialist count."""
+        self.lanes.append(lane)
+        self.mount_block(lane)
+        self.paint_head()
+
+    def finish_group(self):
+        """Close the group pipe once every lane has reported back."""
+        pal = get_palette(self._palette_name)
+        line = Text(no_wrap=True)
+        line.append(GLYPHS["check"] + " ", style=pal["ok"])
+        line.append("all back", style=pal["faint"])
+        self.set_tail_text(line)
+        self.close_pipe()
+
+
+def objective_label(text, limit=100):
+    """Return the first meaningful line of a contract objective, markdown stripped.
+
+    Contract objectives often open with scaffolding such as ``## Task (verbatim)``;
+    those heading lines, blank lines, and fence markers are skipped so the lane head
+    shows the actual instruction. Example::
+
+        >>> objective_label("## Task (verbatim)\\n\\n**Read** one file: `a.py`")
+        'Read one file: a.py'
+    """
+    for raw in str(text or "").splitlines():
+        clean = raw.strip()
+        if not clean or clean.startswith("#") or clean.startswith("```"):
+            continue
+        for mark in ("**", "__", "`"):
+            clean = clean.replace(mark, "")
+        clean = clean.lstrip("-*> ").strip()
+        if clean:
+            return clean[:limit]
+    return ""
+
+
+class LaneCard(PipeFrame):
+    """One specialist lane drawn as a role-colored curved pipe.
+
+    Head row: a one-cell status glyph (a spinner in the role color while running, a
+    check in the ok color when done, a square in the warn color when it failed or was
+    stopped), the role, the objective, and a seconds clock while running. Body: one row
+    per tool call and a dim streamed text block for the specialist's own words. Tail
+    row (once finished): ``summary  3s``. When folded, only the head and tail rows
+    show, which still reads as one closed curve. The app's animation clock calls
+    ``paint_head`` on running, on-screen lanes so the spinner turns.
+    """
+
+    def __init__(
+        self,
+        lane_id,
+        role,
+        label,
+        depth=0,
+        palette_name="crimson",
+        density="live",
+        motion="full",
+        turn_id=0,
+        **kwargs
+    ):
+        super().__init__(palette_name=palette_name, frame_classes="neo-lane", **kwargs)
+        self.lane_id = lane_id
+        self.role = role
+        self.label = objective_label(label) or str(label or "")[:100]
+        self.summary = "done"
+        self.ok = True
+        self.depth = int(depth)
+        self.actions = 0
+        self.elapsed = 0
+        self.closed = False
+        self.turn_id = turn_id
+        self._density = density
+        self._motion = motion
+        self._clock = None
+        self._text_block = None
+        self._text_buffer = ""
+
+    def on_mount(self):
+        """Attach buffered children, apply fold state, and start the live clock."""
+        super().on_mount()
+        self.set_folded(self.closed if self._density == "live" else self._density == "folded")
+        self._clock = self.set_interval(1.0, self._tick_clock)
+
+    def pipe_color(self):
+        """Each lane uses its role color."""
+        return role_color(self.role)
+
+    def status(self):
+        """Return ``running``, ``ok``, or ``failed`` for the status glyph."""
+        if not self.closed:
+            return "running"
+        return "ok" if self.ok else "failed"
+
+    def head_text(self):
+        """Return ``<status glyph> Role  objective`` plus the seconds clock while running."""
+        pal = get_palette(self._palette_name)
+        rc = role_color(self.role)
+        status = self.status()
+        glyph_color = {"running": rc, "ok": pal["ok"]}.get(status, pal["warn"])
+        line = Text(no_wrap=True, overflow="ellipsis")
+        line.append(status_glyph(status, motion=self._motion) + " ", style=glyph_color)
+        line.append(self.role.capitalize(), style="bold " + rc)
+        if self.label:
+            line.append("  " + self.label, style=pal["body"] if self.closed else pal["paper"])
+        if not self.closed:
+            line.append("  %ds" % self.elapsed, style=pal["faint"])
+        return line
+
+    def _tick_clock(self):
+        """Increment the live clock while the specialist is still running."""
+        if self.closed:
+            return
+        self.elapsed += 1
+        self.paint_head()
+
+    def add_step(self, text):
+        """Append one tool-call row; later specialist text starts a fresh text block."""
+        self.actions += 1
+        self._text_block = None
+        self._text_buffer = ""
+        pal = get_palette(self._palette_name)
+        line = Text(no_wrap=True, overflow="ellipsis")
+        line.append(GLYPHS["dot"] + " ", style=role_color(self.role))
+        line.append(str(text or ""), style=pal["muted"])
+        self.mount_block(Static(line, classes="neo-lane-step"))
+
+    def append_text(self, delta):
+        """Stream the specialist's own words into one dim, wrapping text block."""
+        chunk = str(delta or "")
+        if not chunk:
+            return
+        if self._text_block is None:
+            self._text_block = Static("", classes="neo-lane-text")
+            self._text_buffer = ""
+            self.mount_block(self._text_block)
+        self._text_buffer += chunk
+        self._text_block.update(Text(self._text_buffer.strip("\n"), style=get_palette(self._palette_name)["muted"]))
+
+    def mount_child(self, widget):
+        """Mount a nested widget (subagent ``ThoughtBlock`` or nested ``LaneCard``)."""
+        self._text_block = None
+        self.mount_block(widget)
+
+    def finish_lane(self, summary=None, duration=None, actions=None, ok=True):
+        """Mark the lane complete (``ok`` False for failed or stopped), draw the tail row,
+        and fold unless ``expanded``.
+
+        Named ``finish_lane`` (not ``close``) because ``close`` would shadow Textual's
+        ``MessagePump.close`` and hang app shutdown.
+        """
+        if self._clock is not None:
+            self._clock.stop()
+            self._clock = None
+        self.closed = True
+        self.ok = bool(ok)
+        if summary:
+            self.summary = str(summary)
+        if duration is not None:
+            self.elapsed = int(duration)
+        if actions is not None:
+            self.actions = int(actions)
+        pal = get_palette(self._palette_name)
+        # The head row carries the status glyph, so the tail is just the outcome.
+        tail = Text(no_wrap=True, overflow="ellipsis")
+        tail.append(self.summary, style=pal["body"])
+        tail.append("  %ds" % self.elapsed, style=pal["faint"])
+        self.set_tail_text(tail)
+        self.close_pipe()
+        if self._density != "expanded":
+            self.set_folded(True)
+        self.paint_head()
+        group = self.parent
+        while group is not None and not isinstance(group, DelegationGroup):
+            group = group.parent
+        if group is not None:
+            group.paint_head()
+
+    def toggle_fold(self):
+        """Toggle visibility of this lane's body."""
+        if not self._mounted:
+            return
+        self.set_folded(self.pipe_body().display)
+
+    def set_folded(self, folded):
+        """Collapse or expand the lane body (head and tail rows always stay)."""
+        if not self._mounted:
+            return
+        self.pipe_body().display = not folded
+
+    def set_density(self, density, palette_name):
+        """Update display density and palette."""
+        self._density = density
+        self.restyle(palette_name)
+        if density == "folded":
+            self.set_folded(True)
+        elif density == "expanded":
+            self.set_folded(False)
+        else:
+            self.set_folded(self.closed)
+
+
+class DiffCard(Vertical):
+    """Rounded diff card that streams lines incrementally with tinted bands."""
+
+    def __init__(self, path, added, removed, hunks=None, palette_name="crimson", turn_id=0, **kwargs):
+        super().__init__(classes="neo-diff-card", **kwargs)
+        self.path = path
+        self.added = int(added)
+        self.removed = int(removed)
+        self.hunks = list(hunks or [])
+        self._palette_name = palette_name
+        self.turn_id = turn_id
+        self._expanded = False
+        self._mounted = False
+
+    def compose(self):
+        """Compose the file header, tinted diff lines, and optional expand button."""
+        with Horizontal(classes="neo-diff-head"):
+            yield Static("", classes="neo-diff-title")
+            yield Button("Open", classes="neo-inline-btn neo-diff-open")
+        yield Static("", classes="neo-diff-lines")
+        yield Button("", classes="neo-diff-more")
+
+    def on_mount(self):
+        """Paint the header and any initial lines."""
+        self._mounted = True
+        self.restyle(self._palette_name)
+
+    def append_line(self, line_tuple):
+        """Append one streamed diff line ``(lineno, sign, code)``."""
+        self.hunks.append(line_tuple)
+        if self._mounted:
+            self.restyle(self._palette_name)
+
+    def finish(self):
+        """Finalize the diff card after all lines stream."""
+        if self._mounted:
+            self.restyle(self._palette_name)
+
+    def restyle(self, palette_name):
+        """Repaint title and diff bands with ``palette_name``."""
+        self._palette_name = palette_name
+        if not self._mounted:
+            return
+        pal = get_palette(palette_name)
+        head = Text(no_wrap=True)
+        head.append(self.path, style="bold " + pal["paper"])
+        head.append("   +%d " % self.added, style=pal["ok"])
+        head.append("-%d" % self.removed, style=pal["error"])
+        self.query_one(".neo-diff-title", Static).update(head)
+        shown = self.hunks if self._expanded else self.hunks[:8]
+        lines = Text()
+        for idx, (lineno, sign, code) in enumerate(shown):
+            if idx:
+                lines.append("\n")
+            lines.append("%4s " % lineno, style=pal["faint"])
+            if sign == "+":
+                lines.append("+ " + code, style="%s on %s" % (pal["diff_add_fg"], pal["diff_add_bg"]))
+            else:
+                lines.append("- " + code, style="%s on %s" % (pal["diff_del_fg"], pal["diff_del_bg"]))
+        self.query_one(".neo-diff-lines", Static).update(lines)
+        more_btn = self.query_one(".neo-diff-more", Button)
+        if len(self.hunks) > 8:
+            more_btn.display = True
+            more_btn.label = "Show less" if self._expanded else "Show %d more lines" % (len(self.hunks) - 8)
+        else:
+            more_btn.display = False
+
+    def on_button_pressed(self, event):
+        """Expand hidden lines or open the Review modal."""
+        if event.button.has_class("neo-diff-more"):
+            event.stop()
+            self._expanded = not self._expanded
+            self.restyle(self._palette_name)
+        elif event.button.has_class("neo-diff-open"):
+            event.stop()
+            self.app.open_review_modal(self.path)
+
+
+class CodeBlockCard(Vertical):
+    """Rounded code block that streams syntax-highlighted chunks progressively."""
+
+    def __init__(self, lang, code="", turn_id=0, **kwargs):
+        super().__init__(classes="neo-code-card", **kwargs)
+        self.lang = lang or "text"
+        self.code = str(code or "")
+        self.turn_id = turn_id
+        self._mounted = False
+
+    def compose(self):
+        """Compose language header, top-right Copy Snip button, and syntax body."""
+        with Horizontal(classes="neo-code-head"):
+            # The 1fr language label pushes Copy Snip to the card's top-right corner.
+            yield Static(self.lang, classes="neo-code-lang")
+            yield Button("Copy Snip", classes="neo-inline-btn neo-code-copy")
+        yield Static("", classes="neo-code-body")
+
+    def on_mount(self):
+        """Render any initial buffered code."""
+        self._mounted = True
+        self._paint()
+
+    def append_delta(self, chunk):
+        """Append a streamed code chunk and re-render syntax highlighting."""
+        self.code += str(chunk or "")
+        if self._mounted:
+            self._paint()
+
+    def finish(self):
+        """Finalize the streamed code block."""
+        if self._mounted:
+            self._paint()
+
+    def _paint(self):
+        """Render Rich ``Syntax`` for the accumulated code."""
+        body = self.query_one(".neo-code-body", Static)
+        body.update(Syntax(self.code or " ", self.lang, theme="monokai", background_color="default"))
+
+    def on_button_pressed(self, event):
+        """Copy the code block text."""
+        if event.button.has_class("neo-code-copy"):
+            event.stop()
+            self.app.copy_text_with_toast(self.code, "Snippet copied")
+
+
+class QuestionCard(Vertical):
+    """Rounded multiple-choice question card backed by keyboard-navigable ``OptionList``."""
+
+    def __init__(self, prompt, options, on_answer, turn_id=0, **kwargs):
+        super().__init__(classes="neo-question-card", **kwargs)
+        self._prompt = prompt
+        norm = []
+        for idx, opt in enumerate(options or []):
+            if isinstance(opt, dict):
+                norm.append({"id": str(opt.get("id") or idx), "label": str(opt.get("label") or opt.get("id") or "")})
+            else:
+                norm.append({"id": str(idx), "label": str(opt)})
+        self._options = norm
+        self._on_answer = on_answer
+        self.turn_id = turn_id
+        self._answered = False
+
+    def compose(self):
+        """Compose prompt, ``OptionList``, and custom input."""
+        yield Static(self._prompt, classes="neo-question-prompt")
+        yield OptionList(classes="neo-question-list")
+        yield Input(placeholder="Or type a custom answer and press Enter...", classes="neo-question-custom")
+
+    def on_mount(self):
+        """Populate options and highlight the first one."""
+        olist = self.query_one(OptionList)
+        for opt in self._options:
+            olist.add_option(Option(opt["label"], id=opt["id"]))
+        if self._options:
+            olist.highlighted = 0
+        olist.focus()
+
+    def on_key(self, event):
+        """Allow digit keys 1-9 to pick an option when not typing in custom input."""
+        if self._answered or isinstance(self.app.focused, Input):
+            return
+        if event.key in ("1", "2", "3", "4", "5", "6", "7", "8", "9"):
+            idx = int(event.key) - 1
+            if 0 <= idx < len(self._options):
+                event.stop()
+                self._finish_with(self._options[idx]["label"])
+
+    def on_option_list_option_selected(self, event):
+        """Submit the chosen option."""
+        if self._answered:
+            return
+        event.stop()
+        opt = next((o for o in self._options if o["id"] == event.option.id), None)
+        self._finish_with(opt["label"] if opt else str(event.option.id))
+
+    def on_input_submitted(self, event):
+        """Submit a custom answer from the text input."""
+        if self._answered:
+            return
+        text = event.value.strip()
+        if text:
+            event.stop()
+            self._finish_with(text)
+
+    def _finish_with(self, answer):
+        """Disable inputs and notify the app so the scenario continues."""
+        self._answered = True
+        for olist in self.query(OptionList):
+            olist.disabled = True
+        for inp in self.query(".neo-question-custom"):
+            inp.disabled = True
+        if callable(self._on_answer):
+            self._on_answer(answer)
+
+
+class TurnFooter(Horizontal):
+    """One-row, subdued turn summary that doubles as the strategist pipe's tail row.
+
+    Left: status glyph, status and duration, turn cost, session cost, and a
+    ``Review changes`` link. Right: ``Trace: abcd...`` (copies the full id), ``Copy Msg``
+    (copies the agent's reply), and, when ``allow_fork`` (a live engine), the fork icon
+    that opens the conversation through this exchange in a new terminal window
+    (``app.fork_from``). Mounted via ``TurnPipe.close_turn`` so the rounded bottom
+    corner of the pipe sits on this exact row.
+    """
+
+    def __init__(
+        self,
+        status,
+        duration,
+        turn_cost,
+        session_cost,
+        trace_id,
+        ok=True,
+        palette_name="crimson",
+        turn_id=0,
+        allow_fork=False,
+        **kwargs
+    ):
+        super().__init__(classes="neo-turn-footer", **kwargs)
+        self._allow_fork = bool(allow_fork)
+        self._status = status
+        self._duration = int(duration)
+        self._turn_cost = float(turn_cost)
+        self._session_cost = float(session_cost)
+        self._trace_id = trace_id
+        self._ok = bool(ok)
+        self._palette_name = palette_name
+        self.turn_id = turn_id
+
+    def compose(self):
+        """Compose meta text, Review changes, a spacer, Trace, and Copy Msg on one row."""
+        yield Static("", classes="neo-footer-meta")
+        yield Button("Review changes", classes="neo-footer-link neo-footer-review neo-rec-review")
+        yield Static("", classes="neo-footer-spacer")
+        if self._trace_id:
+            yield Button("Trace: " + self._trace_id[:4] + "...", classes="neo-footer-trace")
+        yield Button("Copy Msg", classes="neo-footer-link neo-rec-copy")
+        if self._allow_fork:
+            fork = Button(GLYPHS["fork"], classes="neo-footer-link neo-footer-fork")
+            fork.tooltip = "Fork chat from here"
+            yield fork
+
+    def on_mount(self):
+        """Paint the subdued footer text."""
+        self.restyle(self._palette_name)
+
+    def restyle(self, palette_name):
+        """Repaint the meta text with ``palette_name``."""
+        self._palette_name = palette_name
+        pal = get_palette(palette_name)
+        glyph = GLYPHS["check"] if self._ok else GLYPHS["stop"]
+        color = pal["ok"] if self._ok else pal["warn"]
+        dot = " " + GLYPHS["dot"] + " "
+        meta = Text(no_wrap=True, overflow="ellipsis")
+        meta.append(glyph + " ", style=color)
+        meta.append("%s %ds" % (self._status, self._duration), style=pal["muted"])
+        meta.append(dot + "$%.4f" % self._turn_cost, style=pal["faint"])
+        meta.append(dot + "Session $%.4f" % self._session_cost, style=pal["faint"])
+        meta.append(dot, style=pal["faint"])
+        for m in self.query(".neo-footer-meta"):
+            m.update(meta)
+
+    def on_button_pressed(self, event):
+        """Handle trace copy, review, and reply copy."""
+        btn = event.button
+        if btn.has_class("neo-footer-trace"):
+            event.stop()
+            self.app.copy_text_with_toast(self._trace_id, "Trace %s copied" % self._trace_id[:8])
+        elif btn.has_class("neo-rec-review"):
+            event.stop()
+            self.app.open_review_modal()
+        elif btn.has_class("neo-rec-copy"):
+            event.stop()
+            self.app.copy_turn_reply(self.turn_id)
+        elif btn.has_class("neo-footer-fork"):
+            event.stop()
+            self.app.fork_from(self.turn_id)
+
+
+class NextStepChips(Vertical):
+    """Clickable next-step chips shown under a finished turn (new in Neo V7).
+
+    The harness tool ``suggest_next_steps`` emits ``hotfix_next_steps {steps}`` during a
+    turn; the app holds the steps until ``turn_end`` and mounts this row right below the
+    closed turn pipe. Clicking a chip sends its label as the person's next message
+    through ``on_pick``. The app removes the row when the next message starts or on Undo,
+    so ignored suggestions simply disappear ("silence means drop it" from the identity
+    layer's ``SOUL.md``).
+
+    Chips are packed with ``pack_rows`` so each one wraps whole and is never cut off.
+    """
+
+    def __init__(self, steps, on_pick, turn_id=0, **kwargs):
+        super().__init__(classes="neo-next-steps", **kwargs)
+        self._steps = [str(step) for step in steps]
+        self._on_pick = on_pick
+        self._rows = None
+        self._picked = False
+        self.turn_id = turn_id
+
+    def on_mount(self):
+        """Pack the chips into rows for the current width."""
+        self._layout_rows()
+
+    def on_resize(self):
+        """Re-pack when the stage width changes."""
+        self._layout_rows()
+
+    def _layout_rows(self):
+        """Rebuild the chip rows when the packing for the current width changes."""
+        if not self.is_attached:
+            return
+        # Chip cells: chevron, space, label, Button's 1-cell line-pad per side, and the
+        # 1-cell right margin from neo.tcss. Gap 0 because the margin already spaces them.
+        widths = [len(step) + 5 for step in self._steps]
+        available = int(self.content_size.width or self.size.width or 80)
+        rows = pack_rows(widths, available, gap=0)
+        if rows == self._rows:
+            return
+        self._rows = rows
+        self.remove_children()
+        for row in rows:
+            chips = []
+            for idx in row:
+                label = "%s %s" % (GLYPHS["chevron"], self._steps[idx])
+                chips.append(Button(label, name="next-%d" % idx, classes="neo-next-step"))
+            self.mount(Horizontal(*chips, classes="neo-next-row"))
+
+    def on_button_pressed(self, event):
+        """Send the clicked step once; later clicks are ignored."""
+        name = str(event.button.name or "")
+        if not name.startswith("next-"):
+            return
+        event.stop()
+        if self._picked:
+            return
+        self._picked = True
+        step = self._steps[int(name[len("next-"):])]
+        if callable(self._on_pick):
+            self._on_pick(step)
+
+
+class ToolRow(Static):
+    """Single-line top-level tool execution indicator that updates on completion."""
+
+    def __init__(self, tool_id, name, detail="", palette_name="crimson", motion="full", **kwargs):
+        super().__init__("", classes="neo-tool-row neo-quiet", **kwargs)
+        self.tool_id = tool_id
+        self._motion = motion
+        self._name = str(name or "tool")
+        self._detail = str(detail or "")
+        self._palette_name = palette_name
+        self._status = "running"
+        self._summary = ""
+
+    def on_mount(self):
+        """Render initial running state."""
+        self._paint()
+
+    def running(self):
+        """Return True while the tool has not reported back (its spinner is turning)."""
+        return self._status == "running"
+
+    def refresh_spinner(self):
+        """Repaint for the current spinner frame (called by the app's animation clock)."""
+        self._paint()
+
+    def finish(self, summary="", ok=True):
+        """Mark tool execution finished with optional summary."""
+        self._status = "ok" if ok else "err"
+        self._summary = str(summary or "")
+        self._paint()
+
+    def _paint(self):
+        """Draw the tool line with glyph, name, and detail or summary."""
+        pal = get_palette(self._palette_name)
+        line = Text(no_wrap=True, overflow="ellipsis")
+        glyph_color = {"running": pal["heat"][2], "ok": pal["ok"]}.get(self._status, pal["error"])
+        line.append(status_glyph(self._status, motion=self._motion) + " ", style=glyph_color)
+        line.append(self._name, style="bold " + pal["body"])
+        if self._detail:
+            line.append("  " + self._detail, style=pal["muted"])
+        if self._summary and self._status != "running":
+            line.append("  " + GLYPHS["dot"] + "  " + self._summary, style=pal["faint"])
+        self.update(line)
+
+
+class NoticeLine(Static):
+    """Subtle system notice for slash commands, queueing, and status messages."""
+
+    def __init__(self, text, **kwargs):
+        super().__init__(str(text or ""), classes="neo-notice-line neo-quiet", **kwargs)
+
+
+class SteerCard(Vertical):
+    """A message the person sent while the turn was running, its delivery status, and the reply.
+
+    Lives inside the running ``TurnPipe`` (above the live row), so a steer reads as part
+    of the turn it changes rather than as a new turn. Layout:
+
+        Steer  keep runner.py untouched
+        Received
+        <the strategist's side reply, streamed into a ProseBlock>
+
+    The faint status line walks the delivery honestly:
+    - ``Waiting for the agent``, or ``Delivered when scout, builder report back`` when
+      specialists are running, from the moment the engine queues the steer;
+    - ``Received`` once the strategist has the steer (``steering_applied``);
+    - ``Received - specialists recalled`` when the side reply chose to stop the running
+      specialists so the strategist can replan (the turn keeps going).
+    """
+
+    STATUS_WAITING = "Waiting for the agent"
+    STATUS_RECEIVED = "Received"
+    STATUS_RECALLED = "Received - specialists recalled"
+
+    def __init__(self, text, running_roles=None, turn_id=0, **kwargs):
+        """Build a queued steer card; ``running_roles`` names specialists still at work."""
+        super().__init__(classes="neo-steer-card", **kwargs)
+        self.text = str(text or "")
+        self.turn_id = turn_id
+        self.received = False
+        self.reply_done = False
+        roles = [str(r) for r in (running_roles or []) if str(r).strip()]
+        if roles:
+            self.status = "Delivered when %s report back" % ", ".join(roles)
+        else:
+            self.status = self.STATUS_WAITING
+        self._reply = None
+
+    def compose(self):
+        """Compose the steer line and the status line (the reply block mounts on demand)."""
+        line = Text()
+        line.append("Steer  ", style="bold")
+        line.append(self.text)
+        yield Static(line, classes="neo-steer-text")
+        yield Static(self.status, classes="neo-steer-status")
+        if self._reply is not None:
+            yield self._reply
+
+    def _paint_status(self, status):
+        """Show ``status`` on the faint status line."""
+        self.status = status
+        for widget in self.query(".neo-steer-status"):
+            widget.update(status)
+
+    def mark_received(self):
+        """The strategist has the steer."""
+        self.received = True
+        if self.status != self.STATUS_RECALLED:
+            self._paint_status(self.STATUS_RECEIVED)
+
+    def reply_block(self):
+        """Return the side-reply ``ProseBlock``, mounting it on first use.
+
+        The first reply delta can arrive in the same tick as ``steer_open``, before this
+        card is mounted; the block is then yielded by ``compose`` instead (ProseBlock
+        buffers text until it mounts, so nothing streamed early is lost).
+        """
+        if self._reply is None:
+            self._reply = ProseBlock(turn_id=self.turn_id)
+            if self.is_mounted:
+                self.mount(self._reply)
+        return self._reply
+
+    def finish_reply(self, decision="continue", text=""):
+        """Close the side reply; ``decision == "recall"`` notes the specialists were stopped.
+
+        ``text`` is the full reply from the engine: it is written when nothing streamed
+        (for example a non-streaming model), so the reply is never lost.
+        """
+        self.received = True
+        self.reply_done = True
+        block = self.reply_block() if (self._reply is not None or str(text or "").strip()) else None
+        if block is not None:
+            if not block.plain_text().strip() and str(text or "").strip():
+                block.append_delta(str(text))
+            block.finish()
+        self._paint_status(self.STATUS_RECALLED if decision == "recall" else self.STATUS_RECEIVED)
+
+
+class _ThoughtHead(Static):
+    """Clickable/focusable header row that toggles a ``ThoughtBlock``."""
+
+    can_focus = True
+
+    def on_click(self):
+        """Toggle the owning ``ThoughtBlock`` on click."""
+        if isinstance(self.parent, ThoughtBlock):
+            self.parent.toggle()
+
+    def on_key(self, event):
+        """Toggle the owning ``ThoughtBlock`` on Enter or Space."""
+        if event.key in ("enter", "space") and isinstance(self.parent, ThoughtBlock):
+            event.stop()
+            self.parent.toggle()
+
+
+class ThoughtBlock(Vertical):
+    """Collapsed-by-default reasoning trace for strategist (hop 0) or subagents (hop > 0)."""
+
+    def __init__(self, role="strategist", hop=0, palette_name="crimson", turn_id=0, **kwargs):
+        """Initialize the collapsed thought trace."""
+        super().__init__(classes="neo-thought-block", **kwargs)
+        self.role = str(role or "strategist")
+        self.hop = int(hop or 0)
+        self._palette_name = palette_name
+        self.turn_id = turn_id
+        self._buffer = ""
+        self._collapsed = True
+        self._started = time.monotonic()
+        # Seconds are measured to the last received delta, so the count freezes when
+        # the thought ends instead of growing every time the header is repainted.
+        self._last_delta = self._started
+        self._mounted = False
+        # Text last handed to the Markdown body, so repaints that change only the
+        # header (elapsed seconds, palette) do not re-parse the whole trace.
+        self._rendered = None
+
+    def compose(self):
+        """Compose the quiet toggle header and the hidden, dimmed Markdown body.
+
+        The body is a ``NeoMarkdown`` so tables, lists, and fences in a reasoning trace
+        read the way they do in a reply; ``neo.tcss`` keeps it muted and italic so it
+        still sits visually below the answer. It is only parsed while expanded.
+        """
+        yield _ThoughtHead("", classes="neo-thought-head neo-quiet")
+        yield NeoMarkdown("", classes="neo-thought-body collapsed")
+
+    def on_mount(self):
+        """Paint the header and any buffered text."""
+        self._mounted = True
+        self._paint()
+
+    def append_delta(self, delta):
+        """Append reasoning text and refresh header counters."""
+        chunk = str(delta or "")
+        if not chunk:
+            return
+        self._buffer += chunk
+        self._last_delta = time.monotonic()
+        if self._mounted:
+            self._paint()
+
+    def toggle(self):
+        """Expand or collapse the thought body."""
+        self._collapsed = not self._collapsed
+        if self._mounted:
+            for body in self.query(".neo-thought-body"):
+                if self._collapsed:
+                    body.add_class("collapsed")
+                else:
+                    body.remove_class("collapsed")
+            self._paint()
+
+    def restyle(self, palette_name):
+        """Repaint with ``palette_name``."""
+        self._palette_name = palette_name
+        if self._mounted:
+            self._paint()
+
+    def _paint(self):
+        """Update the header label and body text."""
+        pal = get_palette(self._palette_name)
+        hue = pal[OUTER_PIPE_COLOR_KEY] if self.hop == 0 else role_color(self.role)
+        glyph = GLYPHS["chevron"] if self._collapsed else GLYPHS["caret"]
+        elapsed = max(int(self._last_delta - self._started), 0)
+        dot = " " + GLYPHS["dot"] + " "
+        head = Text(no_wrap=True, overflow="ellipsis")
+        head.append(glyph + " ", style=hue)
+        head.append("Thought", style="bold " + hue)
+        if self.hop > 0:
+            head.append(" (%s)" % self.role.capitalize(), style=hue)
+        head.append(dot + "%d chars" % len(self._buffer), style=pal["muted"])
+        head.append(dot + "%ds" % elapsed, style=pal["faint"])
+        for h in self.query(".neo-thought-head"):
+            h.update(head)
+        if self._collapsed or self._rendered == self._buffer:
+            return
+        self._rendered = self._buffer
+        for body in self.query(".neo-thought-body"):
+            body.update(self._buffer)
+
+
+class PlanCard(Vertical):
+    """Bordered Markdown plan card titled with the plan path."""
+
+    def __init__(self, path, markdown, palette_name="crimson", turn_id=0, **kwargs):
+        """Initialize the plan card."""
+        super().__init__(classes="neo-plan-card", **kwargs)
+        self._path = str(path or "plan")
+        self._markdown = str(markdown or "")
+        self._palette_name = palette_name
+        self.turn_id = turn_id
+
+    def compose(self):
+        """Compose the Markdown body."""
+        yield NeoMarkdown(self._markdown, classes="neo-prose-md")
+
+    def on_mount(self):
+        """Set border title with plan path."""
+        self.border_title = "Plan " + GLYPHS["dot"] + " " + self._path
+
+
+class _ArtifactHead(Static):
+    """Clickable header row for a collapsed ``ArtifactCard``."""
+
+    def on_click(self):
+        """Toggle the owning ``ArtifactCard`` body."""
+        if isinstance(self.parent, ArtifactCard):
+            self.parent.toggle()
+
+
+class ArtifactCard(Vertical):
+    """Collapsed-by-default artifact card with title and Copy Text action."""
+
+    def __init__(self, title, content, turn_id=0, **kwargs):
+        """Initialize the artifact card."""
+        super().__init__(classes="neo-artifact-card", **kwargs)
+        self._title = str(title or "Artifact")
+        self._content = str(content or "")
+        self.turn_id = turn_id
+        self._collapsed = True
+
+    def compose(self):
+        """Compose the header bar with Copy Text button and collapsed body."""
+        with Horizontal(classes="neo-msg-head neo-quiet"):
+            yield _ArtifactHead(GLYPHS["chevron"] + " " + self._title, classes="neo-time")
+            yield Button("Copy Text", classes="neo-inline-btn neo-copy-artifact")
+        yield Static(self._content, classes="neo-artifact-body collapsed")
+
+    def toggle(self):
+        """Toggle visibility of the artifact body."""
+        self._collapsed = not self._collapsed
+        for body in self.query(".neo-artifact-body"):
+            if self._collapsed:
+                body.add_class("collapsed")
+            else:
+                body.remove_class("collapsed")
+
+    def on_button_pressed(self, event):
+        """Copy the artifact content on Copy Text click."""
+        if event.button.has_class("neo-copy-artifact"):
+            event.stop()
+            self.app.copy_text_with_toast(self._content, "Artifact copied")
+
+
+class RecoveryCard(Vertical):
+    """Structured readiness or turn-failure card with one-click setup and retry actions."""
+
+    def __init__(self, failure, **kwargs):
+        super().__init__(classes="neo-recovery-card", **kwargs)
+        self._failure = dict(failure or {})
+
+    def compose(self):
+        """Compose headline, summary, concrete steps, and action buttons."""
+        yield Static(str(self._failure.get("title") or "Model Connection Needed"), classes="neo-recovery-title")
+        yield Static(str(self._failure.get("summary") or "A model connection is required to run turns."), classes="neo-recovery-summary")
+        for step in self._failure.get("steps") or []:
+            yield Static("  " + GLYPHS["dot"] + " " + str(step), classes="neo-recovery-step")
+        with Horizontal(classes="neo-recovery-actions"):
+            yield Button("Connect Model", id="neo-rec-connect", classes="rail-mini-btn")
+            yield Button("Retry Last", id="neo-rec-retry", classes="rail-mini-btn")
+
+    def on_button_pressed(self, event):
+        """Route Connect Model and Retry Last buttons."""
+        bid = event.button.id or ""
+        if bid == "neo-rec-connect":
+            event.stop()
+            self.app.open_add_connection()
+        elif bid == "neo-rec-retry":
+            event.stop()
+            retry_fn = getattr(self.app, "retry_last_prompt", None)
+            if callable(retry_fn):
+                retry_fn()

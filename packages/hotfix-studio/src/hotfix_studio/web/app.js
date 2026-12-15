@@ -12,7 +12,8 @@ import {
 const state = {
   token: "",
   workspace: "",
-  mode: "agent",
+  mode: "",
+  modes: [],
   harness: "hotfix",
   model: "",
   endpoint: "openrouter",
@@ -599,8 +600,14 @@ function onSessionEvent(type, data) {
     state.agent = applyEvent(state.agent, data.event);
     document.getElementById("dock-graph").textContent = JSON.stringify(state.agent.tfc, null, 2);
     if (data.event.type === "turn_failure") state.failure = data.event.failure || data.event;
+  } else if (type === "session_started") {
+    state.mode = data.mode || state.mode;
+    if (Array.isArray(data.modes)) {
+      renderModeRow(data.modes, state.mode);
+    }
   } else if (type === "session_mode") {
     state.mode = data.mode || state.mode;
+    renderModeRow(state.modes, state.mode);
   }
   renderChat();
 }
@@ -944,6 +951,10 @@ async function bootstrap() {
   document.getElementById("git-branch").textContent = (boot.git && boot.git.branch) || "no-git";
   paintTree(boot.tree);
   seedMessages(boot.session);
+  const bootModes = (boot.session && boot.session.info && boot.session.info.modes) || boot.modes || [];
+  const bootMode = (boot.session && boot.session.info && boot.session.info.mode) || (boot.session && boot.session.config && boot.session.config.mode) || (bootModes[0] && bootModes[0].id) || "";
+  state.mode = bootMode;
+  renderModeRow(bootModes, state.mode);
   const listed = await api("/api/checkpoints/list");
   state.checkpoints = listed.checkpoints || [];
   renderCheckpoints(state.checkpoints);
@@ -1040,14 +1051,42 @@ document.getElementById("terminal-input").addEventListener("keydown", async func
   await api("/api/terminal/run", { method: "POST", body: JSON.stringify({ command: command }) });
 });
 
-document.querySelectorAll("[data-mode]").forEach(function (btn) {
-  btn.addEventListener("click", function () {
-    document.querySelectorAll("[data-mode]").forEach(function (item) { item.classList.remove("active"); });
-    btn.classList.add("active");
+function renderModeRow(modes, activeId) {
+  const host = document.getElementById("mode-buttons");
+  if (!host) return;
+  state.modes = Array.isArray(modes) ? modes : [];
+  host.innerHTML = "";
+  for (const item of state.modes) {
+    const id = typeof item === "string" ? item : item.id;
+    const label = typeof item === "string" ? item : (item.label || item.id);
+    const summary = typeof item === "string" ? "" : (item.summary || "");
+    const badge = typeof item === "string" ? "" : (item.badge || "");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.mode = id;
+    btn.textContent = label;
+    if (summary) btn.title = summary;
+    if (id === activeId) btn.classList.add("active");
+    if (badge) {
+      const tag = document.createElement("span");
+      tag.className = "mode-badge";
+      tag.textContent = " " + badge;
+      btn.appendChild(tag);
+    }
+    host.appendChild(btn);
+  }
+}
+
+const modeHost = document.getElementById("mode-buttons");
+if (modeHost) {
+  modeHost.addEventListener("click", function (event) {
+    const btn = event.target.closest("[data-mode]");
+    if (!btn) return;
     state.mode = btn.dataset.mode;
+    renderModeRow(state.modes, state.mode);
     api("/api/session/mode", { method: "POST", body: JSON.stringify({ mode: state.mode }) });
   });
-});
+}
 
 document.querySelectorAll("[data-dock]").forEach(function (btn) {
   btn.addEventListener("click", function () {

@@ -26,6 +26,7 @@ from hotfix_harness.ext.version_forge import (
     test_harness_version,
     versions_root,
 )
+from hotfix_harness.prompt.assemble import IDENTITY_REFERENCE_DOCS, identity_doc_source
 from hotfix_harness.sovereignty.redact import redact_object
 from hotfix_harness.tools.common import coder_package_root, harness_package_root, studio_package_root
 
@@ -328,6 +329,38 @@ def build_self_introspection_report(session, section="summary"):
             "forged_versions": list_forged_versions(home_dir=hfx_home),
         })
 
+    if sec == "identity":
+        # Points at the written record of who Hotfix is, so identity answers are read,
+        # not improvised. SOUL.md is already in the system prompt; the reference docs
+        # are read on demand with read_slice.
+        def _source_label(name):
+            path = identity_doc_source(name, home_dir=hfx_home)
+            if not path:
+                return "missing"
+            if path.startswith(hfx_home):
+                return "override"
+            return "shipped"
+
+        reference_docs = []
+        for name in IDENTITY_REFERENCE_DOCS:
+            reference_docs.append({
+                "name": name,
+                "read_path": "@self/prompt/identity/%s" % name,
+                "source": _source_label(name),
+            })
+        soul_source = _source_label("SOUL.md")
+        return redact_object({
+            "identity": identity,
+            "soul": {
+                "in_system_prompt": session.profile == "interactive" and soul_source != "missing",
+                "source": soul_source,
+                "read_path": "@self/prompt/identity/SOUL.md",
+            },
+            "reference_docs": reference_docs,
+            "override_dir": os.path.join(hfx_home, "prompt", "identity"),
+            "tip": "Read a reference doc with read_slice('@self/prompt/identity/<FILE>.md') before answering identity questions. Overrides in override_dir replace the shipped file; a 0-byte file disables it.",
+        })
+
     if sec in ("mcp", "extensions"):
         ext = session.introspect_extensions()
         if hasattr(session, "mcp_manager") and session.mcp_manager is not None:
@@ -340,7 +373,7 @@ def build_self_introspection_report(session, section="summary"):
         "roles": list(session.agent_registry.list_names(include_dormant=False)),
         "other_builds_on_disk": _inactive_builds(list_tfc_harnesses(home_dir=hfx_home), self_root),
         "extensions_summary": session.introspect_extensions(),
-        "tip": "Call introspect_self(section='architecture'|'roles'|'tools'|'config'|'versions'|'runtime'|'extensions') or read '@self/<module>.py', '@coder/interface.py', and '@studio/server.py'. A change to any of those trees is manage_harness_version (fork, edit inside the fork, test, activate). Revert is action 'revert'.",
+        "tip": "Call introspect_self(section='identity'|'architecture'|'roles'|'tools'|'config'|'versions'|'runtime'|'extensions') or read '@self/<module>.py', '@coder/interface.py', and '@studio/server.py'. A change to any of those trees is manage_harness_version (fork, edit inside the fork, test, activate). Revert is action 'revert'.",
     })
 
 
@@ -363,7 +396,7 @@ def make_introspect_self_tool(session):
             "properties": {
                 "section": {
                     "type": "string",
-                    "enum": ["summary", "architecture", "roles", "tools", "config", "versions", "runtime", "mcp", "extensions"],
+                    "enum": ["summary", "identity", "architecture", "roles", "tools", "config", "versions", "runtime", "mcp", "extensions"],
                     "description": "Aspect of Hotfix to inspect (default 'summary').",
                 },
             },

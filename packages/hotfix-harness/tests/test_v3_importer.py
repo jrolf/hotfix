@@ -79,11 +79,14 @@ class V3CopyOnImportTests(unittest.TestCase):
             applied = apply_import(cwd=proj, scope="project", force=False, home_dir=fake_home, tfc_home_dir=fake_tfc_home)
             self.assertGreaterEqual(applied["summary"]["imported_count"], 3)
             self.assertTrue(any(s["rel_dest"] == "rules/py.md" for s in applied["skipped"]))
+            # Project imports land in .hotfix (read first by the loaders), and the legacy
+            # native .tfc rule is not shadowed by a copy there.
+            self.assertFalse(os.path.exists(os.path.join(proj, ".hotfix", "rules", "py.md")))
             self.assertTrue(any("API_KEY" in w for w in applied["warnings"]))
             self.assertTrue(any("banned local backend" in w for w in applied["warnings"]))
 
             # Verify MCP secret was replaced with ${API_KEY} and ollama server dropped.
-            with open(os.path.join(proj, ".tfc", "mcp.json"), encoding="utf-8") as handle:
+            with open(os.path.join(proj, ".hotfix", "mcp.json"), encoding="utf-8") as handle:
                 mcp_out = json.load(handle)
             self.assertIn("docs", mcp_out["mcpServers"])
             self.assertNotIn("bad_ollama", mcp_out["mcpServers"])
@@ -102,7 +105,7 @@ class V3CopyOnImportTests(unittest.TestCase):
             d2 = diff_imports(cwd=proj, scope="project", home_dir=fake_home, tfc_home_dir=fake_tfc_home)
             self.assertEqual(d2["summary"]["upstream_changed"], 1)
 
-            with open(os.path.join(proj, ".tfc", "skills", "deslop", "SKILL.md"), "a", encoding="utf-8") as handle:
+            with open(os.path.join(proj, ".hotfix", "skills", "deslop", "SKILL.md"), "a", encoding="utf-8") as handle:
                 handle.write("\nLocal customization.\n")
             d3 = diff_imports(cwd=proj, scope="project", home_dir=fake_home, tfc_home_dir=fake_tfc_home)
             self.assertEqual(d3["summary"]["diverged"], 1)

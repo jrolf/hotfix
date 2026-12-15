@@ -45,7 +45,7 @@ class V5Slice3ReconTests(unittest.TestCase):
                     self.assertIn(expected, names, "Role %s missing %s" % (role, expected))
 
             skills = [s["name"] for s in discover_extra_skills(cwd=cwd_tmp, home_dir=home_tmp)]
-            self.assertIn("filesystem-reconnaissance", skills)
+            self.assertIn("filesystem-recon", skills)
 
     def test_grep_progressive_modes_minified_line_guard_and_hotfix_exclusion(self):
         """grep supports files_only, count, fixed_strings, 240-col minified line guard, and excludes .hotfix/."""
