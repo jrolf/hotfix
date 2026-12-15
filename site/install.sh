@@ -2,6 +2,8 @@
 # Hotfix Coder zero-prerequisite installer for macOS and Linux.
 # Usage: curl -fsSL https://hotfixcoder.com/install.sh | sh
 #        curl -fsSL https://hotfixcoder.com/install.sh | sh -s -- --without-studio
+# When the launching terminal cannot see ~/.local/bin yet, an interactive run
+# ends inside a fresh login shell so 'hotfix' works on the next line.
 set -eu
 
 # PATH exactly as the person's terminal sees it. ensure_local_bin_in_path below
@@ -116,18 +118,44 @@ else
     say "Hotfix Coder installation finished."
 fi
 
+say_next_step() {
+    if [ "$WITHOUT_STUDIO" -eq 1 ]; then
+        say "Next step: run 'hotfix' to connect OpenRouter or a local model server."
+    else
+        say "Next step: run 'hotfix' for the terminal, or 'hotfix studio' for the browser IDE."
+    fi
+}
+
+# True when a person is watching a real terminal. Scripted and CI installs
+# fail this check and never get a shell swapped in underneath them.
+interactive_terminal() {
+    [ -t 1 ] || return 1
+    [ -n "${SHELL:-}" ] && [ -x "${SHELL}" ] || return 1
+    ( : </dev/tty ) 2>/dev/null
+}
+
 # A piped installer runs in a child process and cannot change the PATH of the
 # terminal that launched it. When that terminal does not already search
-# ~/.local/bin, say so plainly instead of promising that 'hotfix' will run.
+# ~/.local/bin, replace this installer process with a fresh login shell that
+# does, so 'hotfix' works on the very next line. The new shell sits one level
+# above the old one; 'exit' returns to it instead of closing the window.
 case ":${ORIGINAL_PATH}:" in
     *":$HOME/.local/bin:"*)
-        if [ "$WITHOUT_STUDIO" -eq 1 ]; then
-            say "Next step: run 'hotfix' to connect OpenRouter or a local model server."
-        else
-            say "Next step: run 'hotfix' for the terminal, or 'hotfix studio' for the browser IDE."
-        fi
+        say_next_step
         ;;
     *)
+        if interactive_terminal; then
+            say "Opening a fresh shell in this window so 'hotfix' works right away."
+            say "(Type 'exit' later to return to your previous shell.)"
+            say_next_step
+            # Pass ~/.local/bin explicitly. macOS path_helper keeps inherited
+            # entries, so this holds even if the shell profile update failed.
+            PATH="$HOME/.local/bin:${ORIGINAL_PATH}"
+            export PATH
+            unset UV_PRINT_QUIET
+            # stdin is the curl pipe, so the new shell must read the terminal.
+            exec "${SHELL}" -l </dev/tty
+        fi
         say "One more step: this terminal window cannot see 'hotfix' yet."
         say "Paste this line once, then run hotfix:"
         say ""

@@ -1177,6 +1177,51 @@ class StudioDefaultTests(unittest.TestCase):
         self.assertIn("Next step: run 'hotfix'", configured.stdout)
         self.assertNotIn("export PATH", configured.stdout)
 
+    def test_install_sh_hands_a_real_terminal_a_fresh_shell_that_finds_hotfix(self):
+        # Same fresh-Mac setup, but run inside a pseudo-terminal the way a person
+        # runs curl | sh. The installer must end by exec'ing $SHELL as a login
+        # shell whose PATH starts with ~/.local/bin. The fake shell only prints.
+        import pty
+        import select
+        import time
+
+        local_bin = os.path.join(self.user_home, ".local", "bin")
+        os.makedirs(local_bin)
+        fake_shell = os.path.join(self._root.name, "fake-shell")
+        with open(fake_shell, "w", encoding="utf-8") as handle:
+            handle.write("#!/bin/sh\nprintf 'FAKE_SHELL args=%s path=%s\\n' \"$*\" \"$PATH\"\n")
+        os.chmod(fake_shell, 0o755)
+        script = os.path.abspath(os.path.join(
+            os.path.dirname(__file__), "..", "..", "..", "site", "install.sh"
+        ))
+        _, env = self._install_env()
+        env["SHELL"] = fake_shell
+
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve("/bin/sh", ["sh", script], env)
+        chunks = []
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            ready, _, _ = select.select([fd], [], [], 1.0)
+            if not ready:
+                continue
+            try:
+                data = os.read(fd, 4096)
+            except OSError:
+                break
+            if not data:
+                break
+            chunks.append(data.decode("utf-8", "replace"))
+        os.close(fd)
+        _, status = os.waitpid(pid, 0)
+        output = "".join(chunks)
+
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0, output)
+        self.assertIn("Opening a fresh shell in this window", output)
+        self.assertIn("FAKE_SHELL args=-l path=%s:" % local_bin, output)
+        self.assertNotIn("export PATH", output)
+
     def test_install_sh_without_studio_writes_the_marker(self):
         proc, log = self._run_install("--without-studio", create_tool_python=True)
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
