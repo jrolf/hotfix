@@ -1,9 +1,11 @@
 """Enriched left-hand control rail for Neo V4: MODEL, CONTEXT, DIAGNOSTICS, COST, TEAM, CHANGES."""
 
+from rich.cells import cell_len
 from rich.text import Text
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Static
 
+from hotfix_coder.neo_v7.i18n import localized, t
 from hotfix_coder.neo_v7.kit import CountingNumber, NeoGauge
 from hotfix_coder.neo_v7.tokens import GLYPHS, get_palette, role_color, short_model_name, status_glyph
 
@@ -67,41 +69,41 @@ class NeoRail(VerticalScroll):
     def compose(self):
         """Compose the six tight ``height: auto`` rail sections."""
         with Vertical(classes="rail-section"):
-            yield Static("MODEL", classes="rail-heading")
+            yield localized(Static("", classes="rail-heading"), "MODEL")
             yield _RailLink("", "open_model_modal", id="rail-model-link")
             yield _RailLink("", "open_think_modal", id="rail-think-link")
 
         with Vertical(classes="rail-section"):
-            yield Static("CONTEXT", classes="rail-heading")
+            yield localized(Static("", classes="rail-heading"), "CONTEXT")
             yield NeoGauge(id="rail-context-gauge")
             yield CountingNumber(lambda v: "%s / 128k" % _fmt_tokens(v), 0, id="rail-context-nums", classes="rail-muted")
             yield Static("", id="rail-context-free", classes="rail-muted")
 
         with Vertical(classes="rail-section"):
-            yield Static("DIAGNOSTICS", classes="rail-heading")
+            yield localized(Static("", classes="rail-heading"), "DIAGNOSTICS")
             yield Static("", id="rail-diag-status", classes="rail-row")
             yield Static("", id="rail-diag-session", classes="rail-muted")
             yield Static("", id="rail-diag-route", classes="rail-muted")
 
         with Vertical(classes="rail-section"):
-            yield Static("COST", classes="rail-heading")
+            yield localized(Static("", classes="rail-heading"), "COST")
             with Horizontal(classes="rail-row"):
                 yield CountingNumber(_fmt_dollars, 0.0, id="rail-cost-num", classes="rail-row")
                 yield Static("", id="rail-cost-spark", classes="rail-spark")
             yield Static("", id="rail-cost-avg", classes="rail-muted")
 
         with Vertical(classes="rail-section"):
-            yield Static("TEAM", classes="rail-heading")
+            yield localized(Static("", classes="rail-heading"), "TEAM")
             # One Static rebuilt as text (not a row widget per member), so the app's
             # animation clock can turn the spinners without remounting anything.
             yield Static("", id="rail-team-list", classes="rail-list")
 
         with Vertical(classes="rail-section"):
-            yield Static("CHANGES", classes="rail-heading")
+            yield localized(Static("", classes="rail-heading"), "CHANGES")
             yield Vertical(id="rail-files-list", classes="rail-list")
             with Horizontal(classes="rail-action-row"):
-                yield Button("Review", id="rail-review-btn", classes="rail-mini-btn")
-                yield Button("Undo", id="rail-undo-btn", classes="rail-mini-btn")
+                yield localized(Button("", id="rail-review-btn", classes="rail-mini-btn"), "Review")
+                yield localized(Button("", id="rail-undo-btn", classes="rail-mini-btn"), "Undo")
 
     def refresh_from_state(self, state, palette_name="crimson", motion="full"):
         """Update every rail widget from the shared demo state dict."""
@@ -109,47 +111,51 @@ class NeoRail(VerticalScroll):
         self.query_one("#rail-model-link", _RailLink).update(
             short_model_name(state["model"]) + "  " + GLYPHS["caret"]
         )
-        self.query_one("#rail-think-link", _RailLink).update("Think: " + state["thinking"] + "  " + GLYPHS["caret"])
+        self.query_one("#rail-think-link", _RailLink).update(
+            t("Think: %(level)s", level=state["thinking"]) + "  " + GLYPHS["caret"]
+        )
 
         used = int(state["tokens_used"])
         limit = max(int(state["tokens_limit"]), 1)
         free = max(limit - used, 0)
         self.query_one("#rail-context-gauge", NeoGauge).set_usage(used, limit, palette_name)
         self.query_one("#rail-context-nums", CountingNumber).set_value(used, motion=motion)
-        self.query_one("#rail-context-free", Static).update("%s headroom" % _fmt_tokens(free))
+        self.query_one("#rail-context-free", Static).update(t("%(tokens)s headroom", tokens=_fmt_tokens(free)))
 
         running = bool(state.get("running"))
         status_line = Text(no_wrap=True)
         if running:
             status_line.append(GLYPHS["bullet_live"] + " ", style=pal["heat"][2])
-            status_line.append("Streaming", style=pal["paper"])
+            status_line.append(t("Streaming"), style=pal["paper"])
         else:
             status_line.append(GLYPHS["bullet_done"] + " ", style=pal["ok"])
-            status_line.append("Ready", style=pal["body"])
+            status_line.append(t("Ready"), style=pal["body"])
         self.query_one("#rail-diag-status", Static).update(status_line)
 
         turns = int(state.get("turns", 0))
         elapsed = str(state.get("session_elapsed", "00:00"))
-        self.query_one("#rail-diag-session", Static).update("%d turns  %s  %s" % (turns, GLYPHS["dot"], elapsed))
+        self.query_one("#rail-diag-session", Static).update(
+            t("%(count)d turns", count=turns) + "  " + GLYPHS["dot"] + "  " + elapsed
+        )
         provider = _provider_for_model(state)
-        self.query_one("#rail-diag-route", Static).update("Provider: %s" % provider)
+        self.query_one("#rail-diag-route", Static).update(t("Provider: %(name)s", name=provider))
 
         self.query_one("#rail-cost-num", CountingNumber).set_value(state["cost_total"], motion=motion)
         self.query_one("#rail-cost-spark", Static).update("  " + _sparkline(state["cost_history"]))
         avg = (state["cost_total"] / float(turns)) if turns > 0 else 0.0
-        self.query_one("#rail-cost-avg", Static).update("Avg/turn: $%.4f" % avg)
+        self.query_one("#rail-cost-avg", Static).update(t("Avg/turn: %(amount)s", amount="$%.4f" % avg))
 
         self.paint_team(state, palette_name, motion)
 
         files_box = self.query_one("#rail-files-list", Vertical)
         files_box.remove_children()
         if not state["files"]:
-            files_box.mount(Static("No edits yet", classes="rail-muted"))
+            files_box.mount(Static(t("No edits yet"), classes="rail-muted"))
         else:
             for f in state["files"]:
                 name = f["path"].split("/")[-1]
                 counts = "+%d -%d" % (f["added"], f["removed"])
-                pad = max(1, 26 - len(name) - len(counts))
+                pad = max(1, 26 - cell_len(name) - cell_len(counts))
                 row = Text(no_wrap=True, overflow="ellipsis")
                 row.append(name + (" " * pad), style=pal["body"])
                 row.append(counts, style=pal["ok"])
@@ -164,7 +170,7 @@ class NeoRail(VerticalScroll):
         pal = get_palette(palette_name)
         team = state["team"]
         if not team:
-            self.query_one("#rail-team-list", Static).update(Text("Idle", style=pal["muted"]))
+            self.query_one("#rail-team-list", Static).update(Text(t("Idle"), style=pal["muted"]))
             return
         text = Text(no_wrap=True, overflow="ellipsis")
         for index, member in enumerate(team):

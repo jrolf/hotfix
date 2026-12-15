@@ -1,5 +1,11 @@
 # Changelog (`hotfix-harness`)
 
+## [0.14.4] - 2026-12-15
+
+### Added
+
+- **Reply language directive (`SessionEngine.set_language`, `render_language_line`)**: interactive sessions now support `en`, `es-419`, `pt-BR`, `fr`, `de`, `ja`, and `zh-Hans` via `SessionEngine.set_language(code)` (preserved across `set_workspace`), injecting a compact `Language:` line into Zone 4 `render_mode_notice` after the personality line and before `REPLY_REMINDER` while keeping `None`, `"en"`, unknown codes, Zone 1/Zone 2, and `eval` prompts byte-identical.
+
 ## [0.14.3] - 2026-12-15
 
 ### Changed

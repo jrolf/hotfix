@@ -1,5 +1,15 @@
 # Changelog (`hotfix-coder`)
 
+## [0.14.4] - 2026-12-15
+
+### Added
+
+- **Neo V7 multi-language support (`i18n.py`, `locale/*.json`)**: added full interface localization for `en`, `es-419`, `pt-BR`, `fr`, `de`, `ja`, and `zh-Hans`, live in-place `relabel()` switching, `Ctrl+O` language cycling, a `LANGUAGE` picker in `Settings` -> `Appearance`, an animated first-run greeting and language step in `OnboardingScreen` with live preview behind the modal, `--language <code>` CLI/shot override, and `11_language_greeting.svg` in `--shots`.
+
+### Fixed
+
+- **Jump to latest**: the pill shows again when you scroll up. It floats over the bottom-left of the transcript, one row above the composer, instead of being clipped inside the composer dock.
+
 ## [0.14.3] - 2026-12-15
 
 ### Changed

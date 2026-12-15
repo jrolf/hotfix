@@ -572,6 +572,12 @@ class SessionEngine:
         })
         return name
 
+    def set_language(self, language):
+        """Set the active reply language on ``self.session`` without touching config files."""
+        code = str(language or "").strip() or None
+        self.session.language = code
+        return code
+
     def list_models(self):
         """Return all policy-safe models from the workspace and user catalogs."""
         return list_catalog_models()
@@ -899,6 +905,7 @@ class SessionEngine:
         fresh.gateway.llm_builder = previous.llm_builder
         # The same interface is still attached, so what it declared it can show carries over.
         fresh.client_capabilities = set(getattr(previous, "client_capabilities", None) or ())
+        fresh.language = getattr(previous, "language", None)
         fresh._bound_engine = self
         self.session = fresh
 

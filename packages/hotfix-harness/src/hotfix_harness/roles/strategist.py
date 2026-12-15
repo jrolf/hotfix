@@ -2386,6 +2386,7 @@ class StrategistSession:
         # shared policy engine so it binds every hop, not just the Strategist's prompt.
         self.profile = resolve_profile(self.config)
         self.mode = None
+        self.language = None
         self._pending_mode_transition = None
         self.set_mode(self.config.get("session_mode") or DEFAULT_MODE)
         if self.profile == "interactive" and self.mcp_servers:
@@ -3965,7 +3966,12 @@ class StrategistSession:
             "max_steps": max_iters,
         }
         if self.profile == "interactive":
-            tail["mode_notice"] = render_mode_notice(self.mode, cwd=self.cwd, home_dir=self.home_dir)
+            tail["mode_notice"] = render_mode_notice(
+                self.mode,
+                cwd=self.cwd,
+                home_dir=self.home_dir,
+                language=self.language,
+            )
         return tail
 
     def _make_hop0_agent(self, llm, model_spec, tools, role_spec, zone2_text, max_iters):

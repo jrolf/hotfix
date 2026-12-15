@@ -2,6 +2,15 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [0.14.4] - 2026-12-15
+
+### Added
+
+- **Neo V7 languages (`hotfix-coder` 0.14.4)**: the interface speaks English, Latin American Spanish, Brazilian Portuguese, French, German, Japanese, and Simplified Chinese. `Ctrl+O` cycles the language and saves it, Settings can pick one directly, and the first launch asks once. The same choice tells the agent which language to reply in.
+- **Reply language line (`hotfix-harness` 0.14.4)**: `SessionEngine.set_language` carries the choice across workspace switches and adds one `Language:` line to the interactive Zone 4 mode notice. English, unknown codes, Zone 1, Zone 2, and the eval profile stay byte-identical.
+- **Jump to latest (`hotfix-coder` 0.14.4)**: scrolling up shows the pill again, floating over the bottom-left of the transcript just above the composer.
+- **Synchronized workspace release (`hotfix-studio` 0.14.4)**: aligned package version to `0.14.4` alongside `hotfix-harness` and `hotfix-coder`.
+
 ## [0.14.3] - 2026-12-15
 
 ### Changed

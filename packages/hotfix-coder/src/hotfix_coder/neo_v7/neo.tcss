@@ -205,16 +205,20 @@ Screen.narrow.rail-slideover #neo-rail {
     max-width: 140;
 }
 
-#neo-jump-latest {
+/* Floats over the transcript's bottom-left, one row above the composer.
+   It is a child of #neo-stage so the stage clips it, not the dock: a negative
+   offset out of #neo-dock made the whole pill invisible. The stage's child
+   rule would otherwise stretch it to the full column. */
+#neo-stage > #neo-jump-latest {
     display: none;
     layer: overlay;
-    dock: top;
-    align: right top;
-    offset-y: -1;
+    dock: bottom;
+    align: left bottom;
     width: auto;
+    max-width: 32;
     min-width: 16;
     height: 1;
-    margin: 0 3 0 0;
+    margin: 0 0 1 0;
     padding: 0 2;
     border: none;
     background: $neo-raised;
@@ -222,11 +226,11 @@ Screen.narrow.rail-slideover #neo-rail {
     text-style: bold;
 }
 
-#neo-jump-latest.shown {
+#neo-stage > #neo-jump-latest.shown {
     display: block;
 }
 
-#neo-jump-latest:hover {
+#neo-stage > #neo-jump-latest:hover {
     background: $neo-lift;
 }
 
@@ -1200,6 +1204,23 @@ OnboardingScreen {
 
 #onb-body {
     height: auto;
+}
+
+#onb-greeting {
+    height: 3;
+    content-align: center middle;
+    text-align: center;
+    margin: 1 0;
+}
+
+#onb-language-prompt {
+    margin-bottom: 1;
+}
+
+#onb-language-list {
+    height: auto;
+    max-height: 9;
+    margin-bottom: 1;
 }
 
 #onb-cards {

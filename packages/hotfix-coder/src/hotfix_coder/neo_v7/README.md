@@ -63,6 +63,8 @@ Streaming is append-only: `NeoMarkdown.feed` queues chunks into Textual's in-pla
 
 **Wording.** The rail's specialist list is headed `TEAM`.
 
+**Multi-language support (`i18n.py`, `locale/*.json`).** Neo V7 supports seven languages (`en`, `es-419`, `pt-BR`, `fr`, `de`, `ja`, `zh-Hans`). `i18n.py` holds the language table, `t()`, `mark()`, `localized()`, and `relabel()` so every widget in the header, rail, welcome card, modals, and transcript updates in place. `Ctrl+O` cycles to the next language, `Settings` -> `Appearance` -> `LANGUAGE` picks one directly, and first-run onboarding opens with an animated greeting and native-name language list that live-previews behind the dialog. The chosen language is saved under `"language"` in `~/.hotfix/settings.json` and forwarded to `SessionEngine.set_language(...)`. `--language <code>` overrides it for CLI and `--shots` runs, and `--shots` now also captures `11_language_greeting.svg`. See [`locale/README.md`](locale/README.md).
+
 ### Launch
 
 `hotfix neo-v7` is registered in the `ENGINE_BOUND_NEO` table in `cli.py`, next to `neo-v5` and `neo-v6`. A new engine-bound Neo version is one more line in that table.

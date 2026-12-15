@@ -34,6 +34,7 @@ class FakeEngine:
         self.slash_calls = []
         self.capabilities = set()
         self.shown_steps = []
+        self.languages = []
         self.session = SimpleNamespace(
             provider="openrouter",
             model="deepseek/deepseek-v4.1-flash-1017",
@@ -72,6 +73,9 @@ class FakeEngine:
 
     def declare_client_capabilities(self, capabilities):
         self.capabilities = set(capabilities)
+
+    def set_language(self, language):
+        self.languages.append(language)
 
     def note_next_steps_shown(self, steps):
         self.shown_steps.append(list(steps))
@@ -790,7 +794,18 @@ def test_follow_scroll_user_intent_and_tail_pad():
                 stage._on_mouse_scroll_up(wheel)
             await pilot.pause(0.1)
             assert stage.follow is False
-            assert app.query_one("#neo-jump-latest").has_class("shown")
+            jump = app.query_one("#neo-jump-latest")
+            assert jump.has_class("shown")
+            assert jump.display
+            # The pill floats over the transcript's bottom-left, above the composer,
+            # and stays a chip instead of stretching across the column.
+            box = app.query_one("#neo-composer-box").region
+            stage_region = stage.region
+            pill = jump.region
+            assert pill.width < 40
+            assert pill.x <= stage_region.x + 8
+            assert pill.y >= stage_region.y
+            assert pill.bottom <= box.y
             held = stage.scroll_y
             for idx in range(30):
                 app._on_ui_event({"type": "prose_delta", "delta": "More text %d.\n\n" % idx})

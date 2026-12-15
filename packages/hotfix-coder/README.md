@@ -29,6 +29,7 @@ Modules: `cli`, `onboarding`, `interface`, `panels`, `workbench`, `repl`, `rich_
 - **Live steering.** A message sent while a turn runs becomes a steer card inside the turn, streams the strategist's side reply even while specialists are running, and can recall specialists so the strategist replans without ending the turn.
 - **Next-step chips.** Neo V7 declares the `next_steps` capability on attach, so clickable chips appear below finished turns only when the interface can draw them.
 - **Welcome, themes, and fork.** The Forge welcome screen shows the seven modes on one line or in a fixed 4 + 3 split, `Ctrl+T` cycles themes, and each turn footer can fork the conversation into a new terminal window.
+- **Languages (`Ctrl+O`).** Neo V7 supports seven languages (`en`, `es-419`, `pt-BR`, `fr`, `de`, `ja`, `zh-Hans`) across the interface and the agent's replies. `Ctrl+O` cycles languages, `Settings` -> `Appearance` picks one directly, first-run onboarding greets and asks once, and `--language <code>` overrides it from the CLI.
 
 ## Classic interface (`hotfix --classic`)
 

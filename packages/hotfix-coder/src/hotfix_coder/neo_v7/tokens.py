@@ -59,9 +59,30 @@ GLYPHS = {
 }
 
 from rich.text import Text
+from hotfix_coder.neo_v7.i18n import mark
 from hotfix_harness.conversation.modes import MODE_SPECS, public_mode_catalog
 
 _PROMISE_BY_ID = {spec["id"]: spec.get("promise", "") for spec in MODE_SPECS}
+
+MODE_HINT_SOURCES = {
+    "coder": mark("Collaborate and execute."),
+    "thinker": mark("Discuss and understand."),
+    "planner": mark("Clarify and organize."),
+    "inventor": mark("Imagine and create."),
+    "explorer": mark("Investigate and discover."),
+    "executor": mark("Execute without interruption."),
+    "breaker": mark("Challenge and strengthen."),
+}
+
+MODE_PROMISE_SOURCES = {
+    "coder": mark("I will adapt to what you need."),
+    "thinker": mark("I will preserve your environment while we think."),
+    "planner": mark("I will resolve uncertainty before we execute."),
+    "inventor": mark("I will expand your imagination."),
+    "explorer": mark("I will actively seek the information you need."),
+    "executor": mark("I will get the work done with minimal demands on you."),
+    "breaker": mark("I will challenge your thinking in pursuit of a stronger result."),
+}
 
 MODES = [
     {
@@ -93,67 +114,68 @@ STREAM_CHARS_PER_TICK = 10
 STREAM_TICK_SECONDS = 0.05
 
 THINK_LEVELS = [
-    {"id": "off", "label": "Off", "hint": "Fastest response with minimal reasoning tokens."},
-    {"id": "low", "label": "Low", "hint": "Light reasoning for straightforward edits."},
-    {"id": "medium", "label": "Medium", "hint": "Balanced depth for everyday engineering tasks."},
-    {"id": "high", "label": "High", "hint": "Deep reasoning for complex debugging and refactors."},
+    {"id": "off", "label": mark("Off"), "hint": mark("Fastest response with minimal reasoning tokens.")},
+    {"id": "low", "label": mark("Low"), "hint": mark("Light reasoning for straightforward edits.")},
+    {"id": "medium", "label": mark("Medium"), "hint": mark("Balanced depth for everyday engineering tasks.")},
+    {"id": "high", "label": mark("High"), "hint": mark("Deep reasoning for complex debugging and refactors.")},
 ]
 
 API_PROVIDERS = [
-    {"id": "openrouter", "label": "OpenRouter (Recommended)", "hint": "One key for DeepSeek V4.1 and frontier models", "fast": True},
-    {"id": "anthropic", "label": "Anthropic Claude", "hint": "Direct Anthropic API key + model ID", "fast": False},
-    {"id": "google", "label": "Google Gemini", "hint": "Google AI Studio API key + model ID", "fast": False},
-    {"id": "openai", "label": "OpenAI GPT", "hint": "OpenAI API key + model ID", "fast": False},
-    {"id": "deepseek", "label": "DeepSeek", "hint": "DeepSeek API key + model ID", "fast": False},
-    {"id": "zai", "label": "Z.ai", "hint": "Z.ai API key + model ID", "fast": False},
-    {"id": "custom_api", "label": "Custom (OpenAI-compatible)", "hint": "Base URL, API key, and model ID", "fast": False},
+    {"id": "openrouter", "label": "OpenRouter (Recommended)", "hint": mark("One key for DeepSeek V4.1 and frontier models"), "fast": True},
+    {"id": "anthropic", "label": "Anthropic Claude", "hint": mark("Direct Anthropic API key + model ID"), "fast": False},
+    {"id": "google", "label": "Google Gemini", "hint": mark("Google AI Studio API key + model ID"), "fast": False},
+    {"id": "openai", "label": "OpenAI GPT", "hint": mark("OpenAI API key + model ID"), "fast": False},
+    {"id": "deepseek", "label": "DeepSeek", "hint": mark("DeepSeek API key + model ID"), "fast": False},
+    {"id": "zai", "label": "Z.ai", "hint": mark("Z.ai API key + model ID"), "fast": False},
+    {"id": "custom_api", "label": "Custom (OpenAI-compatible)", "hint": mark("Base URL, API key, and model ID"), "fast": False},
 ]
 
 LOCAL_PROVIDERS = [
-    {"id": "ai-server-01", "label": "MLX / AI-SERVER-01", "hint": "Local MLX server on port 8741", "port": 8741, "fast": True},
-    {"id": "ollama", "label": "Ollama", "hint": "Local Ollama server on port 11434", "port": 11434, "fast": True},
-    {"id": "vllm", "label": "vLLM", "hint": "OpenAI-compatible vLLM server URL + model ID", "port": 8000, "fast": False},
-    {"id": "sglang", "label": "SGLang", "hint": "SGLang server endpoint + model ID", "port": 30000, "fast": False},
-    {"id": "llamacpp", "label": "llama.cpp server", "hint": "llama-server HTTP endpoint + model ID", "port": 8080, "fast": False},
-    {"id": "local-custom", "label": "Custom (OpenAI-compatible)", "hint": "Any local base URL + model ID", "port": 8000, "fast": False},
+    {"id": "ai-server-01", "label": "MLX / AI-SERVER-01", "hint": mark("Local MLX server on port 8741"), "port": 8741, "fast": True},
+    {"id": "ollama", "label": "Ollama", "hint": mark("Local Ollama server on port 11434"), "port": 11434, "fast": True},
+    {"id": "vllm", "label": "vLLM", "hint": mark("OpenAI-compatible vLLM server URL + model ID"), "port": 8000, "fast": False},
+    {"id": "sglang", "label": "SGLang", "hint": mark("SGLang server endpoint + model ID"), "port": 30000, "fast": False},
+    {"id": "llamacpp", "label": "llama.cpp server", "hint": mark("llama-server HTTP endpoint + model ID"), "port": 8080, "fast": False},
+    {"id": "local-custom", "label": "Custom (OpenAI-compatible)", "hint": mark("Any local base URL + model ID"), "port": 8000, "fast": False},
 ]
 
 SHORTCUT_GROUPS = [
     (
-        "Navigation",
+        mark("Navigation"),
         [
-            ("Up / Down", "Move highlight inside menus and tables"),
-            ("Enter", "Select highlighted item or confirm"),
-            ("Esc", "Stop active run or close current popup"),
-            ("End", "Jump to latest message in transcript"),
-            ("1 - 9", "Answer an open question card"),
+            ("Up / Down", mark("Move highlight inside menus and tables")),
+            ("Enter", mark("Select highlighted item or confirm")),
+            ("Esc", mark("Stop active run or close current popup")),
+            ("End", mark("Jump to latest message in transcript")),
+            ("1 - 9", mark("Answer an open question card")),
         ],
     ),
     (
-        "Composer",
+        mark("Composer"),
         [
-            ("Enter", "Send prompt or steer active run"),
-            ("Shift+Enter / Ctrl+J / \\+Enter", "Insert a newline in the composer"),
-            ("Alt+Enter / Ctrl+Enter", "Insert a newline (terminal fallback)"),
-            ("Up / Down", "Walk prompt history on first/last line"),
-            ("Ctrl+G", "Quote highlighted text into composer"),
+            ("Enter", mark("Send prompt or steer active run")),
+            ("Shift+Enter / Ctrl+J / \\+Enter", mark("Insert a newline in the composer")),
+            ("Alt+Enter / Ctrl+Enter", mark("Insert a newline (terminal fallback)")),
+            ("Up / Down", mark("Walk prompt history on first/last line")),
+            ("Ctrl+G", mark("Quote highlighted text into composer")),
         ],
     ),
     (
-        "Panels & Actions",
+        mark("Panels & Actions"),
         [
-            ("Ctrl+P", "Open Model picker"),
-            ("Ctrl+M", "Open Mode picker"),
-            ("Shift+Tab", "Cycle to next interaction mode"),
-            ("Ctrl+T / Cmd+T", "Cycle to the next theme (saved)"),
-            ("Ctrl+R", "Open Thinking depth picker"),
-            ("Ctrl+B", "Toggle left control rail"),
-            ("Ctrl+K", "Open Shortcuts guide"),
-            ("Ctrl+L", "Open View Logs"),
-            ("Ctrl+S", "Open Settings"),
-            ("Ctrl+Y", "Copy full chat"),
-            ("Cmd+ / Cmd-", "Increase or decrease terminal font & window size"),
-            ("Ctrl+Q", "Quit"),
+            ("Ctrl+P", mark("Open Model picker")),
+            ("Ctrl+M", mark("Open Mode picker")),
+            ("Shift+Tab", mark("Cycle to next interaction mode")),
+            ("Ctrl+T / Cmd+T", mark("Cycle to the next theme (saved)")),
+            ("Ctrl+O", mark("Cycle to the next language (saved)")),
+            ("Ctrl+R", mark("Open Thinking depth picker")),
+            ("Ctrl+B", mark("Toggle left control rail")),
+            ("Ctrl+K", mark("Open Shortcuts guide")),
+            ("Ctrl+L", mark("Open View Logs")),
+            ("Ctrl+S", mark("Open Settings")),
+            ("Ctrl+Y", mark("Copy full chat")),
+            ("Cmd+ / Cmd-", mark("Increase or decrease terminal font & window size")),
+            ("Ctrl+Q", mark("Quit")),
         ],
     ),
 ]
@@ -353,6 +375,7 @@ DEFAULT_SETTINGS = {
     "density": "live",
     "motion": "full",
     "welcome_style": "forge",
+    "language": None,
 }
 
 

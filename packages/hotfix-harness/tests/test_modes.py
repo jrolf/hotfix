@@ -470,5 +470,64 @@ class OfferModeSwitchTests(unittest.TestCase):
             self.assertEqual(sess.mode, "thinker")
 
 
+class LanguageLineTests(unittest.TestCase):
+    """Verify Zone 4 reply-language directive, English byte-identity, and Zone 1/2 invariance."""
+
+    def test_default_english_and_unknown_codes_are_byte_identical(self):
+        """render_mode_notice with None, 'en', or unknown code is byte-identical to default."""
+        for spec in public_mode_catalog():
+            mid = spec["id"]
+            base = render_mode_notice(mid)
+            self.assertEqual(render_mode_notice(mid, language=None), base)
+            self.assertEqual(render_mode_notice(mid, language="en"), base)
+            self.assertEqual(render_mode_notice(mid, language="klingon"), base)
+
+    def test_non_english_language_line_order_and_budget(self):
+        """Language line sits after Personality and before Reply reminder, staying compact."""
+        notice = render_mode_notice("coder", language="ja")
+        lines = notice.splitlines()
+        pers_idx = next(i for i, ln in enumerate(lines) if ln.startswith("Personality:"))
+        lang_idx = next(i for i, ln in enumerate(lines) if ln.startswith("Language:"))
+        reply_idx = next(i for i, ln in enumerate(lines) if ln.startswith("Reply:"))
+        self.assertEqual(lang_idx, pers_idx + 1)
+        self.assertEqual(reply_idx, lang_idx + 1)
+        self.assertIn("Japanese", lines[lang_idx])
+        self.assertLess(len(notice), 1200)
+
+    def test_engine_set_language_updates_zone4_with_identical_zone1_and_zone2(self):
+        """Switching language updates Zone 4 mode_notice while leaving Zone 1 and Zone 2 untouched."""
+        with tempfile.TemporaryDirectory() as tmp:
+            _make_repo(tmp)
+            llm = ScriptedConversationLLM([
+                ("first", [_final("ok")]),
+                ("second", [_final("hai")]),
+            ])
+            sess = StrategistSession(
+                cwd=tmp,
+                llm_builder=lambda role=None: (
+                    llm,
+                    {"provider": "openrouter", "model": "scripted", "name": "Scripted", "cost": {}},
+                ),
+                config=dict(INTERACTIVE_CONFIG),
+                cancel_event=threading.Event(),
+                stream_events=False,
+            )
+            engine = SessionEngine(sess)
+            engine.submit("first")
+            engine.wait_idle(30)
+            engine.set_language("ja")
+            engine.submit("second")
+            engine.wait_idle(30)
+
+            self.assertEqual(len(llm.strategist_calls), 2)
+            msgs_en = llm.strategist_calls[0]["messages"]
+            msgs_ja = llm.strategist_calls[1]["messages"]
+            self.assertEqual(msgs_en[0]["content"], msgs_ja[0]["content"])
+            user_en = "\n".join(str(m.get("content") or "") for m in msgs_en if m.get("role") == "user")
+            user_ja = "\n".join(str(m.get("content") or "") for m in msgs_ja if m.get("role") == "user")
+            self.assertNotIn("Language: reply to the user in Japanese", user_en)
+            self.assertIn("Language: reply to the user in Japanese", user_ja)
+
+
 if __name__ == "__main__":
     unittest.main()

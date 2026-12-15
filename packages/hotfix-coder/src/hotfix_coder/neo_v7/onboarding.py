@@ -2,11 +2,20 @@
 
 import os
 
+from rich.cells import cell_len
 from rich.text import Text
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option
+
+from hotfix_coder.neo_v7.i18n import (
+    LANGUAGES,
+    detect_system_language,
+    mark,
+    normalize_language,
+    t,
+)
 
 from hotfix_coder.neo_v7.kit import CenteredModal, TablePickerModal
 from hotfix_coder.neo_v7.tokens import (
@@ -18,6 +27,7 @@ from hotfix_coder.neo_v7.tokens import (
     MODES,
     PALETTES,
     get_palette,
+    gradient_text,
     lerp_hex,
     short_model_name,
 )
@@ -92,19 +102,34 @@ def render_theme_preview(palette_name):
 
 
 class OnboardingScreen(CenteredModal):
-    """Three-step setup wizard: Route -> ModelChooser/Config -> Theme, or single-step Add Model."""
+    """Multi-step setup wizard: Language -> Route -> ModelChooser/Config -> Theme."""
 
     BINDINGS = [
         Binding("escape", "skip_onboarding", "Close", priority=True),
     ]
 
-    def __init__(self, settings, on_palette_preview, engine=None, start_step="route", single_purpose=False):
+    def __init__(
+        self,
+        settings,
+        on_palette_preview,
+        engine=None,
+        start_step="route",
+        single_purpose=False,
+        on_language_preview=None,
+        language_only=False,
+    ):
         super().__init__(motion=settings.get("motion", "full"))
         self._settings = settings
         self._on_palette_preview = on_palette_preview
+        self._on_language_preview = on_language_preview
         self._engine = engine
         self._step = start_step
+        self._started_at_language = start_step == "language"
         self._single_purpose = bool(single_purpose)
+        self._language_only = bool(language_only)
+        self._selected_language = normalize_language(settings.get("language")) or detect_system_language()
+        self._greeting_index = 0
+        self._greeting_timer = None
         self._route = "api"
         self._provider = API_PROVIDERS[0]
         self._catalog = _catalog_models(engine)
@@ -129,25 +154,72 @@ class OnboardingScreen(CenteredModal):
         super().on_mount()
         self._render_step()
 
+    def on_unmount(self):
+        """Stop the greeting cycle timer when the modal closes."""
+        self._stop_greeting_timer()
+
+    def _stop_greeting_timer(self):
+        """Cancel the active greeting rotation timer if running."""
+        if self._greeting_timer is not None:
+            try:
+                self._greeting_timer.stop()
+            except Exception:
+                pass
+            self._greeting_timer = None
+
+    def _advance_greeting(self):
+        """Fade to the next language greeting in ``LANGUAGES`` when on the language step."""
+        if self._step != "language" or not self.is_mounted:
+            self._stop_greeting_timer()
+            return
+        widgets = list(self.query("#onb-greeting"))
+        if not widgets:
+            return
+        greeting_widget = widgets[0]
+        self._greeting_index = (self._greeting_index + 1) % len(LANGUAGES)
+        next_text = gradient_text(LANGUAGES[self._greeting_index]["greeting"], BRAND_GRADIENT, bold=True)
+
+        def _swap_and_fade_in():
+            if self._step != "language" or not self.is_mounted:
+                return
+            greeting_widget.update(next_text)
+            greeting_widget.styles.animate("opacity", value=1.0, duration=0.3)
+
+        greeting_widget.styles.animate("opacity", value=0.0, duration=0.3, on_complete=_swap_and_fade_in)
+
     def _step_number(self):
         """Return 1-based step index."""
-        if self._step == "route":
-            return 1
-        if self._step == "config":
-            return 2
-        return 3
+        order = ["language", "route", "config", "theme"] if self._started_at_language else ["route", "config", "theme"]
+        if self._step in order:
+            return order.index(self._step) + 1
+        return len(order)
+
+    def _dismiss_payload(self, skipped=False):
+        """Build the result dict passed to ``dismiss()``, carrying language when started there."""
+        payload = {
+            "skipped": skipped,
+            "palette": self._selected_palette,
+            "model": self._model_id,
+        }
+        if not skipped:
+            payload["provider"] = self._provider["id"]
+        if self._started_at_language:
+            payload["language"] = self._selected_language
+        return payload
 
     def _render_step(self):
         """Rebuild body, step dots, hints, and footer for ``self._step``."""
+        self._stop_greeting_timer()
         pal = get_palette(self._selected_palette)
         step_num = self._step_number()
         dots = Text()
-        total = 2 if self._single_purpose else 3
-        for idx in range(1, total + 1):
-            active = idx == min(step_num, total)
-            dots.append(GLYPHS["bullet_done"] if active else GLYPHS["heat_dim"], style=pal["heat"][1] if active else pal["faint"])
-            if idx < total:
-                dots.append("  ")
+        if not self._language_only:
+            total = 2 if self._single_purpose else (4 if self._started_at_language else 3)
+            for idx in range(1, total + 1):
+                active = idx == min(step_num, total)
+                dots.append(GLYPHS["bullet_done"] if active else GLYPHS["heat_dim"], style=pal["heat"][1] if active else pal["faint"])
+                if idx < total:
+                    dots.append("  ")
         self.query_one("#onb-dots", Static).update(dots)
 
         title = self.query_one("#onb-title", Static)
@@ -157,47 +229,78 @@ class OnboardingScreen(CenteredModal):
         body.remove_children()
         footer.remove_children()
 
+        if self._step == "language":
+            title.update("Hotfix Coder")
+            self._render_language_step(body, hints)
+            footer.mount(Button(t("Continue"), id="onb-lang-continue", classes="onb-foot-btn"))
+            if not self._language_only:
+                footer.mount(Button(t("Skip for now"), name="onb-skip", classes="onb-foot-btn"))
+            return
+
         if self._step == "route":
-            title.update("Add Model Connection" if self._single_purpose else "Welcome to Hotfix Coder")
+            title.update(t("Add Model Connection") if self._single_purpose else t("Welcome to Hotfix Coder"))
             self._render_route_step(body, hints)
-            footer.mount(Button("Skip for now" if not self._single_purpose else "Cancel", name="onb-skip", classes="onb-foot-btn"))
+            if self._started_at_language:
+                footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
+            footer.mount(Button(t("Skip for now") if not self._single_purpose else t("Cancel"), name="onb-skip", classes="onb-foot-btn"))
             return
 
         if self._step == "config":
-            title.update("Connect %s" % self._provider["label"].replace(" (Recommended)", ""))
+            title.update(t("Connect %(provider)s", provider=self._provider["label"].replace(" (Recommended)", "")))
             self._render_config_step(body, hints)
-            footer.mount(Button("Back", name="onb-back", classes="onb-foot-btn"))
-            footer.mount(Button("Skip for now" if not self._single_purpose else "Cancel", name="onb-skip", classes="onb-foot-btn"))
+            footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
+            footer.mount(Button(t("Skip for now") if not self._single_purpose else t("Cancel"), name="onb-skip", classes="onb-foot-btn"))
             return
 
-        title.update("Choose Your Theme")
+        title.update(t("Choose Your Theme"))
         self._render_theme_step(body, hints)
-        footer.mount(Button("Back", name="onb-back", classes="onb-foot-btn"))
-        footer.mount(Button("Open Workspace", name="onb-done", classes="onb-foot-btn"))
+        footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
+        footer.mount(Button(t("Open Workspace"), name="onb-done", classes="onb-foot-btn"))
+
+    def _render_language_step(self, body, hints):
+        """Render the animated greeting and native-name language picker."""
+        self._greeting_index = 0
+        initial = gradient_text(LANGUAGES[0]["greeting"], BRAND_GRADIENT, bold=True)
+        body.mount(Static(initial, id="onb-greeting"))
+        body.mount(Static(t("Choose your language"), id="onb-language-prompt", classes="rail-row"))
+
+        lang_list = OptionList(id="onb-language-list", classes="modal-options")
+        body.mount(lang_list)
+        hi = 0
+        for idx, entry in enumerate(LANGUAGES):
+            if entry["id"] == self._selected_language:
+                hi = idx
+            lang_list.add_option(Option(entry["native"], id=entry["id"]))
+        lang_list.highlighted = hi
+
+        hints.update(t("Up/Down choose") + "  " + GLYPHS["dot"] + "  " + t("Enter continue"))
+        if self._motion != "off":
+            self._greeting_timer = self.set_interval(2.0, self._advance_greeting)
+        self.call_after_refresh(lambda: self.query_one("#onb-language-list", OptionList).focus())
 
     def _render_route_step(self, body, hints):
         """Render Tier 1: Cloud API vs Local Server cards."""
-        body.mount(Static("Choose how you want to run models:", classes="rail-row"))
+        body.mount(Static(t("Choose how you want to run models:"), classes="rail-row"))
         cards = Horizontal(id="onb-cards")
         body.mount(cards)
 
         api_cls = "onb-card selected" if self._route == "api" else "onb-card"
         api_card = Vertical(id="onb-api-card", classes=api_cls)
         cards.mount(api_card)
-        api_card.mount(Static("CLOUD API", classes="onb-card-kicker"))
-        api_card.mount(Static("OpenRouter & Frontier APIs", classes="onb-card-name"))
-        api_card.mount(Static("DeepSeek V4.1 (recommended) or any OpenRouter model.", classes="onb-card-copy"))
-        api_card.mount(Button("Connect Cloud API", id="onb-choose-api", classes="onb-primary-btn"))
+        api_card.mount(Static(t("CLOUD API"), classes="onb-card-kicker"))
+        api_card.mount(Static(t("OpenRouter & Frontier APIs"), classes="onb-card-name"))
+        api_card.mount(Static(t("DeepSeek V4.1 (recommended) or any OpenRouter model."), classes="onb-card-copy"))
+        api_card.mount(Button(t("Connect Cloud API"), id="onb-choose-api", classes="onb-primary-btn"))
 
         loc_cls = "onb-card selected" if self._route == "local" else "onb-card"
         loc_card = Vertical(id="onb-local-card", classes=loc_cls)
         cards.mount(loc_card)
-        loc_card.mount(Static("LOCAL SERVER", classes="onb-card-kicker"))
+        loc_card.mount(Static(t("LOCAL SERVER"), classes="onb-card-kicker"))
         loc_card.mount(Static("MLX / Ollama / vLLM", classes="onb-card-name"))
-        loc_card.mount(Static("Auto-detect local servers on your workstation.", classes="onb-card-copy"))
-        loc_card.mount(Button("Connect Local Server", id="onb-choose-local", classes="onb-primary-btn"))
+        loc_card.mount(Static(t("Auto-detect local servers on your workstation."), classes="onb-card-copy"))
+        loc_card.mount(Button(t("Connect Local Server"), id="onb-choose-local", classes="onb-primary-btn"))
 
-        hints.update("Left/Right switch card  " + GLYPHS["dot"] + "  Enter continue  " + GLYPHS["dot"] + "  Esc skip")
+        hints.update(t("Left/Right switch card") + "  " + GLYPHS["dot"] + "  " + t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
         self.call_after_refresh(lambda: self.query_one("#onb-choose-api", Button).focus())
 
     def _render_config_step(self, body, hints):
@@ -209,20 +312,24 @@ class OnboardingScreen(CenteredModal):
 
             rec_card = Vertical(id="onb-rec-card")
             body.mount(rec_card)
-            rec_card.mount(Static("RECOMMENDED MODEL", classes="onb-card-kicker"))
+            rec_card.mount(Static(t("RECOMMENDED MODEL"), classes="onb-card-kicker"))
             rec_card.mount(Static("DeepSeek V4.1  (%s)" % short_model_name(rec_id), classes="onb-card-name"))
             rec_card.mount(
                 Static(
-                    "Best results of the models we tested, and very inexpensive (%s)." % rec_price,
+                    t("Best results of the models we tested, and very inexpensive (%(price)s).", price=rec_price),
                     classes="onb-card-copy",
                 )
             )
-            rec_card.mount(Button("Use DeepSeek V4.1", id="onb-use-recommended", classes="onb-primary-btn"))
+            rec_card.mount(Button(t("Use DeepSeek V4.1"), id="onb-use-recommended", classes="onb-primary-btn"))
 
-            key_placeholder = "OpenRouter API key already set (leave blank to keep) or paste sk-or-..." if existing_key else "Paste OpenRouter API key (sk-or-...)"
+            key_placeholder = (
+                t("OpenRouter API key already set (leave blank to keep) or paste sk-or-...")
+                if existing_key
+                else t("Paste OpenRouter API key (sk-or-...)")
+            )
             body.mount(Input(placeholder=key_placeholder, password=True, id="onb-api-key", classes="onb-input"))
 
-            toggle_lbl = ("Hide other models " + GLYPHS["caret"]) if self._alt_expanded else ("Pick a different model " + GLYPHS["caret"])
+            toggle_lbl = (t("Hide other models") + " " + GLYPHS["caret"]) if self._alt_expanded else (t("Pick a different model") + " " + GLYPHS["caret"])
             body.mount(Button(toggle_lbl, id="onb-alt-toggle"))
 
             alt_cls = "" if self._alt_expanded else "hidden"
@@ -235,13 +342,13 @@ class OnboardingScreen(CenteredModal):
                 alt_list.add_option(Option("%s   (%s)" % (short_model_name(item["id"]), price), id=item["id"]))
             alt_panel.mount(
                 Input(
-                    placeholder="Or enter any OpenRouter model id (e.g. openai/gpt-5.4)",
+                    placeholder=t("Or enter any OpenRouter model id (e.g. openai/gpt-5.4)"),
                     id="onb-or-custom",
                     classes="onb-input",
                 )
             )
             body.mount(Static("", id="onb-status", classes="rail-muted"))
-            hints.update("Enter connect DeepSeek V4.1  " + GLYPHS["dot"] + "  Click 'Pick a different model' for others")
+            hints.update(t("Enter connect DeepSeek V4.1") + "  " + GLYPHS["dot"] + "  " + t("Click 'Pick a different model' for others"))
             self.call_after_refresh(lambda: self.query_one("#onb-api-key", Input).focus())
             return
 
@@ -250,17 +357,17 @@ class OnboardingScreen(CenteredModal):
         loc_list = OptionList(id="onb-local-list", classes="modal-options")
         body.mount(loc_list)
         for idx, opt in enumerate(self._local_options):
-            status = "running" if opt.get("running") else opt.get("base_url", "")
+            status = t("running") if opt.get("running") else opt.get("base_url", "")
             loc_list.add_option(Option("%s  (%s)" % (opt.get("label") or opt.get("provider"), status), id=str(idx)))
-        loc_list.add_option(Option("Custom (OpenAI-compatible server)", id="custom"))
+        loc_list.add_option(Option(t("Custom (OpenAI-compatible server)"), id="custom"))
         first_url = self._local_options[0].get("base_url", "http://localhost:8741/v1") if self._local_options else "http://localhost:8741/v1"
         first_mod = (self._local_options[0].get("models") or ["default"])[0] if self._local_options else "default"
-        body.mount(Input(value=first_url, placeholder="Base URL (e.g. http://localhost:8741/v1)", id="onb-local-url", classes="onb-input"))
-        body.mount(Input(value=first_mod, placeholder="Model ID", id="onb-local-model", classes="onb-input"))
-        body.mount(Input(placeholder="Optional local API key", password=True, id="onb-local-key", classes="onb-input"))
+        body.mount(Input(value=first_url, placeholder=t("Base URL (e.g. http://localhost:8741/v1)"), id="onb-local-url", classes="onb-input"))
+        body.mount(Input(value=first_mod, placeholder=t("Model ID"), id="onb-local-model", classes="onb-input"))
+        body.mount(Input(placeholder=t("Optional local API key"), password=True, id="onb-local-key", classes="onb-input"))
         body.mount(Static("", id="onb-status", classes="rail-muted"))
-        body.mount(Button("Verify & Connect Local Server", id="onb-save-local", classes="onb-primary-btn"))
-        hints.update("Up/Down pick server  " + GLYPHS["dot"] + "  Enter connect  " + GLYPHS["dot"] + "  Esc close")
+        body.mount(Button(t("Verify & Connect Local Server"), id="onb-save-local", classes="onb-primary-btn"))
+        hints.update(t("Up/Down pick server") + "  " + GLYPHS["dot"] + "  " + t("Enter connect") + "  " + GLYPHS["dot"] + "  " + t("Esc close"))
         self.call_after_refresh(lambda: self.query_one("#onb-local-list", OptionList).focus())
 
     def _shortlist_models(self):
@@ -298,7 +405,7 @@ class OnboardingScreen(CenteredModal):
 
     def _render_theme_step(self, body, hints):
         """Render Tier 3: Vertical Theme list with instant highlight preview + sample pane."""
-        body.mount(Static("Select a Theme (Up/Down previews live):", classes="rail-row"))
+        body.mount(Static(t("Select a Theme (Up/Down previews live):"), classes="rail-row"))
         split = Horizontal(id="onb-theme-split")
         body.mount(split)
 
@@ -314,7 +421,7 @@ class OnboardingScreen(CenteredModal):
         preview = Static(render_theme_preview(self._selected_palette), id="onb-theme-preview")
         split.mount(preview)
 
-        hints.update("Up/Down preview theme  " + GLYPHS["dot"] + "  Enter open workspace")
+        hints.update(t("Up/Down preview theme") + "  " + GLYPHS["dot"] + "  " + t("Enter open workspace"))
         self.call_after_refresh(lambda: self.query_one("#onb-theme-list", OptionList).focus())
 
     def _set_status(self, message, kind="muted"):
@@ -346,10 +453,10 @@ class OnboardingScreen(CenteredModal):
                     if not check.get("ok"):
                         if check.get("network_error") and not self._allow_offline:
                             self._allow_offline = True
-                            self._set_status("%s Click again to save offline anyway." % check.get("message"), "warn")
+                            self._set_status(t("%(message)s Click again to save offline anyway.", message=check.get("message")), "warn")
                             return
                         if not check.get("network_error"):
-                            self._set_status(str(check.get("message") or "Invalid API key."), "err")
+                            self._set_status(str(check.get("message") or t("Invalid API key.")), "err")
                             return
                     save_credential("OPENROUTER_API_KEY", raw_key)
                 except Exception as exc:
@@ -365,7 +472,9 @@ class OnboardingScreen(CenteredModal):
             self._model_id = chosen_model
 
         if self._single_purpose:
-            self.dismiss({"skipped": False, "palette": self._selected_palette, "model": self._model_id, "provider": "openrouter"})
+            payload = self._dismiss_payload(skipped=False)
+            payload["provider"] = "openrouter"
+            self.dismiss(payload)
             return
         self._step = "theme"
         self._render_step()
@@ -389,7 +498,7 @@ class OnboardingScreen(CenteredModal):
                 check = verify_provider_connection(prov_id, base_url=url, api_key=raw_key, timeout=2.0)
                 if not check.get("ok") and not self._allow_offline:
                     self._allow_offline = True
-                    self._set_status("%s Click again to connect anyway." % check.get("message"), "warn")
+                    self._set_status(t("%(message)s Click again to connect anyway.", message=check.get("message")), "warn")
                     return
                 self._engine.set_model(prov_id, model_id)
             except Exception as exc:
@@ -398,7 +507,9 @@ class OnboardingScreen(CenteredModal):
 
         self._model_id = model_id
         if self._single_purpose:
-            self.dismiss({"skipped": False, "palette": self._selected_palette, "model": self._model_id, "provider": prov_id})
+            payload = self._dismiss_payload(skipped=False)
+            payload["provider"] = prov_id
+            self.dismiss(payload)
             return
         self._step = "theme"
         self._render_step()
@@ -413,10 +524,33 @@ class OnboardingScreen(CenteredModal):
             self.query_one(target, Button).focus()
             event.stop()
 
+    def _advance_from_language(self):
+        """Confirm the chosen language and either dismiss or advance to the route step."""
+        if self._language_only:
+            self.dismiss(self._dismiss_payload(skipped=False))
+            return
+        self._step = "route"
+        self._render_step()
+
     def on_option_list_option_highlighted(self, event):
-        """Preview theme immediately on highlight change, or update local URL/model."""
+        """Preview theme or language immediately on highlight change, or update local URL/model."""
         lid = event.option_list.id
-        if lid == "onb-theme-list":
+        if lid == "onb-language-list":
+            lang_id = str(event.option.id)
+            if lang_id != self._selected_language:
+                self._selected_language = lang_id
+                if callable(self._on_language_preview):
+                    self._on_language_preview(lang_id)
+                for prompt in self.query("#onb-language-prompt"):
+                    prompt.update(t("Choose your language"))
+                for hint_w in self.query("#onb-hints"):
+                    hint_w.update(t("Up/Down choose") + "  " + GLYPHS["dot"] + "  " + t("Enter continue"))
+                for cont in self.query("#onb-lang-continue"):
+                    cont.label = t("Continue")
+                for btn in self.query(".onb-foot-btn"):
+                    if btn.name == "onb-skip":
+                        btn.label = t("Skip for now")
+        elif lid == "onb-theme-list":
             key = str(event.option.id)
             if key in PALETTES:
                 self._selected_palette = key
@@ -435,12 +569,17 @@ class OnboardingScreen(CenteredModal):
                         m.value = str(models[0])
 
     def on_option_list_option_selected(self, event):
-        """Handle Enter in theme list or alternate model shortlist."""
+        """Handle Enter in language list, theme list, or alternate model shortlist."""
         lid = event.option_list.id
-        if lid == "onb-theme-list":
+        if lid == "onb-language-list":
+            self._selected_language = str(event.option.id)
+            if callable(self._on_language_preview):
+                self._on_language_preview(self._selected_language)
+            self._advance_from_language()
+        elif lid == "onb-theme-list":
             self._selected_palette = str(event.option.id)
             self._on_palette_preview(self._selected_palette)
-            self.dismiss({"skipped": False, "palette": self._selected_palette, "model": self._model_id, "provider": self._provider["id"]})
+            self.dismiss(self._dismiss_payload(skipped=False))
         elif lid == "onb-or-list":
             self._connect_openrouter(str(event.option.id))
 
@@ -459,9 +598,16 @@ class OnboardingScreen(CenteredModal):
         """Handle all onboarding buttons."""
         bid = event.button.id or event.button.name or ""
         if bid == "onb-skip":
-            self.dismiss({"skipped": True, "palette": self._selected_palette, "model": self._model_id})
+            self.dismiss(self._dismiss_payload(skipped=True))
+        elif bid == "onb-lang-continue":
+            self._advance_from_language()
         elif bid == "onb-back":
-            self._step = "config" if self._step == "theme" else "route"
+            if self._step == "theme":
+                self._step = "config"
+            elif self._step == "config":
+                self._step = "route"
+            elif self._step == "route" and self._started_at_language:
+                self._step = "language"
             self._render_step()
         elif bid == "onb-choose-api":
             self._route = "api"
@@ -477,15 +623,15 @@ class OnboardingScreen(CenteredModal):
             self._alt_expanded = not self._alt_expanded
             for panel in self.query("#onb-alt-panel"):
                 panel.set_class(not self._alt_expanded, "hidden")
-            event.button.label = ("Hide other models " + GLYPHS["caret"]) if self._alt_expanded else ("Pick a different model " + GLYPHS["caret"])
+            event.button.label = (t("Hide other models") + " " + GLYPHS["caret"]) if self._alt_expanded else (t("Pick a different model") + " " + GLYPHS["caret"])
         elif bid == "onb-save-local":
             self._connect_local()
         elif bid == "onb-done":
-            self.dismiss({"skipped": False, "palette": self._selected_palette, "model": self._model_id, "provider": self._provider["id"]})
+            self.dismiss(self._dismiss_payload(skipped=False))
 
     def action_skip_onboarding(self):
         """Escape closes onboarding."""
-        self.dismiss({"skipped": True, "palette": self._selected_palette, "model": self._model_id})
+        self.dismiss(self._dismiss_payload(skipped=True))
 
 
 class ResumeSessionModal(TablePickerModal):
@@ -501,8 +647,8 @@ class ResumeSessionModal(TablePickerModal):
             turns = str(sess.get("turn_count") or sess.get("turns") or "-")
             rows.append({"id": sid, "cells": [when, title, turns]})
         super().__init__(
-            "Resume Session",
-            ["When", "Title", "Turns"],
+            t("Resume Session"),
+            [t("When"), t("Title"), t("Turns")],
             rows,
             active_id=active_id,
             on_select=lambda row: on_select(row["id"]),
@@ -580,9 +726,9 @@ class WelcomeForge(Vertical):
 
     # (button id, label) for the action row, in display order.
     _ACTIONS = [
-        ("neo-welcome-new", "New chat"),
-        ("neo-welcome-resume", "Resume a session"),
-        ("neo-welcome-connect", "Connect a model"),
+        ("neo-welcome-new", mark("New chat")),
+        ("neo-welcome-resume", mark("Resume a session")),
+        ("neo-welcome-connect", mark("Connect a model")),
     ]
 
     def __init__(
@@ -699,7 +845,7 @@ class WelcomeForge(Vertical):
     def _layout_rows(self):
         """Pack the mode chips and the action buttons into centered rows that fit."""
         mode_ids = [m["id"] for m in MODES]
-        chip_widths = [len(m["label"]) + 2 for m in MODES]
+        chip_widths = [cell_len(m["label"]) + 2 for m in MODES]
         self._mode_rows = self._pack_into(
             "#neo-welcome-modes",
             chip_widths,
@@ -711,13 +857,13 @@ class WelcomeForge(Vertical):
             layout=mode_rows,
         )
         # Action buttons: label + 2 line-pad + 2 padding + 2 border, plus 1 margin per side.
-        action_widths = [len(spec[1]) + 8 for spec in self._ACTIONS]
+        action_widths = [cell_len(t(spec[1])) + 8 for spec in self._ACTIONS]
         self._action_rows = self._pack_into(
             "#neo-welcome-actions",
             action_widths,
             0,
             self._action_rows,
-            lambda idx: Button(self._ACTIONS[idx][1], id=self._ACTIONS[idx][0], classes="welcome-act-btn"),
+            lambda idx: Button(t(self._ACTIONS[idx][1]), id=self._ACTIONS[idx][0], classes="welcome-act-btn"),
             None,
             "welcome-act-row",
         )
@@ -774,6 +920,8 @@ class WelcomeForge(Vertical):
         if motion is not None:
             self._motion = motion
             self._sync_timer()
+        # Reset cached action rows so a language switch rebuilds button labels and widths.
+        self._action_rows = None
         self._paint_status()
         for btn in self.query(".welcome-mode-btn"):
             bname = str(btn.name or "")
@@ -815,14 +963,14 @@ class ReviewModal(CenteredModal):
     def compose(self):
         """Compose split diff review shell."""
         with Vertical(classes="modal-shell-logs"):
-            yield Static("Review Changes", classes="modal-title")
+            yield Static(t("Review Changes"), classes="modal-title")
             with Horizontal(id="rev-body"):
                 yield OptionList(id="rev-files")
                 with VerticalScroll(id="rev-diff-pane"):
                     yield Static("", id="rev-diff-text")
-            yield Static("Up/Down switch file  " + GLYPHS["dot"] + "  Esc close", classes="modal-hints")
+            yield Static(t("Up/Down switch file") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
             with Horizontal(classes="modal-footer"):
-                yield Button("Close", id="rev-close", classes="modal-close-btn")
+                yield Button(t("Close"), id="rev-close", classes="modal-close-btn")
 
     def on_mount(self):
         """Populate changed file list and focus it."""
@@ -842,7 +990,7 @@ class ReviewModal(CenteredModal):
         pal = get_palette(self._palette_name)
         target = self.query_one("#rev-diff-text", Static)
         if not self._diffs:
-            target.update("No edited files in this turn yet.")
+            target.update(t("No edited files in this turn yet."))
             return
         item = self._diffs[self._active_idx]
         text = Text()

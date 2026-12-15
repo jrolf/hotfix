@@ -3,6 +3,7 @@
 from datetime import datetime
 import time
 
+from rich.cells import cell_len
 from rich.segment import Segment
 from rich.style import Style
 from rich.syntax import Syntax
@@ -12,6 +13,7 @@ from textual.strip import Strip
 from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
+from hotfix_coder.neo_v7.i18n import mark, t
 from hotfix_coder.neo_v7.markdown import NeoMarkdown
 from hotfix_coder.neo_v7.onboarding import pack_rows
 from hotfix_coder.neo_v7.tokens import (
@@ -63,12 +65,12 @@ class UserMessage(Vertical):
     def compose(self):
         """Compose the single header row (YOU, time, actions) and the body."""
         with Horizontal(classes="neo-msg-head"):
-            yield Static("YOU", classes="neo-who-user")
+            yield Static(t("YOU"), classes="neo-who-user")
             yield Static(self._stamp, classes="neo-time")
             with Horizontal(classes="neo-inline-actions"):
                 if self._allow_undo:
-                    yield Button("Undo", classes="neo-inline-btn neo-undo-msg")
-                yield Button("Copy Msg", classes="neo-inline-btn neo-copy-msg")
+                    yield Button(t("Undo"), classes="neo-inline-btn neo-undo-msg")
+                yield Button(t("Copy Msg"), classes="neo-inline-btn neo-copy-msg")
         yield Static(self._text, classes="neo-user-body")
 
     def border_color_at(self, x, y):
@@ -119,7 +121,7 @@ class UserMessage(Vertical):
         """Handle Copy Msg and Undo buttons."""
         if event.button.has_class("neo-copy-msg"):
             event.stop()
-            self.app.copy_text_with_toast(self._text, "Message copied")
+            self.app.copy_text_with_toast(self._text, t("Message copied"))
         elif event.button.has_class("neo-undo-msg"):
             event.stop()
             undo = getattr(self.app, "undo_from", None)
@@ -153,7 +155,7 @@ class ProseBlock(Vertical):
         with Horizontal(classes="neo-msg-head"):
             yield Static("", classes="neo-time")
             with Horizontal(classes="neo-inline-actions"):
-                yield Button("Copy Msg", classes="neo-inline-btn neo-copy-prose")
+                yield Button(t("Copy Msg"), classes="neo-inline-btn neo-copy-prose")
         yield NeoMarkdown("", classes="neo-prose-md")
 
     def on_mount(self):
@@ -213,7 +215,7 @@ class ProseBlock(Vertical):
         """Handle Copy Msg button."""
         if event.button.has_class("neo-copy-prose"):
             event.stop()
-            self.app.copy_text_with_toast(self._buffer, "Reply copied")
+            self.app.copy_text_with_toast(self._buffer, t("Reply copied"))
 
 
 class PipeFrame(Vertical):
@@ -424,7 +426,7 @@ class TurnPipe(PipeFrame):
         elif not self._has_tail():
             pal = get_palette(self._palette_name)
             line = Text(no_wrap=True)
-            line.append(str(status or "Done"), style=pal["ok"] if ok else pal["warn"])
+            line.append(t(str(status or "Done")), style=pal["ok"] if ok else pal["warn"])
             self.set_tail_text(line)
         self.close_pipe()
 
@@ -462,7 +464,7 @@ class DelegationGroup(PipeFrame):
             noun = "specialist" if count == 1 else "specialists"
             line.append(" %s %d %s" % (GLYPHS["dot"], count, noun), style=pal["faint"])
             running = sum(1 for lane in self.lanes if not lane.closed)
-            progress = "%d running" % running if running else "all done"
+            progress = t("%(count)d running", count=running) if running else t("all done")
             line.append(" %s %s" % (GLYPHS["dot"], progress), style=pal["faint"])
         elif self._label:
             line.append(" %s %s" % (GLYPHS["dot"], self._label), style=pal["faint"])
@@ -734,7 +736,7 @@ class DiffCard(Vertical):
         more_btn = self.query_one(".neo-diff-more", Button)
         if len(self.hunks) > 8:
             more_btn.display = True
-            more_btn.label = "Show less" if self._expanded else "Show %d more lines" % (len(self.hunks) - 8)
+            more_btn.label = t("Show less") if self._expanded else t("Show %(count)d more lines", count=len(self.hunks) - 8)
         else:
             more_btn.display = False
 
@@ -764,7 +766,7 @@ class CodeBlockCard(Vertical):
         with Horizontal(classes="neo-code-head"):
             # The 1fr language label pushes Copy Snip to the card's top-right corner.
             yield Static(self.lang, classes="neo-code-lang")
-            yield Button("Copy Snip", classes="neo-inline-btn neo-code-copy")
+            yield Button(t("Copy Snip"), classes="neo-inline-btn neo-code-copy")
         yield Static("", classes="neo-code-body")
 
     def on_mount(self):
@@ -816,7 +818,7 @@ class QuestionCard(Vertical):
         """Compose prompt, ``OptionList``, and custom input."""
         yield Static(self._prompt, classes="neo-question-prompt")
         yield OptionList(classes="neo-question-list")
-        yield Input(placeholder="Or type a custom answer and press Enter...", classes="neo-question-custom")
+        yield Input(placeholder=t("Or type a custom answer and press Enter..."), classes="neo-question-custom")
 
     def on_mount(self):
         """Populate options and highlight the first one."""
@@ -903,14 +905,14 @@ class TurnFooter(Horizontal):
     def compose(self):
         """Compose meta text, Review changes, a spacer, Trace, and Copy Msg on one row."""
         yield Static("", classes="neo-footer-meta")
-        yield Button("Review changes", classes="neo-footer-link neo-footer-review neo-rec-review")
+        yield Button(t("Review changes"), classes="neo-footer-link neo-footer-review neo-rec-review")
         yield Static("", classes="neo-footer-spacer")
         if self._trace_id:
             yield Button("Trace: " + self._trace_id[:4] + "...", classes="neo-footer-trace")
-        yield Button("Copy Msg", classes="neo-footer-link neo-rec-copy")
+        yield Button(t("Copy Msg"), classes="neo-footer-link neo-rec-copy")
         if self._allow_fork:
             fork = Button(GLYPHS["fork"], classes="neo-footer-link neo-footer-fork")
-            fork.tooltip = "Fork chat from here"
+            fork.tooltip = t("Fork chat from here")
             yield fork
 
     def on_mount(self):
@@ -938,7 +940,7 @@ class TurnFooter(Horizontal):
         btn = event.button
         if btn.has_class("neo-footer-trace"):
             event.stop()
-            self.app.copy_text_with_toast(self._trace_id, "Trace %s copied" % self._trace_id[:8])
+            self.app.copy_text_with_toast(self._trace_id, t("Trace %(id)s copied", id=self._trace_id[:8]))
         elif btn.has_class("neo-rec-review"):
             event.stop()
             self.app.open_review_modal()
@@ -985,7 +987,7 @@ class NextStepChips(Vertical):
             return
         # Chip cells: chevron, space, label, Button's 1-cell line-pad per side, and the
         # 1-cell right margin from neo.tcss. Gap 0 because the margin already spaces them.
-        widths = [len(step) + 5 for step in self._steps]
+        widths = [cell_len(step) + 5 for step in self._steps]
         available = int(self.content_size.width or self.size.width or 80)
         rows = pack_rows(widths, available, gap=0)
         if rows == self._rows:
@@ -1083,9 +1085,9 @@ class SteerCard(Vertical):
       specialists so the strategist can replan (the turn keeps going).
     """
 
-    STATUS_WAITING = "Waiting for the agent"
-    STATUS_RECEIVED = "Received"
-    STATUS_RECALLED = "Received - specialists recalled"
+    STATUS_WAITING = mark("Waiting for the agent")
+    STATUS_RECEIVED = mark("Received")
+    STATUS_RECALLED = mark("Received - specialists recalled")
 
     def __init__(self, text, running_roles=None, turn_id=0, **kwargs):
         """Build a queued steer card; ``running_roles`` names specialists still at work."""
@@ -1096,15 +1098,15 @@ class SteerCard(Vertical):
         self.reply_done = False
         roles = [str(r) for r in (running_roles or []) if str(r).strip()]
         if roles:
-            self.status = "Delivered when %s report back" % ", ".join(roles)
+            self.status = t("Delivered when %(roles)s report back", roles=", ".join(roles))
         else:
-            self.status = self.STATUS_WAITING
+            self.status = t(self.STATUS_WAITING)
         self._reply = None
 
     def compose(self):
         """Compose the steer line and the status line (the reply block mounts on demand)."""
         line = Text()
-        line.append("Steer  ", style="bold")
+        line.append(t("Steer") + "  ", style="bold")
         line.append(self.text)
         yield Static(line, classes="neo-steer-text")
         yield Static(self.status, classes="neo-steer-status")
@@ -1120,8 +1122,8 @@ class SteerCard(Vertical):
     def mark_received(self):
         """The strategist has the steer."""
         self.received = True
-        if self.status != self.STATUS_RECALLED:
-            self._paint_status(self.STATUS_RECEIVED)
+        if self.status != t(self.STATUS_RECALLED):
+            self._paint_status(t(self.STATUS_RECEIVED))
 
     def reply_block(self):
         """Return the side-reply ``ProseBlock``, mounting it on first use.
@@ -1241,10 +1243,10 @@ class ThoughtBlock(Vertical):
         dot = " " + GLYPHS["dot"] + " "
         head = Text(no_wrap=True, overflow="ellipsis")
         head.append(glyph + " ", style=hue)
-        head.append("Thought", style="bold " + hue)
+        head.append(t("Thought"), style="bold " + hue)
         if self.hop > 0:
             head.append(" (%s)" % self.role.capitalize(), style=hue)
-        head.append(dot + "%d chars" % len(self._buffer), style=pal["muted"])
+        head.append(dot + t("%(count)d chars", count=len(self._buffer)), style=pal["muted"])
         head.append(dot + "%ds" % elapsed, style=pal["faint"])
         for h in self.query(".neo-thought-head"):
             h.update(head)
@@ -1272,7 +1274,7 @@ class PlanCard(Vertical):
 
     def on_mount(self):
         """Set border title with plan path."""
-        self.border_title = "Plan " + GLYPHS["dot"] + " " + self._path
+        self.border_title = t("Plan") + " " + GLYPHS["dot"] + " " + self._path
 
 
 class _ArtifactHead(Static):
@@ -1290,7 +1292,7 @@ class ArtifactCard(Vertical):
     def __init__(self, title, content, turn_id=0, **kwargs):
         """Initialize the artifact card."""
         super().__init__(classes="neo-artifact-card", **kwargs)
-        self._title = str(title or "Artifact")
+        self._title = str(title or t("Artifact"))
         self._content = str(content or "")
         self.turn_id = turn_id
         self._collapsed = True
@@ -1299,7 +1301,7 @@ class ArtifactCard(Vertical):
         """Compose the header bar with Copy Text button and collapsed body."""
         with Horizontal(classes="neo-msg-head neo-quiet"):
             yield _ArtifactHead(GLYPHS["chevron"] + " " + self._title, classes="neo-time")
-            yield Button("Copy Text", classes="neo-inline-btn neo-copy-artifact")
+            yield Button(t("Copy Text"), classes="neo-inline-btn neo-copy-artifact")
         yield Static(self._content, classes="neo-artifact-body collapsed")
 
     def toggle(self):
@@ -1315,7 +1317,7 @@ class ArtifactCard(Vertical):
         """Copy the artifact content on Copy Text click."""
         if event.button.has_class("neo-copy-artifact"):
             event.stop()
-            self.app.copy_text_with_toast(self._content, "Artifact copied")
+            self.app.copy_text_with_toast(self._content, t("Artifact copied"))
 
 
 class RecoveryCard(Vertical):
@@ -1327,13 +1329,13 @@ class RecoveryCard(Vertical):
 
     def compose(self):
         """Compose headline, summary, concrete steps, and action buttons."""
-        yield Static(str(self._failure.get("title") or "Model Connection Needed"), classes="neo-recovery-title")
-        yield Static(str(self._failure.get("summary") or "A model connection is required to run turns."), classes="neo-recovery-summary")
+        yield Static(str(self._failure.get("title") or t("Model Connection Needed")), classes="neo-recovery-title")
+        yield Static(str(self._failure.get("summary") or t("A model connection is required to run turns.")), classes="neo-recovery-summary")
         for step in self._failure.get("steps") or []:
             yield Static("  " + GLYPHS["dot"] + " " + str(step), classes="neo-recovery-step")
         with Horizontal(classes="neo-recovery-actions"):
-            yield Button("Connect Model", id="neo-rec-connect", classes="rail-mini-btn")
-            yield Button("Retry Last", id="neo-rec-retry", classes="rail-mini-btn")
+            yield Button(t("Connect Model"), id="neo-rec-connect", classes="rail-mini-btn")
+            yield Button(t("Retry Last"), id="neo-rec-retry", classes="rail-mini-btn")
 
     def on_button_pressed(self, event):
         """Route Connect Model and Retry Last buttons."""

@@ -526,12 +526,14 @@ class SessionWorkspaceSwitchTests(unittest.TestCase):
                 session_id = session.session_id
                 before_memory = len(session.memory.get_msgs())
                 engine.declare_client_capabilities(["next_steps"])
+                engine.set_language("de")
 
                 result = engine.set_workspace(second)
 
                 self.assertTrue(result["changed"])
-                # Same interface, same abilities: the chips capability survives the switch.
+                # Same interface, same abilities: the chips capability and language survive the switch.
                 self.assertEqual(engine.session.client_capabilities, {"next_steps"})
+                self.assertEqual(engine.session.language, "de")
                 self.assertEqual(result["cwd"], os.path.realpath(second))
                 self.assertEqual(engine.session.cwd, os.path.realpath(second))
                 self.assertEqual(engine.session.session_id, session_id)

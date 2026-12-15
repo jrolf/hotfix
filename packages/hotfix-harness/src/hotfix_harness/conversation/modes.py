@@ -38,6 +38,33 @@ LEGACY_MODES = ("agent", "plan", "auto", "ask")
 
 REPLY_REMINDER = "Reply: bottom line first, the smallest sufficient answer, then stop."
 
+# Canonical reply-language display names for Zone 4 ``render_language_line``.
+# Kept in sync with ``hotfix_coder.neo_v7.i18n.LANGUAGES`` (verified by tests).
+LANGUAGE_NAMES = {
+    "en": "English",
+    "es-419": "Latin American Spanish",
+    "pt-BR": "Brazilian Portuguese",
+    "fr": "French",
+    "de": "German",
+    "ja": "Japanese",
+    "zh-Hans": "Simplified Chinese",
+}
+
+
+def render_language_line(language):
+    """Return the Zone 4 reply-language directive, or ``None`` for default English.
+
+    Returning ``None`` for ``None``, empty string, ``"en"``, or any unknown code
+    keeps default English runs and evals byte-identical to pre-i18n prompts.
+    """
+    code = str(language or "").strip()
+    if not code or code == "en":
+        return None
+    name = LANGUAGE_NAMES.get(code)
+    if not name:
+        return None
+    return "Language: reply to the user in %s (keep code, paths, and symbols as-is)." % name
+
 MODE_SPECS = [
     {
         "id": "coder",
@@ -158,8 +185,12 @@ def public_mode_catalog():
     return out
 
 
-def render_mode_notice(mode, cwd=None, home_dir=None):
+def render_mode_notice(mode, cwd=None, home_dir=None, language=None):
     """Render the Zone 4 session-mode header, prompt card, personality line, and reply reminder.
+
+    When ``language`` is a supported non-English code, a single ``Language:`` line is
+    inserted after the personality line and before ``REPLY_REMINDER``. For ``None``,
+    ``"en"``, or unknown codes, output is byte-identical to the default notice.
 
     Example output for Executor::
 
@@ -181,5 +212,8 @@ def render_mode_notice(mode, cwd=None, home_dir=None):
     if card:
         lines.append(card)
     lines.append(personality)
+    lang_line = render_language_line(language)
+    if lang_line:
+        lines.append(lang_line)
     lines.append(REPLY_REMINDER)
     return "\n".join(lines)

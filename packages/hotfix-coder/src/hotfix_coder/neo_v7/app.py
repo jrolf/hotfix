@@ -18,6 +18,16 @@ from textual.widgets import Button, Static
 
 from hotfix_harness.conversation.modes import canonical_mode, get_mode_spec
 from hotfix_coder.neo_v7.bridge import EngineBridge
+from hotfix_coder.neo_v7.i18n import (
+    language_entry,
+    language_ids,
+    localized,
+    mark,
+    normalize_language,
+    relabel,
+    set_language,
+    t,
+)
 from hotfix_coder.neo_v7.kit import (
     CredentialEditModal,
     HeatLine,
@@ -160,6 +170,8 @@ class NeoV7App(App):
         # Cmd+T on macOS terminals that forward it (super+t) and Ctrl+T everywhere both
         # cycle the theme; the Thinking picker moved to Ctrl+R (and the Think chip).
         Binding("ctrl+t,super+t", "cycle_theme", "Theme", priority=True),
+        # Ctrl+L is already View Logs (and Cmd+L is intercepted by macOS terminals), so Ctrl+O cycles languages.
+        Binding("ctrl+o", "cycle_language", "Language", priority=True),
         Binding("ctrl+r", "open_think_modal", "Thinking", priority=True),
         Binding("ctrl+b", "toggle_rail", "Panel", priority=True),
         Binding("ctrl+k", "open_shortcuts_modal", "Shortcuts", priority=True),
@@ -191,8 +203,10 @@ class NeoV7App(App):
         self._engine = engine
         self._save_settings = save_settings
         self._settings = dict(DEFAULT_SETTINGS)
+        self._saved_language = None
         if engine is not None and getattr(engine, "session", None) is not None:
             cfg = getattr(engine.session, "config", None) or {}
+            self._saved_language = normalize_language(cfg.get("language"))
             # ``neo_palette`` is Neo's own persisted choice; the harness ``theme`` key uses
             # a different id set, so it only counts when it happens to name a Neo palette.
             for key in ("neo_palette", "theme"):
@@ -202,6 +216,9 @@ class NeoV7App(App):
                     break
         if settings:
             self._settings.update(settings)
+        active_lang = normalize_language(self._settings.get("language")) or self._saved_language or "en"
+        self._settings["language"] = active_lang
+        set_language(active_lang)
         super().__init__()
         self._skip_onboarding = bool(skip_onboarding)
         self._speed = float(speed)
@@ -322,10 +339,10 @@ class NeoV7App(App):
             yield Button(GLYPHS["panel"], id="neo-rail-btn")
             yield _BrandLink("", id="neo-brand")
             yield Static(_format_header_clock(), id="neo-header-clock")
-            yield Button(GLYPHS["bolt"] + " Shortcuts", id="neo-shortcuts-btn", classes="neo-hdr-btn")
-            yield Button(GLYPHS["copy"] + " Copy Chat", id="neo-copy-chat-btn", classes="neo-hdr-btn")
-            yield Button(GLYPHS["logs"] + " View Logs", id="neo-logs-btn", classes="neo-hdr-btn")
-            yield Button(GLYPHS["gear"] + " Settings", id="neo-settings-btn", classes="neo-hdr-btn")
+            yield localized(Button("", id="neo-shortcuts-btn", classes="neo-hdr-btn"), "Shortcuts", prefix=GLYPHS["bolt"] + " ")
+            yield localized(Button("", id="neo-copy-chat-btn", classes="neo-hdr-btn"), "Copy Chat", prefix=GLYPHS["copy"] + " ")
+            yield localized(Button("", id="neo-logs-btn", classes="neo-hdr-btn"), "View Logs", prefix=GLYPHS["logs"] + " ")
+            yield localized(Button("", id="neo-settings-btn", classes="neo-hdr-btn"), "Settings", prefix=GLYPHS["gear"] + " ")
         yield HeatLine(id="neo-heatline")
         with Horizontal(id="neo-body"):
             yield NeoRail(id="neo-rail")
@@ -342,28 +359,31 @@ class NeoV7App(App):
                         palette_name=self._settings["palette"],
                         motion=self._settings["motion"],
                     )
+                    # Docked to the stage, not the composer, so the pill floats over the
+                    # transcript. A child of the dock with a negative offset is clipped
+                    # away and never appears.
+                    yield localized(Button("", id="neo-jump-latest"), "Jump to latest", suffix=" " + GLYPHS["arrow_down"])
                 with Vertical(id="neo-selection-wrap"):
                     with Horizontal(id="neo-selection-bar"):
                         yield Static("", id="neo-selection-text")
-                        yield Button("Copy text", id="neo-sel-copy", classes="neo-sel-btn")
-                        yield Button("Quote text", id="neo-sel-quote", classes="neo-sel-btn")
-                        yield Button("Clear", id="neo-sel-clear", classes="neo-sel-btn")
+                        yield localized(Button("", id="neo-sel-copy", classes="neo-sel-btn"), "Copy text")
+                        yield localized(Button("", id="neo-sel-quote", classes="neo-sel-btn"), "Quote text")
+                        yield localized(Button("", id="neo-sel-clear", classes="neo-sel-btn"), "Clear")
                 with Vertical(id="neo-dock"):
-                    yield Button("Jump to latest " + GLYPHS["arrow_down"], id="neo-jump-latest")
                     with Vertical(id="neo-composer-box"):
                         with Horizontal(id="neo-composer-main"):
                             yield NeoComposer(
                                 "",
-                                placeholder=self.COMPOSER_PLACEHOLDER_IDLE,
+                                placeholder=t(self.COMPOSER_PLACEHOLDER_IDLE),
                                 id="neo-composer",
                             )
-                            yield Button("Send", id="neo-primary-btn")
+                            yield localized(Button("", id="neo-primary-btn"), "Send")
                         with _ControlsRow(id="neo-controls-inside"):
                             yield Button("", id="neo-mode-btn", classes="neo-chip-btn")
                             yield Button("", id="neo-model-btn", classes="neo-chip-btn")
                             yield Button("", id="neo-think-btn", classes="neo-chip-btn")
                             yield Static("", id="neo-controls-spacer")
-                            yield Static("Session: $0.0000", id="neo-session-cost")
+                            yield Static(t("Session: %(amount)s", amount="$0.0000"), id="neo-session-cost")
                             yield _CreditLink("", id="neo-credit-link")
 
     def on_mount(self):
@@ -385,15 +405,28 @@ class NeoV7App(App):
             self.set_interval(0.03, self._bridge.drain)
             self._rebuild_history()
 
+        setter = getattr(self._engine, "set_language", None)
+        if callable(setter):
+            setter(self._settings["language"])
+
         self.query_one("#neo-composer", NeoComposer).focus()
 
         if self._start_scenario:
             self._run_starter(self._start_scenario)
         elif not self._skip_onboarding:
+            need_lang = self._saved_language is None and callable(self._save_settings)
             need_onboard = self._needs_onboarding()
-            if need_onboard:
+            if need_lang or need_onboard:
+                start_step = "language" if need_lang else "route"
                 self.push_screen(
-                    OnboardingScreen(self._settings, self._preview_palette, engine=self._engine),
+                    OnboardingScreen(
+                        self._settings,
+                        self._preview_palette,
+                        engine=self._engine,
+                        start_step=start_step,
+                        on_language_preview=self._preview_language,
+                        language_only=need_lang and not need_onboard,
+                    ),
                     self._on_onboarding_done,
                 )
 
@@ -465,8 +498,10 @@ class NeoV7App(App):
         self._state["session_elapsed"] = "%02d:%02d" % (secs // 60, secs % 60)
 
     def _on_onboarding_done(self, result):
-        """Apply chosen theme and model from onboarding and focus the composer."""
+        """Apply chosen language, theme, and model from onboarding and focus the composer."""
         if isinstance(result, dict):
+            if result.get("language"):
+                self._set_language(result["language"], persist=True)
             if result.get("palette"):
                 self._set_palette(result["palette"], apply=False)
             if result.get("model"):
@@ -498,6 +533,57 @@ class NeoV7App(App):
             self._apply_settings()
         return True
 
+    def _set_language(self, lang_id, persist=True):
+        """Make ``lang_id`` the active Neo language, optionally persisting it as ``language``.
+
+        Updates the active catalog, notifies the live engine so subsequent agent turns
+        know the preference, and repaints all tagged widgets across open screens.
+        Returns True when the language was valid and applied.
+        """
+        canonical = normalize_language(lang_id)
+        if canonical is None:
+            return False
+        set_language(canonical)
+        self._settings["language"] = canonical
+        if persist and callable(self._save_settings):
+            try:
+                self._save_settings({"language": canonical})
+            except Exception as exc:
+                self._log("settings", "Could not save language: %s" % exc)
+        setter = getattr(self._engine, "set_language", None)
+        if callable(setter):
+            setter(canonical)
+        if self.is_mounted:
+            for screen in list(self.screen_stack):
+                relabel(screen)
+            self._apply_settings()
+            self._refresh_from_engine()
+            self._sync_chips()
+            self._sync_rail()
+            for forge in self.query(WelcomeForge):
+                forge.refresh_status(
+                    cwd=self._state.get("cwd"),
+                    model=self._state.get("model"),
+                    mode=self._state.get("mode"),
+                    palette_name=self._settings["palette"],
+                    motion=self._settings["motion"],
+                )
+                forge._layout_rows()
+            running = bool(self._state.get("running"))
+            for comp in self.query("#neo-composer"):
+                comp.placeholder = t(self.COMPOSER_PLACEHOLDER_RUNNING) if running else t(self.COMPOSER_PLACEHOLDER_IDLE)
+        return True
+
+    def action_cycle_language(self):
+        """Switch to the next supported language (wrapping around), save it, and flash its native name."""
+        ids = language_ids()
+        current = self._settings.get("language")
+        index = ids.index(current) if current in ids else -1
+        following = ids[(index + 1) % len(ids)]
+        self._set_language(following)
+        self._flash_header(language_entry(following)["native"])
+        self._log("settings", "Language -> %s" % following)
+
     def action_cycle_theme(self):
         """Switch to the next palette (wrapping around), save it, and flash its name.
 
@@ -509,7 +595,7 @@ class NeoV7App(App):
         following = names[(index + 1) % len(names)]
         self._set_palette(following)
         label = PALETTES[following]["label"].replace(" (Default)", "")
-        self._flash_header("Theme: " + label)
+        self._flash_header(t("Theme: %(name)s", name=label))
         self._log("settings", "Theme -> %s" % following)
 
     def _flash_header(self, text, seconds=1.5):
@@ -523,6 +609,10 @@ class NeoV7App(App):
         """Live-preview a theme during onboarding."""
         self._settings["palette"] = name
         self._apply_settings()
+
+    def _preview_language(self, lang_id):
+        """Live-preview ``lang_id`` behind the onboarding dialog without persisting."""
+        self._set_language(lang_id, persist=False)
 
     def _log(self, kind, msg):
         """Append a structured log entry."""
@@ -708,9 +798,9 @@ class NeoV7App(App):
             prov = str(self._state.get("provider") or "openrouter")
             btn.tooltip = "%s / %s" % (prov, self._state["model"])
         for btn in self.query("#neo-think-btn"):
-            btn.label = "Think: " + self._state["thinking"] + " " + GLYPHS["caret"]
+            btn.label = t("Think: %(level)s", level=self._state["thinking"]) + " " + GLYPHS["caret"]
         for sc in self.query("#neo-session-cost"):
-            sc.update("Session: $%.4f" % float(self._state["cost_total"]))
+            sc.update(t("Session: %(amount)s", amount="$%.4f" % float(self._state["cost_total"])))
         for wf in self.query(WelcomeForge):
             wf.refresh_status(
                 cwd=self._state.get("cwd"),
@@ -987,8 +1077,8 @@ class NeoV7App(App):
     # The composer placeholder says what Enter does right now. During a run Enter steers
     # the agent and Esc stops it (the Send button keeps meaning Send; Stop lives in the
     # turn's live row), so the placeholder is the one place that explains both.
-    COMPOSER_PLACEHOLDER_IDLE = "Ask anything, / for commands  |  Enter send  |  Shift+Enter newline"
-    COMPOSER_PLACEHOLDER_RUNNING = "Steer the agent  |  Enter send  |  Esc stop"
+    COMPOSER_PLACEHOLDER_IDLE = mark("Ask anything, / for commands  |  Enter send  |  Shift+Enter newline")
+    COMPOSER_PLACEHOLDER_RUNNING = mark("Steer the agent  |  Enter send  |  Esc stop")
 
     def _set_running(self, running):
         """Track run state: composer border and placeholder, HeatLine, and the rail."""
@@ -1005,7 +1095,7 @@ class NeoV7App(App):
         else:
             box.remove_class("running")
         for comp in comps:
-            comp.placeholder = self.COMPOSER_PLACEHOLDER_RUNNING if running else self.COMPOSER_PLACEHOLDER_IDLE
+            comp.placeholder = t(self.COMPOSER_PLACEHOLDER_RUNNING) if running else t(self.COMPOSER_PLACEHOLDER_IDLE)
         self._sync_rail()
 
     def _run_starter(self, key):
@@ -1045,7 +1135,7 @@ class NeoV7App(App):
                 self._rebuild_history()
                 self._sync_chips()
                 self._sync_rail()
-                self.notify("Loaded session " + session_id[:12])
+                self.notify(t("Loaded session %(id)s", id=session_id[:12]))
             except Exception as exc:
                 self.notify(str(exc), severity="error")
 
@@ -1119,7 +1209,7 @@ class NeoV7App(App):
                 self._sync_chips()
                 self._sync_rail()
             except Exception as exc:
-                self._mount_to_stage(NoticeLine("Slash error: %s" % exc))
+                self._mount_to_stage(NoticeLine(t("Slash error: %(detail)s", detail=exc)))
             return
 
         if self._engine is None:
@@ -1142,11 +1232,11 @@ class NeoV7App(App):
         )
         if unwinding:
             # Steering would hand this message to the aborting turn, which drops it.
-            self.notify("Waiting for the stopped turn to finish...")
+            self.notify(t("Waiting for the stopped turn to finish..."))
             self._when_engine_idle(
                 lambda: self._send_to_engine(text),
                 attempts=100,
-                on_timeout=lambda: self.notify("The engine is still busy; send again in a moment.", severity="error"),
+                on_timeout=lambda: self.notify(t("The engine is still busy; send again in a moment."), severity="error"),
             )
             return
         self._send_to_engine(text)
@@ -1161,8 +1251,8 @@ class NeoV7App(App):
         result = self._engine.submit(text)
         if isinstance(result, dict):
             if result.get("queued"):
-                self._mount_to_stage(NoticeLine("Queued: " + text[:80]))
-                self.notify("Queued behind active run")
+                self._mount_to_stage(NoticeLine(t("Queued: %(text)s", text=text[:80])))
+                self.notify(t("Queued behind active run"))
 
     def retry_last_prompt(self):
         """Retry the most recent user prompt after connecting a model."""
@@ -1219,7 +1309,7 @@ class NeoV7App(App):
                 self._engine.rewind(tid)
             except Exception as exc:
                 # The view never drops turns the engine still remembers.
-                self.notify("Undo failed: %s" % exc, severity="error")
+                self.notify(t("Undo failed: %(detail)s", detail=exc), severity="error")
                 return
         self._discard_backlog()
         self._flush_stream_queues()
@@ -1252,7 +1342,7 @@ class NeoV7App(App):
         self._sync_chips()
         self._sync_rail()
         self._resume_follow()
-        self.notify("Undid message %d and everything after it" % tid)
+        self.notify(t("Undid message %(number)d and everything after it", number=tid))
 
     def _begin_fixture_turn(self, prompt, scenario_key=None):
         """Replay a deterministic fixture turn when running without a live engine."""
@@ -1615,16 +1705,16 @@ class NeoV7App(App):
             reason = str(ev.get("reason") or "")
             body = choice if not reason else "%s: %s" % (choice, reason)
             body = " ".join(body.split())[:200]
-            self._mount_to_turn(NoticeLine("Decision: " + body), turn_id=tid)
+            self._mount_to_turn(NoticeLine(t("Decision: %(body)s", body=body)), turn_id=tid)
         elif kind == "hotfix_verifier_gate":
             status = str(ev.get("status") or ("passed" if ev.get("passed") else "failed"))
             defects = int(ev.get("defect_count") or len(ev.get("defects") or []))
             self._mount_to_turn(
-                NoticeLine("Verifier %s (%d defects)" % (status, defects)),
+                NoticeLine(t("Verifier %(status)s (%(count)d defects)", status=status, count=defects)),
                 turn_id=tid,
             )
         elif kind == "hotfix_artifact":
-            title = str(ev.get("title") or ev.get("path") or "Artifact")
+            title = str(ev.get("title") or ev.get("path") or t("Artifact"))
             content = str(ev.get("content") or ev.get("summary") or "")
             self._mount_to_turn(ArtifactCard(title, content, turn_id=tid), turn_id=tid)
         elif kind == "hotfix_next_steps":
@@ -1683,7 +1773,7 @@ class NeoV7App(App):
                 self._active_prose.finish()
                 self._active_prose = None
             if ev.get("error"):
-                self._mount_to_turn(NoticeLine("Error: " + str(ev["error"])), turn_id=tid)
+                self._mount_to_turn(NoticeLine(t("Error: %(detail)s", detail=str(ev["error"]))), turn_id=tid)
             turn_cost = float(ev.get("turn_cost", 0.0))
             if turn_cost and (len(self._state["cost_history"]) < tid):
                 self._state["cost_history"].append(turn_cost)
@@ -1736,7 +1826,7 @@ class NeoV7App(App):
             self._sync_chips()
             self._sync_rail()
             spec = get_mode_spec(ev.get("mode") or self._state["mode"])
-            self._mount_to_stage(NoticeLine("Mode: %s - %s" % (spec["label"], spec["summary"])))
+            self._mount_to_stage(NoticeLine(t("Mode: %(label)s - %(summary)s", label=spec["label"], summary=t(spec["summary"]))))
         elif kind in ("model_changed", "thinking_level_changed", "workspace_changed"):
             self._refresh_from_engine()
             self._sync_chips()
@@ -1835,22 +1925,22 @@ class NeoV7App(App):
         person can paste it into any terminal. This session is never changed.
         """
         if self._engine is None or not hasattr(self._engine, "fork"):
-            self.notify("Forking needs a live session.", severity="warning")
+            self.notify(t("Forking needs a live session."), severity="warning")
             return
         try:
             result = self._engine.fork(int(turn_id))
         except Exception as exc:
-            self.notify("Fork failed: %s" % exc, severity="error")
+            self.notify(t("Fork failed: %(detail)s", detail=exc), severity="error")
             return
         cwd = str(getattr(self._engine.session, "cwd", "") or os.getcwd())
         argv = [sys.executable, "-m", "hotfix_coder", "neo-v7", "--resume", result["session_id"]]
         ok, detail = self._open_terminal(argv, cwd)
         self._log("fork", "Turn %s -> %s (%s)" % (turn_id, result["session_id"], detail))
         if ok:
-            self.notify("Forked into a new %s window." % detail)
+            self.notify(t("Forked into a new %(app)s window.", app=detail))
             return
         command = "cd %s && %s" % (shlex.quote(cwd), shlex.join(argv))
-        self.copy_text_with_toast(command, "Fork saved. No terminal opened; its command is copied.")
+        self.copy_text_with_toast(command, t("Fork saved. No terminal opened; its command is copied."))
 
     def _open_terminal(self, argv, cwd):
         """Open ``argv`` in a new terminal window (an override point for tests)."""
@@ -1860,9 +1950,9 @@ class NeoV7App(App):
         """Copy the agent prose for ``turn_id``."""
         reply = self._turn_replies.get(turn_id, "").strip()
         if reply:
-            self.copy_text_with_toast(reply, "Reply copied")
+            self.copy_text_with_toast(reply, t("Reply copied"))
         else:
-            self.notify("Nothing to copy for this turn")
+            self.notify(t("Nothing to copy for this turn"))
 
     def copy_full_chat(self):
         """Copy the full conversation transcript (from ``engine.transcript_markdown()`` when live)."""
@@ -1870,7 +1960,7 @@ class NeoV7App(App):
             try:
                 md = str(self._engine.transcript_markdown() or "").strip()
                 if md:
-                    self.copy_text_with_toast(md, "Full chat copied")
+                    self.copy_text_with_toast(md, t("Full chat copied"))
                     return
             except Exception:
                 pass
@@ -1883,9 +1973,9 @@ class NeoV7App(App):
                 if text:
                     chunks.append("AGENT:\n" + text)
         if not chunks:
-            self.notify("Chat is empty")
+            self.notify(t("Chat is empty"))
             return
-        self.copy_text_with_toast("\n\n".join(chunks), "Full chat copied")
+        self.copy_text_with_toast("\n\n".join(chunks), t("Full chat copied"))
 
     def quote_into_composer(self, text):
         """Insert a markdown blockquote of ``text`` into the composer."""
@@ -1899,7 +1989,7 @@ class NeoV7App(App):
         if self._turn_counter:
             self.undo_from(self._turn_counter)
         else:
-            self.notify("Nothing to undo")
+            self.notify(t("Nothing to undo"))
 
     def open_review_modal(self, initial_path=None):
         """Open the centered Review Changes modal."""
@@ -1922,13 +2012,13 @@ class NeoV7App(App):
         rows = []
         for m in MODES:
             label = ("%s  %s" % (m["label"], m["badge"])) if m.get("badge") else m["label"]
-            promise = m.get("promise") or m.get("hint") or ""
-            current = "current" if m["id"] == active else ""
+            promise = t(m.get("promise") or m.get("hint") or "")
+            current = t("Current").lower() if m["id"] == active else ""
             rows.append({"id": m["id"], "cells": [label, promise, current]})
         self.push_screen(
             TablePickerModal(
-                "Select Mode",
-                ["Mode", "Promise", "Current"],
+                t("Select Mode"),
+                [t("Mode"), t("Promise"), t("Current")],
                 rows,
                 active_id=active,
                 on_select=lambda row: self._set_mode(row["id"]),
@@ -1968,12 +2058,12 @@ class NeoV7App(App):
             )
         self.push_screen(
             TablePickerModal(
-                "Select Model",
-                ["Model", "Provider / ID", "Input / M", "Context"],
+                t("Select Model"),
+                [t("Model"), t("Provider / ID"), t("Input / M"), t("Context")],
                 rows,
                 active_id=self._state["model"],
                 on_select=lambda row: self._set_model(row.get("provider") or "openrouter", row["id"]),
-                add_label="+ Add New Model Connection",
+                add_label=t("+ Add New Model Connection"),
                 on_add=self.open_add_connection,
                 motion=self._settings["motion"],
             )
@@ -1996,14 +2086,14 @@ class NeoV7App(App):
         """Open the keyboard-navigable Thinking depth picker."""
         items = [
             {
-                "id": t["id"],
-                "label": t["label"],
-                "hint": t["hint"],
-                "on_select": lambda item: self._set_thinking(item["id"]),
+                "id": item["id"],
+                "label": t(item["label"]),
+                "hint": t(item["hint"]),
+                "on_select": lambda picked: self._set_thinking(picked["id"]),
             }
-            for t in THINK_LEVELS
+            for item in THINK_LEVELS
         ]
-        self.push_screen(OptionPickerModal("Thinking Depth", items, active_id=self._state["thinking"], motion=self._settings["motion"]))
+        self.push_screen(OptionPickerModal(t("Thinking Depth"), items, active_id=self._state["thinking"], motion=self._settings["motion"]))
 
     def open_shortcuts_modal(self):
         """Open the static Shortcuts guide modal."""
@@ -2014,6 +2104,8 @@ class NeoV7App(App):
         def _on_update(key, value):
             if key == "palette":
                 self._set_palette(value)
+            elif key == "language":
+                self._set_language(value)
             else:
                 self._settings[key] = value
                 self._apply_settings()
@@ -2150,7 +2242,7 @@ class NeoV7App(App):
             return
         self._selected_text = clean
         for lbl in self.query("#neo-selection-text"):
-            lbl.update("Selected %d chars  %s  Ctrl+G quote" % (len(clean), GLYPHS["dot"]))
+            lbl.update(t("Selected %(count)d chars  %(dot)s  Ctrl+G quote", count=len(clean), dot=GLYPHS["dot"]))
         for wrap in self.query("#neo-selection-wrap"):
             wrap.add_class("shown")
 
@@ -2242,7 +2334,7 @@ class NeoV7App(App):
             {"type": "turn_end", "status": "Stopped", "duration": 0, "turn_cost": 0.0, "trace_id": "", "ok": False}
         )
         self._abandoned_tid = tid
-        self.notify("Stopped. The engine is still unwinding; your next message waits for it.", severity="warning")
+        self.notify(t("Stopped. The engine is still unwinding; your next message waits for it."), severity="warning")
 
     def _when_engine_idle(self, callback, attempts=50, on_timeout=None):
         """Run ``callback`` once the engine is idle, polling every 0.1 s without blocking.
@@ -2315,7 +2407,7 @@ class NeoV7App(App):
             self.open_settings_modal()
         elif bid == "neo-sel-copy":
             if self._selected_text:
-                self.copy_text_with_toast(self._selected_text, "Selection copied")
+                self.copy_text_with_toast(self._selected_text, t("Selection copied"))
                 self.clear_selection()
         elif bid == "neo-sel-quote":
             self.action_quote_selection()
@@ -2357,6 +2449,7 @@ def _parse_args(argv):
     parser.add_argument("--motion", choices=["full", "subtle", "off"], default="full")
     parser.add_argument("--speed", type=float, default=1.0)
     parser.add_argument("--scenario", choices=sorted(SCENARIOS), default=None)
+    parser.add_argument("--language", choices=language_ids(), default=None, help="Override interface language")
     parser.add_argument("--shots", default=None, help="Render verification SVGs into directory and exit")
     return parser.parse_args(argv)
 
@@ -2520,6 +2613,22 @@ def _capture_shots(out_dir, settings):
             await pilot.pause(0.4)
             app_steer.save_screenshot(str(target / "10_steer_during_lanes.svg"))
 
+        # First-run greeting and language selection modal.
+        app_lang = NeoV7App(settings=settings, skip_onboarding=True)
+        async with app_lang.run_test(size=(144, 42)) as pilot:
+            await pilot.pause(0.1)
+            app_lang.push_screen(
+                OnboardingScreen(
+                    app_lang._settings,
+                    app_lang._preview_palette,
+                    engine=app_lang._engine,
+                    start_step="language",
+                    on_language_preview=app_lang._preview_language,
+                )
+            )
+            await pilot.pause(0.25)
+            app_lang.save_screenshot(str(target / "11_language_greeting.svg"))
+
     asyncio.run(_run())
 
 
@@ -2532,6 +2641,8 @@ def main(argv=None):
         "density": args.density,
         "motion": args.motion,
     }
+    if args.language:
+        settings["language"] = args.language
     if args.shots:
         _capture_shots(args.shots, settings)
         return 0

@@ -7,11 +7,13 @@
 """
 
 from hotfix_harness.conversation.modes import (
+    LANGUAGE_NAMES,
     LEGACY_MODES,
     MODE_SPECS,
     canonical_mode,
     get_mode_spec,
     public_mode_catalog,
+    render_language_line,
     render_mode_notice,
 )
 from hotfix_harness.conversation.turns import INTERACTIVE_CONFIG, MODES, PROFILES
@@ -19,6 +21,7 @@ from hotfix_harness.conversation.engine import SessionEngine
 
 __all__ = [
     "INTERACTIVE_CONFIG",
+    "LANGUAGE_NAMES",
     "LEGACY_MODES",
     "MODES",
     "MODE_SPECS",
@@ -27,5 +30,6 @@ __all__ = [
     "canonical_mode",
     "get_mode_spec",
     "public_mode_catalog",
+    "render_language_line",
     "render_mode_notice",
 ]

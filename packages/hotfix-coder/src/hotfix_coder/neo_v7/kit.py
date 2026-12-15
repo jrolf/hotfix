@@ -16,6 +16,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Input, OptionList, Static, TabbedContent, TabPane, TextArea
 from textual.widgets.option_list import Option
 
+from hotfix_coder.neo_v7.i18n import LANGUAGES, localized, relabel, t
 from hotfix_coder.neo_v7.tokens import (
     EASE,
     GLYPHS,
@@ -521,7 +522,7 @@ class ThinkingPulse(Static):
         seconds = "  %ds" % int(elapsed)
         out = Text(no_wrap=True)
         if self._motion not in PULSE_TICK_SECONDS:
-            out.append("Thinking...", style=pal["muted"])
+            out.append(t("Thinking..."), style=pal["muted"])
             out.append(seconds, style=pal["faint"])
             self.update(out)
             return
@@ -575,10 +576,10 @@ class StopLink(Static):
         pal = get_palette(self._palette_name)
         out = Text(no_wrap=True)
         if self.stopping:
-            out.append("Stopping...", style=pal["faint"])
+            out.append(t("Stopping..."), style=pal["faint"])
         else:
             word = pal["paper"] if self._hover else pal["muted"]
-            out.append("\u25a0 Stop", style=word)
+            out.append("\u25a0 " + t("Stop"), style=word)
             out.append("  esc", style=pal["faint"])
         self.update(out)
 
@@ -1061,9 +1062,9 @@ class OptionPickerModal(CenteredModal):
         with Vertical(classes="modal-shell-picker"):
             yield Static(self._title, classes="modal-title")
             yield OptionList(id="opt-picker-list", classes="modal-options")
-            yield Static("Up/Down move  " + GLYPHS["dot"] + "  Enter select  " + GLYPHS["dot"] + "  Esc close", classes="modal-hints")
+            yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
             with Horizontal(classes="modal-footer"):
-                yield Button("Close", id="opt-picker-close", classes="modal-close-btn")
+                yield Button(t("Close"), id="opt-picker-close", classes="modal-close-btn")
 
     def on_mount(self):
         """Populate ``OptionList``, highlight the active item, and focus it."""
@@ -1116,13 +1117,13 @@ class TablePickerModal(CenteredModal):
         """Compose title, filter input, ``DataTable``, key hints, and footer actions."""
         with Vertical(classes="modal-shell-picker"):
             yield Static(self._title, classes="modal-title")
-            yield Input(placeholder="Filter...", id="tbl-filter", classes="modal-filter")
+            yield Input(placeholder=t("Filter..."), id="tbl-filter", classes="modal-filter")
             yield DataTable(id="tbl-picker", classes="modal-table", cursor_type="row")
-            yield Static("Up/Down move  " + GLYPHS["dot"] + "  Enter select  " + GLYPHS["dot"] + "  Esc close", classes="modal-hints")
+            yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
             with Horizontal(classes="modal-footer"):
                 if self._add_label:
                     yield Button(self._add_label, id="tbl-add", classes="modal-add-btn")
-                yield Button("Close", id="tbl-close", classes="modal-close-btn")
+                yield Button(t("Close"), id="tbl-close", classes="modal-close-btn")
 
     def on_mount(self):
         """Add columns, populate rows, and focus the table so arrows work immediately."""
@@ -1202,34 +1203,39 @@ class SettingsModal(CenteredModal):
     def compose(self):
         """Compose ``TabbedContent`` with Appearance, Model, Keys, and Environment."""
         with Vertical(classes="modal-shell-settings"):
-            yield Static(GLYPHS["gear"] + " Settings", classes="modal-title")
+            yield localized(Static("", classes="modal-title"), "Settings", prefix=GLYPHS["gear"] + " ")
             with TabbedContent(initial="tab-appearance", classes="settings-tabs"):
-                with TabPane("1 Appearance", id="tab-appearance"):
+                with TabPane(t("1 Appearance"), id="tab-appearance"):
                     with VerticalScroll(classes="settings-pane"):
-                        yield Static("THEME", classes="settings-label")
+                        yield localized(Static("", classes="settings-label"), "LANGUAGE")
+                        yield OptionList(id="set-language-list", classes="modal-options")
+                        yield localized(Static("", classes="settings-label"), "THEME")
                         yield OptionList(id="set-palette-list", classes="modal-options")
-                        yield Static("CONTROL RAIL", classes="settings-label")
+                        yield localized(Static("", classes="settings-label"), "CONTROL RAIL")
                         yield OptionList(id="set-rail-list", classes="modal-options")
-                        yield Static("ACTIVITY DENSITY", classes="settings-label")
+                        yield localized(Static("", classes="settings-label"), "ACTIVITY DENSITY")
                         yield OptionList(id="set-density-list", classes="modal-options")
-                        yield Static("MOTION LEVEL", classes="settings-label")
+                        yield localized(Static("", classes="settings-label"), "MOTION LEVEL")
                         yield OptionList(id="set-motion-list", classes="modal-options")
-                with TabPane("2 Model", id="tab-model"):
+                with TabPane(t("2 Model"), id="tab-model"):
                     with VerticalScroll(classes="settings-pane"):
                         yield DataTable(id="set-model-kv", classes="settings-kv", show_header=False)
-                        yield Static("ACTIONS", classes="settings-label")
+                        yield localized(Static("", classes="settings-label"), "ACTIONS")
                         yield OptionList(id="set-model-actions", classes="modal-options")
-                with TabPane("3 Keys", id="tab-keys"):
+                with TabPane(t("3 Keys"), id="tab-keys"):
                     with VerticalScroll(classes="settings-pane"):
                         yield DataTable(id="set-keys-table", classes="modal-table", cursor_type="row")
-                        yield Static("ACTIONS", classes="settings-label")
+                        yield localized(Static("", classes="settings-label"), "ACTIONS")
                         yield OptionList(id="set-keys-actions", classes="modal-options")
-                with TabPane("4 Environment", id="tab-env"):
+                with TabPane(t("4 Environment"), id="tab-env"):
                     with VerticalScroll(classes="settings-pane"):
                         yield DataTable(id="set-env-kv", classes="settings-kv", show_header=False)
-            yield Static("Left/Right switch tabs  " + GLYPHS["dot"] + "  Up/Down move  " + GLYPHS["dot"] + "  Enter select  " + GLYPHS["dot"] + "  Esc close", classes="modal-hints")
+            yield Static(
+                t("Left/Right switch tabs") + "  " + GLYPHS["dot"] + "  " + t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
+                classes="modal-hints",
+            )
             with Horizontal(classes="modal-footer"):
-                yield Button("Close", id="set-close", classes="modal-close-btn")
+                yield localized(Button("", id="set-close", classes="modal-close-btn"), "Close")
 
     def on_mount(self):
         """Populate all 4 tabs and focus the palette list."""
@@ -1238,7 +1244,7 @@ class SettingsModal(CenteredModal):
         self._populate_model()
         self._populate_keys()
         self._populate_env()
-        self.query_one("#set-palette-list", OptionList).focus()
+        self.query_one("#set-language-list", OptionList).focus()
 
     def _fill_radio_list(self, list_id, options, current):
         """Fill an ``OptionList`` with radio-marked choices."""
@@ -1256,23 +1262,28 @@ class SettingsModal(CenteredModal):
     def _populate_appearance(self):
         """Fill Appearance radio lists."""
         self._fill_radio_list(
+            "set-language-list",
+            [(entry["id"], entry["native"]) for entry in LANGUAGES],
+            self._settings.get("language") or "en",
+        )
+        self._fill_radio_list(
             "set-palette-list",
             [(k, v["label"]) for k, v in PALETTES.items()],
             self._settings["palette"],
         )
         self._fill_radio_list(
             "set-rail-list",
-            [("left", "Left control rail"), ("hidden", "Hidden (toggle with Ctrl+B)")],
+            [("left", t("Left control rail")), ("hidden", t("Hidden (toggle with Ctrl+B)"))],
             self._settings["rail"],
         )
         self._fill_radio_list(
             "set-density-list",
-            [("live", "Live (fold finished lanes)"), ("folded", "Folded (compact)"), ("expanded", "Expanded (keep steps open)")],
+            [("live", t("Live (fold finished lanes)")), ("folded", t("Folded (compact)")), ("expanded", t("Expanded (keep steps open)"))],
             self._settings["density"],
         )
         self._fill_radio_list(
             "set-motion-list",
-            [("full", "Full motion"), ("subtle", "Subtle motion"), ("off", "Off")],
+            [("full", t("Full motion")), ("subtle", t("Subtle motion")), ("off", t("Off"))],
             self._settings["motion"],
         )
 
@@ -1281,54 +1292,66 @@ class SettingsModal(CenteredModal):
         from hotfix_harness.conversation.modes import get_mode_spec
 
         tbl = self.query_one("#set-model-kv", DataTable)
-        tbl.add_columns("Setting", "Value")
+        tbl.clear(columns=True)
+        tbl.add_columns(t("Setting"), t("Value"))
         full_model = str(self._state["model"] or "")
         provider = str(self._state.get("provider") or "openrouter")
         pinned = str(self._state.get("openrouter_provider") or "").strip()
         route = "%s / %s" % (provider, full_model)
         if provider == "openrouter" and pinned:
-            route += " (pinned: %s)" % pinned
-        tbl.add_row("Active model", short_model_name(full_model))
-        tbl.add_row("Model route", route)
-        tbl.add_row("Mode", get_mode_spec(self._state["mode"])["label"])
-        tbl.add_row("Thinking depth", self._state["thinking"])
+            route += " (%s: %s)" % (t("pinned"), pinned)
+        tbl.add_row(t("Active model"), short_model_name(full_model))
+        tbl.add_row(t("Model route"), route)
+        tbl.add_row(t("Mode"), get_mode_spec(self._state["mode"])["label"])
+        tbl.add_row(t("Thinking depth"), self._state["thinking"])
         acts = self.query_one("#set-model-actions", OptionList)
-        acts.add_option(Option("Switch model...", id="open_model"))
-        acts.add_option(Option("Switch mode...", id="open_mode"))
-        acts.add_option(Option("Switch thinking depth...", id="open_think"))
+        acts.clear_options()
+        acts.add_option(Option(t("Switch model..."), id="open_model"))
+        acts.add_option(Option(t("Switch mode..."), id="open_mode"))
+        acts.add_option(Option(t("Switch thinking depth..."), id="open_think"))
 
     def _populate_keys(self):
         """Fill Keys table from real ``describe_credentials`` status."""
         tbl = self.query_one("#set-keys-table", DataTable)
-        tbl.add_columns("Credential", "Status", "Source")
+        tbl.clear(columns=True)
+        tbl.add_columns(t("Credential"), t("Status"), t("Source"))
         try:
             from hotfix_harness.sovereignty.credentials import describe_credentials
 
             rows = describe_credentials(cwd=self._state.get("cwd"))
             for row in rows:
-                status = ("Set (" + row["hint"] + ")") if row.get("configured") and row.get("hint") else ("Set" if row.get("configured") else "Missing")
+                status = (t("Set") + " (" + row["hint"] + ")") if row.get("configured") and row.get("hint") else (t("Set") if row.get("configured") else t("Missing"))
                 tbl.add_row(str(row.get("name") or ""), status, str(row.get("source") or "-"))
         except Exception:
-            tbl.add_row("OPENROUTER_API_KEY", "Unknown", "-")
+            tbl.add_row("OPENROUTER_API_KEY", t("Unknown"), "-")
         acts = self.query_one("#set-keys-actions", OptionList)
-        acts.add_option(Option("Add or test model connection...", id="replay_onboarding"))
-        acts.add_option(Option("Edit / clear stored credential...", id="edit_credential"))
+        acts.clear_options()
+        acts.add_option(Option(t("Add or test model connection..."), id="replay_onboarding"))
+        acts.add_option(Option(t("Edit / clear stored credential..."), id="edit_credential"))
 
     def _populate_env(self):
         """Fill Environment key-value table with live session and Shift+Enter layer info."""
         tbl = self.query_one("#set-env-kv", DataTable)
-        tbl.add_columns("Property", "Value")
-        tbl.add_row("Interface", "hotfix_coder.neo_v7")
-        tbl.add_row("Workspace", str(self._state.get("cwd") or "."))
-        tbl.add_row("Session ID", str(self._state.get("session_id") or "-"))
-        tbl.add_row("Enter / Newline", active_enter_layer_summary())
-        tbl.add_row("Reading width", "140 columns max")
+        tbl.clear(columns=True)
+        tbl.add_columns(t("Property"), t("Value"))
+        tbl.add_row(t("Interface"), "hotfix_coder.neo_v7")
+        tbl.add_row(t("Workspace"), str(self._state.get("cwd") or "."))
+        tbl.add_row(t("Session ID"), str(self._state.get("session_id") or "-"))
+        tbl.add_row(t("Enter / Newline"), active_enter_layer_summary())
+        tbl.add_row(t("Reading width"), t("140 columns max"))
 
     def on_option_list_option_selected(self, event):
         """Handle radio changes and action selections."""
         lid = event.option_list.id
         oid = event.option.id
-        if lid == "set-palette-list":
+        if lid == "set-language-list":
+            self._on_update("language", oid)
+            relabel(self)
+            self._populate_appearance()
+            self._populate_model()
+            self._populate_keys()
+            self._populate_env()
+        elif lid == "set-palette-list":
             self._on_update("palette", oid)
             self._populate_appearance()
         elif lid == "set-rail-list":
@@ -1360,19 +1383,19 @@ class LogsModal(CenteredModal):
     def compose(self):
         """Compose filter input, ``DataTable``, detail box, and Close button."""
         with Vertical(classes="modal-shell-logs"):
-            yield Static(GLYPHS["logs"] + " View Logs", classes="modal-title")
-            yield Input(placeholder="Filter events...", id="logs-filter", classes="modal-filter")
+            yield Static(GLYPHS["logs"] + " " + t("View Logs"), classes="modal-title")
+            yield Input(placeholder=t("Filter events..."), id="logs-filter", classes="modal-filter")
             yield DataTable(id="logs-table", classes="modal-table", cursor_type="row")
             yield Static("", id="logs-detail", classes="modal-detail")
-            yield Static("Up/Down inspect  " + GLYPHS["dot"] + "  Esc close", classes="modal-hints")
+            yield Static(t("Up/Down inspect") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
             with Horizontal(classes="modal-footer"):
-                yield Button("Close", id="logs-close", classes="modal-close-btn")
+                yield Button(t("Close"), id="logs-close", classes="modal-close-btn")
 
     def on_mount(self):
         """Populate columns and rows and focus the table."""
         super().on_mount()
         tbl = self.query_one("#logs-table", DataTable)
-        tbl.add_columns("Time", "Kind", "Message")
+        tbl.add_columns(t("Time"), t("Kind"), t("Message"))
         self._populate("")
         tbl.focus()
 
@@ -1393,7 +1416,7 @@ class LogsModal(CenteredModal):
                 "%s  [%s]  %s" % (self._visible[0]["time"], self._visible[0]["kind"], self._visible[0]["message"])
             )
         else:
-            self.query_one("#logs-detail", Static).update("No matching events.")
+            self.query_one("#logs-detail", Static).update(t("No matching events."))
 
     def on_input_changed(self, event):
         """Filter log rows live."""
@@ -1421,25 +1444,25 @@ class ShortcutsModal(CenteredModal):
     def compose(self):
         """Compose grouped shortcut tables and Close button."""
         with Vertical(classes="modal-shell-shortcuts"):
-            yield Static(GLYPHS["bolt"] + " Shortcuts", classes="modal-title")
+            yield Static(GLYPHS["bolt"] + " " + t("Shortcuts"), classes="modal-title")
             with VerticalScroll(classes="shortcuts-scroll"):
                 for gidx, (heading, rows) in enumerate(SHORTCUT_GROUPS):
-                    yield Static(heading.upper(), classes="settings-label")
+                    yield Static(t(heading).upper(), classes="settings-label")
                     tbl = DataTable(id="sc-tbl-%d" % gidx, classes="settings-kv", show_header=False)
                     tbl.can_focus = False
                     yield tbl
-            yield Static("Esc close", classes="modal-hints")
+            yield Static(t("Esc close"), classes="modal-hints")
             with Horizontal(classes="modal-footer"):
-                yield Button("Close", id="sc-close", classes="modal-close-btn")
+                yield Button(t("Close"), id="sc-close", classes="modal-close-btn")
 
     def on_mount(self):
         """Populate each shortcut group table."""
         super().on_mount()
         for gidx, (_heading, rows) in enumerate(SHORTCUT_GROUPS):
             tbl = self.query_one("#sc-tbl-%d" % gidx, DataTable)
-            tbl.add_columns("Keys", "Action")
+            tbl.add_columns(t("Keys"), t("Action"))
             for keys, action in rows:
-                tbl.add_row(keys, action)
+                tbl.add_row(keys, t(action))
         self.query_one("#sc-close", Button).focus()
 
     def on_button_pressed(self, event):
@@ -1459,16 +1482,16 @@ class CredentialEditModal(CenteredModal):
     def compose(self):
         """Compose key-name input, masked secret input, and Save / Clear / Cancel buttons."""
         with Vertical(classes="modal-shell-picker"):
-            yield Static("Edit Stored Credential", classes="modal-title")
-            yield Static("ENV VAR NAME", classes="settings-label")
+            yield Static(t("Edit Stored Credential"), classes="modal-title")
+            yield Static(t("ENV VAR NAME"), classes="settings-label")
             yield Input(value="OPENROUTER_API_KEY", id="cred-name", classes="onb-input")
-            yield Static("SECRET VALUE (LEAVE BLANK TO KEEP)", classes="settings-label")
-            yield Input(placeholder="Paste API key (sk-...)", password=True, id="cred-value", classes="onb-input")
+            yield Static(t("SECRET VALUE (LEAVE BLANK TO KEEP)"), classes="settings-label")
+            yield Input(placeholder=t("Paste API key (sk-...)"), password=True, id="cred-value", classes="onb-input")
             yield Static("", id="cred-status", classes="rail-muted")
             with Horizontal(classes="modal-footer"):
-                yield Button("Save", id="cred-save", classes="modal-add-btn")
-                yield Button("Clear Key", id="cred-clear", classes="modal-close-btn")
-                yield Button("Close", id="cred-close", classes="modal-close-btn")
+                yield Button(t("Save"), id="cred-save", classes="modal-add-btn")
+                yield Button(t("Clear Key"), id="cred-clear", classes="modal-close-btn")
+                yield Button(t("Close"), id="cred-close", classes="modal-close-btn")
 
     def on_mount(self):
         """Focus the secret input on open."""
@@ -1485,7 +1508,7 @@ class CredentialEditModal(CenteredModal):
         if bid == "cred-save":
             val = self.query_one("#cred-value", Input).value.strip()
             if not val:
-                self.query_one("#cred-status", Static).update("Enter a key value to save.")
+                self.query_one("#cred-status", Static).update(t("Enter a key value to save."))
                 return
             try:
                 from hotfix_harness.sovereignty.credentials import save_credential
@@ -1493,7 +1516,7 @@ class CredentialEditModal(CenteredModal):
                 save_credential(name, val, cwd=self._cwd)
                 self.dismiss({"action": "saved", "name": name})
             except Exception as exc:
-                self.query_one("#cred-status", Static).update("Error: %s" % exc)
+                self.query_one("#cred-status", Static).update(t("Error: %(detail)s", detail=exc))
         elif bid == "cred-clear":
             try:
                 from hotfix_harness.sovereignty.credentials import clear_credential
@@ -1501,4 +1524,4 @@ class CredentialEditModal(CenteredModal):
                 clear_credential(name, cwd=self._cwd)
                 self.dismiss({"action": "cleared", "name": name})
             except Exception as exc:
-                self.query_one("#cred-status", Static).update("Error: %s" % exc)
+                self.query_one("#cred-status", Static).update(t("Error: %(detail)s", detail=exc))
