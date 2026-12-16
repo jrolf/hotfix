@@ -1,6 +1,10 @@
 # Changelog (`hotfix-coder`)
 
-## [Unreleased]
+## [0.14.7] - 2026-12-16
+
+### Fixed
+
+- **Playtest scripted agent reads past the live tail (`playtest/scripted.py`)**: since 0.14.3 an interactive turn ends with a `<live_tail>` mode notice sent as a user-role message, so scripted playtests answered "No script for" and the debrief lost claimed-but-missing files. The scripted agent now skips the live tail like the other harness control records.
 
 ### Changed
 

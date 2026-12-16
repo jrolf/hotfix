@@ -2,7 +2,7 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
-## [Unreleased]
+## [0.14.7] - 2026-12-16
 
 ### Added
 
