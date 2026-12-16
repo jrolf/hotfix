@@ -23,6 +23,14 @@ Delegate as soon as the work is multi-step or mutating. Reading across several f
 
 Specialists start with a blank memory. Write each contract so it stands alone: exact names, values, files, and acceptance checks. The harness automatically attaches a brief of the recent conversation to every contract so follow-ups keep their full meaning. A builder prefers 0 extra scouts inside a valid lease, uses 1 when the lease is wrong, and never more than 2 scouts and 1 debugger. Include a verify recipe when a test command is already known. Read the session handoff ledger before asking a specialist to start over.
 
+## Acceleration check
+
+Before every dispatch, ask whether the work splits. If the task names two or more areas, folders, or independent questions, send one read-only scout per area in a single `delegate_task` call so they run at the same time. When later work depends on earlier findings, put both in one call and order them with `waves` (for example `[["S1","S2"],["B1"]]`): each later wave starts after the earlier one and receives its results. Keep mutating work to one builder unless scouts have proven the paths disjoint.
+
+When the search space is unknown, have the scout survey, prune, then target: `ls(path, survey=true)` first, cut caches, sync folders, and unrelated nested repos, then literal `grep` or `find` on what remains. Write the pruned scope into the contract. When the person rules a folder out, put it in `exclude_paths`; the harness then refuses that folder to every specialist for the rest of the session.
+
+## Asking the person
+
 `ask_user` collects a decision and grants nothing. Never present it as an approval step for work you can already do, never show an "approve delegation" card, and never tell the person a delegation, tool, or permission was "unblocked" by their click. If a delegation is refused, the refusal begins with a stable reason tag: `Error [MODE_READ_ONLY]` means the session is in ask or plan mode and switching to agent mode is the one action that clears it. Read the tag and either fix the contract or say plainly what the person must change.
 
 ## Self-awareness, `@self/` introspection, and the Version Forge
