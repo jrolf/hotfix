@@ -59,6 +59,7 @@ import time
 
 from hotfix_harness.config import (
     assert_policy_safe_provider,
+    is_local_provider,
     list_tfc_harnesses,
     normalize_harness_id,
     save_user_settings,
@@ -80,7 +81,12 @@ from hotfix_harness.conversation.turns import (
     session_title,
     visible_messages,
 )
-from hotfix_harness.llm_factory import THINKING_LEVELS, list_catalog_models
+from hotfix_harness.llm_factory import (
+    THINKING_LEVELS,
+    list_catalog_models,
+    load_models_catalog,
+    provider_base_url,
+)
 from hotfix_harness.conversation.themes import THEMES, next_theme, normalize_theme, theme_ids
 
 HELP_TEXT = "\n".join([
@@ -579,22 +585,75 @@ class SessionEngine:
         return code
 
     def list_models(self):
-        """Return all policy-safe models from the workspace and user catalogs."""
-        return list_catalog_models()
+        """Return every model the person's serving policy allows, as rich picker rows.
+
+        See ``list_catalog_models`` for the row keys (``cost``, ``contextWindow``,
+        ``base_url``, ``is_local``, ``api`` and the identity fields).
+        """
+        return list_catalog_models(
+            config=self.session.config,
+            cwd=getattr(self.session, "cwd", None),
+        )
+
+    def current_model(self):
+        """Return the active model as one plain dict every client can render.
+
+        This is the single source of truth for "what model is this session on". The
+        interface chip, the rail, the welcome line, and ``model_changed`` events all read
+        it, so they can never disagree with ``session.config`` the way attribute probes on
+        the session object did.
+
+        Keys: ``provider``, ``model``, ``name`` (catalog display name, else the id),
+        ``provider_name``, ``base_url``, and ``is_local``.
+
+        Example::
+
+            >>> engine.current_model()   # doctest: +SKIP
+            {'provider': 'anthropic', 'model': 'claude-sonnet-5-5', 'name': 'Claude Sonnet 5.5',
+             'provider_name': 'Anthropic', 'base_url': 'https://api.anthropic.com', 'is_local': False}
+        """
+        config = self.session.config
+        provider_id = str(config.get("default_provider") or "openrouter")
+        model_id = str(config.get("default_model") or "")
+        catalog = load_models_catalog(cwd=getattr(self.session, "cwd", None))
+        entry = catalog.get(provider_id) or {}
+        base_url = provider_base_url(provider_id, entry)
+        display_name = model_id
+        for candidate in entry.get("models") or []:
+            if isinstance(candidate, dict) and candidate.get("id") == model_id:
+                display_name = str(candidate.get("name") or model_id)
+                break
+        return {
+            "provider": provider_id,
+            "model": model_id,
+            "name": display_name,
+            "provider_name": str(entry.get("name") or provider_id),
+            "base_url": base_url,
+            "is_local": is_local_provider(provider_id, base_url),
+        }
 
     def parse_model_target(self, raw):
         """Resolve a user-supplied model target into ``(provider, model_id)``.
 
-        Accepts ``provider/model`` (when the prefix names a known provider such as
-        ``openrouter``, ``ai-server-01``, or ``ai-server-mbp``), a bare catalog model id
-        (such as ``deepseek/deepseek-v4.1-flash-1017``), or any custom model id on the
-        current provider.
+        Precedence, first match wins:
+
+        1. ``provider/model`` when the head names a catalog provider
+           (``anthropic/claude-sonnet-5-5``, ``ai-server-01/default``).
+        2. An exact model id on the current provider, so a person on OpenRouter typing
+           ``qwen/qwen4-35b-a3b`` stays on OpenRouter.
+        3. A bare id (no slash) while the current provider is local stays on that local
+           server, because local servers serve whatever names they were loaded with.
+        4. An id that exactly one catalog provider owns goes to that provider.
+        5. A vendor slug (``mlx/qwen4``, ``x-ai/grok-5``) goes to OpenRouter when the
+           current provider is local (a vendor slug is OpenRouter's naming), otherwise it
+           stays on the current provider.
+        6. Anything else stays on the current provider.
         """
         text = str(raw or "").strip()
         if not text:
             raise ValueError("Model id is required.")
-        catalog = self.list_models()
-        known_providers = set(item["provider"] for item in catalog)
+        catalog = load_models_catalog(cwd=getattr(self.session, "cwd", None))
+        known_providers = set(catalog.keys())
         known_providers.update(("openrouter", "ai-server-01", "ai-server-mbp"))
 
         if "/" in text:
@@ -602,25 +661,42 @@ class SessionEngine:
             if head in known_providers and rest:
                 return head, rest
 
-        for item in catalog:
-            if item["id"] == text:
-                return item["provider"], item["id"]
+        current = self.current_model()
+        current_provider = current["provider"]
+        owners = []
+        for provider_id, entry in catalog.items():
+            for candidate in (entry or {}).get("models") or []:
+                if isinstance(candidate, dict) and candidate.get("id") == text:
+                    owners.append(provider_id)
+                    break
 
-        current_provider = self.session.config.get("default_provider") or "openrouter"
+        if current_provider in owners:
+            return current_provider, text
+        if "/" not in text and current["is_local"]:
+            return current_provider, text
+        if len(owners) == 1:
+            return owners[0], text
+        if "/" in text and current["is_local"]:
+            return "openrouter", text
         return current_provider, text
 
     def set_model(self, provider, model, persist=None):
         """Switch the active provider and model id, persist when enabled, and emit ``model_changed``.
 
-        Validates against the workspace model-serving policy before mutating config.
+        Validates against the workspace model-serving policy before mutating config,
+        including the provider's resolved base URL, so the ``allowed_local_ports`` rule
+        applies to a switch exactly as it applies to the catalog listing.
         ``persist`` defaults to True when session persistence is enabled (real user runs)
-        and False for in-memory unit-test engines.
+        and False for in-memory unit-test engines. The ``model_changed`` event carries the
+        full ``current_model()`` dict under ``current``.
         """
         prov = str(provider or "").strip()
         mod = str(model or "").strip()
         if not prov or not mod:
             raise ValueError("Both provider and model id are required.")
-        assert_policy_safe_provider(prov, model_id=mod, config=self.session.config)
+        catalog = load_models_catalog(cwd=getattr(self.session, "cwd", None))
+        base_url = provider_base_url(prov, catalog.get(prov) or {})
+        assert_policy_safe_provider(prov, base_url=base_url or None, model_id=mod, config=self.session.config)
         self.session.config["default_provider"] = prov
         self.session.config["default_model"] = mod
         should_persist = bool(self.sessions_dir) if persist is None else bool(persist)
@@ -629,7 +705,8 @@ class SessionEngine:
                 {"default_provider": prov, "default_model": mod},
                 policy_config=self.session.config,
             )
-        self._dispatch({"type": "model_changed", "provider": prov, "model": mod})
+        current = self.current_model()
+        self._dispatch({"type": "model_changed", "provider": prov, "model": mod, "current": current})
         return {"provider": prov, "model": mod}
 
     def set_theme(self, name, persist=None):
