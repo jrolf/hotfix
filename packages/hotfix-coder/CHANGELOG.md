@@ -1,5 +1,16 @@
 # Changelog (`hotfix-coder`)
 
+## [Unreleased]
+
+### Changed
+
+- **Adding a model starts at Cloud API or Local (`neo_v7/onboarding.py`)**: the add flow never assumes OpenRouter. Cloud offers OpenRouter, Anthropic, Google Gemini, OpenAI, DeepSeek, or a custom OpenAI-compatible URL; Local lists detected servers with their real status. A passing check lists the models the key or server can use (or type any id), and only then is anything saved, connection first and key second. Added from inside a session, it asks "Switch to <new> now" or "Keep <current>" and reopens the picker on the new row. Settings -> Model -> Add a model and `+ Add Model` in the picker both open it.
+- **Model picker (`open_model_modal`, `TablePickerModal`)**: columns Model, Route, ID, price, Context from the catalog; the active row is always present and under the cursor; the filter has focus on open; unmatched text becomes a "Use: <route> - <model>" row; running local servers add the models they actually serve; picking the active route is a no-op.
+- **Chip, rail, and welcome card follow the engine**: they read `current_model()` and apply the `model_changed` payload, so a switch shows in the same paint. Local routes read `local - <name>`.
+- **`/model` prints its confirmation**: the composer reads the engine's `output` field.
+- **Settings**: the Model tab shows the route marked "(local)" or "(cloud)" and an "Add a model..." action; Left/Right switch tabs unless a text field has focus.
+- **`hotfix setup` cloud branch**: the CLI wizard adds Anthropic, Gemini, OpenAI, DeepSeek, and custom endpoints with the same check-then-save order.
+
 ## [0.14.6] - 2026-12-15
 
 ### Fixed

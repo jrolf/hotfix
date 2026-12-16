@@ -2,6 +2,16 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Direct Anthropic, Gemini, OpenAI, and DeepSeek keys (`hotfix-harness`)**: native adapters for the Anthropic Messages API, Gemini `generateContent`, and the OpenAI Responses API give a direct key full tool use, thinking, and Stop. See [Models, Providers, and Local Servers](docs/LOCAL_MODELS_AND_QWEN.md).
+
+### Changed
+
+- **Model switching overhaul (`hotfix-coder`, `hotfix-harness`)**: adding a model starts at Cloud API or Local, checks the connection live, lists the models it can use, saves only a working connection, then asks whether to switch now or keep the current model. The picker shows route, id, price, and context, keeps the running model under the cursor, takes typed ids, and only lists what the serving policy allows. The chip and rail follow every switch immediately.
+
 ## [0.14.6] - 2026-12-15
 
 ### Fixed

@@ -1,5 +1,24 @@
 # Changelog (`hotfix-harness`)
 
+## [Unreleased]
+
+### Added
+
+- **Native provider adapters (`native_chat.py`)**: `AnthropicChatLLM` (Messages API), `GeminiChatLLM` (`generateContent`), and `OpenAIResponsesLLM` (Responses API) implement ThoughtFlow's `chat()` contract, including streaming, tool calls, Stop, retryable errors, and usage pricing. Each keeps the provider's signed reasoning (thinking blocks, thought signatures, encrypted reasoning items) per tool-call id and replays it inside a tool loop. Claude 5.x uses adaptive thinking with a readable summary and falls back to budget thinking on a 400; Gemini uses `thinkingLevel` (3+) or `thinkingBudget` (2.x); OpenAI uses `reasoning.effort` with `store: false`.
+- **Direct cloud providers in the catalog**: `anthropic`, `google`, `openai`, and `deepseek`, with credential slots (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY` with a `GOOGLE_API_KEY` alias, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`). `build_llm` dispatches on the provider's `api` field.
+- **`SessionEngine.current_model()`**: one plain dict (provider, model, display name, provider name, base URL, `is_local`) that every client renders; `model_changed` events now carry it under `current`.
+- **`save_model_connection`, `custom_provider_id`, `custom_secret_slot`**: idempotent, policy-checked writes of a model to `~/.hotfix/models.json`, and stable ids and key slots for custom endpoints (`api.z.ai` becomes `z-ai` / `Z_AI_API_KEY`).
+- **Live model lists in `verify_provider_connection`**: every cloud provider (and OpenRouter) returns the models the key can use, with plain-language messages for bad keys.
+
+### Changed
+
+- **Catalog layers merge per model**: a user or project `models.json` adds or overrides individual models instead of replacing a provider's whole list. `list_catalog_models` returns rich, policy-filtered rows (name, cost, context window, base URL, `is_local`, `api`).
+- **`parse_model_target` precedence**: a known provider prefix wins, then an exact id on the current provider, then a bare id stays on a local server, then a single catalog owner, then a vendor slug from a local server goes to OpenRouter. `qwen4` no longer jumps to vLLM and `default` no longer leaves the cloud.
+- **`set_model` checks the resolved base URL**, so `allowed_local_ports` applies to a switch exactly as it does to the listing.
+- **Local probe reads `/health` after a 401**, so setup can say "needs an API key" or "running, no model loaded".
+- **`MMUAgent` requests ThoughtFlow's native tool-call protocol** for adapters that declare `speaks_native_chat`; the `auto` protocol only trusts the OpenAI-dialect services.
+- **`OpenAICompatibleLLM` receives wire defaults as keyword arguments** (`build_llm`), so `max_tokens`, sampling, and thinking settings reach custom and DeepSeek endpoints instead of being nested under a literal `default_params` field.
+
 ## [0.14.6] - 2026-12-15
 
 ### Changed
