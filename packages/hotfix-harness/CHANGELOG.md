@@ -1,5 +1,11 @@
 # Changelog (`hotfix-harness`)
 
+## [0.14.6] - 2026-12-15
+
+### Changed
+
+- Synchronized release `0.14.6` aligned with `hotfix-coder` (`0.14.6`) and `hotfix-studio` (`0.14.6`). No harness behavior changes.
+
 ## [0.14.5] - 2026-12-15
 
 ### Changed

@@ -1,5 +1,16 @@
 # Changelog (`hotfix-coder`)
 
+## [0.14.6] - 2026-12-15
+
+### Fixed
+
+- **Neo V7 no longer exits when the agent edits a file**: the bridge sends diff lines as strings (`"+ new"`, `"- old"`), but `DiffCard` unpacked them as `(lineno, sign, code)` tuples that only the demo fixture produced, so every live `edit` raised `ValueError` in `DiffCard.on_mount` and Textual tore down the whole app. Diff lines are now strings everywhere (bridge, demo fixture, `DiffCard`, Review modal), styled by one shared `tokens.diff_line_style`. Context and gap lines also render as muted text instead of as deletions.
+- **Jump to latest rests on the composer**: the pill's leftover one-row bottom margin is gone, so it sits directly on the text box as `test_jump_to_latest_above_composer` expects.
+
+### Added
+
+- **UI error containment (`NeoV7App._handle_exception`)**: once the screen is up, an exception inside any widget, timer, or handler is written to View Logs with its full traceback, shown as an error toast, and the widget that raised is hidden; the session, the agent's turn, and the composer keep running. Startup errors, headless runs (tests and `--shot`), and crash loops (more than 5 errors in 10 seconds) still exit as before so real breakage stays loud.
+
 ## [0.14.5] - 2026-12-15
 
 ### Changed

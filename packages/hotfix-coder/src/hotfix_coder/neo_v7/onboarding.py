@@ -26,6 +26,7 @@ from hotfix_coder.neo_v7.tokens import (
     MODE_COLORS,
     MODES,
     PALETTES,
+    diff_line_style,
     get_palette,
     gradient_text,
     lerp_hex,
@@ -1330,15 +1331,9 @@ class ReviewModal(CenteredModal):
         item = self._diffs[self._active_idx]
         text = Text()
         text.append(item["path"] + "\n\n", style="bold " + pal["paper"])
-        for line in item.get("hunks") or []:
-            if line.startswith("+"):
-                text.append(line + "\n", style=pal["diff_add_fg"] + " on " + pal["diff_add_bg"])
-            elif line.startswith("-"):
-                text.append(line + "\n", style=pal["diff_del_fg"] + " on " + pal["diff_del_bg"])
-            elif line.startswith("@@"):
-                text.append(line + "\n", style=pal["ice"])
-            else:
-                text.append(line + "\n", style=pal["muted"])
+        for raw in item.get("hunks") or []:
+            line = str(raw)
+            text.append(line + "\n", style=diff_line_style(line, pal))
         target.update(text)
 
     def on_option_list_option_highlighted(self, event):

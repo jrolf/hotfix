@@ -205,7 +205,7 @@ Screen.narrow.rail-slideover #neo-rail {
     max-width: 140;
 }
 
-/* Floats over the transcript's bottom-left, one row above the composer.
+/* Floats over the transcript's bottom-left, resting directly on the composer box.
    It is a child of #neo-stage so the stage clips it, not the dock: a negative
    offset out of #neo-dock made the whole pill invisible. The stage's child
    rule would otherwise stretch it to the full column. */
@@ -218,7 +218,7 @@ Screen.narrow.rail-slideover #neo-rail {
     max-width: 32;
     min-width: 16;
     height: 1;
-    margin: 0 0 1 0;
+    margin: 0;
     padding: 0 2;
     border: none;
     background: $neo-raised;

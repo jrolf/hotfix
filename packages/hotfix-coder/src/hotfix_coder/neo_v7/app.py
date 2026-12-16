@@ -7,13 +7,15 @@ from pathlib import Path
 import shlex
 import sys
 import time
+import traceback
 
 from rich.cells import cell_len
 from rich.text import Text
 from textual.app import App
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import ModalScreen
+from textual.screen import ModalScreen, Screen
+from textual.widget import Widget
 from textual.widgets import Button, Static
 
 from hotfix_harness.conversation.modes import canonical_mode, get_mode_spec
@@ -141,6 +143,11 @@ class NeoV7App(App):
     # Seconds Stop waits for the engine's own turn end before closing the turn locally.
     STOP_WATCHDOG_S = 5.0
 
+    # Crash-loop cutoff for ``_handle_exception``: more than this many contained UI
+    # errors inside this many seconds falls back to Textual's normal exit.
+    UI_ERROR_BURST = 5
+    UI_ERROR_WINDOW_S = 10.0
+
     # Turn-content events dropped once Stop was pressed: the person asked for silence,
     # so late deltas, tool rows, lanes, and cards from the aborting turn never render.
     # ``file_changed`` and ``usage`` still apply because those edits and costs happened.
@@ -220,6 +227,11 @@ class NeoV7App(App):
         self._settings["language"] = active_lang
         set_language(active_lang)
         super().__init__()
+        # Error containment (see ``_handle_exception``): None means "contain unless
+        # headless"; tests set True to exercise the boundary.
+        self.contain_ui_errors = None
+        self._ui_ready = False
+        self._ui_error_times = []
         self._skip_onboarding = bool(skip_onboarding)
         self._speed = float(speed)
         self._start_scenario = start_scenario
@@ -410,6 +422,8 @@ class NeoV7App(App):
             setter(self._settings["language"])
 
         self.query_one("#neo-composer", NeoComposer).focus()
+        # From here the screen is usable, so later errors are contained, not fatal.
+        self._ui_ready = True
 
         if self._start_scenario:
             self._run_starter(self._start_scenario)
@@ -624,6 +638,74 @@ class NeoV7App(App):
     def _log(self, kind, msg):
         """Append a structured log entry."""
         self._logs.append({"time": local_hhmmss_cc(), "kind": kind, "message": msg})
+
+    def _handle_exception(self, error):
+        """Contain an unhandled widget, timer, or handler error instead of exiting.
+
+        Textual routes every exception raised inside any widget's message loop, any
+        timer callback, or any event handler to ``App._handle_exception``, whose stock
+        behavior is to tear the whole app down and print a traceback. For a chat
+        interface that turns one bad paint (a card that cannot render a line) into a
+        lost session while the agent is mid-task. Here the error is written to View
+        Logs with its full traceback, an error toast names it, and the app keeps
+        running; only the widget that raised stops processing messages.
+
+        The stock exit still applies when containment would hide a real problem:
+
+        * Before the main screen is up (``_ui_ready`` is set in ``on_mount`` once the
+          composer has focus), because a broken startup cannot show a usable screen
+          anyway. First-run setup is pushed after that point, so a setup widget error
+          is contained like any other.
+        * Under headless runs (tests, ``--shot``), unless ``contain_ui_errors`` is set,
+          so test suites keep failing loudly on any rendering exception.
+        * After more than ``UI_ERROR_BURST`` errors inside ``UI_ERROR_WINDOW_S``
+          seconds, because a crash loop (a timer raising every tick) would otherwise
+          flood the screen with toasts and never stop.
+
+        This override replaces a private Textual hook; ``test_ui_error_is_contained``
+        pins the behavior so a Textual upgrade that renames the hook fails a test
+        rather than silently restoring the crash.
+        """
+        contain = self.contain_ui_errors
+        if contain is None:
+            contain = not self.is_headless
+        if not (contain and self._ui_ready):
+            super()._handle_exception(error)
+            return
+        now = time.monotonic()
+        recent = [stamp for stamp in self._ui_error_times if now - stamp < self.UI_ERROR_WINDOW_S]
+        recent.append(now)
+        self._ui_error_times = recent
+        if len(recent) > self.UI_ERROR_BURST:
+            super()._handle_exception(error)
+            return
+        trace = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+        self._log("ui_error", trace)
+        # Textual stops the raising widget's message loop for good, so it can never
+        # repaint or prune itself. Hide it rather than leave a half-drawn card behind.
+        culprit = self._widget_in_traceback(error)
+        if culprit is not None:
+            culprit.display = False
+        summary = "%s: %s" % (type(error).__name__, error)
+        self.notify(t("Error: %(detail)s", detail=summary[:200]), severity="error", timeout=8)
+
+    def _widget_in_traceback(self, error):
+        """Return the innermost non-App widget whose method appears in ``error``'s traceback.
+
+        Walks the frames from the outermost call inward and keeps the last ``self``
+        that is a Textual ``Widget`` other than a screen, which is the widget whose
+        handler raised (for example the ``DiffCard`` in ``on_mount``). The app itself
+        is never chosen because ``App`` is not a ``Widget`` subclass.
+        Returns None when the error came from app-level code such as a timer callback.
+        """
+        culprit = None
+        frame_tb = error.__traceback__
+        while frame_tb is not None:
+            owner = frame_tb.tb_frame.f_locals.get("self")
+            if isinstance(owner, Widget) and not isinstance(owner, Screen):
+                culprit = owner
+            frame_tb = frame_tb.tb_next
+        return culprit
 
     def _refresh_from_engine(self):
         """Sync ``self._state`` fields from ``self._engine.session``."""

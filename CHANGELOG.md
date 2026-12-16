@@ -2,6 +2,21 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [0.14.6] - 2026-12-15
+
+### Fixed
+
+- **Hotfix no longer closes when the agent edits a file (`hotfix-coder` 0.14.6)**: since Neo V7 became the default, every successful `edit` crashed the interface with `ValueError: too many values to unpack (expected 3)` in `DiffCard`, ending the session mid-turn. Diff lines now use one string shape from the engine bridge through the diff card, the Files rail, and the Review modal, and context and gap lines render as muted text instead of deletions.
+- **Jump to latest rests on the composer (`hotfix-coder` 0.14.6)**: the pill sits directly on the text box with no stray gap row.
+
+### Added
+
+- **Interface errors no longer end the session (`hotfix-coder` 0.14.6)**: if a widget, timer, or handler raises once the screen is up, the full traceback goes to View Logs, an error toast names it, and the broken widget is hidden while the chat, the agent's turn, and the composer keep running. Startup errors, headless runs, and crash loops still exit so real breakage stays loud.
+
+### Changed
+
+- **Synchronized workspace release (`hotfix-harness`, `hotfix-studio` 0.14.6)**: aligned package versions to `0.14.6`.
+
 ## [0.14.5] - 2026-12-15
 
 ### Changed

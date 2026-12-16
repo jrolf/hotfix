@@ -128,6 +128,190 @@ class FakeEngine:
         return "# Transcript\n\nHello"
 
 
+def test_live_edit_diff_renders_without_crashing():
+    """A real ``edit`` tool event paints a DiffCard and a Review modal from string lines.
+
+    Regression: the bridge emits diff lines as strings ("+ new"), while DiffCard used to
+    unpack ``(lineno, sign, code)`` tuples that only the demo fixture produced, so every
+    live edit raised ValueError in ``DiffCard.on_mount`` and Textual exited the app.
+    """
+    eng = FakeEngine()
+    args = {
+        "path": "src/terrain.js",
+        "edits": [{"oldText": "keep()\n/* old */\nend()", "newText": "keep()\nvar cv = 1;\nend()"}],
+    }
+
+    async def _run():
+        app = NeoV7App(engine=eng, skip_onboarding=True)
+        async with app.run_test(size=(144, 42)) as pilot:
+            await pilot.pause(0.05)
+            eng.submit("Fix the terrain")
+            eng.emit({"type": "tool_execution_start", "toolCallId": "e1", "toolName": "edit", "args": args, "hop": 0})
+            eng.emit({"type": "tool_execution_end", "toolCallId": "e1", "toolName": "edit", "args": args, "result": "ok", "hop": 0})
+            await pilot.pause(0.2)
+
+            cards = list(app.query(DiffCard))
+            assert len(cards) == 1
+            painted = str(cards[0].query_one(".neo-diff-lines").render())
+            assert "- /* old */" in painted
+            assert "+ var cv = 1;" in painted
+            assert "  keep()" in painted
+
+            app.open_review_modal("src/terrain.js")
+            await pilot.pause(0.1)
+            review = str(app.screen.query_one("#rev-diff-text").render())
+            assert "+ var cv = 1;" in review
+            assert app._exception is None
+
+    asyncio.run(_run())
+
+
+def test_demo_fixture_diff_lines_are_strings():
+    """Every scripted ``diff_line`` uses the live engine's string shape.
+
+    The tuple shape once lived only in the demo fixture, so fixture-driven tests passed
+    while every live edit crashed. Fixtures must never drift from the bridge again.
+    """
+    from hotfix_coder.neo_v7.script import SCENARIOS
+
+    seen = 0
+    for name, events in SCENARIOS.items():
+        for ev in events:
+            if ev["type"] == "diff_line":
+                assert isinstance(ev["line"], str), (name, ev)
+                seen += 1
+    assert seen > 0
+
+
+def test_bridge_emits_diff_lines_in_edit_diff_lines_shape():
+    """The bridge forwards ``edit_diff_lines`` strings unchanged: +, -, context, and gap."""
+    from hotfix_coder.neo_v7.bridge import EngineBridge
+    from hotfix_coder.rich_repl import edit_diff_lines
+
+    class StubApp:
+        def __init__(self):
+            self.events = []
+            self.logs = []
+
+        def _on_ui_event(self, ev):
+            self.events.append(ev)
+
+        def _log(self, kind, msg):
+            self.logs.append((kind, msg))
+
+    old_block = "\n".join(["a", "b", "c", "d", "e", "f", "g", "h"])
+    new_block = "\n".join(["a", "B", "c", "d", "e", "f", "G", "h"])
+    args = {
+        "path": "pkg/mod.py",
+        "edits": [
+            {"oldText": old_block, "newText": new_block},
+            {"oldText": "x = 1", "newText": "x = 2"},
+        ],
+    }
+    stub = StubApp()
+    bridge = EngineBridge(FakeEngine(), stub)
+    start = {"type": "tool_execution_start", "toolCallId": "e1", "toolName": "edit", "args": args, "hop": 0}
+    end = {"type": "tool_execution_end", "toolCallId": "e1", "toolName": "edit", "args": args, "result": "ok", "hop": 0}
+    bridge._handle_engine_event(start)
+    bridge._handle_engine_event(end)
+
+    lines = [ev["line"] for ev in stub.events if ev["type"] == "diff_line"]
+    expected = [text for _kind, text in edit_diff_lines(args)]
+    assert lines == expected
+    assert all(isinstance(line, str) for line in lines)
+    assert "+ B" in lines and "- b" in lines
+    assert "  c" in lines
+    assert "..." in lines
+    assert stub.logs == []
+
+
+def test_ui_error_is_contained():
+    """An exception inside a widget is logged and toasted, and the app keeps running.
+
+    Textual's stock ``App._handle_exception`` exits on any widget error. NeoV7App
+    overrides it once the screen is up; this pins that override so a Textual upgrade
+    that renames the hook fails here instead of silently bringing the crash back.
+    """
+    from textual.containers import Vertical
+    from textual.widgets import Static
+
+    class Exploding(Static):
+        def on_mount(self):
+            raise ValueError("too many values to unpack (expected 3)")
+
+    async def _run():
+        app = NeoV7App(engine=FakeEngine(), skip_onboarding=True)
+        async with app.run_test(size=(144, 42)) as pilot:
+            await pilot.pause(0.05)
+            app.contain_ui_errors = True
+            holder = Vertical(id="holder")
+            await app.query_one("#neo-stage").mount(holder)
+            await holder.mount(Exploding("boom"))
+            # ``pilot.pause`` waits for every widget to drain its queue, and the widget
+            # that raised never will, so plain sleeps drive the clock here.
+            await asyncio.sleep(0.1)
+
+            assert app.is_running
+            assert app._exception is None
+            errors = [entry for entry in app._logs if entry["kind"] == "ui_error"]
+            assert len(errors) == 1
+            assert "too many values to unpack" in errors[0]["message"]
+            assert app.query_one(Exploding).display is False
+
+            # Removing the turn that holds the broken widget (as Undo does) still works.
+            await asyncio.wait_for(holder.remove(), timeout=2)
+            await asyncio.sleep(0.05)
+            assert not list(app.query("#holder"))
+
+            # The composer still works after the contained error.
+            comp = app.query_one("#neo-composer", NeoComposer)
+            comp.insert("still alive")
+            await pilot.press("enter")
+            await asyncio.sleep(0.1)
+            assert app._engine.submitted[-1] == "still alive"
+
+    asyncio.run(_run())
+
+
+def test_ui_error_boundary_still_exits_headless_and_on_crash_loops():
+    """Headless runs and error bursts keep Textual's normal exit so breakage stays loud."""
+
+    def _boom(message):
+        try:
+            raise ValueError(message)
+        except ValueError as error:
+            return error
+
+    def _exit_error(coro):
+        """Run ``coro`` and return the error ``run_test`` re-raises on exit, if any."""
+        try:
+            asyncio.run(coro)
+        except ValueError as error:
+            return str(error)
+        return None
+
+    async def _headless_default():
+        app = NeoV7App(engine=FakeEngine(), skip_onboarding=True)
+        async with app.run_test(size=(144, 42)) as pilot:
+            await pilot.pause(0.05)
+            assert app.contain_ui_errors is None
+            app._handle_exception(_boom("headless"))
+
+    async def _burst():
+        app = NeoV7App(engine=FakeEngine(), skip_onboarding=True)
+        async with app.run_test(size=(144, 42)) as pilot:
+            await pilot.pause(0.05)
+            app.contain_ui_errors = True
+            for index in range(app.UI_ERROR_BURST):
+                app._handle_exception(_boom("contained %d" % index))
+            assert app._exception is None
+            app._handle_exception(_boom("one too many"))
+
+    # Textual's stock path records the error and ``run_test`` re-raises it on exit.
+    assert _exit_error(_headless_default()) == "headless"
+    assert _exit_error(_burst()) == "one too many"
+
+
 def test_engine_bridge_streaming_tools_delegation_question_and_retract():
     """EngineBridge drives tools, nested lanes, diffs, Copy Snip, question answer, and Retract."""
     eng = FakeEngine()

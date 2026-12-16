@@ -359,9 +359,11 @@ class EngineBridge:
             did = tcid or ("diff-%s" % path)
             if diff_lines:
                 self._emit_ui({"type": "diff_open", "id": did, "path": path, "added": added, "removed": removed})
-                for kind, text in diff_lines:
-                    prefix = "+" if kind == "add" else ("-" if kind == "remove" else " ")
-                    self._emit_ui({"type": "diff_line", "id": did, "line": prefix + text if not text.startswith(("+", "-", "@")) else text})
+                # ``edit_diff_lines`` already prefixes each line ("+ ", "- ", "  ", "..."),
+                # and that string is the one diff-line shape every reader accepts
+                # (``tokens.diff_line_style``).
+                for _kind, text in diff_lines:
+                    self._emit_ui({"type": "diff_line", "id": did, "line": text})
                 self._emit_ui({"type": "diff_end", "id": did})
             self._emit_ui({"type": "file_changed", "path": path, "added": added, "removed": removed})
             return

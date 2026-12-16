@@ -508,6 +508,28 @@ def get_palette(name):
     return PALETTES.get(str(name or "").strip().lower(), PALETTES["crimson"])
 
 
+def diff_line_style(line, pal):
+    """Return the Rich style for one diff line string, keyed on its first character.
+
+    Diff lines cross the whole interface as plain strings, exactly as
+    ``rich_repl.edit_diff_lines`` builds them: ``"+ new"``, ``"- old"``, ``"  context"``,
+    and ``"..."`` between hunks. The bridge emits them, ``DiffCard`` streams them, the
+    Files rail stores them, and ``ReviewModal`` paints them, so every reader must go
+    through this one helper rather than assume a richer shape. A non-string line (a
+    stray tuple from an old fixture) is coerced with ``str`` by the callers so a bad
+    line degrades to muted text instead of raising inside a widget.
+
+    Example: ``diff_line_style("+ x = 2", get_palette("crimson"))`` is the add band.
+    """
+    if line.startswith("+"):
+        return "%s on %s" % (pal["diff_add_fg"], pal["diff_add_bg"])
+    if line.startswith("-"):
+        return "%s on %s" % (pal["diff_del_fg"], pal["diff_del_bg"])
+    if line.startswith("@@"):
+        return pal["ice"]
+    return pal["muted"]
+
+
 def role_color(role):
     """Return the fixed role hue for a specialist name."""
     return ROLE_COLORS.get(str(role or "").strip().lower(), ROLE_COLORS["other"])

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hotfix-coder"
-version = "0.14.5"
+version = "0.14.6"
 description = "Terminal coding agent, Slate & Warm Paper Textual TUI, and Rich REPL powered by hotfix-harness."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -39,15 +39,15 @@ classifiers = [
     "Topic :: Terminals",
 ]
 dependencies = [
-    "hotfix-harness>=0.14.5",
-    "hotfix-studio>=0.14.5",
+    "hotfix-harness>=0.14.6",
+    "hotfix-studio>=0.14.6",
     "textual>=0.85",
     "rich>=13.7",
     "tzdata>=2024.1",
 ]
 
 [project.optional-dependencies]
-studio = ["hotfix-studio>=0.14.5"]
+studio = ["hotfix-studio>=0.14.6"]
 
 [project.urls]
 Homepage = "https://hotfixcoder.com"

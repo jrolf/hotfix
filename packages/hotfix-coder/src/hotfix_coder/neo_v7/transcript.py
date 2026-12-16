@@ -21,6 +21,7 @@ from hotfix_coder.neo_v7.tokens import (
     OUTER_PIPE_COLOR_KEY,
     STREAM_TICK_SECONDS,
     cyclic_gradient,
+    diff_line_style,
     get_palette,
     role_color,
     status_glyph,
@@ -674,7 +675,11 @@ class LaneCard(PipeFrame):
 
 
 class DiffCard(Vertical):
-    """Rounded diff card that streams lines incrementally with tinted bands."""
+    """Rounded diff card that streams lines incrementally with tinted bands.
+
+    Each hunk line is a plain string such as ``"+ new"`` or ``"- old"`` (see
+    ``tokens.diff_line_style`` for the shared contract).
+    """
 
     def __init__(self, path, added, removed, hunks=None, palette_name="crimson", turn_id=0, **kwargs):
         super().__init__(classes="neo-diff-card", **kwargs)
@@ -700,9 +705,9 @@ class DiffCard(Vertical):
         self._mounted = True
         self.restyle(self._palette_name)
 
-    def append_line(self, line_tuple):
-        """Append one streamed diff line ``(lineno, sign, code)``."""
-        self.hunks.append(line_tuple)
+    def append_line(self, line):
+        """Append one streamed diff line string such as ``"+ new"``."""
+        self.hunks.append(line)
         if self._mounted:
             self.restyle(self._palette_name)
 
@@ -724,14 +729,11 @@ class DiffCard(Vertical):
         self.query_one(".neo-diff-title", Static).update(head)
         shown = self.hunks if self._expanded else self.hunks[:8]
         lines = Text()
-        for idx, (lineno, sign, code) in enumerate(shown):
+        for idx, raw in enumerate(shown):
             if idx:
                 lines.append("\n")
-            lines.append("%4s " % lineno, style=pal["faint"])
-            if sign == "+":
-                lines.append("+ " + code, style="%s on %s" % (pal["diff_add_fg"], pal["diff_add_bg"]))
-            else:
-                lines.append("- " + code, style="%s on %s" % (pal["diff_del_fg"], pal["diff_del_bg"]))
+            line = str(raw)
+            lines.append(line, style=diff_line_style(line, pal))
         self.query_one(".neo-diff-lines", Static).update(lines)
         more_btn = self.query_one(".neo-diff-more", Button)
         if len(self.hunks) > 8:
