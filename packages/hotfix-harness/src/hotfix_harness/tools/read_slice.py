@@ -193,6 +193,7 @@ def make_read_slice_tool(runtime_ctx):
                 scratch_root=runtime_ctx.get("scratch_root"),
                 config=runtime_ctx.get("config"),
                 home_dir=runtime_ctx.get("home_dir"),
+                exclude_paths=runtime_ctx.get("exclude_paths"),
             )
             if not os.path.exists(abs_path):
                 return "Error: file not found: %s" % rel_path

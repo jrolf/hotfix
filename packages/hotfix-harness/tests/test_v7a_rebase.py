@@ -158,7 +158,7 @@ class DefaultHarnessTests(unittest.TestCase):
     """Every spelling of the built-in harness resolves to it."""
 
     def test_aliases_resolve_to_the_built_in_build(self):
-        for name in ("hfx-v7a", "HFX-V7A", "hotfix", "hfx", "default"):
+        for name in ("hfx-v7c", "HFX-V7C", "hotfix", "hfx", "default"):
             self.assertEqual(normalize_harness_id(name), "hotfix", name)
 
     def test_default_config_points_at_the_built_in_build(self):

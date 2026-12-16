@@ -1,0 +1,43 @@
+{
+  "id": "v7c_scouted_fix",
+  "tags": [
+    "coding",
+    "fix",
+    "v7c"
+  ],
+  "brief": "Fix a discount applied twice across modules. V7C expects the builder's first action to be an edit or a read of a span the scout already found.",
+  "turn_timeout_s": 300,
+  "world": {
+    "kind": "host",
+    "fixture": "double_discount"
+  },
+  "agent": {},
+  "person": {
+    "policy": "script",
+    "steps": [
+      {
+        "action": "say",
+        "text": "Checkout charges too little when a discount is set: 10% off 100 comes out to 81. Find it and fix it, and run the tests.",
+        "why": "A cross-module bug: localize first, then a builder that starts from the located span."
+      },
+      {
+        "action": "stop",
+        "reason": "goal_met",
+        "why": "One fix is the whole session."
+      }
+    ]
+  },
+  "probes": [
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests"
+      ],
+      "cwd": "workspace"
+    }
+  ]
+}

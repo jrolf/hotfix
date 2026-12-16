@@ -56,7 +56,8 @@ DEFAULT_CONFIG = {
     "history_snip_threshold_tokens": 600,
     "history_snip_side_tokens": 250,
     "zone4_lazy_ratio": 0.85,
-    "zone2_evidence_cap_tokens": 2500,
+    # V7c C1: raised from 2500 so a full scout map (up to 8 spans) usually pre-reads whole.
+    "zone2_evidence_cap_tokens": 3500,
 
     # 2. 70/30 Context Purity vs KV-Cache Governor
     "context_purity_weight": 0.70,
@@ -95,10 +96,10 @@ DEFAULT_CONFIG = {
     # Full-screen interface color theme id (see hotfix_harness/conversation/themes.py); switched live with /theme.
     "theme": "slate-paper",
     # Which Hotfix build the global ``hotfix`` launcher starts: the built-in
-    # ``hfx-v7a`` harness by default, or a build id such as ``hotfix-0.11.1``.
-    # ``latest``, ``default``, ``hotfix``, ``hfx``, and ``hfx-v7a`` all resolve
+    # ``hfx-v7c`` harness by default, or a build id such as ``hotfix-0.11.1``.
+    # ``latest``, ``default``, ``hotfix``, ``hfx``, and ``hfx-v7c`` all resolve
     # to the built-in harness. Switched live with /harness.
-    "default_harness": "hfx-v7a",
+    "default_harness": "hfx-v7c",
     "role_models": {},
     "role_reasoning_effort": {
         "strategist": "low",
@@ -150,6 +151,33 @@ DEFAULT_CONFIG = {
     "scout_preloc_wall_ratio": 0.12,
     "scout_preloc_max_tokens": 80000,
     "scout_preloc_token_ratio": 0.08,
+    # V7c scope before search and closing discipline (docs/HOTFIX_V7C_MASTER_PLAN.md).
+    # Every key below applies identically in eval and interactive sessions: V7c keeps the
+    # two profiles apart only by identity and persona.
+    #   find_wall_seconds / survey_wall_seconds: walls after which find and ls(survey=true)
+    #     return the partial answer they have, labeled as partial.
+    #   grep_broad_file_threshold: a content grep over a directory that matches more files
+    #     than this answers with per-file counts first.
+    #   survey_file_cap / survey_large_file_count: per-folder counting cap and the "large" tag.
+    #   handoff_reask_max_iterations: turns granted to an empty scout handoff's single re-ask.
+    #   scout_saturation_calls: calls without a new file path before a scout's close notice.
+    #   post_green_fuse_calls: non-mutating calls after a green check before the close notice.
+    #   scout_preloc_min_source_modules: Lane T scouts once a container holds this many
+    #     source files, whatever git says about tracked files.
+    #   recon_split_max_areas: most parallel area scouts one broad scout contract becomes.
+    "find_wall_seconds": 10,
+    "grep_broad_file_threshold": 20,
+    "survey_wall_seconds": 6,
+    "survey_file_cap": 20000,
+    "survey_large_file_count": 5000,
+    "handoff_reask_max_iterations": 2,
+    "enable_search_memo": True,
+    "scout_saturation_calls": 4,
+    "post_green_fuse_calls": 3,
+    "scout_preloc_min_source_modules": 3,
+    "enable_recon_auto_split": True,
+    "recon_split_max_areas": 4,
+    "enable_architect_locked_parallel_builders": False,
     "builder_max_scout_delegations": 2,
     "builder_max_debugger_delegations": 1,
     "enable_lane_c_multi_contract": True,
@@ -422,9 +450,9 @@ def normalize_harness_id(name):
         return "latest"
     # ``hotfix`` is the built-in install's row id. The generation slug and the
     # word ``default`` both name that same build, so a person or a config file
-    # can say "hfx-v7a", "HFX-V7A", or "default" and land on the live harness
+    # can say "hfx-v7c", "HFX-V7C", or "default" and land on the live harness
     # instead of an unknown-build error.
-    if text in ("hotfix", "hfx", "default", "hfx-v7a"):
+    if text in ("hotfix", "hfx", "default", "hfx-v7c"):
         return "hotfix"
     if text.startswith("hotfix-"):
         return text
@@ -491,7 +519,7 @@ def list_tfc_harnesses(projects_dir=None, active_root=None, home_dir=None):
 def _merge_standalone_hotfix_build(rows, active_realpath):
     """Ensure the running Hotfix install appears in harness listings for standalone installs.
 
-    The row carries the generation badge so the picker shows ``HFX-V7A``
+    The row carries the generation badge so the picker shows ``HFX-V7C``
     rather than a bare package number, and ``label`` is what any list surface
     prints. ``id`` stays ``hotfix`` because that is the pin a settings file
     stores.

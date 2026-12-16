@@ -37,6 +37,11 @@ def build_contract_item_schema(allowed_roles=None):
             "evidence_pointers": {"type": "array", "items": {"type": "string"}},
             "allowed_paths": {"type": "array", "items": {"type": "string"}},
             "acceptance_checks": {"type": "array", "items": {"type": "string"}},
+            "exclude_paths": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Folders or files the person asked to stay out of; enforced for the rest of the session.",
+            },
         },
         "required": ["task_id", "role", "objective"],
     }
@@ -116,6 +121,10 @@ def validate_task_contract(raw, default_task_id="T1", allowed_roles=None, mutati
         "allowed_paths": allowed_paths,
         "acceptance_checks": _to_str_list(raw.get("acceptance_checks")),
         "verify_recipe": str(raw.get("verify_recipe") or "").strip()[:1200],
+        # V7c: ``exclude_paths`` are enforced by the path resolver (A4); ``depends_on`` is
+        # stamped by the wave dispatcher (B3) and names the task ids of earlier waves.
+        "exclude_paths": _to_str_list(raw.get("exclude_paths")),
+        "depends_on": _to_str_list(raw.get("depends_on")),
     }
 
 

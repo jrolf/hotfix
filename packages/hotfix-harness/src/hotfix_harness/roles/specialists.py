@@ -26,6 +26,7 @@ from hotfix_harness.roles.contracts import UPWARD_VERDICT_SCHEMA, validate_and_c
 from hotfix_harness.roles.mmu_agent import MMUAgent
 from hotfix_harness.sovereignty.redact import redact_text
 from hotfix_harness.tools import SPECIALIST_ROLES, build_specialist_tools
+from hotfix_harness.tools.common import normalize_exclude_paths
 
 
 _POINTER_SPAN_RE = re.compile(r"^([^:\s]+?)(?::(\d+)(?:-(\d+))?)?$")
@@ -452,7 +453,14 @@ def _build_zone2_specialist_brief(
         calibrator=calibrator,
     )
     if hydrated:
-        sections.append("## Hydrated Evidence Slices\n" + hydrated)
+        # V7c C1: the V7A audit found builders re-searching on 19 of 22 scouted tasks even
+        # with these slices present. The header says plainly that the reading is done.
+        sections.append(
+            "## Hydrated Evidence Slices (already read for you)\n"
+            "These spans are the localization result. Do not grep or find for them again: edit "
+            "inside them directly, or read_slice just beyond an edge if you need more context.\n"
+            + hydrated
+        )
 
     role = contract["role"]
     bare = bool((config or {}).get("bare"))
@@ -802,6 +810,9 @@ def execute_specialist_loop(
         "hop": hop,
         "config": config,
         "allowed_paths": contract.get("allowed_paths"),
+        # V7c A4: folders the person excluded this session. The gateway already folded the
+        # session set into the contract; normalizing again keeps direct callers safe.
+        "exclude_paths": normalize_exclude_paths(cwd, contract.get("exclude_paths")),
         "artifact_store": artifact_store,
         "vector_index": vector_index,
         "base_tree_hash": base_tree_hash,

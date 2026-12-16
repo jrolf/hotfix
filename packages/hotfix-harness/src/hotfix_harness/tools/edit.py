@@ -342,8 +342,12 @@ def apply_edits_to_file(
     scratch_root=None,
     allow_forge_write=False,
     home_dir=None,
+    exclude_paths=None,
 ):
     """Apply validated 4-rung edits to ``path`` inside ``cwd`` (or scratch root or a forged build).
+
+    ``exclude_paths`` is the session exclusion list (V7c); a path inside it is refused with
+    ``[EXCLUDED_PATH]`` before any read or write.
 
     ``allow_forge_write`` turns on the ``@forge/<version>/`` lease, which is how a builder
     repairs an inert forged build. The lease itself refuses the running build, the forge
@@ -357,6 +361,7 @@ def apply_edits_to_file(
         scratch_root=scratch_root,
         config=config,
         home_dir=home_dir,
+        exclude_paths=exclude_paths,
         allow_forge_write=allow_forge_write,
     )
     check_path_lease(
@@ -460,6 +465,7 @@ def make_edit_tool(runtime_ctx):
                 scratch_root=runtime_ctx.get("scratch_root"),
                 allow_forge_write=True,
                 home_dir=runtime_ctx.get("home_dir"),
+                exclude_paths=runtime_ctx.get("exclude_paths"),
             )
             mut_list = runtime_ctx.get("mutated_paths")
             if isinstance(mut_list, list):

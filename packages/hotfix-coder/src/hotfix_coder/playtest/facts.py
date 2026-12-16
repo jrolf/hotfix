@@ -14,6 +14,14 @@ import json
 import os
 import re
 
+try:
+    from hotfix_harness.roles.adoption import summarize_adoption_metrics
+except ImportError:
+    # Docker playtests run an older exported harness (v5c) that predates adoption metrics.
+    def summarize_adoption_metrics(events):
+        """Return no rows: the harness under test does not emit adoption metrics."""
+        return {}
+
 
 _WRITE_PATH = re.compile(
     r"\b(wrote|written|updated|changed|saved|edited|created)\s+[`'\"]?([\w./-]+\.[A-Za-z0-9]{1,5})",
@@ -134,6 +142,26 @@ def build_facts(record):
 
     for note in record.get("notes") or []:
         add("The person noted: \"%s\"" % note)
+
+    # V7c adoption: one sentence per model that ran specialists in this session.
+    adoption = summarize_adoption_metrics(record.get("events") or [])
+    for model in sorted(adoption):
+        row = adoption[model]
+        add(
+            "Specialists on %s: %d runs, parallelism ratio %.2f, duplicate-search rate %.2f, "
+            "empty-handoff rate %.2f, refusal-retry rate %.2f, broad-search rate %.2f, "
+            "median calls before first edit %s."
+            % (
+                model,
+                row["runs"],
+                row["parallelism_ratio"],
+                row["duplicate_search_rate"],
+                row["empty_handoff_rate"],
+                row["refusal_retry_rate"],
+                row["broad_search_rate"],
+                row["median_calls_before_first_edit"],
+            )
+        )
 
     for probe in record.get("probes") or []:
         rendered = " ".join(probe.get("argv") or [])

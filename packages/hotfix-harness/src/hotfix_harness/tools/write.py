@@ -61,6 +61,7 @@ def make_write_tool(runtime_ctx):
                 scratch_root=runtime_ctx.get("scratch_root"),
                 config=runtime_ctx.get("config"),
                 home_dir=runtime_ctx.get("home_dir"),
+                exclude_paths=runtime_ctx.get("exclude_paths"),
                 allow_forge_write=True,
             )
             check_path_lease(

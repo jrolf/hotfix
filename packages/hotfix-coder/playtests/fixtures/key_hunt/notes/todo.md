@@ -1,0 +1,2 @@
+- rotate keys
+- clean up old projects

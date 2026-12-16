@@ -190,6 +190,49 @@ _CODE_RUNNER_PREFIXES = (
 
 _EXIT_CODE_RE = re.compile(r"\[exit_code=(-?\d+)\]")
 _ERROR_CODE_TAG_RE = re.compile(r"\[([A-Z][A-Z0-9_]{3,36})\]")
+
+# V7c C2: pure lookups whose answer cannot change until the tree changes. An exact repeat of
+# one of these within a turn is answered from the shared memo (docs/HOTFIX_V7C_MASTER_PLAN.md).
+SEARCH_MEMO_TOOLS = frozenset({"grep", "find", "ls", "ast_search", "repo_map", "repo_outline", "read_slice"})
+SEARCH_MEMO_MAX_ENTRIES = 400
+
+# V7c C3 / C4 / B4: one-time Zone 4 notices. Each is emitted at most once per agent, through
+# the same ``gate_notice`` channel as the V5 pacing reminder, so Zone 1 stays byte-frozen.
+SCOUT_SATURATION_NOTICE = (
+    "Scout saturation: your last %d calls surfaced no new file path. Stop searching and return "
+    "your structured map now from what you already have (tagged spans as path:start-end, "
+    "evidence pointers, and test_command if known)."
+)
+POST_GREEN_NOTICE = (
+    "Post-green fuse: a passing check already followed your last edit, and you have made %d "
+    "more non-mutating calls since. The work is verified. Write your final summary now instead "
+    "of probing further."
+)
+MISSED_PARALLELISM_NOTICE = (
+    "Missed parallelism: your last two delegations each sent one read-only specialist, one "
+    "after the other (%.0fs and %.0fs). Independent read-only contracts listed together in one "
+    "delegate_task call run in parallel; that order cost about %.0fs. Before the next "
+    "delegation, ask whether the remaining work splits into 3-5 non-overlapping pieces."
+)
+
+# V7c C4: refusal codes whose repetition on the same target is a closed route, not bad luck.
+REPEATABLE_REFUSAL_CODES = frozenset({
+    "PROTECTED_TEST_DENIED",
+    "LEASE_DENIED",
+    "RECON_REDIRECT",
+    "DRAFT_GATE_LOCKED",
+    "EXCLUDED_PATH",
+    "POLICY_DENIED",
+    "MODE_READ_ONLY",
+})
+
+# Specialist roles that never mutate source; one of these alone in a delegation is the
+# serial pattern the missed-parallelism note watches for.
+READ_ONLY_ROLES = frozenset({"scout", "researcher", "architect", "verifier"})
+
+# File-like tokens at the start of tool result lines (``src/app.py:12:...``, ``pkg/mod.py``).
+# Used only to judge whether a scout's call surfaced anything new.
+_RESULT_PATH_RE = re.compile(r"(?m)^\s*([\w@~][\w./@~-]*\.[A-Za-z0-9]{1,8})(?=[:\s-]|$)")
 _EXTERNAL_URL_RE = re.compile(
     r"https?://(?!(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]|main:|api:|event-feed:|customer:|postgres|mysql|redis|example\.com|www\.example\.com|httpbin\.org))([A-Za-z0-9._-]+)",
     re.IGNORECASE,
@@ -245,6 +288,7 @@ def extract_tool_error_code(result_text):
             "POLICY_DENIED",
             "HOOK_DENIED",
             "MODE_READ_ONLY",
+            "EXCLUDED_PATH",
         ):
             return code
     if "outside this specialist's allowed_paths lease" in head:
@@ -748,6 +792,27 @@ class MMUAgent(AGENT):
         self.substep_checkpoints = 0
         self._pending_substep_checkpoint = False
         self._last_substep_checkpoint_edit = 0
+        # V7c closing discipline and adoption metrics (docs/HOTFIX_V7C_MASTER_PLAN.md C2-C4, B4).
+        self._pending_notices = []
+        self._emitted_v7c_notices = set()
+        self._call_started = {}
+        self.memo_hits = 0
+        self.seen_result_paths = set()
+        self.calls_without_new_path = 0
+        self.last_green_step = 0
+        self.green_since_last_edit = False
+        self.post_green_calls = 0
+        self.refusal_counts = {}
+        self.refusal_retries = 0
+        self.broad_search_answers = 0
+        self.calls_before_first_edit = None
+        self.finalized_calls = 0
+        # Denominators for the per-model rates: search calls (grep/find), memo-eligible lookups
+        # (every SEARCH_MEMO_TOOLS call, hits included), and tagged refusals.
+        self.search_calls = 0
+        self.lookup_calls = 0
+        self.refusals = 0
+        self._last_single_ro_delegate = None
         self.last_frame_telemetry = {}
         self.telemetry_history = []
         self.stats = {
@@ -901,6 +966,16 @@ class MMUAgent(AGENT):
                 else self._pending_cot_notice
             )
             self._pending_cot_notice = ""
+
+        # V7c one-time notices (saturation, post-green, missed parallelism) ride the same
+        # gate_notice channel, so they reach the model in Zone 4 without touching Zone 1.
+        with self._tool_lock:
+            v7c_notices = list(self._pending_notices)
+            self._pending_notices = []
+        if v7c_notices:
+            existing_gate = str(tail.get("gate_notice") or "").strip()
+            joined = "\n".join(v7c_notices)
+            tail["gate_notice"] = (existing_gate + "\n" + joined).strip() if existing_gate else joined
 
         # One-time Zone 4 batching reminder after two consecutive single-call read-only turns.
         if (
@@ -1270,6 +1345,8 @@ class MMUAgent(AGENT):
     def _prepare_tool_execution(self, tool_name, arguments, call_id):
         """Run PolicyEngine + HookBus ``before_tool`` checks and emit ``tool_execution_start``."""
         active_args = dict(arguments) if isinstance(arguments, dict) else arguments
+        with self._tool_lock:
+            self._call_started[call_id] = time.monotonic()
 
         if self.policy_engine is not None:
             pol = self.policy_engine.evaluate(tool_name, active_args)
@@ -1448,6 +1525,16 @@ class MMUAgent(AGENT):
                 self.consecutive_readonly_steps += 1
                 self._counted_readonly_this_turn = True
 
+        result = self._apply_closing_discipline(
+            tool_name,
+            active_args,
+            call_id,
+            result,
+            err_code,
+            exit_code,
+            mutated_this_call,
+        )
+
         if callable(self.emit_event):
             self.emit_event(redact_object({
                 "type": "tool_execution_end",
@@ -1464,6 +1551,172 @@ class MMUAgent(AGENT):
             }))
         return result
 
+    def _queue_notice_once(self, key, text, event_fields=None):
+        """Queue a one-time Zone 4 notice under ``key`` and emit ``hotfix_<key>`` once."""
+        with self._tool_lock:
+            if key in self._emitted_v7c_notices:
+                return
+            self._emitted_v7c_notices.add(key)
+            self._pending_notices.append(text)
+        if callable(self.emit_event):
+            payload = {
+                "type": "hotfix_%s" % key,
+                "agent_id": self.agent_id,
+                "role": self.role_name,
+                "hop": self.hop,
+            }
+            payload.update(event_fields or {})
+            self.emit_event(payload)
+
+    def _apply_closing_discipline(self, tool_name, active_args, call_id, result, err_code, exit_code, mutated_this_call):
+        """Apply the V7c per-call mechanisms and return the (possibly annotated) result.
+
+        Runs once per finished tool call, for every profile, after the V5 counters update:
+          - C2: an edit, write, or shell call may change the tree, so the turn memo is cleared.
+          - C3 scout saturation: a scout or researcher whose last ``scout_saturation_calls``
+            calls surfaced no new file path is told once to return its map.
+          - C3 post-green fuse: a builder or debugger whose passing check followed its last
+            edit, and which then makes ``post_green_fuse_calls`` more non-mutating calls, is
+            told once to write its summary.
+          - C4 repeat refusal: the second identical refusal (same code, same target) gets a
+            closed-route sentence appended in the same answer, so no third turn is spent.
+          - B4: two consecutive single read-only delegations queue the missed-parallelism note.
+        Also keeps the adoption counters reported by ``adoption_metrics``.
+        """
+        with self._tool_lock:
+            started = self._call_started.pop(call_id, None)
+            self.finalized_calls += 1
+            if mutated_this_call and self.calls_before_first_edit is None:
+                self.calls_before_first_edit = self.finalized_calls - 1
+        elapsed_s = (time.monotonic() - started) if started is not None else 0.0
+        text = str(result or "")
+        args = active_args if isinstance(active_args, dict) else {}
+
+        if mutated_this_call or tool_name == "bash_scoped":
+            self._search_memo_invalidate()
+        if tool_name in SEARCH_MEMO_TOOLS:
+            self.lookup_calls += 1
+        if tool_name in ("grep", "find"):
+            self.search_calls += 1
+            if "[Broad search:" in text[:200] or "[Showing " in text:
+                self.broad_search_answers += 1
+
+        # C3 scout saturation: novelty is judged on file paths named in the call or its answer.
+        if self.role_name in ("scout", "researcher") and tool_name in SEARCH_MEMO_TOOLS | {"bash_scoped"}:
+            found = set(_RESULT_PATH_RE.findall(text[:6000]))
+            arg_path = str(args.get("path") or "").strip()
+            if arg_path and arg_path != ".":
+                found.add(arg_path)
+            new_paths = found - self.seen_result_paths
+            self.seen_result_paths.update(found)
+            if new_paths:
+                self.calls_without_new_path = 0
+            else:
+                self.calls_without_new_path += 1
+            limit = int(self.config.get("scout_saturation_calls", 4) or 0)
+            if limit > 0 and self.calls_without_new_path >= limit:
+                self._queue_notice_once(
+                    "scout_saturation",
+                    SCOUT_SATURATION_NOTICE % self.calls_without_new_path,
+                    {"calls_without_new_path": self.calls_without_new_path},
+                )
+
+        # C3 post-green fuse: green means an executable check exited 0 after the last edit.
+        if self.role_name in ("builder", "debugger"):
+            is_check = tool_name == "run_checks" or (
+                tool_name == "bash_scoped" and _is_executable_check(str(args.get("command") or ""))
+            )
+            # Only the first green check after an edit arms the fuse. Re-running a passing
+            # check counts toward it, because the sage_bcb_011 loop was exactly that.
+            if mutated_this_call:
+                self.green_since_last_edit = False
+                self.post_green_calls = 0
+            elif is_check and exit_code == 0 and self.has_draft() and not self.green_since_last_edit:
+                self.green_since_last_edit = True
+                self.last_green_step = int(self.stats.get("calls") or 0) + 1
+                self.post_green_calls = 0
+            elif self.green_since_last_edit:
+                self.post_green_calls += 1
+                limit = int(self.config.get("post_green_fuse_calls", 3) or 0)
+                if limit > 0 and self.post_green_calls >= limit:
+                    self._queue_notice_once(
+                        "post_green_fuse",
+                        POST_GREEN_NOTICE % self.post_green_calls,
+                        {"calls_after_green": self.post_green_calls},
+                    )
+
+        # C4 repeat refusal: the same code on the same target twice is a closed route.
+        if err_code in REPEATABLE_REFUSAL_CODES:
+            self.refusals += 1
+            target = str(args.get("path") or args.get("file_path") or args.get("command") or "")[:160]
+            refusal_key = "%s|%s" % (err_code, target)
+            count = self.refusal_counts.get(refusal_key, 0) + 1
+            self.refusal_counts[refusal_key] = count
+            if count >= 2:
+                self.refusal_retries += 1
+                if callable(self.emit_event):
+                    self.emit_event({
+                        "type": "hotfix_refusal_repeat",
+                        "agent_id": self.agent_id,
+                        "role": self.role_name,
+                        "hop": self.hop,
+                        "error_code": err_code,
+                        "count": count,
+                    })
+                result = (
+                    "%s\n\n[Closed route: this is refusal #%d of %s for the same target. Retrying it "
+                    "will be refused again. Take the alternative named above, or report the blocker "
+                    "in your summary.]" % (text, count, err_code)
+                )
+
+        # B4 missed parallelism: two single read-only delegations on consecutive tool turns.
+        if tool_name == "delegate_task" and not err_code:
+            assignments = args.get("assignments") or []
+            single_ro = (
+                int(getattr(self, "_active_turn_batch_size", 1) or 1) == 1
+                and len(assignments) == 1
+                and isinstance(assignments[0], dict)
+                and str(assignments[0].get("role") or "").lower() in READ_ONLY_ROLES
+            )
+            previous = self._last_single_ro_delegate
+            if single_ro:
+                if previous and previous["turn"] == self.tool_turns - 1:
+                    self._queue_notice_once(
+                        "missed_parallelism",
+                        MISSED_PARALLELISM_NOTICE % (previous["elapsed"], elapsed_s, min(previous["elapsed"], elapsed_s)),
+                        {"serial_cost_s": round(min(previous["elapsed"], elapsed_s), 2)},
+                    )
+                self._last_single_ro_delegate = {"turn": self.tool_turns, "elapsed": elapsed_s}
+            else:
+                self._last_single_ro_delegate = None
+        return result
+
+    def adoption_metrics(self):
+        """Return this agent's V7c adoption metrics as one plain dict.
+
+        These are the per-model numbers the V7c certification compares (master plan,
+        Measurement): how often the agent batched calls, how many lookups the memo answered,
+        how many refusals it retried, how many broad searches the tools narrowed for it, and
+        how many calls it made before its first edit (``None`` when it never edited).
+        """
+        tool_turns = int(self.tool_turns or 0)
+        return {
+            "role": self.role_name,
+            "agent_id": self.agent_id,
+            "model": self.model_id,
+            "tool_turns": tool_turns,
+            "multi_call_turns": int(self.multi_call_turns or 0),
+            "parallelism_ratio": round(float(self.multi_call_turns) / tool_turns, 4) if tool_turns else 0.0,
+            "memo_hits": self.memo_hits,
+            "search_calls": self.search_calls,
+            "lookup_calls": self.lookup_calls,
+            "refusals": self.refusals,
+            "refusal_retries": self.refusal_retries,
+            "broad_search_answers": self.broad_search_answers,
+            "calls_before_first_edit": self.calls_before_first_edit,
+            "notices": sorted(self._emitted_v7c_notices),
+        }
+
     def _execute_tool(self, tool_name, arguments, context=None):
         """Enforce PolicyEngine + HookBus and emit Studio events around tool execution."""
         call_id = (context or {}).get("call_id") or ""
@@ -1471,6 +1724,11 @@ class MMUAgent(AGENT):
         if prep["blocked"]:
             return prep["error"]
         active_args = prep["active_args"]
+
+        memo_key = self._search_memo_key(tool_name, active_args)
+        memo_hit = self._search_memo_lookup(memo_key)
+        if memo_hit is not None:
+            return self._finalize_tool_execution(tool_name, active_args, call_id, memo_hit)
 
         if tool_name == "unpack_context" and not any(t.name == "unpack_context" for t in self.tools) and self.artifact_store is not None:
             from hotfix_harness.tools.read_slice import _unpack_artifact_slice
@@ -1485,7 +1743,76 @@ class MMUAgent(AGENT):
         else:
             result = super()._execute_tool(tool_name, active_args, context=context)
 
+        self._search_memo_store(memo_key, result)
         return self._finalize_tool_execution(tool_name, active_args, call_id, result)
+
+    def _search_memo(self):
+        """Return the turn-scoped search memo dict, or ``None`` when the memo is off or absent."""
+        if not bool(self.config.get("enable_search_memo", True)):
+            return None
+        memo = self.config.get("turn_search_memo")
+        return memo if isinstance(memo, dict) else None
+
+    def _search_memo_key(self, tool_name, active_args):
+        """Return the memo key for a repeatable read-only lookup, or ``""`` for any other call.
+
+        Only pure lookups qualify (``SEARCH_MEMO_TOOLS``). The key is the tool name plus its
+        arguments serialized with sorted keys, so ``grep(pattern="X", path=".")`` and
+        ``grep(path=".", pattern="X")`` share one entry.
+        """
+        if tool_name not in SEARCH_MEMO_TOOLS or self._search_memo() is None:
+            return ""
+        try:
+            return "%s|%s" % (tool_name, json.dumps(active_args, sort_keys=True, default=str))
+        except (TypeError, ValueError):
+            return ""
+
+    def _search_memo_lookup(self, memo_key):
+        """Answer an exact repeat from the memo, labeled with who ran it first, or return ``None``."""
+        memo = self._search_memo()
+        if not memo_key or memo is None:
+            return None
+        with self._tool_lock:
+            entry = memo.get(memo_key)
+        if not entry:
+            return None
+        self.memo_hits += 1
+        first_by = entry["by"]
+        who = "you" if first_by == self.agent_id else "%s (%s)" % (entry["role"], first_by)
+        if callable(self.emit_event):
+            self.emit_event({
+                "type": "hotfix_search_memo_hit",
+                "agent_id": self.agent_id,
+                "role": self.role_name,
+                "hop": self.hop,
+                "tool": memo_key.split("|", 1)[0],
+                "first_by_role": entry["role"],
+            })
+        return (
+            "[Already located earlier this turn by %s: same call, same answer, no new search was "
+            "made. Use it and move to the next step.]\n%s" % (who, entry["result"])
+        )
+
+    def _search_memo_store(self, memo_key, result):
+        """Remember a successful lookup result for the rest of the turn (errors are not cached)."""
+        memo = self._search_memo()
+        if not memo_key or memo is None:
+            return
+        text = str(result or "")
+        if text.startswith(("Error", "[Already located")):
+            return
+        with self._tool_lock:
+            if len(memo) >= SEARCH_MEMO_MAX_ENTRIES:
+                return
+            memo[memo_key] = {"result": text, "by": self.agent_id, "role": self.role_name}
+
+    def _search_memo_invalidate(self):
+        """Forget every memo entry after the tree may have changed (edit, write, or shell)."""
+        memo = self._search_memo()
+        if memo is None:
+            return
+        with self._tool_lock:
+            memo.clear()
 
     def record_step_telemetry(self, prompt_chars, message):
         """Update calibrated token ratios, peak token compliance, cost, and emit ``hotfix_mmu_telemetry``."""

@@ -89,7 +89,9 @@ class V3bWarmSpineAndShellGuardTests(unittest.TestCase):
 
             # 1) Direct shell redirection is rejected before execution.
             res_direct = tool({"command": "echo 'hacked' >> tests/test_core.py"})
-            self.assertIn("Error: Write denied via shell", res_direct)
+            # V7c tags the refusal and names the scratch-copy replacement route.
+            self.assertIn("Error [PROTECTED_TEST_DENIED]: Write denied via shell", res_direct)
+            self.assertIn("/tmp/test_core.py", res_direct)
             with open(test_file, encoding="utf-8") as handle:
                 self.assertEqual(handle.read(), "assert True\n")
 
