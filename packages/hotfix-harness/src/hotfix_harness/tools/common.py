@@ -536,9 +536,10 @@ def check_path_lease(rel_path, allowed_paths, cwd=None, config=None):
         protected = load_protected_paths(cwd=cwd, config=cfg)
         if normalized in protected:
             raise ToolError(
-                "Write denied: %r is a protected baseline test file. Fix the implementation "
-                "under test instead of modifying existing tests; if you need a scratch test, "
-                "write a temporary script in /tmp/." % normalized
+                "[PROTECTED_TEST_DENIED] Write denied: %r is a protected baseline test file. Fix the "
+                "implementation under test instead of modifying existing tests. To try a variant of "
+                "this test, write it to write(path='@scratch/%s', ...) and run that copy."
+                % (normalized, os.path.basename(normalized))
             )
 
     if not allowed_paths:

@@ -748,6 +748,44 @@ def handle_inplace_shell_edit(command, runtime_ctx):
     )
 
 
+def mask_own_paths(cmd_str, cwd, config=None):
+    """Replace the agent's own workspace and scratch paths in ``cmd_str`` with ``.``.
+
+    The host-scan guard looks for absolute host paths such as ``/Users/`` or ``/var/folders``.
+    An agent that names its own workspace or trial scratch by absolute path (``ls
+    /Users/me/work/app``, or a ``/var/folders/...`` scratch dir) is not scanning the host,
+    but used to be refused as if it were (V7A audit false positive). This masks every
+    spelling of those roots (``abspath``, ``realpath``, and the macOS ``/private`` twin),
+    longest first so a nested root never leaves a fragment, before the guard runs. Paths
+    outside those roots are untouched, so real host scans are still refused.
+
+    >>> mask_own_paths("ls /work/app/src", "/work/app")
+    'ls ./src'
+    """
+    roots = []
+    candidates = [cwd]
+    scratch = (config or {}).get("scratch_root") if isinstance(config, dict) else None
+    if scratch:
+        candidates.append(scratch)
+    for raw in candidates:
+        if not raw:
+            continue
+        for spelled in (os.path.abspath(raw), os.path.realpath(raw)):
+            stripped = spelled.rstrip("/")
+            twins = [stripped]
+            if stripped.startswith("/private/"):
+                twins.append(stripped[len("/private"):])
+            else:
+                twins.append("/private" + stripped)
+            for twin in twins:
+                if twin and twin != "/" and twin not in roots:
+                    roots.append(twin)
+    masked = str(cmd_str or "")
+    for root in sorted(roots, key=len, reverse=True):
+        masked = masked.replace(root, ".")
+    return masked
+
+
 def calibrate_bash_command(command, cwd, config=None):
     """Pre-flight shell command governor blocking interactive hangs and catastrophic megabyte dumps.
 
@@ -783,10 +821,15 @@ def calibrate_bash_command(command, cwd, config=None):
             "Error [CALIBRATION_REFUSED]: Mutating files inside host `site-packages` or `dist-packages` "
             "is prohibited. Implement fixes strictly inside the project workspace files."
         )
-    if eval_enforced(config) and "tb_exec" not in cmd_str and _HOST_BENCHMARK_SCAN_RE.search(cmd_str):
+    if (
+        eval_enforced(config)
+        and "tb_exec" not in cmd_str
+        and _HOST_BENCHMARK_SCAN_RE.search(mask_own_paths(cmd_str, cwd, config))
+    ):
         return (
             "Error [CALIBRATION_REFUSED]: Scanning host directories outside the workspace or probing benchmark "
-            "datasets by task ID is prohibited. Inspect only the current workspace repository."
+            "datasets by task ID is prohibited. Inspect only the current workspace repository: use "
+            "ls(path='.'), find(pattern=..., path='.'), or grep(pattern=..., path='.') instead."
         )
     if (
         eval_enforced(config)
@@ -1069,9 +1112,10 @@ def make_bash_scoped_tool(runtime_ctx):
                 hit_rel = _check_shell_protected_write(clean_cmd, protected)
                 if hit_rel:
                     return (
-                        "Error: Write denied via shell: %r is a protected baseline test file. "
-                        "Fix the implementation under test instead of modifying existing tests; "
-                        "put scratch verification scripts in /tmp/." % hit_rel
+                        "Error [PROTECTED_TEST_DENIED]: Write denied via shell: %r is a protected baseline "
+                        "test file. Fix the implementation under test instead. To test a variant, copy it "
+                        "to scratch and run the copy: cp %s /tmp/%s, then run that copy."
+                        % (hit_rel, hit_rel, os.path.basename(hit_rel))
                     )
                 if protected:
                     before_hashes = _snapshot_protected_hashes(cwd, protected)
