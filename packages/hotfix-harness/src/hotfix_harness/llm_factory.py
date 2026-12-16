@@ -16,7 +16,17 @@ import time
 
 from thoughtflow import DM, EMBED, LLM, OpenAICompatibleLLM, OpenRouterLLM
 
-from hotfix_harness.config import assert_policy_safe_provider, hotfix_home, packaged_data_dir, project_hotfix_dir, project_legacy_tfc_dir, scaled_budgets
+from hotfix_harness.native_chat import AnthropicChatLLM, GeminiChatLLM, OpenAIResponsesLLM
+
+from hotfix_harness.config import (
+    assert_policy_safe_provider,
+    hotfix_home,
+    is_local_provider,
+    packaged_data_dir,
+    project_hotfix_dir,
+    project_legacy_tfc_dir,
+    scaled_budgets,
+)
 
 
 THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -166,8 +176,12 @@ class ResilientTimeoutLLM:
     the tokens from the proxy, so V4a keeps the thread-timeout abort for honest costing.
     """
 
-    def __init__(self, inner_llm, wall_timeout_s=180, max_retries=2, deadline_monotonic=None):
+    def __init__(self, inner_llm, wall_timeout_s=180, max_retries=2, deadline_monotonic=None, max_tokens_field="max_tokens"):
         self._inner = inner_llm
+        # Callers across the harness pass per-call ``max_tokens``; a provider whose compat
+        # block names another field (OpenAI's ``max_completion_tokens``) gets it renamed here,
+        # in the one wrapper every live call crosses, instead of at each call site.
+        self._max_tokens_field = str(max_tokens_field or "max_tokens")
         self._wall_timeout_s = max(15, int(wall_timeout_s or 180))
         self._max_retries = max(0, int(max_retries or 0))
         self._deadline_monotonic = float(deadline_monotonic) if deadline_monotonic is not None else None
@@ -250,6 +264,14 @@ class ResilientTimeoutLLM:
 
     def __getattr__(self, name):
         return getattr(self._inner, name)
+
+    def _rename_max_tokens(self, params):
+        """Return ``params`` with ``max_tokens`` moved to this provider's output-cap field."""
+        if self._max_tokens_field == "max_tokens" or not isinstance(params, dict) or "max_tokens" not in params:
+            return params
+        renamed = dict(params)
+        renamed[self._max_tokens_field] = renamed.pop("max_tokens")
+        return renamed
 
     def _strip_reasoning_param(self, params):
         """Remove ``reasoning`` from ``self._inner.default_params`` and ``params`` on HTTP 400 fallback."""
@@ -396,7 +418,7 @@ class ResilientTimeoutLLM:
         return self._run_with_deadline(
             "chat",
             _invoke_chat,
-            params=params,
+            params=self._rename_max_tokens(params),
         )
 
     def call(self, msg_list, params=None, **kwargs):
@@ -404,7 +426,7 @@ class ResilientTimeoutLLM:
         return self._run_with_deadline(
             "call",
             lambda p: self._inner.call(msg_list, params=p or {}, **kwargs),
-            params=params,
+            params=self._rename_max_tokens(params),
         )
 
 
@@ -466,8 +488,60 @@ def _resolve_ai_server_key_helper():
     return ""
 
 
+def merge_provider_entry(base, overlay):
+    """Return ``overlay`` layered onto ``base`` with the ``models`` lists merged by id.
+
+    Provider fields (``name``, ``baseUrl``, ``apiKey``, ``compat``...) in ``overlay`` win.
+    Models are merged rather than replaced: a model id present in both takes the overlay's
+    entry in the base's position, and new ids are appended in overlay order. This is what
+    lets a person save one extra OpenRouter model into ``~/.hotfix/models.json`` without
+    hiding every packaged OpenRouter model.
+
+    Example::
+
+        >>> merged = merge_provider_entry(
+        ...     {"name": "A", "models": [{"id": "x"}, {"id": "y"}]},
+        ...     {"name": "B", "models": [{"id": "y", "name": "Y"}, {"id": "z"}]},
+        ... )
+        >>> merged["name"], [m["id"] for m in merged["models"]]
+        ('B', ['x', 'y', 'z'])
+    """
+    if not isinstance(base, dict):
+        return dict(overlay or {})
+    if not isinstance(overlay, dict):
+        return dict(base)
+    merged = dict(base)
+    merged.update(overlay)
+
+    base_models = [m for m in (base.get("models") or []) if isinstance(m, dict)]
+    overlay_models = [m for m in (overlay.get("models") or []) if isinstance(m, dict)]
+    overlay_by_id = {}
+    for model in overlay_models:
+        overlay_by_id[str(model.get("id") or "")] = model
+
+    combined = []
+    seen = set()
+    for model in base_models:
+        model_id = str(model.get("id") or "")
+        combined.append(overlay_by_id.get(model_id, model))
+        seen.add(model_id)
+    for model in overlay_models:
+        model_id = str(model.get("id") or "")
+        if model_id not in seen:
+            combined.append(model)
+            seen.add(model_id)
+    merged["models"] = combined
+    return merged
+
+
 def load_models_catalog(home_dir=None, cwd=None):
-    """Load merged provider catalog from package data, home, and project overrides."""
+    """Load the merged provider catalog from package data, home, and project overrides.
+
+    Layers apply in order (packaged, ``<HOTFIX_HOME>``, ``<cwd>/.hotfix``, legacy
+    ``<cwd>/.tfc``). Each later layer is merged onto the earlier one per provider with
+    ``merge_provider_entry``, so user files add or override models instead of replacing
+    a provider's whole model list.
+    """
     providers = {}
     paths = [
         os.path.join(packaged_data_dir(), "models.json"),
@@ -482,7 +556,10 @@ def load_models_catalog(home_dir=None, cwd=None):
             with open(path, "r", encoding="utf-8") as handle:
                 doc = json.load(handle)
             for key, entry in (doc.get("providers") or {}).items():
-                providers[key] = entry
+                if key in providers:
+                    providers[key] = merge_provider_entry(providers[key], entry)
+                else:
+                    providers[key] = entry
         except (OSError, ValueError):
             continue
     return providers
@@ -509,19 +586,69 @@ def resolve_secret(var_name, env=None, home_dir=None):
 
     if clean_name == "AI_SERVER_API_KEY":
         return _resolve_ai_server_key()
+
+    # Imported lazily so this module keeps its import graph light; the alias table is owned
+    # by the secrets module so both lookup chains agree on GEMINI_API_KEY -> GOOGLE_API_KEY.
+    from hotfix_harness.sovereignty.secrets import SECRET_ALIASES
+
+    for alias in SECRET_ALIASES.get(clean_name, ()):
+        alias_val = resolve_secret(alias, env=env, home_dir=home_dir)
+        if alias_val:
+            return alias_val
     return ""
 
 
 
 
-def list_catalog_models(home_dir=None):
-    """Return all policy-safe models from the merged catalog as plain dicts.
+def provider_base_url(provider_id, provider_entry=None):
+    """Return the base URL for a catalog provider, applying the built-in defaults.
+
+    ``OPENROUTER_BASE_URL`` in the environment overrides the OpenRouter URL (used by test
+    proxies). ``ai-server-01`` defaults to ``http://localhost:8741/v1``. Native-API providers
+    (Anthropic, Gemini) carry their own ``baseUrl`` in the packaged catalog.
+    """
+    entry = provider_entry if isinstance(provider_entry, dict) else {}
+    base_url = entry.get("base_url") or entry.get("baseUrl") or ""
+    if provider_id == "openrouter":
+        env_or_base = os.environ.get("OPENROUTER_BASE_URL", "").strip()
+        if env_or_base:
+            return env_or_base
+        return base_url or "https://openrouter.ai/api/v1"
+    if not base_url and provider_id == "ai-server-01":
+        return "http://localhost:8741/v1"
+    return base_url
+
+
+def provider_api(provider_entry=None):
+    """Return the wire protocol of a catalog provider entry.
+
+    ``"anthropic-messages"``, ``"google-generative-ai"``, and ``"openai-responses"`` select
+    the native adapters in ``native_chat``; everything else (the default ``"openai-completions"``) speaks the
+    OpenAI-compatible chat completions protocol.
+    """
+    entry = provider_entry if isinstance(provider_entry, dict) else {}
+    return str(entry.get("api") or "openai-completions")
+
+
+def list_catalog_models(home_dir=None, config=None, cwd=None):
+    """Return every policy-safe model in the merged catalog as plain dicts, ready for a picker.
 
     Providers are ordered with ``openrouter`` first, then ``ai-server-01`` and
-    ``ai-server-mbp``, followed by any other policy-safe providers. Each item has
-    ``provider``, ``provider_name``, ``id``, ``name``, and ``reasoning`` keys.
+    ``ai-server-mbp``, followed by the rest alphabetically. ``config`` carries the person's
+    serving policy (``disallowed_local_backends`` and ``allowed_local_ports``); a model whose
+    provider, id, or base URL the policy forbids is left out, so a picker never offers a row
+    that ``set_model`` would refuse. ``cwd`` adds the project's ``.hotfix/models.json`` layer.
+
+    Each item has these keys:
+
+    - ``provider``, ``provider_name``, ``id``, ``name``, ``reasoning``
+    - ``cost``: per-million-token price dict (``input``, ``output``...), possibly empty
+    - ``contextWindow``: declared context window in tokens, or ``0`` when unknown
+    - ``base_url``: the endpoint the model is served from
+    - ``is_local``: True for local or LAN servers
+    - ``api``: the wire protocol (see ``provider_api``)
     """
-    catalog = load_models_catalog(home_dir=home_dir)
+    catalog = load_models_catalog(home_dir=home_dir, cwd=cwd)
     preferred = ("openrouter", "ai-server-01", "ai-server-mbp")
     ordered_keys = [key for key in preferred if key in catalog]
     for key in sorted(catalog.keys()):
@@ -531,14 +658,16 @@ def list_catalog_models(home_dir=None):
     items = []
     for provider_id in ordered_keys:
         entry = catalog.get(provider_id) or {}
-        base_url = entry.get("base_url") or entry.get("baseUrl")
+        base_url = provider_base_url(provider_id, entry)
         provider_name = entry.get("name") or provider_id
+        is_local = is_local_provider(provider_id, base_url)
+        api = provider_api(entry)
         for model in entry.get("models") or []:
             model_id = str(model.get("id") or "").strip()
             if not model_id:
                 continue
             try:
-                assert_policy_safe_provider(provider_id, base_url=base_url, model_id=model_id, config=None)
+                assert_policy_safe_provider(provider_id, base_url=base_url, model_id=model_id, config=config)
             except ValueError:
                 continue
             items.append({
@@ -547,8 +676,107 @@ def list_catalog_models(home_dir=None):
                 "id": model_id,
                 "name": str(model.get("name") or model_id),
                 "reasoning": bool(model.get("reasoning", False)),
+                "cost": dict(model.get("cost") or {}),
+                "contextWindow": int(model.get("contextWindow") or 0),
+                "base_url": base_url,
+                "is_local": is_local,
+                "api": api,
             })
     return items
+
+
+def save_model_connection(
+    provider_id,
+    model_id,
+    base_url="",
+    name="",
+    api_key_slot="",
+    config=None,
+    home_dir=None,
+    extra=None,
+    provider_fields=None,
+    keep_existing_fields=(),
+):
+    """Add (or update) one model under one provider in ``<HOTFIX_HOME>/models.json``.
+
+    This is the single write path behind every "add a model" flow (the Neo V7 add wizard,
+    ``hotfix setup``, and custom local servers). It is idempotent: saving the same provider
+    and model twice leaves one entry. Because ``load_models_catalog`` merges per model id, a
+    saved OpenRouter model appears beside the packaged ones rather than hiding them.
+
+    Parameters:
+      - ``provider_id``: catalog provider key (``"openrouter"``, ``"anthropic"``, ``"my-box"``).
+      - ``model_id``: the model id the provider expects on the wire.
+      - ``base_url``: endpoint for a new custom provider; left untouched when empty.
+      - ``name``: display name for the model (defaults to the id).
+      - ``api_key_slot``: secret name such as ``MY_BOX_API_KEY``; stored as ``$MY_BOX_API_KEY``.
+      - ``config``: serving policy to check before writing (``ValueError`` on a violation).
+      - ``extra``: optional dict of extra model fields (``contextWindow``, ``cost``...).
+      - ``provider_fields``: optional provider-level fields (``name``, ``api``, ``compat``...)
+        written onto the provider entry; ``save_custom_local_provider`` uses this.
+      - ``keep_existing_fields``: names in ``provider_fields`` that must not overwrite a value
+        the provider entry already has (so a hand-tuned ``compat`` block survives a re-save).
+
+    Returns the path of the file written.
+
+    Example::
+
+        >>> save_model_connection("anthropic", "claude-sonnet-5-5", name="Claude Sonnet 5.5")  # doctest: +SKIP
+        '/home/me/.hotfix/models.json'
+    """
+    prov = str(provider_id or "").strip()
+    mod = str(model_id or "").strip()
+    if not prov or not mod:
+        raise ValueError("A provider and a model id are both required.")
+    clean_url = str(base_url or "").strip().rstrip("/")
+    assert_policy_safe_provider(prov, base_url=clean_url or None, model_id=mod, config=config)
+
+    home = home_dir or hotfix_home()
+    os.makedirs(home, exist_ok=True)
+    path = os.path.join(home, "models.json")
+    doc = {}
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                doc = json.load(handle)
+        except (OSError, ValueError):
+            doc = {}
+    if not isinstance(doc, dict):
+        doc = {}
+    providers = doc.setdefault("providers", {})
+    entry = providers.setdefault(prov, {})
+    for field, value in (provider_fields or {}).items():
+        if field in keep_existing_fields and entry.get(field):
+            continue
+        entry[field] = value
+    if clean_url:
+        entry["baseUrl"] = clean_url
+        entry.setdefault("name", prov)
+    if api_key_slot:
+        entry["apiKey"] = "$" + str(api_key_slot).lstrip("$")
+
+    model_entry = {"id": mod, "name": str(name or mod)}
+    if isinstance(extra, dict):
+        model_entry.update(extra)
+    models = [m for m in (entry.get("models") or []) if isinstance(m, dict)]
+    replaced = False
+    for index, existing in enumerate(models):
+        if str(existing.get("id") or "") == mod:
+            merged = dict(existing)
+            merged.update(model_entry)
+            models[index] = merged
+            replaced = True
+            break
+    if not replaced:
+        models.append(model_entry)
+    entry["models"] = models
+
+    tmp_path = path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as handle:
+        json.dump(doc, handle, indent=2)
+        handle.write("\n")
+    os.replace(tmp_path, path)
+    return path
 
 
 def resolve_model_spec(config, role=None, provider=None, model=None, thinking=None):
@@ -580,15 +808,9 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
 
     catalog = load_models_catalog()
     provider_entry = catalog.get(chosen_provider) or {}
-    base_url = role_override.get("base_url") or provider_entry.get("base_url") or provider_entry.get("baseUrl")
-    if chosen_provider == "openrouter":
-        env_or_base = os.environ.get("OPENROUTER_BASE_URL", "").strip()
-        if env_or_base:
-            base_url = env_or_base
-        elif not base_url:
-            base_url = "https://openrouter.ai/api/v1"
-    elif not base_url and chosen_provider == "ai-server-01":
-        base_url = "http://localhost:8741/v1"
+    base_url = role_override.get("base_url") or provider_base_url(chosen_provider, provider_entry)
+    if chosen_provider == "openrouter" and os.environ.get("OPENROUTER_BASE_URL", "").strip():
+        base_url = os.environ["OPENROUTER_BASE_URL"].strip()
 
     assert_policy_safe_provider(chosen_provider, base_url=base_url, model_id=chosen_model, config=config)
 
@@ -632,6 +854,7 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
         "model": chosen_model,
         "name": model_entry.get("name") or chosen_model,
         "base_url": base_url,
+        "api": provider_api(provider_entry),
         "api_key": api_key,
         "compat": merged_compat,
         "reasoning": bool(model_entry.get("reasoning", False)),
@@ -645,9 +868,33 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
     }
 
 
+NATIVE_APIS = ("anthropic-messages", "google-generative-ai", "openai-responses")
+
+
+def _takes_effort_param(spec):
+    """True when ``spec``'s route takes thinking as a ``reasoning={"effort": ...}`` wire param.
+
+    That is OpenRouter, the native Anthropic, Gemini, and OpenAI Responses adapters (which translate effort
+    into their own thinking fields), and OpenAI-compatible providers whose compat block
+    says ``thinkingFormat: "reasoning-effort"`` (ThoughtFlow sends ``reasoning_effort``).
+    """
+    if spec.get("provider") == "openrouter" or "openrouter.ai" in str(spec.get("base_url") or ""):
+        return True
+    if spec.get("api") in NATIVE_APIS:
+        return True
+    compat = spec.get("compat") or {}
+    return compat.get("thinkingFormat") == "reasoning-effort"
+
+
 def default_call_params(spec):
-    """Build default wire parameters (max_tokens, sampling, reasoning effort) for ``spec``."""
-    params = {"max_tokens": spec["max_tokens"]}
+    """Build default wire parameters (max_tokens, sampling, reasoning effort) for ``spec``.
+
+    The output-token cap goes under ``compat.maxTokensField`` when the provider names one
+    (current OpenAI models reject ``max_tokens`` and require ``max_completion_tokens``).
+    """
+    compat = spec.get("compat") or {}
+    max_field = str(compat.get("maxTokensField") or "max_tokens")
+    params = {max_field: spec["max_tokens"]}
     params.update(spec.get("sampling_params") or {})
 
     thinking = spec.get("thinking") or "off"
@@ -655,8 +902,7 @@ def default_call_params(spec):
     mapped_thinking = level_map.get(thinking, thinking)
 
     if spec.get("reasoning"):
-        compat = spec.get("compat") or {}
-        if spec.get("provider") == "openrouter" or "openrouter.ai" in str(spec.get("base_url") or ""):
+        if _takes_effort_param(spec):
             if mapped_thinking and mapped_thinking != "off":
                 params["reasoning"] = {"effort": mapped_thinking}
         elif compat.get("thinkingFormat") == "qwen-chat-template":
@@ -689,11 +935,12 @@ def reduced_thinking_params(spec, config, task_text=""):
     """
     cfg = config or {}
     cap = int(cfg.get("ceiling_retry_max_tokens", 10240))
-    overrides = {"max_tokens": min(int(spec.get("max_tokens") or cap), cap)}
+    compat = spec.get("compat") or {}
+    max_field = str(compat.get("maxTokensField") or "max_tokens")
+    overrides = {max_field: min(int(spec.get("max_tokens") or cap), cap)}
     preserve_math = bool(cfg.get("preserve_math_reasoning", True)) and is_math_or_algo_task(task_text)
     if spec.get("reasoning") and not preserve_math:
-        compat = spec.get("compat") or {}
-        if spec.get("provider") == "openrouter" or "openrouter.ai" in str(spec.get("base_url") or ""):
+        if _takes_effort_param(spec):
             overrides["reasoning"] = {"effort": str(cfg.get("ceiling_retry_reasoning_effort", "low"))}
         elif compat.get("thinkingFormat") == "qwen-chat-template":
             overrides["chat_template_kwargs"] = {"enable_thinking": False}
@@ -725,7 +972,33 @@ def build_llm(config, role=None, provider=None, model=None, thinking=None, casse
 
     wall_timeout = int(config.get("llm_call_timeout_seconds") or 90)
     sock_timeout = max(15, wall_timeout - 10)
-    if spec["provider"] == "openrouter" and "openrouter.ai" in str(spec.get("base_url") or "https://openrouter.ai"):
+    # The provider's ``api`` picks the wire protocol: the three native adapters, OpenRouter's
+    # own client (pinned routing headers), or the generic OpenAI-compatible client.
+    if spec.get("api") == "anthropic-messages":
+        raw_llm = AnthropicChatLLM(
+            spec["model"],
+            key=spec["api_key"],
+            base_url=spec.get("base_url") or "",
+            default_params=params,
+            request_timeout=sock_timeout,
+        )
+    elif spec.get("api") == "google-generative-ai":
+        raw_llm = GeminiChatLLM(
+            spec["model"],
+            key=spec["api_key"],
+            base_url=spec.get("base_url") or "",
+            default_params=params,
+            request_timeout=sock_timeout,
+        )
+    elif spec.get("api") == "openai-responses":
+        raw_llm = OpenAIResponsesLLM(
+            spec["model"],
+            key=spec["api_key"],
+            base_url=spec.get("base_url") or "",
+            default_params=params,
+            request_timeout=sock_timeout,
+        )
+    elif spec["provider"] == "openrouter" and "openrouter.ai" in str(spec.get("base_url") or "https://openrouter.ai"):
         raw_llm = OpenRouterLLM(
             model=spec["model"],
             key=spec["api_key"],
@@ -733,14 +1006,20 @@ def build_llm(config, role=None, provider=None, model=None, thinking=None, casse
             request_timeout=sock_timeout,
         )
     else:
+        # ThoughtFlow stores constructor keyword arguments as wire defaults, so the params
+        # are spread here. Passing ``default_params=params`` would nest them under a literal
+        # "default_params" body field: OpenAI rejects that with HTTP 400 and lenient servers
+        # silently ignore it (and with it max_tokens, sampling, and thinking settings).
         raw_llm = OpenAICompatibleLLM(
-            base_url=spec["base_url"],
             model=spec["model"],
+            base_url=spec["base_url"],
             key=spec["api_key"] or "local",
-            default_params=params,
             request_timeout=sock_timeout,
+            **params,
         )
-    return ResilientTimeoutLLM(raw_llm, wall_timeout_s=wall_timeout, max_retries=2), spec
+    max_field = str((spec.get("compat") or {}).get("maxTokensField") or "max_tokens")
+    wrapped = ResilientTimeoutLLM(raw_llm, wall_timeout_s=wall_timeout, max_retries=2, max_tokens_field=max_field)
+    return wrapped, spec
 
 
 def build_dm(llm, config=None):
