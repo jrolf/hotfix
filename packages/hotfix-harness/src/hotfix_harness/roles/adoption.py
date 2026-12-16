@@ -6,7 +6,7 @@ any list of those events, from one playtest or from a whole certification run, i
 row per model with the six rates the V7c master plan compares:
 
     parallelism ratio       = multi-call turns / tool turns
-    duplicate-search rate   = search-memo hits / grep-and-find calls
+    duplicate-search rate   = search-memo hits / memo-eligible lookups (grep, find, ls, read_slice, ...)
     empty-handoff rate      = empty first handoffs / specialist runs
     refusal-retry rate      = repeated refusals / tagged refusals
     broad-search rate       = narrowed (broad or overflow) answers / grep-and-find calls
@@ -44,7 +44,7 @@ def summarize_adoption_metrics(events):
 
     >>> rows = summarize_adoption_metrics([
     ...     {"type": "hotfix_adoption_metrics", "model": "m", "tool_turns": 4,
-    ...      "multi_call_turns": 2, "search_calls": 5, "memo_hits": 1,
+    ...      "multi_call_turns": 2, "lookup_calls": 5, "memo_hits": 1,
     ...      "calls_before_first_edit": 3, "empty_handoff": False},
     ... ])
     >>> rows["m"]["parallelism_ratio"], rows["m"]["duplicate_search_rate"]
@@ -62,6 +62,7 @@ def summarize_adoption_metrics(events):
                 "tool_turns": 0,
                 "multi_call_turns": 0,
                 "search_calls": 0,
+                "lookup_calls": 0,
                 "memo_hits": 0,
                 "broad_search_answers": 0,
                 "refusals": 0,
@@ -71,7 +72,7 @@ def summarize_adoption_metrics(events):
             }
             totals[model] = row
         row["runs"] += 1
-        for key in ("tool_turns", "multi_call_turns", "search_calls", "memo_hits",
+        for key in ("tool_turns", "multi_call_turns", "search_calls", "lookup_calls", "memo_hits",
                     "broad_search_answers", "refusals", "refusal_retries"):
             row[key] += int(event.get(key) or 0)
         if event.get("empty_handoff"):
@@ -84,7 +85,7 @@ def summarize_adoption_metrics(events):
         first_edit = row.pop("first_edit_calls")
         out = dict(row)
         out["parallelism_ratio"] = _ratio(row["multi_call_turns"], row["tool_turns"])
-        out["duplicate_search_rate"] = _ratio(row["memo_hits"], row["search_calls"])
+        out["duplicate_search_rate"] = _ratio(row["memo_hits"], row["lookup_calls"] or row["search_calls"])
         out["empty_handoff_rate"] = _ratio(row["empty_handoffs"], row["runs"])
         out["refusal_retry_rate"] = _ratio(row["refusal_retries"], row["refusals"])
         out["broad_search_rate"] = _ratio(row["broad_search_answers"], row["search_calls"])

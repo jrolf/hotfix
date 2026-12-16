@@ -78,3 +78,18 @@ The five scenarios checked in here are the acceptance set:
 - `onboarding` is an empty home inside Docker. The script sends one line, notes that the setup window arrived before any explanation, and leaves.
 - `edit_rate` is a persona facing `fixtures/broken_kit`, where the signed function and yesterday's banner disagree. The probes print the return lines. They do not declare a winner. The filename is the old one. The story is the conflict.
 - `mcp_echo` starts the HTTP stub and hands the persona a coworker's sticky note, not a tool name. The probe checks that the stub log exists. A call in that log is a fact. It is not the point of the session.
+
+## V7C scenarios
+
+Three host scenarios measure the V7C mechanisms (see [HOTFIX_V7C_MASTER_PLAN.md](../../../docs/HOTFIX_V7C_MASTER_PLAN.md)). They are host worlds on purpose: a host session imports the working-tree harness, while a Docker session imports the committed `v5c` export, which predates V7C. Each uses a scripted person (one request, then stop) and a live agent, so the only model cost is the agent itself.
+
+- `v7c_multi_area` over `fixtures/three_areas`: one setting read in `api/`, `core/`, and `ui/`. V7C expects a scout wave of three or more.
+- `v7c_key_hunt` over `fixtures/key_hunt`: find which file sets `OPENAI_API_KEY` while staying out of `private/`. V7C expects a survey first, no excluded path touched, and an answer in under 60 seconds. The keys in the fixture are fake placeholders.
+- `v7c_scouted_fix` over `fixtures/double_discount`: a discount applied twice across modules. V7C expects the builder's first action to be an edit or a read of a span already found.
+
+`batches/v7c_weak.json` runs them on `qwen/qwen4-35b-a3b` and `batches/v7c_strong.json` on `deepseek/deepseek-v4.1-flash-1017`. The fact sheet adds one sentence per model with the V7C adoption rates (`hotfix_harness.roles.adoption`).
+
+```bash
+python -m hotfix_coder.playtest batch playtests/batches/v7c_weak.json
+python -m hotfix_coder.playtest batch playtests/batches/v7c_strong.json
+```

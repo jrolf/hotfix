@@ -110,6 +110,18 @@ Architect-locked parallel builders stay an experiment behind `enable_architect_l
 
 `hotfix_adoption_metrics` is emitted once per agent at close with: parallelism ratio (multi-call turns over tool turns), duplicate-search count (memo hits), search calls, empty-handoff flag, refusals and refusal retries, broad-search count (counts-first fallbacks and overflows), and calls before first edit. `roles/adoption.py` `summarize_adoption_metrics(events)` folds any event list into one row per model with the six rates (duplicate-search and broad-search rates over grep and find calls, refusal-retry rate over tagged refusals, empty-handoff rate over runs, median calls before first edit). The playtest fact sheet prints one sentence per model from it, and the certification readout uses the same function on the trial event logs. The playtest scenarios (`packages/hotfix-coder/playtests/scenarios/v7c_*.json`, host worlds so they run the working-tree harness) are multi-area research (a scout wave of three or more), a scoped key hunt with exclusions (survey first, no excluded path touched, under 60 s), and a scouted fix (the first builder action is an edit or a read of a pre-read span).
 
+### Playtest results (S7)
+
+Batches `v7c_weak` (`qwen/qwen4-35b-a3b`, the pinned eval model) and `v7c_strong` (`deepseek/deepseek-v4.1-flash-1017`, the repo's default live playtest model) ran the three host scenarios with a scripted person. Debriefs are under `HOTFIX/playtest-vault/debriefs/v7c_weak/` and `v7c_strong/`; raw events under `HOTFIX/cache/playtests/`.
+
+| Scenario | Weak model | Strong model |
+| --- | --- | --- |
+| Multi-area research | Pass: one `delegate_task` with three parallel scouts, each opening with `ls(survey=true)`; 19 s; memo hits on repeated greps. | Answered in 9 s from eight Depth 0 `read_slice` calls in one turn, with no scout wave. Fast and correct, but not the wave the scenario names. |
+| Scoped key hunt | Exclusion recorded from the person's words at turn start; `private/` never touched; 24 s. The scout opened with a plain `ls`, not a survey (fixed afterwards: a read-only role's root `ls` now surveys by default). | Pass: survey first, exclusion recorded from words and contract, `private/` never touched, 31 s. Exposed glob spellings in `exclude_paths` (`private/**`, `*.pyc`), now normalized. |
+| Scouted fix | Pass: tests green in 45 s; the builder's first read was answered by the memo from the Strategist's pre-read, then it edited. | First run died at 2.6 s on a stray `web_search` that opened the missing-key modal. Rerun passed: the builder's four opening reads were all memo hits, then the edit; the post-green fuse fired. |
+
+Two findings sit outside V7c's scope and are recorded for the next version rather than fixed here: (1) the V7A verify pipeline ran an acceptance check written as prose ("python -m unittest ... passes with all tests green") as a shell command, failed, and spent most of the strong rerun's 116 s in debugger repairs; (2) in the weak scouted fix the acceptance author re-read all seven fixture files with no memo hits, after the Strategist and builder had read them; whether the clean-room acceptance and critic stages should see the turn memo is an open question.
+
 ## 3. Slices and Gates
 
 | Slice | Scope | Gate |

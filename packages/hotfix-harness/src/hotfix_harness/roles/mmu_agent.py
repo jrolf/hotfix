@@ -721,8 +721,10 @@ class MMUAgent(AGENT):
         self.broad_search_answers = 0
         self.calls_before_first_edit = None
         self.finalized_calls = 0
-        # Denominators for the per-model rates: search calls (grep/find) and tagged refusals.
+        # Denominators for the per-model rates: search calls (grep/find), memo-eligible lookups
+        # (every SEARCH_MEMO_TOOLS call, hits included), and tagged refusals.
         self.search_calls = 0
+        self.lookup_calls = 0
         self.refusals = 0
         self._last_single_ro_delegate = None
         self.last_frame_telemetry = {}
@@ -1434,6 +1436,8 @@ class MMUAgent(AGENT):
 
         if mutated_this_call or tool_name == "bash_scoped":
             self._search_memo_invalidate()
+        if tool_name in SEARCH_MEMO_TOOLS:
+            self.lookup_calls += 1
         if tool_name in ("grep", "find"):
             self.search_calls += 1
             if "[Broad search:" in text[:200] or "[Showing " in text:
@@ -1547,6 +1551,7 @@ class MMUAgent(AGENT):
             "parallelism_ratio": round(float(self.multi_call_turns) / tool_turns, 4) if tool_turns else 0.0,
             "memo_hits": self.memo_hits,
             "search_calls": self.search_calls,
+            "lookup_calls": self.lookup_calls,
             "refusals": self.refusals,
             "refusal_retries": self.refusal_retries,
             "broad_search_answers": self.broad_search_answers,
