@@ -2,9 +2,20 @@
 
 Engineering design specifications, empirical `SAGE` benchmark forensics, and the `Hotfix V5` (`0.6.0`) roadmap for [`jrolf/hotfix`](../README.md).
 
+## Harness generations
+
+The built-in harness that every new install runs is **`HFX-V7A`** (`hfx-v7a`), the generation with the clearest certified results on `SAGE-50-V1` and in interactive use. `tests/test_v7a_pinned_defaults.py` in `hotfix-harness` fails if its identity, output ceilings, or circuit breakers drift.
+
+Later generations do not land on `develop` as edits to the shared harness. Each one lives on its own branch until it is certified against V7A:
+
+- `v7b` - V7B (critic and ceiling unblock). Never passed certification. Parked.
+- `v7c` - V7C (scope and acceleration discipline), including its merge onto the 0.14.x line. Parked, not yet certified.
+
+The production goal is to ship generations side by side, each in its own folder, with V7A as the default and a newer generation selectable or promoted to default only after it beats V7A on the eval. The existing version forge (`hotfix_harness/ext/version_forge.py`, which clones a harness into `~/.hotfix/versions/hotfix-<id>` and switches sessions with `default_harness`) is the natural base for that. It is follow-up work and is not built yet.
+
 ## Active Roadmap and Empirical Forensics
 
-- [`HOTFIX_V7B_MASTER_PLAN.md`](HOTFIX_V7B_MASTER_PLAN.md) - **V7b (`HFX-V7B` / `hfx-v7b`, `0.15.0` pending certification) subtractive and critic/ceiling unblock**: raises `completion_critic` synthesis ceiling (`2048 -> 8192`) and turns (`2 -> 4`) while routing failing probe runs to repair, raises `builder`/`debugger` output ceiling (`10240 -> 32768`) clamped to model `maxTokens`, removes the Lane A `deterministic_only` warm-repair bounce, turns off `DRAFT_GATE_LOCKED` and `RECON_REDIRECT` by default, and fixes `bash_scoped.py` false positives plus per-trial `MPLCONFIGDIR`.
+- [`HOTFIX_V7B_MASTER_PLAN.md`](HOTFIX_V7B_MASTER_PLAN.md) - **V7b (`HFX-V7B` / `hfx-v7b`) [PARKED on branch `v7b`, not in production]** subtractive and critic/ceiling unblock**: raises `completion_critic` synthesis ceiling (`2048 -> 8192`) and turns (`2 -> 4`) while routing failing probe runs to repair, raises `builder`/`debugger` output ceiling (`10240 -> 32768`) clamped to model `maxTokens`, removes the Lane A `deterministic_only` warm-repair bounce, turns off `DRAFT_GATE_LOCKED` and `RECON_REDIRECT` by default, and fixes `bash_scoped.py` false positives plus per-trial `MPLCONFIGDIR`.
 - [`HOTFIX_V7A_MASTER_PLAN.md`](HOTFIX_V7A_MASTER_PLAN.md) - **V7a (`HFX-V7A` / `hfx-v7a`, `0.12.0`) clean rebase onto V5e and full Hotfix Coder + Harness unblock**: permanently retires V6a, rebases onto frozen `hotfix-v5e` + `hotfix-coder` IDE seams, makes `HFX-V7A` the default harness and canonical identity across CLI/TUI/Strategist, adds native Streamable HTTP MCP + direct Depth-0 `mcp_call`/`read_slice`/`web_search`/`web_fetch`/`set_workspace` (`/cd`), makes Brave Search plus Jina Reader the first-choice web stack with a one-step masked key prompt, fixes Cursor `${env:VAR}` / `${userHome}` import + masked `KeyEditModal`, unlocks `@forge/<version>/` self-evolution leases while blocking zero-diff empty fork activation, isolates `$HOME` launches, and preserves assistant prose across suspended turns.
 - [`HOTFIX_V5E_MASTER_PLAN.md`](HOTFIX_V5E_MASTER_PLAN.md) - **V5e (`hfx-v5e`, `0.11.0`) grounded-scout and toolchain-block V5 variant** (base snapshot for `HFX-V7A`). Readout: [`V5E_CERTIFICATION_READOUT.md`](V5E_CERTIFICATION_READOUT.md).
 - [`HOTFIX_V6A_MASTER_PLAN.md`](HOTFIX_V6A_MASTER_PLAN.md) - **V6a (`0.10.0`) [ABANDONED / RETIRED]**: experimental `DECIDE` beat spine retired after interactive postmortem (`STATE: {}` drop and Hop-0 delegation paralysis); skipped in favor of `HFX-V7A` on the V5e base. Historical readout: [`V6A_CERTIFICATION_READOUT.md`](V6A_CERTIFICATION_READOUT.md).

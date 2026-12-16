@@ -13,6 +13,7 @@
 
 ### Changed
 
+- **Certified V7A behavior restored**: V7B S1 (`completion_critic` ceiling and turns, failing probes routed to repair), S2 (`role_max_output_tokens` for `builder` and `debugger` at 32768, clamped to the model's `maxTokens`), and S5 (`_mask_own_paths` before the host-scan guard, per-trial `MPLCONFIGDIR`) are reverted. `role_max_output_tokens` is back to `builder` 10240, `debugger` 10240, `verifier` 4096. `tests/test_v7a_pinned_defaults.py` pins the identity, these ceilings, and the draft gate and recon redirect defaults. V7B lives on branch `v7b`.
 - **Catalog layers merge per model**: a user or project `models.json` adds or overrides individual models instead of replacing a provider's whole list. `list_catalog_models` returns rich, policy-filtered rows (name, cost, context window, base URL, `is_local`, `api`).
 - **`parse_model_target` precedence**: a known provider prefix wins, then an exact id on the current provider, then a bare id stays on a local server, then a single catalog owner, then a vendor slug from a local server goes to OpenRouter. `qwen4` no longer jumps to vLLM and `default` no longer leaves the cloud.
 - **`set_model` checks the resolved base URL**, so `allowed_local_ports` applies to a switch exactly as it does to the listing.
