@@ -380,7 +380,7 @@ class HomeDirectoryIsolationTests(unittest.TestCase):
 
 
 class ZoneTwoSessionLineTests(unittest.TestCase):
-    """Zone 2 states the session honestly instead of printing a router label."""
+    """Zone 2 states the session as it is instead of printing a router label."""
 
     def test_session_line_names_the_mode_and_the_workspace_kind(self):
         with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryDirectory() as home:

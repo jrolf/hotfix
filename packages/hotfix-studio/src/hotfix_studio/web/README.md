@@ -7,4 +7,4 @@ Zero-build-step ES module UI shipped inside the Python wheel under `hotfix_studi
 - [`app.js`](app.js): Bootstrap, SSE frame reader, REST calls with `X-Hotfix-Token`, chat rendering, editor commands, and the diff scrubber.
 - [`surface.js`](surface.js): Markdown, "You said" chips, prose-versus-proof cards, and trace-group summaries. No DOM and no network.
 - [`editor.js`](editor.js): Multi-tab buffer. Uses [`vendor/codemirror.js`](vendor/codemirror.js) when that bundle loads, and a textarea when it does not.
-- [`reducer.js`](reducer.js): Pure side-effect-free agent view reducer (handles `hotfix_*` and `tfc_*` harness events, decisions, plans, turn results, failures, and harness switches). Unit-tested from Python via `node` when available.
+- [`reducer.js`](reducer.js): Pure agent view reducer with no side effects (handles `hotfix_*` and `tfc_*` harness events, decisions, plans, turn results, failures, and harness switches). Unit-tested from Python via `node` when available.

@@ -152,7 +152,7 @@ Add one scripted scenario `playtests/scenarios/draft_visible.json`. It types, th
 
 After those are green, run one live scenario already in the catalog, `send-and-tidy` or `first-run`, at its existing cap, one container, the same model pins, no local server. Read the debrief for one question: did the notes refer to words that were in the viewport, and did a send submit only the draft. That session is a check of the instrument. It is not a grade of the interface, and it is not a rerun of the ten.
 
-## 6. How we know the engine is honest
+## 6. How we know the engine is accurate
 
 The scripted session is the gate. The viewport contains the draft line. The persona payload contains that line. Send does not glue. A header opens by its visible text. A log-only error is labeled log-only. `question_card` still passes.
 

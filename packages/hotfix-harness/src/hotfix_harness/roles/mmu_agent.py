@@ -31,6 +31,7 @@ from hotfix_harness.llm_factory import (
     reduced_thinking_params,
 )
 from hotfix_harness.mmu.compiler import compile_four_zone_frame, prepare_wire_messages
+from hotfix_harness.speech import SpeechGate, scrub
 from hotfix_harness.mmu.epoch import run_epoch_rollover
 from hotfix_harness.mmu.tokens import default_calibrator
 from hotfix_harness.roles.draft_gate import (
@@ -554,6 +555,12 @@ class _MMUChatProxy:
         agent = self._agent
         final_msg = None
         stream_chunks = []
+        # Interactive Hop 0 speech is the only stream that a person reads as Hotfix.
+        # The gate holds a split word so ``honest`` + ``ly`` is judged as one token.
+        # Thinking stays raw. Eval and specialists never build a gate.
+        spoken_gate = None
+        if on_text is None and agent._is_interactive_strategist():
+            spoken_gate = SpeechGate()
         if use_stream and callable(agent.emit_event):
             def _handle_stream_ev(ev):
                 nonlocal final_msg
@@ -569,14 +576,18 @@ class _MMUChatProxy:
                 if kind == "text_delta" and ev.get("delta"):
                     stream_chunks.append(str(ev["delta"]))
                     agent.last_partial_stream_text = "".join(stream_chunks)[-1600:]
-                    agent.emit_event({
-                        "type": "message_update",
-                        "agent_id": agent.agent_id,
-                        "role": agent.role_name,
-                        "hop": agent.hop,
-                        "delta": ev["delta"],
-                        "channel": "text",
-                    })
+                    piece = ev["delta"]
+                    if spoken_gate is not None:
+                        piece = spoken_gate.feed(piece)
+                    if piece:
+                        agent.emit_event({
+                            "type": "message_update",
+                            "agent_id": agent.agent_id,
+                            "role": agent.role_name,
+                            "hop": agent.hop,
+                            "delta": piece,
+                            "channel": "text",
+                        })
                 elif kind == "reasoning_delta" and ev.get("delta"):
                     stream_chunks.append(str(ev["delta"]))
                     agent.last_partial_stream_text = "".join(stream_chunks)[-1600:]
@@ -615,6 +626,20 @@ class _MMUChatProxy:
                             _handle_stream_ev(ev)
             except TypeError:
                 final_msg = self._base.chat(messages, tools=tools, params=params)
+            finally:
+                # The last letters of a reply may still be a held word. Emit them
+                # before the call returns, or a trailing ``honestly`` never leaves the gate.
+                if spoken_gate is not None and callable(agent.emit_event):
+                    tail = spoken_gate.finish()
+                    if tail:
+                        agent.emit_event({
+                            "type": "message_update",
+                            "agent_id": agent.agent_id,
+                            "role": agent.role_name,
+                            "hop": agent.hop,
+                            "delta": tail,
+                            "channel": "text",
+                        })
         else:
             try:
                 final_msg = self._base.chat(messages, tools=tools, params=params, cancel=cancel_ev)
@@ -629,10 +654,18 @@ class _MMUChatProxy:
         if not isinstance(final_msg, dict):
             agent.last_finish_reason = "stop"
             agent.last_had_tool_calls = False
-            return {"role": "assistant", "content": str(final_msg or ""), "tool_calls": [], "finish_reason": "stop", "usage": None}
+            content = str(final_msg or "")
+            if agent._is_interactive_strategist():
+                content = scrub(content)
+            return {"role": "assistant", "content": content, "tool_calls": [], "finish_reason": "stop", "usage": None}
 
         agent.last_finish_reason = str(final_msg.get("finish_reason") or "").strip().lower()
         agent.last_had_tool_calls = bool(final_msg.get("tool_calls"))
+        # The stored reply is what a resumed session shows, so it has to match the
+        # stream. Tool-call arguments are a different field and stay untouched.
+        if agent._is_interactive_strategist() and isinstance(final_msg.get("content"), str):
+            final_msg = dict(final_msg)
+            final_msg["content"] = scrub(final_msg.get("content") or "")
 
         # Guard against truncated tool calls when finish_reason == 'length'.
         if agent.last_finish_reason == "length" and final_msg.get("tool_calls"):
@@ -1841,8 +1874,11 @@ class MMUAgent(AGENT):
             params["max_tokens"] = STEER_REPLY_MAX_TOKENS
 
         held = {"buffer": "", "released": False}
+        # The side reply is speech. Same gate as the main reply, including a word
+        # that arrives split across deltas.
+        steer_gate = SpeechGate()
 
-        def _emit_text(delta):
+        def _emit_steer(delta):
             if callable(self.emit_event) and delta:
                 self.emit_event({
                     "type": "message_update",
@@ -1852,6 +1888,9 @@ class MMUAgent(AGENT):
                     "delta": delta,
                     "channel": "steer",
                 })
+
+        def _emit_text(delta):
+            _emit_steer(steer_gate.feed(delta))
 
         def _on_text(delta):
             # Hold text until the first line is complete, so the decision line never shows.
@@ -1899,6 +1938,8 @@ class MMUAgent(AGENT):
             reply_text = STEER_REPLY_FALLBACK
             if not held["released"] or not held["buffer"].strip():
                 _emit_text(reply_text)
+        _emit_steer(steer_gate.finish())
+        reply_text = scrub(reply_text)
         exchange = {"steers": list(steers), "reply": reply_text, "decision": decision}
         if callable(self.emit_event):
             self.emit_event({"type": "hotfix_steer_reply", "text": reply_text, "decision": decision, "steers": list(steers)})

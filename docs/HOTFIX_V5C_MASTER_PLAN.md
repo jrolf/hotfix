@@ -10,7 +10,7 @@ V5c should make three changes of substance and a set of repairs.
 
 1. Treat tokens, not wall time, as the binding budget, and spend them on edits. In V5a, 19 of 50 trials ended at the build-stage token cap, and on repository tasks 41% of all tokens were spent before the first edit. A scout whose context is thrown away is the cheapest way to buy that share back, which makes delegation an economy measure and not only a quality one.
 2. Make verification carry information. The V5a critic said "passed" on 14 trials that failed and 8 that passed, so its green light predicted a pass 36% of the time against a 34% base rate. The V5b critic is better only when it says "failed" (3 of 3 correct) and its repairs converted none of those three.
-3. Freeze the build and close the sandbox. Neither V5a nor V5b was committed, the V5b cell was assembled across four launches while harness source was being edited, and one V5b trial downloaded the SciCode dataset into `/tmp` looking for its own tests.
+3. Lock the build and close the sandbox. Neither V5a nor V5b was committed, the V5b cell was assembled across four launches while harness source was being edited, and one V5b trial downloaded the SciCode dataset into `/tmp` looking for its own tests.
 
 The repairs are specific defects in V5b mechanisms, listed in section 3, each small.
 
@@ -306,7 +306,7 @@ All cells follow the SAGE protocol: `SAGE-50-V1` only, `qwen/qwen4-35b-a3b` pinn
 | 3 | Done | Recon governor normalization, no-op `cd` strip, unscoped recursive shell `grep` rewrite, in-place `sed`/`perl` redirect to `edit`, `read_slice` dedup, one-time batching reminder, tighter Lane B draft gate. |
 | 4 | Done | Lanes A/B/C/T with route/readiness events, structured Scout map + JSON synthesis turn, narrowed package leases with one widening, builder Delegation Rule 12, bare-mode skill bullets, per-builder delegation caps. Spot-check on `v5c_slice4_docker26`: `19/20` (`95%`) Lane B narrowed leases; Docker pre-edit token share `17.8%`. |
 | 5 | Done | Lane B reproduce-first, dormant acceptance author behind `enable_acceptance_author=False`, failure-typed repair (warm builder vs fresh debugger), repair rollback on lowered passes. Debugger also receives `write` so full-file repairs are possible. |
-| 6 | Done | Child process-group memory watchdog (`shell_memory_watchdog_mb=2800`, `Error [MEMORY_WATCHDOG]`, exit `137`). SciCode verified-substep epoch checkpoint behind `enable_scicode_substep_checkpoint=False` (opt-in A/B; default preserves prefix cache). Per-session `TokenCalibrator` so interactive Zone 1 freeze is not poisoned by concurrent eval EMA updates. |
+| 6 | Done | Child process-group memory watchdog (`shell_memory_watchdog_mb=2800`, `Error [MEMORY_WATCHDOG]`, exit `137`). SciCode verified-substep epoch checkpoint behind `enable_scicode_substep_checkpoint=False` (opt-in A/B; default preserves prefix cache). Per-session `TokenCalibrator` so interactive Zone 1 lock is not poisoned by concurrent eval EMA updates. |
 | 7 | Done (primary model only) | Frozen `hfx-v5c` build certified on `SAGE-50-V1` / `sage50_v2` / `qwen/qwen4-35b-a3b`: AP 41.75, 17/50 pass, 50/50 artifacts, $0.669. R2 and five-model cells deferred by request. Comparison: eval-vault cell reports `PRIMARY_MODEL_COMPARISON.md`. |
 
 Slices 1 to 6 are complete in code and unit tests. Slice 7 is the only remaining work.

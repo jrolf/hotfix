@@ -173,7 +173,7 @@ class ResilientTimeoutLLM:
     not cancelled upstream. The worker thread keeps the non-streaming request open, the
     provider finishes generating, and the HARNESS TelemetryProxy records the full tokens.
     A streaming cancel does not stop generation on the pinned route either, and it hides
-    the tokens from the proxy, so V4a keeps the thread-timeout abort for honest costing.
+    the tokens from the proxy, so V4a keeps the thread-timeout abort for accurate costing.
     """
 
     def __init__(self, inner_llm, wall_timeout_s=180, max_retries=2, deadline_monotonic=None, max_tokens_field="max_tokens"):

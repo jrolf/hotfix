@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Speech blacklist (`speech.py`)**: interactive Hop 0 text, steer replies, question cards, next-step chips, and saved plans are scanned before they are shown or stored. A banned spelling inside a longer token is still a hit. Fenced and inline code are copied through. Eval, thinking, and specialist lanes are not scanned.
 - **Native provider adapters (`native_chat.py`)**: `AnthropicChatLLM` (Messages API), `GeminiChatLLM` (`generateContent`), and `OpenAIResponsesLLM` (Responses API) implement ThoughtFlow's `chat()` contract, including streaming, tool calls, Stop, retryable errors, and usage pricing. Each keeps the provider's signed reasoning (thinking blocks, thought signatures, encrypted reasoning items) per tool-call id and replays it inside a tool loop. Claude 5.x uses adaptive thinking with a readable summary and falls back to budget thinking on a 400; Gemini uses `thinkingLevel` (3+) or `thinkingBudget` (2.x); OpenAI uses `reasoning.effort` with `store: false`.
 - **Direct cloud providers in the catalog**: `anthropic`, `google`, `openai`, and `deepseek`, with credential slots (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY` with a `GOOGLE_API_KEY` alias, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`). `build_llm` dispatches on the provider's `api` field.
 - **`SessionEngine.current_model()`**: one plain dict (provider, model, display name, provider name, base URL, `is_local`) that every client renders; `model_changed` events now carry it under `current`.
@@ -43,7 +44,7 @@
 
 ### Changed
 
-- **Live steering and honest next-step chips**: interactive strategist sessions poll the steering queue while specialists or tools run and stream a side reply on the `steer` channel (`hotfix_steer_reply`), optionally recalling running specialists so the strategist can replan. `SessionEngine.declare_client_capabilities` gates `suggest_next_steps` so only chip-capable clients receive it, calling it alongside a reply ends the turn without a filler call, and `note_next_steps_shown` logs `hotfix_next_steps_shown`. `eval` profile and `HFX-V7A` generation are unchanged.
+- **Live steering and true next-step chips**: interactive strategist sessions poll the steering queue while specialists or tools run and stream a side reply on the `steer` channel (`hotfix_steer_reply`), optionally recalling running specialists so the strategist can replan. `SessionEngine.declare_client_capabilities` gates `suggest_next_steps` so only chip-capable clients receive it, calling it alongside a reply ends the turn without a filler call, and `note_next_steps_shown` logs `hotfix_next_steps_shown`. `eval` profile and `HFX-V7A` generation are unchanged.
 
 ## [0.14.2] - 2026-12-11
 

@@ -58,7 +58,7 @@ Phase 1 turned both gates off. Lane B builders ignored the soft pacing reminder,
 | **S3** | Keep the Lane A `lane_a_requires_behavioral_evidence` bounce. Phase 1 removed it and `qwen3.8-27b` lost its edge-case repair hop. | Full harness + coder suites green. |
 | **S4** | Keep `enable_executor_draft_gate=True` and `bash_recon_max_consecutive=2`. Phase 1 turned both off and Lane B exited with empty diffs. | Full harness + coder suites green. |
 | **S5** | Null-redirect and own-workspace-path false-positive fixes + `MPLCONFIGDIR` (`tests/test_v7b_shell_guards.py`). | Full harness + coder suites green. |
-| **S6** | Freeze `hotfix-v7b`, wire `hfx-v7b` adapter, certify 5x50 `SAGE-50-V1` vs V7A, write `V7B_CERTIFICATION_READOUT.md`, and bump identity to `HFX-V7B` (`0.15.0`) only if hard, protection, and outcome gates pass. | `250/250` trials, `0` `memory_killed`, `0` answer-key flags, `>=52/110` SWE passes (no model `>-2` vs V7A), `>=79/250` total passes, `>=39.78` mean AP. |
+| **S6** | Lock `hotfix-v7b`, wire `hfx-v7b` adapter, certify 5x50 `SAGE-50-V1` vs V7A, write `V7B_CERTIFICATION_READOUT.md`, and bump identity to `HFX-V7B` (`0.15.0`) only if hard, protection, and outcome gates pass. | `250/250` trials, `0` `memory_killed`, `0` answer-key flags, `>=52/110` SWE passes (no model `>-2` vs V7A), `>=79/250` total passes, `>=39.78` mean AP. |
 
 ## 4. Deferred, With Reasons
 

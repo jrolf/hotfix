@@ -2599,7 +2599,7 @@ class NeoV7App(App):
         the live row's Stop link reads "Stopping..." at once, late turn content is dropped
         (``LATE_EVENT_KINDS``), and if the engine's own turn end has not arrived after
         ``STOP_WATCHDOG_S`` seconds the turn is closed locally as Stopped and the
-        composer is freed. The engine's late turn end is then ignored.
+        composer is cleared. The engine's late turn end is then ignored.
         """
         if self._engine is not None and self._engine.is_running():
             if self._stopping_tid is not None:
