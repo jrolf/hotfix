@@ -114,9 +114,9 @@ DEFAULT_CONFIG = {
         "scout": 4096,
         "researcher": 4096,
         "architect": 8192,
-        "builder": 32768,
-        "debugger": 32768,
-        "verifier": 8192,
+        "builder": 10240,
+        "debugger": 10240,
+        "verifier": 4096,
     },
     "mcp_direct_budget_tokens": 4000,
 
@@ -137,10 +137,11 @@ DEFAULT_CONFIG = {
     "hard_draft_wall_ratio": 0.50,
     "pacing_reminder_turns": 8,
     "pacing_reminder_budget_ratio": 0.20,
-    # V7b keeps these V7a circuit breakers. The first certification slice turned them
-    # off and Lane B builders spent the whole budget on read-only shell calls, then
-    # exited with an empty diff (zero_diff 2/26 -> 13/26 on ergo-1.0, 2/24 -> 11/24
-    # on deepseek-v4.1-flash). The soft pacing reminder did not replace the hard stop.
+    # V7a circuit breakers, pinned by test_v7a_pinned_defaults.py. An experiment that
+    # turned them off saw Lane B builders spend the whole budget on read-only shell
+    # calls, then exit with an empty diff (zero_diff 2/26 -> 13/26 on ergo-1.0,
+    # 2/24 -> 11/24 on deepseek-v4.1-flash). The soft pacing reminder does not replace
+    # the hard stop.
     "bash_recon_max_consecutive": 2,
     "enable_executor_draft_gate": True,
     "enable_scout_prelocalization": True,

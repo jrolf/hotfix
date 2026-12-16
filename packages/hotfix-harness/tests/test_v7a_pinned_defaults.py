@@ -1,23 +1,42 @@
-"""Unit tests for Hotfix V7b Slice S4 (draft gate and recon redirect kept on)."""
+"""Pin the certified V7A harness defaults that ship to new installs.
+
+V7A is the built-in harness generation until another generation beats it on
+SAGE-50-V1. The V7B experiment (parked on branch ``v7b``) raised output ceilings
+and turned these gates off; these tests fail if any of that leaks back into the
+default configuration.
+"""
 
 import os
 import tempfile
 import unittest
 
+from hotfix_harness import HARNESS_GENERATION, HARNESS_ID
 from hotfix_harness.config import DEFAULT_CONFIG, load_config
 from hotfix_harness.roles.draft_gate import check_executor_draft_gate
 from hotfix_harness.tools.bash_scoped import make_bash_scoped_tool
 
 
-class TestV7bSlice4GatesStayOn(unittest.TestCase):
-    """Verify DRAFT_GATE_LOCKED and RECON_REDIRECT stay on under the V7b defaults.
+class TestV7aPinnedDefaults(unittest.TestCase):
+    """Verify the identity, output ceilings, and circuit breakers match certified V7A."""
 
-    Phase 1 turned both off. Lane B builders then read and ran shell until the
-    budget ended and left an empty diff. These defaults are the circuit breaker.
-    """
+    def test_identity_is_v7a(self):
+        """The built-in generation reports itself as V7A."""
+        self.assertEqual(HARNESS_GENERATION, "HFX-V7A")
+        self.assertEqual(HARNESS_ID, "hfx-v7a")
+
+    def test_role_output_ceilings_match_v7a(self):
+        """Builder and debugger stay at 10240 tokens and the verifier at 4096 (V7B raised them)."""
+        ceilings = DEFAULT_CONFIG["role_max_output_tokens"]
+        self.assertEqual(ceilings["builder"], 10240)
+        self.assertEqual(ceilings["debugger"], 10240)
+        self.assertEqual(ceilings["verifier"], 4096)
 
     def test_default_config_enforces_draft_gate_and_recon_redirect(self):
-        """Lane B draft cap and the third consecutive recon shell call both block."""
+        """Lane B draft cap and the third consecutive recon shell call both block.
+
+        An experiment that turned both off saw Lane B builders read and run shell
+        until the budget ended and leave an empty diff. These are the circuit breaker.
+        """
         self.assertTrue(DEFAULT_CONFIG["enable_executor_draft_gate"])
         self.assertEqual(DEFAULT_CONFIG["bash_recon_max_consecutive"], 2)
 

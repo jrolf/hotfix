@@ -227,7 +227,6 @@ class TestV5bForensicFixes(unittest.TestCase):
             {
                 "profile": "eval",
                 "eval_enforcement": True,
-                "enable_executor_draft_gate": True,
                 "hard_draft_max_turns": 2,
                 "require_green_closure": False,
             },
@@ -269,10 +268,7 @@ class TestV5bForensicFixes(unittest.TestCase):
                 h.write("x = 1\ny = 2\n")
             ctx = {
                 "cwd": tmp,
-                "config": merge_config(
-                    DEFAULT_CONFIG,
-                    {"profile": "eval", "eval_enforcement": True, "bash_recon_max_consecutive": 2},
-                ),
+                "config": merge_config(DEFAULT_CONFIG, {"profile": "eval", "eval_enforcement": True}),
             }
             bash_tool = make_bash_scoped_tool(ctx)
             read_tool = make_read_slice_tool(ctx)
