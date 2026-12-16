@@ -95,10 +95,10 @@ DEFAULT_CONFIG = {
     # Full-screen interface color theme id (see hotfix_harness/conversation/themes.py); switched live with /theme.
     "theme": "slate-paper",
     # Which Hotfix build the global ``hotfix`` launcher starts: the built-in
-    # ``hfx-v7a`` harness by default, or a build id such as ``hotfix-0.11.1``.
-    # ``latest``, ``default``, ``hotfix``, ``hfx``, and ``hfx-v7a`` all resolve
+    # ``hfx-v7c`` harness by default, or a build id such as ``hotfix-0.11.1``.
+    # ``latest``, ``default``, ``hotfix``, ``hfx``, and ``hfx-v7c`` all resolve
     # to the built-in harness. Switched live with /harness.
-    "default_harness": "hfx-v7a",
+    "default_harness": "hfx-v7c",
     "role_models": {},
     "role_reasoning_effort": {
         "strategist": "low",
@@ -418,9 +418,9 @@ def normalize_harness_id(name):
         return "latest"
     # ``hotfix`` is the built-in install's row id. The generation slug and the
     # word ``default`` both name that same build, so a person or a config file
-    # can say "hfx-v7a", "HFX-V7A", or "default" and land on the live harness
+    # can say "hfx-v7c", "HFX-V7C", or "default" and land on the live harness
     # instead of an unknown-build error.
-    if text in ("hotfix", "hfx", "default", "hfx-v7a"):
+    if text in ("hotfix", "hfx", "default", "hfx-v7c"):
         return "hotfix"
     if text.startswith("hotfix-"):
         return text
@@ -487,7 +487,7 @@ def list_tfc_harnesses(projects_dir=None, active_root=None, home_dir=None):
 def _merge_standalone_hotfix_build(rows, active_realpath):
     """Ensure the running Hotfix install appears in harness listings for standalone installs.
 
-    The row carries the generation badge so the picker shows ``HFX-V7A``
+    The row carries the generation badge so the picker shows ``HFX-V7C``
     rather than a bare package number, and ``label`` is what any list surface
     prints. ``id`` stays ``hotfix`` because that is the pin a settings file
     stores.
