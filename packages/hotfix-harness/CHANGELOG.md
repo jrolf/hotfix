@@ -17,7 +17,9 @@
 - **`set_model` checks the resolved base URL**, so `allowed_local_ports` applies to a switch exactly as it does to the listing.
 - **Local probe reads `/health` after a 401**, so setup can say "needs an API key" or "running, no model loaded".
 - **`MMUAgent` requests ThoughtFlow's native tool-call protocol** for adapters that declare `speaks_native_chat`; the `auto` protocol only trusts the OpenAI-dialect services.
-- **`OpenAICompatibleLLM` receives wire defaults as keyword arguments** (`build_llm`), so `max_tokens`, sampling, and thinking settings reach custom and DeepSeek endpoints instead of being nested under a literal `default_params` field.
+- **OpenRouter and OpenAI-compatible clients receive wire defaults as keyword arguments** (`build_llm`). Before this, `default_params=params` nested them under a literal `default_params` body field: OpenAI rejected it, and OpenRouter silently ignored it, so on the OpenRouter route the output-token cap, sampling settings, and thinking effort never reached the model. They now apply on every route.
+- **OpenRouter provider pins are enforced**: a catalog model's `compat.openRouterRouting` (for example `{"only": ["primeintellect/fp8"], "allow_fallbacks": false}`) is sent as OpenRouter's `provider` field, so the request is served by the provider and quantization the catalog names. Before this, interactive Hotfix sessions never sent the pin and OpenRouter routed freely. `list_catalog_models` rows carry the pin as `pinned_providers`.
+- **Two stale pins re-pointed**: OpenRouter no longer serves `nvidia/nemotron-3-ultra-550b-a55b` on `coreweave/bf16` or `google/gemma-4-31b-it` on `venice/fp4`. They are now pinned to `deepinfra/fp4` and `coreweave/fp4`, with names and prices updated to match. The other twelve pins were checked live.
 
 ## [0.14.6] - 2026-12-15
 

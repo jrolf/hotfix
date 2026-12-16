@@ -555,11 +555,29 @@ class CatalogTests(_IsolatedHome):
         self.assertEqual(by_key[("openai", "gpt-6.2-sol")]["api"], "openai-responses")
         self.assertTrue(any(row["provider"] == "ollama" for row in rows))
 
+        glm = by_key[("openrouter", "z-ai/glm-5.3")]
+        self.assertEqual(glm["pinned_providers"], ["z-ai/fp8"])
+        self.assertEqual(sonnet["pinned_providers"], [])
+
         strict = merge_config(DEFAULT_CONFIG, STRICT_AI_SERVER_POLICY)
         strict_rows = list_catalog_models(config=strict, cwd=self._cwd.name)
         providers = set(row["provider"] for row in strict_rows)
         self.assertNotIn("ollama", providers)
         self.assertIn("anthropic", providers)
+
+
+class OpenRouterWireDefaultsTests(_IsolatedHome):
+    def test_openrouter_client_carries_settings_and_the_catalog_pin(self):
+        """Wire defaults must be top-level body fields, never nested under "default_params"."""
+        from hotfix_harness.llm_factory import build_llm
+
+        config = merge_config(DEFAULT_CONFIG, {"default_provider": "openrouter", "default_model": "z-ai/glm-5.3"})
+        llm, spec = build_llm(config, thinking="high")
+        defaults = llm._inner.default_params
+        self.assertNotIn("default_params", defaults)
+        self.assertEqual(defaults["max_tokens"], spec["max_tokens"])
+        self.assertEqual(defaults["provider"], {"only": ["z-ai/fp8"], "allow_fallbacks": False})
+        self.assertEqual(defaults["reasoning"], {"effort": "high"})
 
 
 class EngineModelTests(_IsolatedHome):
