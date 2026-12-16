@@ -165,6 +165,48 @@ def select_workspace_lane(env_info, is_mutating, config=None):
     return "A", "small_workspace_direct_builder"
 
 
+# V7c A4: phrases a person uses to keep the agent away from a folder. Only unambiguous
+# stay-away wording counts: "exclude", "ignore", "skip", and "avoid" are left out on purpose,
+# because task text uses them about outputs ("exclude tests from the coverage report"), and
+# excluding a folder a builder needs would break the task. The captured token must also be
+# an existing directory under the workspace.
+_EXCLUSION_PHRASE_RE = re.compile(
+    r"\b(?:stay\s+out\s+of|keep\s+out\s+of|"
+    r"do\s*n[o']?t\s+(?:even\s+)?(?:look|search|go|read|touch)\s+(?:in|into|inside|at|through)|"
+    r"never\s+(?:look|search|go|read)\s+(?:in|into|inside|at))"
+    r"\s+(?:the\s+)?[`'\"]?([~\w./-]+?)[`'\"]?(?:\s+(?:folder|directory|dir))?(?=[\s,.;:!?)`'\"]|$)",
+    re.IGNORECASE,
+)
+
+
+def exclusions_from_text(text, cwd):
+    """Return the folders a person's message rules out, as paths relative to ``cwd``.
+
+    Matches phrases such as "stay out of private/", "don't look in `secrets`", or "exclude
+    the vendor folder". A match counts only when the named path is an existing directory
+    under ``cwd``; anything else is ignored, which keeps ordinary sentences ("skip the slow
+    tests") from excluding anything. The Strategist records the result at turn start, so
+    the exclusion is enforced before any specialist runs, whether or not a contract
+    repeats it in ``exclude_paths``.
+
+    >>> exclusions_from_text("Find the key but stay out of private/.", "/work")  # doctest: +SKIP
+    ['private']
+    """
+    if not text or not cwd:
+        return []
+    found = []
+    for match in _EXCLUSION_PHRASE_RE.finditer(str(text)):
+        token = match.group(1).rstrip("/.") or match.group(1)
+        if not token or token in (".", ".."):
+            continue
+        candidate = os.path.expanduser(token)
+        if not os.path.isabs(candidate):
+            candidate = os.path.join(cwd, candidate)
+        if os.path.isdir(candidate) and token not in found:
+            found.append(token)
+    return found
+
+
 def count_source_modules(cwd, cap=50):
     """Count non-test source files under ``cwd`` (including ``container_workdir/``), up to ``cap``.
 
@@ -3833,6 +3875,7 @@ class StrategistSession:
         self._turn_start_monotonic = time.monotonic()
         self.config["turn_search_memo"].clear()
         self._turn_user_task = prompt_text
+        self.gateway.record_exclusions(exclusions_from_text(prompt_text, self.cwd))
         self.work_graph.append_user_spec(prompt_text)
         runs_before = len(self.gateway.completed_runs)
         tier1_before = len(self.work_graph.state.get("runs") or [])
@@ -4097,6 +4140,7 @@ class StrategistSession:
         self._turn_start_monotonic = time.monotonic()
         self.config["turn_search_memo"].clear()
         self._turn_user_task = str(user_prompt)
+        self.gateway.record_exclusions(exclusions_from_text(user_prompt, self.cwd))
         self.work_graph.append_user_spec(user_prompt)
         llm, model_spec = self.llm_builder(role="strategist")
         # V4a Slice B: the routing call is one bounded call (pre-draft ceiling, trial deadline).

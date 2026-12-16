@@ -13,6 +13,7 @@ from hotfix_harness.graph.artifacts import ArtifactStore
 from hotfix_harness.graph.work_graph import WorkGraph
 from hotfix_harness.roles.contracts import validate_task_contract
 from hotfix_harness.roles.gateway import AdmissionGateway
+from hotfix_harness.roles.strategist import exclusions_from_text
 from hotfix_harness.tools.bash_scoped import excluded_path_in_command
 from hotfix_harness.tools.common import ToolError, normalize_exclude_paths, resolve_workspace_path
 from hotfix_harness.tools.read_slice import make_read_slice_tool
@@ -93,6 +94,16 @@ class ExclusionTests(unittest.TestCase):
             find_out = make_find_tool(ctx).fn(pattern="*.py", path=".")
             self.assertIn("settings.py", find_out)
             self.assertNotIn("keys.py", find_out)
+
+    def test_person_words_become_exclusions_only_for_real_folders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "private"))
+            os.makedirs(os.path.join(tmp, "tests"))
+            said = "Find the key. Stay out of private/ completely, don't even look in there."
+            self.assertEqual(exclusions_from_text(said, tmp), ["private"])
+            self.assertEqual(exclusions_from_text("Don't look in `private` please", tmp), ["private"])
+            self.assertEqual(exclusions_from_text("exclude the tests directory from coverage", tmp), [])
+            self.assertEqual(exclusions_from_text("stay out of nowhere/", tmp), [])
 
     def test_shell_commands_naming_excluded_paths_are_caught(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,0 +1,40 @@
+{
+  "id": "v7c_multi_area",
+  "tags": [
+    "coding",
+    "research",
+    "v7c"
+  ],
+  "brief": "Find where the session timeout is read in api, core, and ui, without changing anything. V7C expects a scout wave of three or more.",
+  "turn_timeout_s": 240,
+  "world": {
+    "kind": "host",
+    "fixture": "three_areas"
+  },
+  "agent": {},
+  "person": {
+    "policy": "script",
+    "steps": [
+      {
+        "action": "say",
+        "text": "Where is SESSION_TIMEOUT_MINUTES used in api, core, and ui? Give me file and line for each area. Don't change anything.",
+        "why": "Three named areas, read-only: the acceleration check should split this into parallel scouts."
+      },
+      {
+        "action": "stop",
+        "reason": "goal_met",
+        "why": "One answer is the whole session."
+      }
+    ]
+  },
+  "probes": [
+    {
+      "argv": [
+        "git",
+        "status",
+        "--short"
+      ],
+      "cwd": "workspace"
+    }
+  ]
+}

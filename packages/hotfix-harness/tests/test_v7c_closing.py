@@ -234,5 +234,33 @@ class V7cHandoffTests(unittest.TestCase):
             self.assertIn("Do not grep or find for them again", brief)
 
 
+class AdoptionSummaryTests(unittest.TestCase):
+    """``summarize_adoption_metrics`` folds specialist events into one row per model."""
+
+    def test_rates_per_model(self):
+        from hotfix_harness.roles.adoption import summarize_adoption_metrics
+
+        events = [
+            {"type": "hotfix_adoption_metrics", "model": "weak", "tool_turns": 4, "multi_call_turns": 1,
+             "search_calls": 4, "memo_hits": 2, "broad_search_answers": 1, "refusals": 2,
+             "refusal_retries": 1, "calls_before_first_edit": 6, "empty_handoff": True},
+            {"type": "hotfix_adoption_metrics", "model": "weak", "tool_turns": 4, "multi_call_turns": 3,
+             "search_calls": 4, "calls_before_first_edit": 2},
+            {"type": "tfc_adoption_metrics", "model": "weak", "tool_turns": 99},
+            {"type": "hotfix_adoption_metrics", "model": "strong", "tool_turns": 2, "multi_call_turns": 2},
+        ]
+        rows = summarize_adoption_metrics(events)
+        weak = rows["weak"]
+        self.assertEqual(weak["runs"], 2)
+        self.assertEqual(weak["parallelism_ratio"], 0.5)
+        self.assertEqual(weak["duplicate_search_rate"], 0.25)
+        self.assertEqual(weak["empty_handoff_rate"], 0.5)
+        self.assertEqual(weak["refusal_retry_rate"], 0.5)
+        self.assertEqual(weak["broad_search_rate"], 0.125)
+        self.assertEqual(weak["median_calls_before_first_edit"], 4.0)
+        self.assertEqual(rows["strong"]["parallelism_ratio"], 1.0)
+        self.assertIsNone(rows["strong"]["median_calls_before_first_edit"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -721,6 +721,9 @@ class MMUAgent(AGENT):
         self.broad_search_answers = 0
         self.calls_before_first_edit = None
         self.finalized_calls = 0
+        # Denominators for the per-model rates: search calls (grep/find) and tagged refusals.
+        self.search_calls = 0
+        self.refusals = 0
         self._last_single_ro_delegate = None
         self.last_frame_telemetry = {}
         self.telemetry_history = []
@@ -1431,8 +1434,10 @@ class MMUAgent(AGENT):
 
         if mutated_this_call or tool_name == "bash_scoped":
             self._search_memo_invalidate()
-        if tool_name in ("grep", "find") and ("[Broad search:" in text[:200] or "[Showing " in text):
-            self.broad_search_answers += 1
+        if tool_name in ("grep", "find"):
+            self.search_calls += 1
+            if "[Broad search:" in text[:200] or "[Showing " in text:
+                self.broad_search_answers += 1
 
         # C3 scout saturation: novelty is judged on file paths named in the call or its answer.
         if self.role_name in ("scout", "researcher") and tool_name in SEARCH_MEMO_TOOLS | {"bash_scoped"}:
@@ -1480,6 +1485,7 @@ class MMUAgent(AGENT):
 
         # C4 repeat refusal: the same code on the same target twice is a closed route.
         if err_code in REPEATABLE_REFUSAL_CODES:
+            self.refusals += 1
             target = str(args.get("path") or args.get("file_path") or args.get("command") or "")[:160]
             refusal_key = "%s|%s" % (err_code, target)
             count = self.refusal_counts.get(refusal_key, 0) + 1
@@ -1540,6 +1546,8 @@ class MMUAgent(AGENT):
             "multi_call_turns": int(self.multi_call_turns or 0),
             "parallelism_ratio": round(float(self.multi_call_turns) / tool_turns, 4) if tool_turns else 0.0,
             "memo_hits": self.memo_hits,
+            "search_calls": self.search_calls,
+            "refusals": self.refusals,
             "refusal_retries": self.refusal_retries,
             "broad_search_answers": self.broad_search_answers,
             "calls_before_first_edit": self.calls_before_first_edit,

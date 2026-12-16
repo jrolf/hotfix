@@ -1,0 +1,15 @@
+{
+  "id": "v7c_weak",
+  "defaults": {
+    "agent": {
+      "provider": "openrouter",
+      "model": "qwen/qwen4-35b-a3b",
+      "base_url": "https://openrouter.ai/api/v1"
+    }
+  },
+  "scenarios": [
+    "../scenarios/v7c_multi_area.json",
+    "../scenarios/v7c_key_hunt.json",
+    "../scenarios/v7c_scouted_fix.json"
+  ]
+}
