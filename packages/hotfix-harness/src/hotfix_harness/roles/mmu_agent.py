@@ -761,6 +761,10 @@ class MMUAgent(AGENT):
 
         wrapped_llm = _MMUChatProxy(llm, self) if llm is not None else None
         self._chat_proxy = wrapped_llm
+        # "auto" lets ThoughtFlow decide from the model's service name, which only knows
+        # the OpenAI-dialect services; the native Anthropic, Gemini, and OpenAI Responses
+        # adapters declare ``speaks_native_chat`` (``ResilientTimeoutLLM`` forwards it).
+        protocol = "native" if getattr(llm, "speaks_native_chat", False) is True else "auto"
         super().__init__(
             llm=wrapped_llm,
             tools=sorted_tools,
@@ -771,7 +775,7 @@ class MMUAgent(AGENT):
             policy=policy,
             budget=budget,
             checkpoint=checkpoint,
-            protocol="auto",
+            protocol=protocol,
         )
         self._raw_llm = llm
         if bool(self.config.get("enable_sticky_cache_routing", True)) and self._raw_llm is not None:
