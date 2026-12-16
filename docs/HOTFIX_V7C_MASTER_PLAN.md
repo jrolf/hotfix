@@ -122,6 +122,18 @@ Batches `v7c_weak` (`qwen/qwen4-35b-a3b`, the pinned eval model) and `v7c_strong
 
 Two findings sit outside V7c's scope and are recorded for the next version rather than fixed here: (1) the V7A verify pipeline ran an acceptance check written as prose ("python -m unittest ... passes with all tests green") as a shell command, failed, and spent most of the strong rerun's 116 s in debugger repairs; (2) in the weak scouted fix the acceptance author re-read all seven fixture files with no memo hits, after the Strategist and builder had read them; whether the clean-room acceptance and critic stages should see the turn memo is an open question.
 
+### Merge into develop and the Neo V7 port
+
+The merge into `develop` (branch `v7c-into-develop`) resolved toward `develop` wherever V7B and V7C fixed the same thing: V7B's `_mask_own_paths` replaces the V7C copy of the own-workspace mask, `EXTERNAL_READ_PREFIXES` (which adds `@studio`) replaces the hardcoded prefix tuples in the V7C search code, and the V7C skill text lives in `develop`'s renamed `filesystem-recon` folder. Additive changes were kept side by side: live steering's `running_runs` and the V7C session exclusions both initialize in `AdmissionGateway.__init__`, and the empty-handoff re-ask runs after the running-run cleanup.
+
+The Neo V7 port adds one harness event pair and three bridge mappings:
+
+- `hotfix_parallel_open {group, count, task_ids, parent_run_id}` and `hotfix_parallel_close {group}` bracket every segment the gateway really runs in parallel (the read-only fanout and worktree builders). Interfaces draw parallel groups from these alone.
+- `hotfix_wave_start` renders as a `Wave N of M` notice.
+- The per-lane V7C events (memo hit, handoff re-ask, scout saturation, post-green fuse, repeated refusal) render as lane steps.
+
+Expected wave durations are not shown: nothing in the harness estimates a wave's duration yet, and a guessed number would break the same truthfulness the group labels now keep.
+
 ## 3. Slices and Gates
 
 | Slice | Scope | Gate |

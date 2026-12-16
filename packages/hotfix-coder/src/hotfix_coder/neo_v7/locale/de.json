@@ -303,6 +303,7 @@
   "Waiting for the agent": "Warte auf den Agenten",
   "Waiting for the stopped turn to finish...": "Warte auf das Ende der gestoppten Runde...",
   "Walk prompt history on first/last line": "Verlauf in erster/letzter Zeile durchblättern",
+  "Wave %(wave)d of %(waves)d: %(tasks)s": "Welle %(wave)d von %(waves)d: %(tasks)s",
   "Welcome to Hotfix Coder": "Willkommen bei Hotfix Coder",
   "When": "Wann",
   "Which provider do you have a key for?": "Für welchen Anbieter hast du einen Schlüssel?",

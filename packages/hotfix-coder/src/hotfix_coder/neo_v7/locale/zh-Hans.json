@@ -303,6 +303,7 @@
   "Waiting for the agent": "等待智能体",
   "Waiting for the stopped turn to finish...": "正在等待已停止的轮次结束...",
   "Walk prompt history on first/last line": "在首行或末行浏览历史消息",
+  "Wave %(wave)d of %(waves)d: %(tasks)s": "第 %(wave)d 波，共 %(waves)d 波：%(tasks)s",
   "Welcome to Hotfix Coder": "欢迎使用 Hotfix Coder",
   "When": "时间",
   "Which provider do you have a key for?": "你持有哪家服务商的密钥？",

@@ -240,6 +240,49 @@ def test_bridge_emits_diff_lines_in_edit_diff_lines_shape():
     assert stub.logs == []
 
 
+def test_bridge_groups_only_what_the_harness_ran_in_parallel():
+    """Parallel groups, wave notices, and V7C lane notes come from harness events, not tool args.
+
+    A ``delegate_task`` that asks for ``parallel`` draws no group by itself; the group opens
+    on ``hotfix_parallel_open`` for a top-level fanout and closes on the matching close.
+    A nested fanout (it has a ``parent_run_id``) draws nothing, and per-lane harness
+    interventions become ``lane_step`` rows on the lane they belong to.
+    """
+    from hotfix_coder.neo_v7.bridge import EngineBridge
+
+    class StubApp:
+        def __init__(self):
+            self.events = []
+
+        def _on_ui_event(self, ev):
+            self.events.append(ev)
+
+        def _log(self, kind, msg):
+            pass
+
+    stub = StubApp()
+    bridge = EngineBridge(FakeEngine(), stub)
+    asked = {"assignments": [{}, {}], "concurrency": "parallel"}
+    bridge._handle_engine_event({"type": "tool_execution_start", "toolCallId": "d1", "toolName": "delegate_task", "args": asked, "hop": 0})
+    assert [ev["type"] for ev in stub.events if ev["type"] != "prose_end"] == []
+
+    bridge._handle_engine_event({"type": "hotfix_wave_start", "wave": 1, "waves": 2, "task_ids": ["S1", "S2"]})
+    bridge._handle_engine_event({"type": "hotfix_parallel_open", "group": "par-root-S1", "count": 2, "parent_run_id": None})
+    bridge._handle_engine_event({"type": "hotfix_parallel_open", "group": "par-r1-X", "count": 2, "parent_run_id": "r1"})
+    bridge._handle_engine_event({"type": "hotfix_search_memo_hit", "agent_id": "r2", "tool": "grep", "first_by_role": "scout"})
+    bridge._handle_engine_event({"type": "hotfix_handoff_reask", "run_id": "r3", "recovered": True})
+    bridge._handle_engine_event({"type": "hotfix_parallel_close", "group": "par-r1-X"})
+    bridge._handle_engine_event({"type": "hotfix_parallel_close", "group": "par-root-S1"})
+
+    shown = [ev for ev in stub.events if ev["type"] != "prose_end"]
+    assert shown[0] == {"type": "wave_start", "wave": 1, "waves": 2, "task_ids": ["S1", "S2"]}
+    assert shown[1] == {"type": "parallel_open", "group": "par-root-S1", "label": ""}
+    assert shown[2] == {"type": "lane_step", "id": "r2", "text": "memo hit: grep (already run by scout)"}
+    assert shown[3] == {"type": "lane_step", "id": "r3", "text": "empty handoff, asked again: recovered"}
+    assert shown[4] == {"type": "parallel_fold", "group": "par-root-S1", "ids": []}
+    assert len(shown) == 5
+
+
 def test_ui_error_is_contained():
     """An exception inside a widget is logged and toasted, and the app keeps running.
 

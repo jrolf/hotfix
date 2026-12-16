@@ -89,7 +89,15 @@ class DispatchWaveTests(unittest.TestCase):
                 {"task_id": "S1", "role": "scout", "objective": "Find the parser."},
                 {"task_id": "S2", "role": "scout", "objective": "Find the parser tests."},
             ]
+            events = []
+            gw.emit_event = events.append
             outcomes = gw.dispatch_contracts(contracts, waves=[["S1", "S2"], ["B1"]])
+
+            # Only the scout wave really overlaps, so it is the only parallel group announced.
+            parallel = [ev for ev in events if ev["type"] in ("hotfix_parallel_open", "hotfix_parallel_close")]
+            self.assertEqual([ev["type"] for ev in parallel], ["hotfix_parallel_open", "hotfix_parallel_close"])
+            self.assertEqual(parallel[0]["task_ids"], ["S1", "S2"])
+            self.assertEqual(parallel[0]["group"], parallel[1]["group"])
 
             self.assertEqual([o["task_id"] for o in outcomes], ["B1", "S1", "S2"])
             order = [rec["task_id"] for rec in gw.recorded]

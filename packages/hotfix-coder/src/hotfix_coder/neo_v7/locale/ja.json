@@ -303,6 +303,7 @@
   "Waiting for the agent": "エージェント待機中",
   "Waiting for the stopped turn to finish...": "停止したターンの終了を待っています...",
   "Walk prompt history on first/last line": "先頭行/最終行で履歴をたどる",
+  "Wave %(wave)d of %(waves)d: %(tasks)s": "ウェーブ %(wave)d / %(waves)d: %(tasks)s",
   "Welcome to Hotfix Coder": "Hotfix Coder へようこそ",
   "When": "日時",
   "Which provider do you have a key for?": "どのプロバイダーのキーをお持ちですか？",

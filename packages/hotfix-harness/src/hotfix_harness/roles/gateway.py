@@ -1089,17 +1089,21 @@ class AdmissionGateway:
                 and paths_are_strictly_disjoint([(item or {}).get("allowed_paths") for _, item in deduped])[0]
             )
             if explicit_wt or auto_wt:
-                wt_outcomes = self.worktree_manager.run_parallel_builders(
-                    gateway=self,
-                    raw_contracts=[item for _, item in deduped],
-                    run_post_merge_verifier=False if parent_hop > 0 else (concurrency == "worktree_parallel"),
-                    parent_hop=parent_hop,
-                    parent_role=parent_role,
-                    parent_task_id=parent_task_id,
-                    parent_allowed_paths=parent_allowed_paths,
-                    parent_run_id=parent_run_id,
-                    ancestor_keys=ancestor_keys,
-                )
+                group_id = self._emit_parallel_open(deduped, parent_run_id)
+                try:
+                    wt_outcomes = self.worktree_manager.run_parallel_builders(
+                        gateway=self,
+                        raw_contracts=[item for _, item in deduped],
+                        run_post_merge_verifier=False if parent_hop > 0 else (concurrency == "worktree_parallel"),
+                        parent_hop=parent_hop,
+                        parent_role=parent_role,
+                        parent_task_id=parent_task_id,
+                        parent_allowed_paths=parent_allowed_paths,
+                        parent_run_id=parent_run_id,
+                        ancestor_keys=ancestor_keys,
+                    )
+                finally:
+                    self._emit({"type": "hotfix_parallel_close", "group": group_id})
                 if len(wt_outcomes) < len(deduped):
                     # Rejection envelope applies across the batch.
                     rej = wt_outcomes[0] if wt_outcomes else self._rejected_envelope(deduped[0][1], parent_hop + 1, "Worktree dispatch failed.")
@@ -1206,8 +1210,32 @@ class AdmissionGateway:
 
         from thoughtflow import MEMORY
         coordinator = DELEGATE(agents=agent_fns, name="mode_a_fanout")
-        coordinator.dispatch_many(MEMORY(), assignments, parallel=True, max_workers=workers)
+        group_id = self._emit_parallel_open(items, run_kwargs.get("parent_run_id"))
+        try:
+            coordinator.dispatch_many(MEMORY(), assignments, parallel=True, max_workers=workers)
+        finally:
+            self._emit({"type": "hotfix_parallel_close", "group": group_id})
         return {idx: local_results[idx] for idx, _ in items}
+
+    def _emit_parallel_open(self, items, parent_run_id):
+        """Emit ``hotfix_parallel_open`` for lanes about to run at the same time; return the group id.
+
+        Interfaces draw a parallel group only from this event (and close it on
+        ``hotfix_parallel_close``), never from the ``concurrency`` the model asked for, so
+        the label always matches what the dispatcher actually did. ``items`` are the
+        ``(index, contract)`` pairs of the segment, for example two scouts become
+        ``{"group": "par-root-S1", "count": 2, "task_ids": ["S1", "S2"]}``.
+        """
+        task_ids = [str((raw or {}).get("task_id") or "") for _, raw in items]
+        group_id = "par-%s-%s" % (parent_run_id or "root", task_ids[0] if task_ids else "batch")
+        self._emit({
+            "type": "hotfix_parallel_open",
+            "group": group_id,
+            "count": len(items),
+            "task_ids": task_ids,
+            "parent_run_id": parent_run_id,
+        })
+        return group_id
 
     def _run_one(self, raw, run_kwargs):
         """Run one contract, splitting a broad multi-area scout into parallel area scouts (B2).

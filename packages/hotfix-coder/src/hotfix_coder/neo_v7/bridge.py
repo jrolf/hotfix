@@ -16,6 +16,31 @@ SHELL_TOOLS = frozenset({"bash", "shell", "run_command"})
 LANE_FAILED_STATUSES = frozenset({"failed", "error", "aborted", "stopped", "timeout", "cancelled", "recalled"})
 
 
+def lane_note(event):
+    """Return the one-line lane step for a V7C specialist event, or ``""`` for other events.
+
+    These are harness interventions inside a running specialist (a reused search, an empty
+    handoff asked again, a stop notice, a repeated refusal). They read like tool rows, so
+    they stay untranslated the same way tool names and paths do. Example::
+
+        >>> lane_note({"type": "hotfix_search_memo_hit", "tool": "grep", "first_by_role": "scout"})
+        'memo hit: grep (already run by scout)'
+    """
+    etype = str(event.get("type") or "")
+    if etype == "hotfix_search_memo_hit":
+        return "memo hit: %s (already run by %s)" % (event.get("tool") or "search", event.get("first_by_role") or "a teammate")
+    if etype == "hotfix_handoff_reask":
+        outcome = "recovered" if event.get("recovered") else "still empty"
+        return "empty handoff, asked again: %s" % outcome
+    if etype == "hotfix_scout_saturation":
+        return "no new paths found, told to return its map"
+    if etype == "hotfix_post_green_fuse":
+        return "check already passed, told to close"
+    if etype == "hotfix_refusal_repeat":
+        return "refused again: %s (x%d)" % (event.get("error_code") or "refusal", int(event.get("count") or 2))
+    return ""
+
+
 def _first_line(text, limit=140):
     """Return the first non-empty line of ``text``, truncated to ``limit`` chars."""
     for raw in str(text or "").splitlines():
@@ -63,6 +88,9 @@ class EngineBridge:
         self._seen_runs = set()
         self._turn_started = 0.0
         self._turn_files = {}
+        # Top-level parallel groups the harness opened (``hotfix_parallel_open``) and has
+        # not closed yet. Nested fanouts are skipped: their lanes draw inside the parent lane.
+        self._open_parallel = set()
         self._listener_attached = False
 
     # What Neo V7 can draw: ``hotfix_next_steps`` becomes ``NextStepChips``. Declared to the
@@ -197,6 +225,42 @@ class EngineBridge:
             self._on_delegation(event)
             return
 
+        # Parallel groups follow what the dispatcher actually ran, never the concurrency
+        # the model asked for, so a "Parallel" label is always true.
+        if etype == "hotfix_parallel_open":
+            if not event.get("parent_run_id"):
+                group = str(event.get("group") or "")
+                self._open_parallel.add(group)
+                self._flush_buffers()
+                self._emit_ui({"type": "parallel_open", "group": group, "label": ""})
+            return
+
+        if etype == "hotfix_parallel_close":
+            group = str(event.get("group") or "")
+            if group in self._open_parallel:
+                self._open_parallel.discard(group)
+                self._emit_ui({"type": "parallel_fold", "group": group, "ids": []})
+            return
+
+        if etype == "hotfix_wave_start":
+            self._flush_buffers()
+            self._emit_ui(
+                {
+                    "type": "wave_start",
+                    "wave": int(event.get("wave") or 1),
+                    "waves": int(event.get("waves") or 1),
+                    "task_ids": [str(tid) for tid in (event.get("task_ids") or []) if str(tid)],
+                }
+            )
+            return
+
+        note = lane_note(event)
+        if note:
+            lane_id = str(event.get("run_id") or event.get("agent_id") or "")
+            if lane_id:
+                self._emit_ui({"type": "lane_step", "id": lane_id, "text": note})
+            return
+
         if etype in ("hotfix_mmu_telemetry", "tfc_mmu_telemetry"):
             aid = str(event.get("agent_id") or ("hop-%d" % hop))
             self._agent_costs[aid] = float(event.get("cost_usd") or 0.0)
@@ -302,19 +366,9 @@ class EngineBridge:
         if name in HIDDEN_TOOLS:
             return
         if name == "delegate_task" and hop == 0:
-            # The delegation itself is drawn as lanes (grouped when parallel), so the raw
-            # ``delegate_task`` row with its contract XML is replaced by a structural event.
-            args_d = args if isinstance(args, dict) else {}
-            assignments = args_d.get("assignments")
-            count = len(assignments) if isinstance(assignments, list) else 1
-            self._emit_ui(
-                {
-                    "type": "delegation_open",
-                    "id": tcid or "delegation-%d" % len(self._tool_args),
-                    "concurrency": str(args_d.get("concurrency") or "auto"),
-                    "count": count,
-                }
-            )
+            # The delegation is drawn as lanes, grouped only when the harness reports a
+            # parallel segment (``hotfix_parallel_open``), so the raw row with its contract
+            # XML is never shown.
             return
         detail = short_args(args)
         if hop > 0 and aid:
@@ -340,7 +394,6 @@ class EngineBridge:
         if name in HIDDEN_TOOLS:
             return
         if name == "delegate_task" and hop == 0:
-            self._emit_ui({"type": "delegation_close", "id": tcid})
             return
         result = str(event.get("result") or "")
         path = short_args(args)
