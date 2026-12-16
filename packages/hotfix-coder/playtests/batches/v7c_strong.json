@@ -1,0 +1,15 @@
+{
+  "id": "v7c_strong",
+  "defaults": {
+    "agent": {
+      "provider": "openrouter",
+      "model": "deepseek/deepseek-v4.1-flash-1017",
+      "base_url": "https://openrouter.ai/api/v1"
+    }
+  },
+  "scenarios": [
+    "../scenarios/v7c_multi_area.json",
+    "../scenarios/v7c_key_hunt.json",
+    "../scenarios/v7c_scouted_fix.json"
+  ]
+}

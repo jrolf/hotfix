@@ -187,5 +187,39 @@ class LaneTSizingTests(unittest.TestCase):
             self.assertEqual(count_source_modules(tmp, cap=2), 2)
 
 
+class ArchitectLockExperimentTests(unittest.TestCase):
+    """Part D stays off by default; when on, the architect's lock feeds the builders."""
+
+    def test_flag_off_by_default_and_lock_text_when_on(self):
+        from hotfix_harness.roles.strategist import StrategistSession
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = lambda role=None: (None, {"model": "stub", "cost": {}})
+            off = StrategistSession(cwd=tmp, config=dict(DEFAULT_CONFIG), llm_builder=stub)
+            self.assertFalse(off._architect_lock_enabled())
+
+            cfg = merge_config(DEFAULT_CONFIG, {"enable_architect_locked_parallel_builders": True})
+            on = StrategistSession(cwd=tmp, config=cfg, llm_builder=stub)
+            self.assertTrue(on._architect_lock_enabled())
+            seen = []
+
+            def _fake_run(raw, **kwargs):
+                seen.append(raw)
+                verdict = {"status": "completed", "summary": "parse() returns dict", "locked_micro_decisions": ["api owns schema.py"]}
+                return {"verdict": verdict}
+
+            on.gateway.run_ephemeral_specialist = _fake_run
+            clusters = [
+                {"allowed_paths": ["api/**"], "pointers": ["api/a.py:1-5"]},
+                {"allowed_paths": ["cli/**"], "pointers": ["cli/b.py:1-5"]},
+            ]
+            lock = on._run_architect_lock("T", "Add a field.", clusters)
+            self.assertEqual(seen[0]["role"], "architect")
+            self.assertEqual(seen[0]["allowed_paths"], [])
+            self.assertIn("cli/**", seen[0]["objective"])
+            self.assertIn("parse() returns dict", lock)
+            self.assertIn("api owns schema.py", lock)
+
+
 if __name__ == "__main__":
     unittest.main()

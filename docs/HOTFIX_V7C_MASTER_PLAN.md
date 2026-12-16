@@ -43,6 +43,7 @@ All harness paths below are relative to `packages/hotfix-harness/src/hotfix_harn
 #### A2 - Survey mode (`tools/search.py`, `ls`)
 
 - `ls(path, depth=1, survey=false)`. With `survey=true`, each child directory reports its file count and total size, and is tagged `vendored clone` (contains its own `.git`), `dependency cache` (`node_modules`, `.venv`, `site-packages`, ...), `sync folder` (Dropbox, iCloud, OneDrive, Google Drive), or `large` (above `survey_large_file_count`). `depth=2` repeats the same summary one level down. The walk is bounded by `survey_wall_seconds` (default `6`) and a per-child file cap so a survey of `$HOME` returns in seconds.
+- When `survey` is omitted, a scout or researcher listing the workspace root gets the survey anyway, because that first look is when scope matters (the first weak-model playtest showed a scout opening with a plain `ls`). An explicit `survey=false`, a subfolder, or a mutating role keeps the plain listing.
 
 #### A3 - Results that teach
 
@@ -51,6 +52,7 @@ All harness paths below are relative to `packages/hotfix-harness/src/hotfix_harn
 #### A4 - Enforced exclusions (`roles/contracts.py`, `tools/common.py`, `roles/gateway.py`)
 
 - Task contracts accept an optional `exclude_paths` list. The gateway keeps a session-level exclusion set: every `exclude_paths` seen on any contract in the session joins it, and every later contract (and the Depth 0 tool context) inherits the whole set. Once the person says "stay out of X" and the strategist records it, no agent in the session can reach X.
+- The harness also reads exclusions from the person's words, so it does not depend on the strategist remembering: at turn start, `exclusions_from_text` (`roles/strategist.py`) matches unambiguous stay-away phrasing ("stay out of X", "keep out of X", "don't look in X", "never search in X") and records each named folder that exists under the workspace. "Exclude", "ignore", "skip", and "avoid" are deliberately not matched, because task text uses them about outputs ("exclude tests from the coverage report"), and excluding a folder the builder needs would break the task.
 - `resolve_workspace_path` gains an `exclude_paths` argument and raises `ToolError` with code `EXCLUDED_PATH` when the resolved target falls inside an excluded root. Read and search tools pass `runtime_ctx["exclude_paths"]`; the walkers in A1 and A2 prune excluded roots instead of failing; `bash_scoped` refuses a command that names an excluded path.
 
 #### A5 - Prompt doctrine (secondary layer)
@@ -102,11 +104,11 @@ The harness carries it as well as the prompt:
 
 ### Part D - Parallel Builders, Tempered by the Evidence
 
-Architect-locked parallel builders stay an experiment behind `enable_architect_locked_parallel_builders` (default `False`). When on, Lane C runs one architect pass that locks the shared interfaces, attaches those decisions as `locked_contracts` to every cluster contract, and dispatches the clusters as `worktree_parallel`. It is promoted only on a measured wall-time win with no loss of passes. The acceleration opportunity V7c pursues by default is in recon, research, and verification.
+Architect-locked parallel builders stay an experiment behind `enable_architect_locked_parallel_builders` (default `False`). When on, Lane C runs one architect pass that locks the shared interfaces, attaches those decisions as `locked_contracts` to every cluster contract, and dispatches the clusters as `worktree_parallel`. If the architect returns no lock, Lane C falls back to the V7A sequential order. Every Lane C run emits `hotfix_lane_c_complete` with its concurrency, cluster count, wall seconds, and whether every run succeeded, which is the evidence the promotion decision needs; the lock itself emits `hotfix_architect_lock`. It is promoted only on a measured wall-time win with no loss of passes. The acceleration opportunity V7c pursues by default is in recon, research, and verification.
 
 ### Measurement
 
-`hotfix_adoption_metrics` is emitted once per agent at close with: parallelism ratio (multi-call turns over tool turns), duplicate-search count (memo hits), empty-handoff flag, refusal-retry count, broad-search count (counts-first fallbacks and overflows), and calls before first edit. The playtest scenarios are multi-area research (a scout wave of three or more), a scoped key hunt with exclusions (survey first, no excluded path touched, under 60 s), and a scouted fix (the first builder action is an edit or a read of a pre-read span).
+`hotfix_adoption_metrics` is emitted once per agent at close with: parallelism ratio (multi-call turns over tool turns), duplicate-search count (memo hits), search calls, empty-handoff flag, refusals and refusal retries, broad-search count (counts-first fallbacks and overflows), and calls before first edit. `roles/adoption.py` `summarize_adoption_metrics(events)` folds any event list into one row per model with the six rates (duplicate-search and broad-search rates over grep and find calls, refusal-retry rate over tagged refusals, empty-handoff rate over runs, median calls before first edit). The playtest fact sheet prints one sentence per model from it, and the certification readout uses the same function on the trial event logs. The playtest scenarios (`packages/hotfix-coder/playtests/scenarios/v7c_*.json`, host worlds so they run the working-tree harness) are multi-area research (a scout wave of three or more), a scoped key hunt with exclusions (survey first, no excluded path touched, under 60 s), and a scouted fix (the first builder action is an edit or a read of a pre-read span).
 
 ## 3. Slices and Gates
 

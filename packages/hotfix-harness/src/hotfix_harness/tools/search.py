@@ -822,7 +822,7 @@ def make_ls_tool(runtime_ctx):
         lines.extend(file_rows)
         return lines
 
-    def _run_ls(path=".", depth=1, survey=False):
+    def _run_ls(path=".", depth=1, survey=None):
         """List files and subdirectories inside ``path``.
 
         ``depth=2`` adds one indented level. ``survey=True`` turns the listing into a scope
@@ -830,6 +830,11 @@ def make_ls_tool(runtime_ctx):
         repos, dependency caches, sync folders, excluded folders, and large trees. It is
         bounded by ``survey_wall_seconds`` and ``survey_file_cap`` so surveying a home
         folder takes seconds, not minutes.
+
+        When ``survey`` is omitted, a read-only role (scout, researcher) listing the
+        workspace root gets the survey anyway: that first look is exactly when scope
+        matters, and V7c playtests showed scouts opening with a plain ``ls``. An explicit
+        ``survey=false`` is honored.
         """
         try:
             check_abort(runtime_ctx)
@@ -845,6 +850,9 @@ def make_ls_tool(runtime_ctx):
             if not os.path.isdir(abs_target):
                 return "%s (%d bytes)" % (rel_path, os.path.getsize(abs_target))
             norm_depth = 2 if int(depth or 1) >= 2 else 1
+            if survey is None:
+                at_root = os.path.realpath(abs_target) == os.path.realpath(runtime_ctx["cwd"])
+                survey = at_root and runtime_ctx.get("role") in ("scout", "researcher")
 
             if not survey:
                 items = _list_plain(abs_target, norm_depth)

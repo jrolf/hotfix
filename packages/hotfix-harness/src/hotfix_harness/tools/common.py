@@ -206,16 +206,33 @@ def normalize_exclude_paths(cwd, raw_paths):
     ``~`` expands, so ``["vendor", "~/Pictures"]`` under ``/work/app`` becomes
     ``["/work/app/vendor", "/Users/me/Pictures"]``. Duplicates collapse and order is kept.
     The result is what ``runtime_ctx["exclude_paths"]`` carries into every tool.
+
+    Models often write glob spellings, so a leading ``**/`` and trailing ``/**`` or ``/*``
+    are stripped (``"**/private/**"`` becomes ``private``). An entry that still holds a
+    wildcard (``"*.pyc"``) names no folder and is dropped; the search tools' own globs
+    cover that case. The workspace itself and any folder above it are never excluded,
+    because that would lock every tool out of the task.
+
+    >>> normalize_exclude_paths("/work/app", ["private/**", "**/vendor/*", "*.pyc", "."])  # doctest: +SKIP
+    ['/work/app/private', '/work/app/vendor']
     """
+    cwd_real = os.path.realpath(os.path.abspath(cwd or "."))
     roots = []
     for item in raw_paths or []:
         text = str(item or "").strip()
-        if not text:
+        while text.startswith("**/"):
+            text = text[3:]
+        while text.endswith("/**") or text.endswith("/*"):
+            text = text.rsplit("/", 1)[0]
+        text = text.rstrip("/")
+        if not text or any(char in text for char in "*?["):
             continue
         expanded = os.path.expanduser(text)
-        joined = expanded if os.path.isabs(expanded) else os.path.join(cwd or ".", expanded)
+        joined = expanded if os.path.isabs(expanded) else os.path.join(cwd_real, expanded)
         real = os.path.realpath(os.path.abspath(joined)).rstrip(os.sep)
-        if real and real not in roots:
+        if not real or real == cwd_real or cwd_real.startswith(real + os.sep):
+            continue
+        if real not in roots:
             roots.append(real)
     return roots
 

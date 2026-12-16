@@ -2447,6 +2447,63 @@ class StrategistSession:
         self.gateway.stream_events = bool(stream_events)
         self.work_graph.emit_event = emit_fn
 
+    def _architect_lock_enabled(self):
+        """Return True when the V7c Part D experiment can run in this session.
+
+        Needs the flag (``enable_architect_locked_parallel_builders``, default off), an
+        architect in the registry, and a worktree manager, because the parallel builders
+        each get their own git worktree.
+        """
+        return bool(
+            self.config.get("enable_architect_locked_parallel_builders", False)
+            and self.agent_registry.has("architect")
+            and self.worktree_manager is not None
+        )
+
+    def _run_architect_lock(self, task_id, objective_text, clusters):
+        """Run one architect to lock the interface shared by ``clusters``; return the lock text.
+
+        The architect edits no source. It reads the cluster pointers, decides the plain-data
+        shapes, signatures, and file ownership the builders must agree on, and may persist
+        them with ``write_contract``. Its summary and locked decisions become every cluster
+        builder's ``locked_contracts``. An empty string (architect failed or said nothing)
+        tells the caller to fall back to the sequential V7A order.
+        """
+        pointers = []
+        cluster_lines = []
+        for idx, clust in enumerate(clusters, start=1):
+            pointers.extend(clust["pointers"])
+            cluster_lines.append("- cluster %d owns %s" % (idx, ", ".join(clust["allowed_paths"])))
+        lock_out = self.gateway.run_ephemeral_specialist(
+            {
+                "task_id": "%s_lock" % task_id,
+                "role": "architect",
+                "objective": (
+                    "%s\n\n## Interface lock\nParallel builders will each change one cluster at the "
+                    "same time:\n%s\nDo not edit source files. Name every function, signature, data "
+                    "shape, and constant the clusters share, and who owns each file, so the builders "
+                    "cannot disagree. Keep it short." % (objective_text, "\n".join(cluster_lines))
+                ),
+                "evidence_pointers": pointers[:8],
+                "allowed_paths": [],
+                "acceptance_checks": ["The lock names every shared symbol and its owner."],
+            },
+            parent_hop=0,
+            parent_role="strategist",
+            parent_task_id="root",
+        )
+        verdict = lock_out.get("verdict") or {}
+        parts = [str(verdict.get("summary") or "").strip()]
+        parts.extend(str(item) for item in verdict.get("locked_micro_decisions") or [])
+        lock_text = "\n".join(part for part in parts if part)[:2400]
+        self.gateway._emit({
+            "type": "hotfix_architect_lock",
+            "task_id": task_id,
+            "status": verdict.get("status"),
+            "locked": bool(lock_text),
+        })
+        return lock_text
+
     def build_strategist_tools(self):
         """Construct the Strategist's toolset (strictly 5 control tools when ``force_strategist_delegation``)."""
         if not self.config.get("force_strategist_delegation", True):
@@ -3358,15 +3415,33 @@ class StrategistSession:
                         "allowed_paths": clust["allowed_paths"],
                         "acceptance_checks": ["Verify cluster changes and run relevant checks."],
                     })
+                # V7c Part D (experiment, default off): an architect first locks the shared
+                # interface, then the cluster builders run at once in isolated worktrees.
+                # Off, Lane C keeps its V7A sequential order.
+                lane_c_concurrency = "sequential"
+                if self._architect_lock_enabled():
+                    lock_text = self._run_architect_lock(task_id, objective_text, disjoint_clusters)
+                    if lock_text:
+                        for item in multi_contracts:
+                            item["locked_contracts"] = [lock_text]
+                        lane_c_concurrency = "worktree_parallel"
+                lane_c_started = time.monotonic()
                 wave_runs = run_verified_multi_contract_workflow(
                     self.gateway,
                     multi_contracts,
-                    concurrency="sequential",
+                    concurrency=lane_c_concurrency,
                     user_task=user_prompt,
                     turn_start_monotonic=getattr(self, "_turn_start_monotonic", None),
                     verifier_role=self.routing.get("verifier_role"),
                     repair_role=self.routing.get("repair_role"),
                 )
+                self.gateway._emit({
+                    "type": "hotfix_lane_c_complete",
+                    "concurrency": lane_c_concurrency,
+                    "cluster_count": len(disjoint_clusters),
+                    "wall_s": round(time.monotonic() - lane_c_started, 2),
+                    "all_ok": all(bool(wr.get("ok")) for wr in wave_runs),
+                })
                 last_prose = ""
                 for wr in reversed(wave_runs):
                     cand_p = str(wr.get("prose_reply") or (wr.get("verdict") or {}).get("summary") or "").strip()

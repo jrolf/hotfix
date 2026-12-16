@@ -217,5 +217,26 @@ class V7cToolExclusionTests(unittest.TestCase):
             self.assertIn("excluded", survey)
 
 
+class RootSurveyDefaultTests(unittest.TestCase):
+    """A scout's root ``ls`` is a survey unless it explicitly asks for a plain listing."""
+
+    def test_scout_root_ls_surveys_and_builder_does_not(self):
+        from hotfix_harness.tools.search import make_ls_tool
+
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "src"))
+            with open(os.path.join(tmp, "src", "a.py"), "w", encoding="utf-8") as handle:
+                handle.write("A = 1\n")
+            base = {"cwd": tmp, "config": DEFAULT_CONFIG, "allowed_paths": []}
+            scout_out = make_ls_tool(dict(base, role="scout")).fn(path=".")
+            self.assertTrue(scout_out.startswith("[Survey:"))
+            plain_out = make_ls_tool(dict(base, role="scout")).fn(path=".", survey=False)
+            self.assertFalse(plain_out.startswith("[Survey:"))
+            sub_out = make_ls_tool(dict(base, role="scout")).fn(path="src")
+            self.assertFalse(sub_out.startswith("[Survey:"))
+            builder_out = make_ls_tool(dict(base, role="builder")).fn(path=".")
+            self.assertFalse(builder_out.startswith("[Survey:"))
+
+
 if __name__ == "__main__":
     unittest.main()

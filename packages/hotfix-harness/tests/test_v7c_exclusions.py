@@ -95,6 +95,12 @@ class ExclusionTests(unittest.TestCase):
             self.assertIn("settings.py", find_out)
             self.assertNotIn("keys.py", find_out)
 
+    def test_glob_spellings_normalize_and_workspace_is_never_excluded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real_tmp = os.path.realpath(tmp)
+            roots = normalize_exclude_paths(tmp, ["private/**", "**/private/**", "**/vendor/*", "*.pyc", ".", "./", "..", "/"])
+            self.assertEqual(roots, [os.path.join(real_tmp, "private"), os.path.join(real_tmp, "vendor")])
+
     def test_person_words_become_exclusions_only_for_real_folders(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, "private"))
