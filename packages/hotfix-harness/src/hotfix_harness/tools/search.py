@@ -901,6 +901,7 @@ def make_repo_map_tool(runtime_ctx):
                 path or ".",
                 allow_self_read=True,
                 home_dir=runtime_ctx.get("home_dir"),
+                exclude_paths=runtime_ctx.get("exclude_paths"),
             )
             # A named file is a request about that file, so the map is built from its
             # directory and then narrowed to it. Building the map from a file path directly
@@ -1015,6 +1016,7 @@ def make_repo_outline_tool(runtime_ctx):
                 path or ".",
                 allow_self_read=True,
                 home_dir=runtime_ctx.get("home_dir"),
+                exclude_paths=runtime_ctx.get("exclude_paths"),
             )
             if not os.path.exists(abs_target):
                 return "Error: path not found: %s" % rel_root

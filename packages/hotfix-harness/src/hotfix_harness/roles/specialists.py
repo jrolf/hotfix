@@ -26,6 +26,7 @@ from hotfix_harness.roles.contracts import UPWARD_VERDICT_SCHEMA, validate_and_c
 from hotfix_harness.roles.mmu_agent import MMUAgent
 from hotfix_harness.sovereignty.redact import redact_text
 from hotfix_harness.tools import SPECIALIST_ROLES, build_specialist_tools
+from hotfix_harness.tools.common import normalize_exclude_paths
 
 
 _POINTER_SPAN_RE = re.compile(r"^([^:\s]+?)(?::(\d+)(?:-(\d+))?)?$")
@@ -809,6 +810,9 @@ def execute_specialist_loop(
         "hop": hop,
         "config": config,
         "allowed_paths": contract.get("allowed_paths"),
+        # V7c A4: folders the person excluded this session. The gateway already folded the
+        # session set into the contract; normalizing again keeps direct callers safe.
+        "exclude_paths": normalize_exclude_paths(cwd, contract.get("exclude_paths")),
         "artifact_store": artifact_store,
         "vector_index": vector_index,
         "base_tree_hash": base_tree_hash,

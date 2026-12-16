@@ -21,6 +21,7 @@ from hotfix_harness.tools.common import (
     check_abort,
     finalize_tool_output,
     load_protected_paths,
+    path_is_excluded,
     resolve_scratch_root,
     resolve_workspace_path,
     rewrite_shell_tmp_to_scratch,
@@ -1031,6 +1032,46 @@ def _execute_scrubbed_shell(
                 pass
 
 
+def excluded_path_in_command(cmd_str, cwd, exclude_roots):
+    """Return the excluded root a shell command names, or ``""`` when it names none.
+
+    Every non-option token is read as a path (``~`` expanded, relative tokens joined to
+    ``cwd``, a trailing glob tail like ``/*`` or ``/**`` dropped) and checked with
+    ``path_is_excluded``. This is the shell twin of the ``[EXCLUDED_PATH]`` check in
+    ``resolve_workspace_path``: a folder the person excluded stays excluded whether the
+    agent reaches for ``read_slice`` or ``cat``.
+
+    >>> excluded_path_in_command("cat secrets/key.txt", "/w", ["/w/secrets"])  # doctest: +SKIP
+    '/w/secrets'
+    """
+    if not exclude_roots:
+        return ""
+    try:
+        tokens = shlex.split(str(cmd_str or ""))
+    except ValueError:
+        tokens = str(cmd_str or "").split()
+    for token in tokens:
+        if not token or token.startswith("-"):
+            continue
+        # ``--opt=value`` and ``key=value`` carry their path after the equals sign.
+        if "=" in token:
+            token = token.split("=", 1)[1]
+        candidate = re.sub(r"(/\*\*?)+/?$|[*?]+$", "", token)
+        if not candidate:
+            continue
+        # A bare word such as ``grep`` or ``TODO`` is a path only if it exists in the cwd.
+        looks_like_path = "/" in candidate or candidate.startswith("~")
+        if not looks_like_path and not os.path.exists(os.path.join(cwd, candidate)):
+            continue
+        expanded = os.path.expanduser(candidate)
+        if not os.path.isabs(expanded):
+            expanded = os.path.join(cwd, expanded)
+        hit = path_is_excluded(os.path.realpath(expanded), exclude_roots)
+        if hit:
+            return hit
+    return ""
+
+
 def make_bash_scoped_tool(runtime_ctx):
     """Build ``bash_scoped`` for ``builder`` and ``debugger``."""
 
@@ -1046,6 +1087,13 @@ def make_bash_scoped_tool(runtime_ctx):
             refusal = calibrate_bash_command(clean_cmd, cwd, config=cfg)
             if refusal:
                 return refusal
+            excluded_root = excluded_path_in_command(clean_cmd, cwd, runtime_ctx.get("exclude_paths"))
+            if excluded_root:
+                return (
+                    "Error [EXCLUDED_PATH]: this command names %s, which the person excluded for this "
+                    "session. Do not retry it under another spelling; work in the remaining folders."
+                    % excluded_root
+                )
 
             enforced = eval_enforced(cfg) or bool(cfg.get("enforce_bash_recon_governor", False))
             if enforced and bool(cfg.get("enable_inplace_edit_redirect", True)):

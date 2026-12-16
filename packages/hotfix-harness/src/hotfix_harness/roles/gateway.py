@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -12,6 +13,7 @@ from thoughtflow import DELEGATE, TOOL
 from hotfix_harness.config import project_tfc_dir
 from hotfix_harness.graph.undo import git_root, snapshot_tree
 from hotfix_harness.graph.worktree import WorktreeManager, paths_are_strictly_disjoint
+from hotfix_harness.index.symbols import SKIP_DIRS, SOURCE_EXTENSIONS
 from hotfix_harness.roles.contracts import (
     build_contract_item_schema,
     intersect_allowed_paths,
@@ -22,6 +24,7 @@ from hotfix_harness.roles.registry import AgentRegistry
 from hotfix_harness.roles.specialists import continue_warm_specialist_loop, execute_specialist_loop
 from hotfix_harness.sovereignty.redact import redact_object
 from hotfix_harness.tools import SPECIALIST_ROLES
+from hotfix_harness.tools.common import normalize_exclude_paths
 
 
 ROLE_ALLOWED_SUBDELEGATIONS = {
@@ -35,6 +38,252 @@ ROLE_ALLOWED_SUBDELEGATIONS = {
 }
 
 MUTATING_ROLES = frozenset({"builder", "debugger"})
+
+# V7c B3: shared JSON schema for the optional ``waves`` plan on every delegate_task tool.
+# Kept as one constant so the Strategist and sub-delegate schemas stay byte-identical.
+WAVES_SCHEMA = {
+    "type": "array",
+    "description": (
+        "Optional ordered plan of task_id groups, e.g. [[\"S1\",\"S2\",\"S3\"],[\"B1\"]]. "
+        "Each group runs together; the next group starts after it finishes and receives "
+        "its results. Tasks not named run last. Omit for a single batch."
+    ),
+    "items": {"type": "array", "items": {"type": "string"}},
+}
+
+# Folders that hold sub-packages rather than being one area themselves. A layout of
+# ``src/{api,core,ui}`` has three areas, not one called ``src``.
+_AREA_CONTAINER_DIRS = frozenset({"src", "packages", "lib", "apps", "services", "modules", "libs"})
+
+
+def plan_waves(contracts, waves):
+    """Return the dispatch order as a list of index groups, one group per wave.
+
+    ``waves`` is the optional ``delegate_task`` plan: a list of task-id lists, such as
+    ``[["S1", "S2", "S3"], ["B1"]]``. Each named task joins its wave's group (first match
+    wins); unknown ids are ignored; contracts named in no wave run in a final group. With
+    no plan, every contract is one group, which is the pre-V7c behavior.
+
+    >>> plan_waves([{"task_id": "A"}, {"task_id": "B"}, {"task_id": "C"}], [["B"], ["A"]])
+    [[1], [0], [2]]
+    """
+    all_indices = list(range(len(contracts)))
+    if not waves or not isinstance(waves, list):
+        return [all_indices]
+    index_by_id = {}
+    for idx, raw in enumerate(contracts):
+        task_id = str((raw or {}).get("task_id") or "") if isinstance(raw, dict) else ""
+        if task_id and task_id not in index_by_id:
+            index_by_id[task_id] = idx
+    placed = set()
+    groups = []
+    for wave in waves:
+        names = wave if isinstance(wave, list) else [wave]
+        group = []
+        for name in names:
+            idx = index_by_id.get(str(name))
+            if idx is not None and idx not in placed:
+                placed.add(idx)
+                group.append(idx)
+        if group:
+            groups.append(group)
+    leftover = [idx for idx in all_indices if idx not in placed]
+    if leftover:
+        groups.append(leftover)
+    return groups or [all_indices]
+
+
+def merge_wave_plans(plans):
+    """Merge the ``waves`` plans of several coalesced ``delegate_task`` calls by position.
+
+    Wave ``k`` of the merged plan is the union of wave ``k`` from every call, so two calls
+    that each say "scouts first, then a builder" still run all scouts before any builder.
+    """
+    merged = []
+    for plan in plans:
+        if not isinstance(plan, list):
+            continue
+        for pos, wave in enumerate(plan):
+            names = wave if isinstance(wave, list) else [wave]
+            while len(merged) <= pos:
+                merged.append([])
+            for name in names:
+                if name not in merged[pos]:
+                    merged[pos].append(name)
+    return merged
+
+
+def _dir_has_source(abs_dir, max_entries=400):
+    """Return True when ``abs_dir`` holds a source file within a short bounded walk."""
+    seen = 0
+    for cur_root, dirs, files in os.walk(abs_dir):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+        for fname in files:
+            if os.path.splitext(fname)[1] in SOURCE_EXTENSIONS:
+                return True
+            seen += 1
+            if seen >= max_entries:
+                return False
+    return False
+
+
+def list_source_areas(cwd):
+    """Return the workspace's top-level source areas as relative folder paths.
+
+    An area is a non-hidden, non-cache folder that holds source code. Container folders
+    (``src``, ``packages``, ...) and a lone top-level package (``django/``) expand one level,
+    because their children are the real areas. This is the same grouping ``repo_map``
+    clusters rank, computed from the directory shape alone so it costs milliseconds.
+    """
+    def _children(rel):
+        base = os.path.join(cwd, rel) if rel else cwd
+        try:
+            names = sorted(os.listdir(base))
+        except OSError:
+            return []
+        out = []
+        for name in names:
+            if name.startswith(".") or name in SKIP_DIRS:
+                continue
+            rel_child = "%s/%s" % (rel, name) if rel else name
+            if os.path.isdir(os.path.join(cwd, rel_child)) and _dir_has_source(os.path.join(cwd, rel_child)):
+                out.append(rel_child)
+        return out
+
+    top = _children("")
+    areas = []
+    for rel in top:
+        if os.path.basename(rel) in _AREA_CONTAINER_DIRS:
+            areas.extend(_children(rel) or [rel])
+        else:
+            areas.append(rel)
+    if len(areas) == 1:
+        areas = _children(areas[0]) or areas
+    return areas
+
+
+def plan_recon_split(contract, cwd, config=None):
+    """Return the areas a broad scout contract should be split across, or ``[]`` to leave it.
+
+    A scout is split only when all of these hold (V7c B2):
+      - auto-split is enabled (``enable_recon_auto_split``);
+      - the contract is a scout with no evidence pointers (nothing is localized yet);
+      - its objective names two or more distinct source areas by folder name.
+    A scout whose objective names one area or none is left alone, so ordinary single-target
+    localization (most SWE tasks) is unchanged. At most ``recon_split_max_areas`` areas.
+    """
+    cfg = config or {}
+    if not bool(cfg.get("enable_recon_auto_split", True)):
+        return []
+    if not isinstance(contract, dict) or str(contract.get("role") or "").lower() != "scout":
+        return []
+    if contract.get("evidence_pointers") or not cwd:
+        return []
+    objective = str(contract.get("objective") or "")
+    named = []
+    for area in list_source_areas(cwd):
+        leaf = os.path.basename(area)
+        if len(leaf) < 3:
+            continue
+        pattern = r"(?<![\w/.-])(?:%s|%s)(?![\w-])" % (re.escape(area), re.escape(leaf))
+        if re.search(pattern, objective, flags=re.IGNORECASE):
+            named.append(area)
+    max_areas = int(cfg.get("recon_split_max_areas", 4) or 4)
+    if len(named) < 2:
+        return []
+    return named[:max_areas]
+
+
+def _merge_area_outcomes(contract, outcomes, areas):
+    """Fold parallel area-scout outcomes into one envelope for the original scout contract.
+
+    Spans, evidence, and uncertainties are concatenated (spans and evidence capped at 8),
+    summaries are labeled by area, the first test command wins, and token stats are summed.
+    The result looks like one scout run to every consumer (Lane B map extraction, the
+    Strategist's quarantined text).
+    """
+    spans = []
+    evidence = []
+    uncertainties = []
+    summaries = []
+    test_command = ""
+    any_done = False
+    stats = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0, "peak_tokens": 0, "cost_usd": 0.0}
+    for area, out in zip(areas, outcomes):
+        verdict = out.get("verdict") or {}
+        any_done = any_done or verdict.get("status") in ("completed", "passed", "partial")
+        summaries.append("[%s] %s" % (area, str(verdict.get("summary") or "").strip()[:600]))
+        for item in verdict.get("spans") or []:
+            if len(spans) < 8:
+                spans.append(item)
+        for item in verdict.get("evidence") or []:
+            if len(evidence) < 8 and item not in evidence:
+                evidence.append(item)
+        uncertainties.extend(verdict.get("uncertainties") or [])
+        test_command = test_command or str(verdict.get("test_command") or "")
+        for key, value in (out.get("stats") or {}).items():
+            if key == "peak_tokens":
+                stats[key] = max(stats.get(key, 0), int(value or 0))
+            elif isinstance(value, (int, float)):
+                stats[key] = stats.get(key, 0) + value
+    verdict = {
+        "status": "completed" if any_done else "partial",
+        "summary": "Parallel area scouts (%s):\n%s" % (", ".join(areas), "\n".join(summaries)),
+        "artifacts_written": [],
+        "evidence": evidence,
+        "locked_micro_decisions": [],
+        "uncertainties": uncertainties[:6],
+        "recommended_next": "",
+    }
+    if spans:
+        verdict["spans"] = spans
+    if test_command:
+        verdict["test_command"] = test_command
+    base = dict(outcomes[0]) if outcomes else {}
+    base.update({
+        "ok": verdict["status"] == "completed",
+        "task_id": contract.get("task_id"),
+        "contract": contract,
+        "verdict": verdict,
+        "prose_reply": verdict["summary"],
+        "quarantined_text": wrap_quarantined_verdict("scout", contract.get("task_id"), "recon_split", verdict),
+        "stats": stats,
+        "recon_split_areas": list(areas),
+    })
+    base.pop("_warm_handle", None)
+    return base
+
+
+def _carry_wave_results(raw, prior_outcomes):
+    """Return ``raw`` stamped with ``depends_on`` and the earlier waves' results.
+
+    A later wave exists because it needs what the earlier waves found, so the dispatcher
+    hands it over: earlier task ids go in ``depends_on``, earlier evidence pointers join
+    ``evidence_pointers`` (capped at 8, pre-read into the brief by the specialist loop), and
+    a short labeled summary of each earlier result is appended to the objective.
+    """
+    if not isinstance(raw, dict) or not prior_outcomes:
+        return raw
+    item = dict(raw)
+    depends = list(item.get("depends_on") or [])
+    pointers = list(item.get("evidence_pointers") or [])
+    lines = []
+    for out in prior_outcomes:
+        task_id = str(out.get("task_id") or "")
+        if task_id and task_id not in depends:
+            depends.append(task_id)
+        verdict = out.get("verdict") or {}
+        for ptr in verdict.get("evidence") or []:
+            if len(pointers) < 8 and ptr not in pointers:
+                pointers.append(ptr)
+        summary = str(verdict.get("summary") or "").strip()
+        if summary:
+            lines.append("- %s (%s, %s): %s" % (task_id, out.get("role"), verdict.get("status"), summary[:400]))
+    item["depends_on"] = depends
+    item["evidence_pointers"] = pointers
+    if lines:
+        item["objective"] = "%s\n\n## Results from earlier waves\n%s" % (str(item.get("objective") or ""), "\n".join(lines))
+    return item
 
 
 def handoff_is_empty(role, verdict):
@@ -161,6 +410,30 @@ class AdmissionGateway:
         self._run_seq = 0
         self.completed_runs = []
         self._parent_child_counts = {}
+        # V7c A4: every exclusion seen on any contract this session, normalized to absolute
+        # roots. The list object is shared (never replaced) so the Strategist's Depth 0 tool
+        # context can hold the same reference and see exclusions as they arrive.
+        self.session_exclude_roots = []
+
+    def record_exclusions(self, raw_paths, cwd=None):
+        """Add ``raw_paths`` to the session exclusion set and return the full normalized list.
+
+        Called with each admitted contract's ``exclude_paths``. Once the person says "stay
+        out of X" and the Strategist writes it on one contract, every later contract and the
+        Depth 0 tools inherit it, because ``runtime_ctx["exclude_paths"]`` is built from
+        this list. Emits ``hotfix_exclusions_recorded`` when the set grows.
+        """
+        fresh = normalize_exclude_paths(cwd or self.cwd, raw_paths)
+        added = []
+        with self._lock:
+            for root in fresh:
+                if root not in self.session_exclude_roots:
+                    self.session_exclude_roots.append(root)
+                    added.append(root)
+            snapshot = list(self.session_exclude_roots)
+        if added:
+            self._emit({"type": "hotfix_exclusions_recorded", "added": added, "total": len(snapshot)})
+        return snapshot
 
     def _next_run_id(self, role, hop):
         """Allocate a monotonic run identifier such as ``r003_h1_scout``."""
@@ -186,7 +459,7 @@ class AdmissionGateway:
             if not allowed_children:
                 return None
 
-        def _sub_delegate(assignments, concurrency="auto"):
+        def _sub_delegate(assignments, concurrency="auto", waves=None):
             items = assignments if isinstance(assignments, list) else [assignments]
             outcomes = self.dispatch_contracts(
                 raw_contracts=items,
@@ -197,12 +470,14 @@ class AdmissionGateway:
                 parent_run_id=current_run_id,
                 concurrency=concurrency,
                 ancestor_keys=active_keys,
+                waves=waves,
             )
             return "\n\n".join(o["quarantined_text"] for o in outcomes)
 
         def _coalesce_sub_delegate(batch_items):
             merged_contracts = []
             slices = []
+            wave_plans = []
             chosen_concurrency = "auto"
             for entry in batch_items:
                 args_d = entry.get("args") if isinstance(entry.get("args"), dict) else {}
@@ -210,6 +485,8 @@ class AdmissionGateway:
                 sub_items = raw_assign if isinstance(raw_assign, list) else ([raw_assign] if raw_assign else [])
                 if args_d.get("concurrency") in ("parallel", "worktree_parallel"):
                     chosen_concurrency = args_d["concurrency"]
+                if args_d.get("waves"):
+                    wave_plans.append(args_d["waves"])
                 start_i = len(merged_contracts)
                 merged_contracts.extend(sub_items)
                 slices.append((start_i, len(merged_contracts)))
@@ -222,6 +499,7 @@ class AdmissionGateway:
                 parent_run_id=current_run_id,
                 concurrency=chosen_concurrency,
                 ancestor_keys=active_keys,
+                waves=merge_wave_plans(wave_plans) or None,
             )
             return [
                 "\n\n".join(o["quarantined_text"] for o in outcomes[s:e])
@@ -247,6 +525,7 @@ class AdmissionGateway:
                         "type": "string",
                         "enum": ["auto", "sequential", "parallel", "worktree_parallel"],
                     },
+                    "waves": WAVES_SCHEMA,
                 },
                 "required": ["assignments"],
             },
@@ -299,6 +578,11 @@ class AdmissionGateway:
         except ValueError as exc:
             return self._rejected_envelope(raw_contract, child_hop, str(exc))
 
+        # V7c A4: this contract carries every session exclusion, not only its own.
+        contract["exclude_paths"] = self.record_exclusions(
+            contract.get("exclude_paths"),
+            cwd=cwd_override or self.cwd,
+        )
         role = contract["role"]
         agent_spec = self.agent_registry.get(role)
         allowed_for_parent = self.agent_registry.allowed_subdelegations(parent_role)
@@ -698,11 +982,45 @@ class AdmissionGateway:
         parent_run_id=None,
         concurrency="auto",
         ancestor_keys=None,
+        waves=None,
     ):
-        """Dispatch one or multiple Specialist contracts using ``thoughtflow.DELEGATE`` for Mode A fan-out."""
+        """Dispatch one or multiple Specialist contracts using ``thoughtflow.DELEGATE`` for Mode A fan-out.
+
+        ``waves`` (V7c B3) is an optional ordered plan of task-id groups, for example
+        ``[["S1", "S2"], ["B1"]]``. Each wave is dispatched as its own batch after the
+        previous one finishes, and later waves receive the earlier results through
+        ``_carry_wave_results``. Outcomes are still returned in ``raw_contracts`` order.
+        """
         contracts = list(raw_contracts or [])
         if not contracts:
             return []
+
+        groups = plan_waves(contracts, waves)
+        if len(groups) > 1:
+            outcomes = [None] * len(contracts)
+            prior_outcomes = []
+            for wave_no, group in enumerate(groups, start=1):
+                wave_items = [_carry_wave_results(contracts[idx], prior_outcomes) for idx in group]
+                self._emit({
+                    "type": "hotfix_wave_start",
+                    "wave": wave_no,
+                    "waves": len(groups),
+                    "task_ids": [str((item or {}).get("task_id") or "") for item in wave_items],
+                })
+                wave_outcomes = self.dispatch_contracts(
+                    wave_items,
+                    parent_hop=parent_hop,
+                    parent_role=parent_role,
+                    parent_task_id=parent_task_id,
+                    parent_allowed_paths=parent_allowed_paths,
+                    parent_run_id=parent_run_id,
+                    concurrency=concurrency,
+                    ancestor_keys=ancestor_keys,
+                )
+                for idx, out in zip(group, wave_outcomes):
+                    outcomes[idx] = out
+                prior_outcomes.extend(wave_outcomes)
+            return outcomes
 
         seen_batch_keys = set()
         deduped = []
@@ -768,65 +1086,128 @@ class AdmissionGateway:
                         outcomes_by_idx[last_idx] = combined
                 return [outcomes_by_idx[i] for i in range(len(contracts))]
 
-        all_readonly = all(
-            not self.agent_registry.is_mutating(str((item or {}).get("role") or "").lower())
-            and self.agent_registry.delegation_authority(str((item or {}).get("role") or "").lower()) != "tactical_mutating"
-            for _, item in deduped
-        )
-        run_parallel = (
-            len(deduped) > 1
-            and all_readonly
-            and concurrency in ("auto", "parallel")
-        )
-
-        if run_parallel:
-            # Mode A: Parallel Read Fan-Out via ThoughtFlow DELEGATE.dispatch_many.
-            workers = max(1, int(self.config.get("parallel_read_max_workers") or 4))
-            agent_fns = {}
-            assignments = []
-            local_results = {}
-
-            for idx, raw in deduped:
-                slot_name = "slot_%d" % idx
-
-                def _make_runner(slot_idx, contract_payload):
-                    def _runner(mem):
-                        res = self.run_ephemeral_specialist(
-                            contract_payload,
-                            parent_hop=parent_hop,
-                            parent_role=parent_role,
-                            parent_task_id=parent_task_id,
-                            parent_allowed_paths=parent_allowed_paths,
-                            parent_run_id=parent_run_id,
-                            ancestor_keys=ancestor_keys,
-                        )
-                        local_results[slot_idx] = res
-                        mem.set_var("%s_result" % slot_name, res["verdict"]["summary"])
-                        return mem
-                    return _runner
-
-                agent_fns[slot_name] = _make_runner(idx, raw)
-                assignments.append({"agent": slot_name, "task": str((raw or {}).get("objective") or "")})
-
-            from thoughtflow import MEMORY
-            coordinator = DELEGATE(agents=agent_fns, name="mode_a_fanout")
-            coordinator.dispatch_many(MEMORY(), assignments, parallel=True, max_workers=workers)
-            for idx, _ in deduped:
-                outcomes_by_idx[idx] = local_results[idx]
-        else:
-            # Sequential execution (mandatory default for mutating specialists in Mode B).
-            for idx, raw in deduped:
-                outcomes_by_idx[idx] = self.run_ephemeral_specialist(
-                    raw,
-                    parent_hop=parent_hop,
-                    parent_role=parent_role,
-                    parent_task_id=parent_task_id,
-                    parent_allowed_paths=parent_allowed_paths,
-                    parent_run_id=parent_run_id,
-                    ancestor_keys=ancestor_keys,
-                )
+        run_kwargs = {
+            "parent_hop": parent_hop,
+            "parent_role": parent_role,
+            "parent_task_id": parent_task_id,
+            "parent_allowed_paths": parent_allowed_paths,
+            "parent_run_id": parent_run_id,
+            "ancestor_keys": ancestor_keys,
+        }
+        # V7c B1: a batch is cut into segments in its original order. Contiguous read-only
+        # contracts form one parallel segment; each mutating contract runs alone at its
+        # position, so a verifier listed after a builder still runs after it. An all
+        # read-only batch is a single parallel segment, exactly as before V7c.
+        for segment in self._segment_batch(deduped, concurrency):
+            if segment["parallel"]:
+                outcomes_by_idx.update(self._run_parallel_readonly(segment["items"], run_kwargs))
+                continue
+            for idx, raw in segment["items"]:
+                outcomes_by_idx[idx] = self._run_one(raw, run_kwargs)
 
         return [outcomes_by_idx[i] for i in range(len(contracts))]
+
+    def _is_readonly_contract(self, raw):
+        """Return True when ``raw`` names a role that neither mutates nor spawns mutating children."""
+        role = str((raw or {}).get("role") or "").lower() if isinstance(raw, dict) else ""
+        return (
+            not self.agent_registry.is_mutating(role)
+            and self.agent_registry.delegation_authority(role) != "tactical_mutating"
+        )
+
+    def _segment_batch(self, deduped, concurrency):
+        """Cut ``deduped`` ``(index, contract)`` pairs into ordered parallel/sequential segments.
+
+        Returns a list of ``{"parallel": bool, "items": [(idx, raw), ...]}``. Only ``auto`` and
+        ``parallel`` concurrency may parallelize; ``sequential`` keeps one sequential segment.
+        A read-only run of length one stays sequential (there is nothing to overlap).
+        """
+        if concurrency not in ("auto", "parallel") or len(deduped) < 2:
+            return [{"parallel": False, "items": list(deduped)}]
+        segments = []
+        current = []
+        for pair in deduped:
+            if self._is_readonly_contract(pair[1]):
+                current.append(pair)
+                continue
+            if current:
+                segments.append({"parallel": len(current) > 1, "items": current})
+                current = []
+            segments.append({"parallel": False, "items": [pair]})
+        if current:
+            segments.append({"parallel": len(current) > 1, "items": current})
+        if len(segments) > 1:
+            self._emit({
+                "type": "hotfix_wave_split",
+                "segments": [
+                    {"parallel": seg["parallel"], "count": len(seg["items"])}
+                    for seg in segments
+                ],
+            })
+        return segments
+
+    def _run_parallel_readonly(self, items, run_kwargs):
+        """Run read-only ``(idx, contract)`` pairs concurrently; return ``{idx: run_record}``.
+
+        Mode A fan-out through ``thoughtflow.DELEGATE.dispatch_many`` with at most
+        ``parallel_read_max_workers`` workers. ``run_kwargs`` carries the parent fields and
+        any stage bounds every child shares.
+        """
+        workers = max(1, int(self.config.get("parallel_read_max_workers") or 4))
+        agent_fns = {}
+        assignments = []
+        local_results = {}
+
+        for idx, raw in items:
+            slot_name = "slot_%d" % idx
+
+            def _make_runner(slot_idx, slot_key, contract_payload):
+                def _runner(mem):
+                    res = self.run_ephemeral_specialist(contract_payload, **run_kwargs)
+                    local_results[slot_idx] = res
+                    mem.set_var("%s_result" % slot_key, res["verdict"]["summary"])
+                    return mem
+                return _runner
+
+            agent_fns[slot_name] = _make_runner(idx, slot_name, raw)
+            assignments.append({"agent": slot_name, "task": str((raw or {}).get("objective") or "")})
+
+        from thoughtflow import MEMORY
+        coordinator = DELEGATE(agents=agent_fns, name="mode_a_fanout")
+        coordinator.dispatch_many(MEMORY(), assignments, parallel=True, max_workers=workers)
+        return {idx: local_results[idx] for idx, _ in items}
+
+    def _run_one(self, raw, run_kwargs):
+        """Run one contract, splitting a broad multi-area scout into parallel area scouts (B2).
+
+        ``plan_recon_split`` decides; when it returns areas, each area scout gets the original
+        objective plus an area assignment, all run in parallel, and ``_merge_area_outcomes``
+        folds them into one envelope so the caller sees a single scout result. Every other
+        contract goes straight to ``run_ephemeral_specialist``.
+        """
+        areas = plan_recon_split(raw, self.cwd, self.config)
+        if not areas:
+            return self.run_ephemeral_specialist(raw, **run_kwargs)
+        base_id = str(raw.get("task_id") or "scout")
+        area_items = []
+        for pos, area in enumerate(areas):
+            item = dict(raw)
+            slug = re.sub(r"[^A-Za-z0-9]+", "_", area).strip("_") or str(pos)
+            item["task_id"] = "%s_%s" % (base_id, slug)
+            item["objective"] = (
+                "%s\n\n## Area assignment\nSearch only inside `%s/`. Parallel scouts cover the other "
+                "areas (%s). Report spans from your area only, and say plainly if the target is not "
+                "in your area." % (str(raw.get("objective") or ""), area, ", ".join(a for a in areas if a != area))
+            )
+            area_items.append((pos, item))
+        self._emit({
+            "type": "hotfix_recon_split",
+            "task_id": base_id,
+            "areas": list(areas),
+        })
+        results = self._run_parallel_readonly(area_items, run_kwargs)
+        ordered = [results[pos] for pos, _ in area_items]
+        return _merge_area_outcomes(raw, ordered, areas)
 
     def _rejected_envelope(self, raw_contract, hop, reason):
         """Return a structured ``blocked`` envelope when admission policy rejects a contract."""

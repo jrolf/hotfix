@@ -197,6 +197,7 @@ def make_ast_search_tool(runtime_ctx):
                 path or ".",
                 allow_self_read=True,
                 home_dir=runtime_ctx.get("home_dir"),
+                exclude_paths=runtime_ctx.get("exclude_paths"),
             )
             if not os.path.exists(abs_target):
                 return "Error: path not found: %s" % path

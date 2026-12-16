@@ -74,7 +74,8 @@ from hotfix_harness.roles.contracts import (
     validate_task_contract,
 )
 from hotfix_harness.roles.eval_guidance import with_contract_checkpoint, with_verifier_probes
-from hotfix_harness.roles.gateway import AdmissionGateway
+from hotfix_harness.index.symbols import SKIP_DIRS, SOURCE_EXTENSIONS
+from hotfix_harness.roles.gateway import WAVES_SCHEMA, AdmissionGateway, merge_wave_plans
 from hotfix_harness.roles.mmu_agent import MMUAgent, _MMUChatProxy
 from hotfix_harness.roles.registry import AgentRegistry, _parse_budget_share
 from hotfix_harness.roles.specialists import (
@@ -162,6 +163,41 @@ def select_workspace_lane(env_info, is_mutating, config=None):
     if tracked > min_files and bool(cfg.get("enable_scout_prelocalization", True)):
         return "B", "large_workspace_scout_then_builder"
     return "A", "small_workspace_direct_builder"
+
+
+def count_source_modules(cwd, cap=50):
+    """Count non-test source files under ``cwd`` (including ``container_workdir/``), up to ``cap``.
+
+    V7c B5 sizes the container lane by structure rather than raw file count: a container
+    workspace with 12 tracked files but 6 interlocking source modules needs localization
+    as much as a 30-file repo does, which the file-count threshold alone missed
+    (``container_small_workspace`` skipped the scout in 44 V7A trials, 1 passed). Test
+    files and dependency caches do not count; the walk stops at ``cap``.
+
+    >>> count_source_modules("/path/with/three/py/modules")  # doctest: +SKIP
+    3
+    """
+    if not cwd or not os.path.isdir(cwd):
+        return 0
+    count = 0
+    for cur_root, dirs, files in os.walk(cwd):
+        kept = []
+        for name in dirs:
+            if name in SKIP_DIRS or name.startswith("."):
+                continue
+            if name in ("tests", "test", "testing"):
+                continue
+            kept.append(name)
+        dirs[:] = kept
+        for fname in files:
+            if os.path.splitext(fname)[1] not in SOURCE_EXTENSIONS:
+                continue
+            if fname.startswith("test_") or fname.endswith("_test.py") or fname == "conftest.py":
+                continue
+            count += 1
+            if count >= cap:
+                return count
+    return count
 
 
 def classify_turn_routing(prompt, dm=None, llm=None, config=None, env_info=None, cwd=None):
@@ -2379,6 +2415,7 @@ class StrategistSession:
                 "hop": 0,
                 "config": self.config,
                 "allowed_paths": ["**"],
+                "exclude_paths": self.gateway.session_exclude_roots,
                 "artifact_store": self.artifact_store,
                 "vector_index": self.vector_index,
                 "mutated_paths": [],
@@ -2397,7 +2434,7 @@ class StrategistSession:
             }
             return build_monolithic_workspace_tools(runtime_ctx, mcp_servers=self.mcp_servers)
 
-        def _delegate_task(assignments, concurrency="auto", verified_workflow=False):
+        def _delegate_task(assignments, concurrency="auto", verified_workflow=False, waves=None):
             items = assignments if isinstance(assignments, list) else [assignments]
 
             # Read-only modes (ask, plan): refuse mutating roles up front. The policy overlay
@@ -2458,6 +2495,7 @@ class StrategistSession:
                 parent_role="strategist",
                 parent_task_id="root",
                 concurrency=concurrency,
+                waves=waves,
             )
             return "\n\n".join(o["quarantined_text"] for o in outcomes)
 
@@ -2682,6 +2720,7 @@ class StrategistSession:
             merged_contracts = []
             slices = []
             any_verified = False
+            wave_plans = []
             chosen_concurrency = "auto"
             for entry in batch_items:
                 args_d = entry.get("args") if isinstance(entry.get("args"), dict) else {}
@@ -2689,6 +2728,8 @@ class StrategistSession:
                 sub_items = raw_assign if isinstance(raw_assign, list) else ([raw_assign] if raw_assign else [])
                 if args_d.get("verified_workflow"):
                     any_verified = True
+                if args_d.get("waves"):
+                    wave_plans.append(args_d["waves"])
                 if args_d.get("concurrency") in ("parallel", "worktree_parallel"):
                     chosen_concurrency = args_d["concurrency"]
                 start_i = len(merged_contracts)
@@ -2733,6 +2774,7 @@ class StrategistSession:
                     parent_role="strategist",
                     parent_task_id="root",
                     concurrency=chosen_concurrency,
+                    waves=merge_wave_plans(wave_plans) or None,
                 )
             out_texts = []
             for idx, (s, e) in enumerate(slices):
@@ -2749,7 +2791,8 @@ class StrategistSession:
                 "(scout, researcher, architect, builder, debugger, verifier). "
                 "Set concurrency='parallel' for independent read-only scouts or disjoint builders, "
                 "concurrency='worktree_parallel' for isolated parallel git worktrees, and "
-                "verified_workflow=true to automatically verify and repair any resulting edits."
+                "verified_workflow=true to automatically verify and repair any resulting edits. "
+                "Use waves to run dependent groups in order, e.g. scouts first, then the builder."
             ),
             parameters={
                 "type": "object",
@@ -2763,6 +2806,7 @@ class StrategistSession:
                         "enum": ["auto", "sequential", "parallel", "worktree_parallel"],
                     },
                     "verified_workflow": {"type": "boolean"},
+                    "waves": WAVES_SCHEMA,
                 },
                 "required": ["assignments"],
             },
@@ -2959,6 +3003,9 @@ class StrategistSession:
             # ``read_slice`` reads the home directory through ``home_dir`` and scales its
             # inline cap to the active model; ``mcp_call`` resolves the manager live.
             "home_dir": self.home_dir,
+            # V7c A4: the gateway's live session exclusion list (same object, never replaced),
+            # so an exclusion written on any contract also binds the Depth 0 lookups.
+            "exclude_paths": self.gateway.session_exclude_roots,
             "mcp_manager": self.mcp_manager,
             "model_id": self.config.get("default_model"),
             # ``web_search`` asks for a missing search key through the same masked secret
@@ -3138,6 +3185,10 @@ class StrategistSession:
                     % (ready.get("exit_code"), str(ready.get("output") or "")[:280])
                 )
 
+        # V7c B5: Lane T also scouts when the container holds several source modules, even
+        # if the tracked file count is small. Counted only for Lane T, so A/B pay nothing.
+        source_modules = count_source_modules(self.cwd) if lane == "T" else 0
+        min_source_modules = int(self.config.get("scout_preloc_min_source_modules", 3) or 0)
         run_scout = bool(
             is_mut
             and self.agent_registry.has("scout")
@@ -3145,11 +3196,13 @@ class StrategistSession:
             and (
                 lane == "B"
                 or (lane == "T" and tracked_count > int(self.config.get("scout_preloc_min_files", 25)))
+                or (lane == "T" and min_source_modules > 0 and source_modules >= min_source_modules)
             )
         )
         self.gateway._emit({
             "type": "hotfix_route_decision",
             "lane": lane,
+            "source_module_count": source_modules,
             "tracked_file_count": tracked_count,
             "has_tb_exec": bool(env_info.get("has_tb_exec")),
             "reason": lane_reason,
@@ -3217,15 +3270,19 @@ class StrategistSession:
                 allowed_roles=all_roles,
                 mutating_roles=mut_roles,
             )
-            scout_out = self.gateway.run_ephemeral_specialist(
+            # ``_run_one`` splits this scout across parallel area scouts when the task names
+            # two or more source areas (V7c B2); otherwise it is a plain single scout run.
+            scout_out = self.gateway._run_one(
                 scout_contract,
-                parent_hop=0,
-                parent_role="strategist",
-                parent_task_id="root",
-                deadline_monotonic=scout_deadline,
-                token_limit=scout_tok_cap,
-                stage="scout",
-                max_iterations_override=int(self.config.get("scout_preloc_max_iters", 6)),
+                {
+                    "parent_hop": 0,
+                    "parent_role": "strategist",
+                    "parent_task_id": "root",
+                    "deadline_monotonic": scout_deadline,
+                    "token_limit": scout_tok_cap,
+                    "stage": "scout",
+                    "max_iterations_override": int(self.config.get("scout_preloc_max_iters", 6)),
+                },
             )
             scout_map = _extract_structured_scout_map(scout_out, self.cwd, max_pointers=8)
             scout_pointers = scout_map["pointers"]
