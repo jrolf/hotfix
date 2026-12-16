@@ -56,7 +56,8 @@ DEFAULT_CONFIG = {
     "history_snip_threshold_tokens": 600,
     "history_snip_side_tokens": 250,
     "zone4_lazy_ratio": 0.85,
-    "zone2_evidence_cap_tokens": 2500,
+    # V7c C1: raised from 2500 so a full scout map (up to 8 spans) usually pre-reads whole.
+    "zone2_evidence_cap_tokens": 3500,
 
     # 2. 70/30 Context Purity vs KV-Cache Governor
     "context_purity_weight": 0.70,
@@ -154,7 +155,6 @@ DEFAULT_CONFIG = {
     #   grep_broad_file_threshold: a content grep over a directory that matches more files
     #     than this answers with per-file counts first.
     #   survey_file_cap / survey_large_file_count: per-folder counting cap and the "large" tag.
-    #   evidence_preread_cap_tokens: budget for cited spans pre-read into a consumer's brief.
     #   handoff_reask_max_iterations: turns granted to an empty scout handoff's single re-ask.
     #   scout_saturation_calls: calls without a new file path before a scout's close notice.
     #   post_green_fuse_calls: non-mutating calls after a green check before the close notice.
@@ -166,7 +166,6 @@ DEFAULT_CONFIG = {
     "survey_wall_seconds": 6,
     "survey_file_cap": 20000,
     "survey_large_file_count": 5000,
-    "evidence_preread_cap_tokens": 3000,
     "handoff_reask_max_iterations": 2,
     "enable_search_memo": True,
     "scout_saturation_calls": 4,

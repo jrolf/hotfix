@@ -90,7 +90,7 @@ The harness carries it as well as the prompt:
 
 - **C1 - Handoffs that stick** (`roles/gateway.py`, `roles/specialists.py`).
   - A scout whose verdict carries no spans, no evidence, and only a generic summary gets one cheap warm re-ask (`handoff_reask_max_iterations`, default `2`) asking for the JSON map from what it already read. The event `hotfix_handoff_reask` records it.
-  - The cited spans are already pre-read into the consumer's first message by `_hydrate_evidence_pointers`. V7c raises that budget to `evidence_preread_cap_tokens` (default `3000`) and labels the block so the builder knows the spans are already in hand.
+  - The cited spans are already pre-read into the consumer's first message by `_hydrate_evidence_pointers`. V7c raises that budget (`zone2_evidence_cap_tokens`, `2500` to `3500`) and labels the block as already read, with the instruction to edit inside the spans rather than search for them again.
 - **C2 - Per-turn search memo** (`roles/mmu_agent.py`). A turn-scoped memo shared by every agent of the turn answers an exact repeat of a `grep`, `find`, `ls`, `ast_search`, `repo_map`, or `read_slice` call instantly, prefixed with who ran it first. Any edit or write clears the memo, so a stale answer is never served. The event `hotfix_search_memo_hit` records each hit.
 - **C3 - Stop rules** (`roles/mmu_agent.py`).
   - Scout saturation: after `scout_saturation_calls` (default `4`) consecutive calls that surfaced no new file path, a scout or researcher receives one close notice telling it to return its map now.

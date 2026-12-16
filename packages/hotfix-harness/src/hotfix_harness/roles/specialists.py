@@ -452,7 +452,14 @@ def _build_zone2_specialist_brief(
         calibrator=calibrator,
     )
     if hydrated:
-        sections.append("## Hydrated Evidence Slices\n" + hydrated)
+        # V7c C1: the V7A audit found builders re-searching on 19 of 22 scouted tasks even
+        # with these slices present. The header says plainly that the reading is done.
+        sections.append(
+            "## Hydrated Evidence Slices (already read for you)\n"
+            "These spans are the localization result. Do not grep or find for them again: edit "
+            "inside them directly, or read_slice just beyond an edge if you need more context.\n"
+            + hydrated
+        )
 
     role = contract["role"]
     bare = bool((config or {}).get("bare"))

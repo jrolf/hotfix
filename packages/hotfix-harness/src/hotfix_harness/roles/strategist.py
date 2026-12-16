@@ -2189,6 +2189,11 @@ class StrategistSession:
         # ``tfc.config.trial_tokens_used``). Interactive sessions never get one.
         if eval_enforced(self.config) and "trial_token_ledger" not in self.config:
             self.config["trial_token_ledger"] = {"total": 0}
+        # V7c C2: one search memo shared by every agent of a turn, in both profiles. The
+        # gateway and each agent take shallow copies of this config, so the dict is created
+        # once here and cleared (never replaced) at each turn start to keep it shared.
+        if not isinstance(self.config.get("turn_search_memo"), dict):
+            self.config["turn_search_memo"] = {}
         self.llm_builder = llm_builder
         self.session_id = str(session_id)
         self.dm = dm
@@ -3769,6 +3774,7 @@ class StrategistSession:
             self.memory.resolve_suspension(decision={"answer": prompt_text})
 
         self._turn_start_monotonic = time.monotonic()
+        self.config["turn_search_memo"].clear()
         self._turn_user_task = prompt_text
         self.work_graph.append_user_spec(prompt_text)
         runs_before = len(self.gateway.completed_runs)
@@ -4032,6 +4038,7 @@ class StrategistSession:
             user_prompt = slash_inv["expanded_prompt"]
 
         self._turn_start_monotonic = time.monotonic()
+        self.config["turn_search_memo"].clear()
         self._turn_user_task = str(user_prompt)
         self.work_graph.append_user_spec(user_prompt)
         llm, model_spec = self.llm_builder(role="strategist")

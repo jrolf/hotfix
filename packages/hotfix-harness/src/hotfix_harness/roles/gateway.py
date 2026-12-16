@@ -37,6 +37,34 @@ ROLE_ALLOWED_SUBDELEGATIONS = {
 MUTATING_ROLES = frozenset({"builder", "debugger"})
 
 
+def handoff_is_empty(role, verdict):
+    """Return True when a scout's verdict carries no localization a consumer can use.
+
+    Only ``scout`` handoffs are judged, because localization is the scout's whole product.
+    A verdict counts as empty when it has no spans, no evidence pointers, no test command,
+    and a summary that is missing, the loop's placeholder (``"Completed scout task T1."``,
+    ``"Specialist finished without summary."``), or under 40 characters. A ``failed`` or
+    ``blocked`` scout is not empty: it is reporting why it could not localize.
+
+    >>> handoff_is_empty("scout", {"status": "completed", "summary": "Completed scout task T1_scout."})
+    True
+    >>> handoff_is_empty("scout", {"status": "completed", "summary": "x", "evidence": ["a.py:1-9"]})
+    False
+    >>> handoff_is_empty("builder", {"status": "completed", "summary": ""})
+    False
+    """
+    if role != "scout" or not isinstance(verdict, dict):
+        return False
+    if str(verdict.get("status") or "completed") in ("failed", "blocked"):
+        return False
+    if verdict.get("spans") or verdict.get("evidence") or verdict.get("test_command"):
+        return False
+    summary = str(verdict.get("summary") or "").strip()
+    if not summary or len(summary) < 40:
+        return True
+    return summary.startswith("Completed scout task") or summary == "Specialist finished without summary."
+
+
 def _atomic_save_trace_json(memory_obj, trace_path):
     """Save redacted ephemeral ``MEMORY`` JSON atomically to ``trace_path``."""
     folder = os.path.dirname(trace_path)
@@ -404,7 +432,20 @@ class AdmissionGateway:
             stage_token_limit=token_limit,
             max_iterations_override=max_iterations_override,
         )
+        was_empty_handoff = handoff_is_empty(role, exec_out.get("verdict"))
+        if was_empty_handoff:
+            exec_out = self._reask_empty_handoff(
+                exec_out,
+                contract,
+                llm,
+                model_spec,
+                target_cwd,
+                run_id,
+                deadline_monotonic,
+                token_limit,
+            )
         self._stage_end(stage, role, run_id, deadline_monotonic, stage_t0, exec_out)
+        self._emit_adoption_metrics(exec_out, contract, run_id, was_empty_handoff)
 
         trace_path = os.path.join(self.traces_dir, "%s.json" % run_id)
         _atomic_save_trace_json(exec_out["memory"], trace_path)
@@ -498,6 +539,84 @@ class AdmissionGateway:
                 "evidence": verdict.get("evidence") or [],
             })
         return run_record
+
+    def _emit_adoption_metrics(self, exec_out, contract, run_id, was_empty_handoff):
+        """Emit ``hotfix_adoption_metrics`` for one finished specialist (V7c Measurement).
+
+        The agent supplies its own counters (``MMUAgent.adoption_metrics``); the gateway adds
+        what only it knows: the run id, the task id, and whether the first handoff was empty.
+        Certification aggregates these events per model from the trial event logs.
+        """
+        agent_obj = exec_out.get("agent")
+        collect = getattr(agent_obj, "adoption_metrics", None)
+        if not callable(collect):
+            return
+        metrics = dict(collect())
+        metrics.update({
+            "type": "hotfix_adoption_metrics",
+            "run_id": run_id,
+            "task_id": contract["task_id"],
+            "empty_handoff": bool(was_empty_handoff),
+        })
+        self._emit(metrics)
+
+    def _reask_empty_handoff(self, exec_out, contract, llm, model_spec, target_cwd, run_id, deadline_monotonic, token_limit):
+        """Give an empty scout handoff one cheap warm re-ask and return the improved ``exec_out``.
+
+        The scout's clean-room memory is still warm (KV-cached prefix), so asking it to write
+        the map from what it already read costs one or two short turns, far less than the
+        builder repeating the whole localization (V7A: builders re-searched on 19 of 22
+        scouted tasks, and 5 of 22 handoffs were empty). The re-ask happens at most once
+        and inside the scout's own stage deadline. Its stats are folded into the original
+        run's stats so accounting stays per run. ``hotfix_handoff_reask`` records whether
+        the second answer carried a usable map.
+        """
+        if exec_out.get("agent") is None or exec_out.get("memory") is None:
+            return exec_out
+        reask_prompt = (
+            "Your handoff was empty: no spans, no evidence pointers, and no usable summary. "
+            "Do not search again. From what you have ALREADY read, return the structured JSON "
+            "map now: up to 8 tagged spans (path, lines as start-end, tag, reason), evidence "
+            "pointers as path:start-end, and test_command if you know it. If you found nothing, "
+            "say exactly which folders you ruled out and why."
+        )
+        extra_iters = int(self.config.get("handoff_reask_max_iterations", 2) or 2)
+        reask_out = continue_warm_specialist_loop(
+            agent=exec_out["agent"],
+            memory=exec_out["memory"],
+            contract=contract,
+            repair_prompt=reask_prompt,
+            llm=llm,
+            model_spec=model_spec,
+            mutated_paths=exec_out["mutated_paths"],
+            contracts_written=exec_out["contracts_written"],
+            artifact_store=self.artifact_store,
+            cwd=target_cwd,
+            config=self.config,
+            max_extra_iters=extra_iters,
+            calibrator=self.calibrator,
+            stage_deadline_monotonic=deadline_monotonic,
+            stage_token_limit=token_limit,
+        )
+        merged = dict(exec_out)
+        merged_stats = dict(exec_out.get("stats") or {})
+        for key, value in (reask_out.get("stats") or {}).items():
+            if key == "peak_tokens":
+                merged_stats[key] = max(int(merged_stats.get(key) or 0), int(value or 0))
+            elif isinstance(value, (int, float)):
+                merged_stats[key] = (merged_stats.get(key) or 0) + value
+        merged["stats"] = merged_stats
+        merged["verdict"] = reask_out["verdict"]
+        merged["prose_reply"] = reask_out.get("prose_reply") or exec_out.get("prose_reply")
+        merged["memory"] = reask_out.get("memory") or exec_out["memory"]
+        self._emit({
+            "type": "hotfix_handoff_reask",
+            "run_id": run_id,
+            "task_id": contract["task_id"],
+            "role": contract["role"],
+            "recovered": not handoff_is_empty(contract["role"], reask_out["verdict"]),
+        })
+        return merged
 
     def continue_warm_specialist(self, warm_handle, repair_prompt, max_extra_iters=6, deadline_monotonic=None, token_limit=None, stage=None):
         """Continue a retained warm specialist in-place inside its KV-cached prefix."""
