@@ -344,6 +344,51 @@ class OnboardingCoreTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_cli_setup_wizard_cloud_branch_checks_then_saves(self):
+        """[4] Anthropic: key, live check with models, pick one, then save; a rejected key saves nothing."""
+        cfg = load_config(cwd=self._cwd.name)
+        engine = _DummyEngine(cfg, self._cwd.name)
+        verified = {
+            "ok": True,
+            "message": "Anthropic key verified. 2 models available.",
+            "models": ["claude-next-6", "claude-sonnet-5-5"],
+            "network_error": False,
+            "auth_required": False,
+        }
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": ""}):
+            with mock.patch("hotfix_coder.onboarding.verify_provider_connection", return_value=verified) as verify:
+                answers = iter(["4", "1", "2"])
+                out = io.StringIO()
+                res = onboarding.run_cli_setup_wizard(
+                    engine=engine,
+                    home_dir=self._home.name,
+                    input_fn=lambda prompt="": next(answers),
+                    getpass_fn=lambda prompt="": "sk-ant-wizard-secret-4242",
+                    out=out,
+                )
+            self.assertEqual(verify.call_args[0][0], "anthropic")
+            # Catalog models the key can use come first, so [1] is Sonnet and [2] the new id.
+            self.assertTrue(res["configured"])
+            self.assertEqual((res["provider"], res["model"]), ("anthropic", "claude-next-6"))
+            self.assertEqual(get_secret("ANTHROPIC_API_KEY", home_dir=self._home.name, check_keychain=False), "sk-ant-wizard-secret-4242")
+            self.assertNotIn("sk-ant-wizard-secret-4242", out.getvalue())
+            with open(os.path.join(self._home.name, "models.json"), encoding="utf-8") as handle:
+                saved = json.load(handle)
+            self.assertEqual([m["id"] for m in saved["providers"]["anthropic"]["models"]], ["claude-next-6"])
+
+            rejected = dict(verified, ok=False, message="OpenAI rejected that key (HTTP 401).", models=[], auth_required=True)
+            with mock.patch("hotfix_coder.onboarding.verify_provider_connection", return_value=rejected):
+                answers = iter(["4", "3"])
+                res_bad = onboarding.run_cli_setup_wizard(
+                    engine=engine,
+                    home_dir=self._home.name,
+                    input_fn=lambda prompt="": next(answers),
+                    getpass_fn=lambda prompt="": "sk-proj-bad",
+                    out=io.StringIO(),
+                )
+            self.assertFalse(res_bad["configured"])
+            self.assertEqual(get_secret("OPENAI_API_KEY", home_dir=self._home.name, check_keychain=False), "")
+
     def test_clipboard_detection_smart_default_and_update_doctor(self):
         self.assertEqual(
             onboarding.detect_clipboard_openrouter_key(read_fn=lambda: "sk-or-v1-abc123456789"),

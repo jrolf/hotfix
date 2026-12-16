@@ -52,7 +52,25 @@ from hotfix_harness.onboarding import (
     run_openrouter_oauth_flow,
     RECOMMENDED_OPENROUTER_MODELS,
     recommended_openrouter_model,
+    CLOUD_PROVIDER_HELP,
+    custom_provider_id,
+    custom_secret_slot,
 )
+from hotfix_harness.llm_factory import load_models_catalog, save_model_connection
+
+# The cloud providers ``hotfix setup`` offers besides OpenRouter, in the same order as the
+# Neo V7 add flow. Each id is a harness catalog provider; "custom" is any other
+# OpenAI-compatible endpoint, saved under a provider named for its host.
+CLI_CLOUD_PROVIDERS = (
+    ("anthropic", "Anthropic Claude"),
+    ("google", "Google Gemini"),
+    ("openai", "OpenAI GPT"),
+    ("deepseek", "DeepSeek"),
+    ("custom", "Custom OpenAI-compatible endpoint (Z.ai, Groq, ...)"),
+)
+
+# How many model ids the wizard numbers on screen; any other id can be typed.
+CLI_MODEL_CHOICES = 15
 
 
 def _run_cli_openrouter_paste(engine, config, home_dir, getpass_fn, emit):
@@ -96,9 +114,11 @@ def run_cli_setup_wizard(
 ):
     """Interactive terminal wizard for ``hotfix setup`` and REPL first-run onboarding.
 
-    Supports both first-class paths:
-      - Path 1: OpenRouter API key (masked input, live verification, mode-0600 save)
-      - Path 2: Local OpenAI-compatible server (live auto-discovery + presets + custom URL)
+    Paths (the numbers are stable so scripted setups keep working):
+      - [1] / [2]: OpenRouter, by browser sign-in or a pasted key
+      - [3]: Local OpenAI-compatible server (live auto-discovery + presets + custom URL)
+      - [4]: Anthropic, Gemini, OpenAI, DeepSeek, or a custom OpenAI-compatible endpoint,
+        in the standard order: key, live check that lists the models, pick, then save
 
     Returns ``{"configured": bool, "provider": str, "model": str}``.
     """
@@ -124,16 +144,27 @@ def run_cli_setup_wizard(
     emit("  [1] OpenRouter 1-click browser sign-in (recommended)")
     emit("  [2] OpenRouter paste API key manually")
     emit("  [3] Local Model Server (MLX, vLLM, SGLang, llama.cpp, Ollama, or custom URL)")
-    emit("  [4] Cancel")
+    emit("  [4] Anthropic, Gemini, OpenAI, DeepSeek, or a custom API endpoint")
+    emit("  [5] Cancel")
 
     try:
-        choice = str(input_fn("\nSelect [1/2/3/4] (default 1): ") or "1").strip()
+        choice = str(input_fn("\nSelect [1/2/3/4/5] (default 1): ") or "1").strip()
     except (EOFError, KeyboardInterrupt):
         emit("")
         return {"configured": False, "provider": "", "model": ""}
 
-    if choice == "4" or choice.lower() in ("q", "quit", "cancel", "skip"):
+    if choice == "5" or choice.lower() in ("q", "quit", "cancel", "skip"):
         return {"configured": False, "provider": "", "model": ""}
+
+    if choice == "4":
+        return _run_cli_cloud_branch(
+            engine=engine,
+            config=cfg,
+            home_dir=home_dir,
+            input_fn=input_fn,
+            getpass_fn=getpass_fn,
+            emit=emit,
+        )
 
     if choice == "3":
         return _run_cli_local_branch(
@@ -242,21 +273,163 @@ def _run_cli_local_branch(engine, config, local_opts, home_dir, input_fn, getpas
                 % (chosen["name"], chosen["base_url"])
             )
 
+    return _activate_cli_model(engine, config, home_dir, chosen_prov, chosen_mod, emit)
+
+
+def _activate_cli_model(engine, config, home_dir, provider_id, model_id, emit):
+    """Make ``provider_id``/``model_id`` the default model and return the wizard result dict."""
     try:
         if engine is not None:
-            engine.set_model(chosen_prov, chosen_mod, persist=True)
+            engine.set_model(provider_id, model_id, persist=True)
         else:
             save_user_settings(
-                {"default_provider": chosen_prov, "default_model": chosen_mod},
+                {"default_provider": provider_id, "default_model": model_id},
                 home_dir=home_dir,
                 policy_config=config,
             )
     except ValueError as exc:
-        emit("  Could not activate %s/%s: %s" % (chosen_prov, chosen_mod, exc))
+        emit("  Could not activate %s/%s: %s" % (provider_id, model_id, exc))
         return {"configured": False, "provider": "", "model": ""}
 
-    emit("  Active model set to %s/%s." % (chosen_prov, chosen_mod))
-    return {"configured": True, "provider": chosen_prov, "model": chosen_mod}
+    emit("  Active model set to %s/%s." % (provider_id, model_id))
+    return {"configured": True, "provider": provider_id, "model": model_id}
+
+
+def _cli_model_choices(provider_id, live_models, home_dir=None):
+    """Order the model ids the wizard offers for ``provider_id``.
+
+    Catalog models the key can use come first (the catalog's order is curated, newest
+    and recommended first), then the rest of the live list. Without a live list (the
+    check was offline, or the provider does not list), the catalog's models.
+    """
+    entry = load_models_catalog(home_dir=home_dir).get(provider_id) or {}
+    catalog_ids = [str(m.get("id")) for m in entry.get("models") or [] if isinstance(m, dict) and m.get("id")]
+    live = [str(mid) for mid in live_models or [] if str(mid or "").strip()]
+    if not live:
+        return catalog_ids
+    live_set = set(live)
+    ordered = [mid for mid in catalog_ids if mid in live_set]
+    for mid in live:
+        if mid not in ordered:
+            ordered.append(mid)
+    return ordered
+
+
+def _run_cli_cloud_branch(engine, config, home_dir, input_fn, getpass_fn, emit):
+    """Connect Anthropic, Gemini, OpenAI, DeepSeek, or a custom OpenAI-compatible endpoint.
+
+    Same order as the Neo V7 add flow: pick the provider, paste the key (Enter keeps a
+    saved one), check it live (which also lists the models the key can use), pick a model
+    or type any id, then save the connection and key and make the model active. A key
+    the provider rejects saves nothing.
+    """
+    cancelled = {"configured": False, "provider": "", "model": ""}
+    emit("")
+    emit("Cloud API Providers:")
+    for idx, (_pid, label) in enumerate(CLI_CLOUD_PROVIDERS, start=1):
+        emit("  [%d] %s" % (idx, label))
+    try:
+        raw_pick = str(input_fn("\nSelect provider [1-%d] (default 1): " % len(CLI_CLOUD_PROVIDERS)) or "1").strip()
+    except (EOFError, KeyboardInterrupt):
+        emit("")
+        return cancelled
+    if not raw_pick.isdigit() or not (1 <= int(raw_pick) <= len(CLI_CLOUD_PROVIDERS)):
+        emit("  Invalid selection.")
+        return cancelled
+    pick_id, pick_label = CLI_CLOUD_PROVIDERS[int(raw_pick) - 1]
+
+    base_url = ""
+    if pick_id == "custom":
+        try:
+            base_url = str(input_fn("  Base URL (e.g. https://api.z.ai/api/paas/v4): ") or "").strip().rstrip("/")
+        except (EOFError, KeyboardInterrupt):
+            emit("")
+            return cancelled
+        if not base_url.startswith(("http://", "https://")):
+            emit("  The base URL must start with https:// (or http://).")
+            return cancelled
+        provider_id = custom_provider_id(base_url)
+        slot = custom_secret_slot(provider_id)
+        label = base_url
+    else:
+        provider_id = pick_id
+        entry = load_models_catalog(home_dir=home_dir).get(provider_id) or {}
+        slot = provider_secret_slot(provider_id, entry)
+        label, keys_url = CLOUD_PROVIDER_HELP.get(provider_id, (pick_label, ""))
+        if keys_url:
+            emit("  Create or copy a key at: %s" % keys_url)
+
+    saved_key, _source = _resolve_slot(slot, home_dir=home_dir)
+    emit("  Stored locally in %s (mode 0600, never exposed to chat or shell tools)." % secrets_file_path(home_dir))
+    prompt = "  Paste %s (hidden%s): " % (slot, ", Enter keeps the saved key" if saved_key else "")
+    try:
+        raw_key = "".join(str(getpass_fn(prompt) or "").split())
+    except (EOFError, KeyboardInterrupt):
+        emit("")
+        return cancelled
+    use_key = raw_key or saved_key
+    if not use_key and pick_id != "custom":
+        emit("  No key entered; setup cancelled.")
+        return cancelled
+
+    check = verify_provider_connection(provider_id, base_url=base_url, api_key=use_key, timeout=8.0)
+    if not check["ok"] and not check["network_error"]:
+        emit("  ! %s" % check["message"])
+        return {"configured": False, "provider": "", "model": "", "message": check["message"]}
+    if check["network_error"]:
+        emit("  Note: %s Continuing; the key is checked again on the first message." % check["message"])
+    else:
+        emit("  %s" % check["message"])
+
+    choices = _cli_model_choices(provider_id, check.get("models"), home_dir=home_dir)
+    shown = choices[:CLI_MODEL_CHOICES]
+    for idx, mid in enumerate(shown, start=1):
+        emit("  [%d] %s" % (idx, mid))
+    if len(choices) > len(shown):
+        emit("  ...and %d more; type any model id." % (len(choices) - len(shown)))
+    default_hint = "1" if shown else "none"
+    try:
+        answer = str(input_fn("  Model [1-%d] or any model id (default %s): " % (len(shown), default_hint)) or "").strip()
+    except (EOFError, KeyboardInterrupt):
+        emit("")
+        return cancelled
+    if not answer and shown:
+        model_id = shown[0]
+    elif answer.isdigit() and 1 <= int(answer) <= len(shown):
+        model_id = shown[int(answer) - 1]
+    else:
+        model_id = answer
+    if not model_id:
+        emit("  No model chosen; setup cancelled.")
+        return cancelled
+
+    # The connection is written before the key, so a refused connection leaves no orphan key.
+    try:
+        if pick_id == "custom":
+            save_model_connection(
+                provider_id,
+                model_id,
+                base_url=base_url,
+                api_key_slot=slot if use_key else "",
+                config=config,
+                home_dir=home_dir,
+                provider_fields={"name": label, "api": "openai-completions"},
+                keep_existing_fields=("name",),
+            )
+        else:
+            # A model the catalog already lists needs no write; a new id is added so it
+            # shows up in the model picker next time.
+            entry = load_models_catalog(home_dir=home_dir).get(provider_id) or {}
+            known = set(str(m.get("id") or "") for m in entry.get("models") or [] if isinstance(m, dict))
+            if model_id not in known:
+                save_model_connection(provider_id, model_id, config=config, home_dir=home_dir)
+        if raw_key:
+            save_credential(slot, raw_key, home_dir=home_dir)
+    except ValueError as exc:
+        emit("  Could not save %s/%s: %s" % (provider_id, model_id, exc))
+        return cancelled
+    emit("  Saved %s for %s." % (slot, label) if raw_key else "  Using the saved %s." % slot)
+    return _activate_cli_model(engine, config, home_dir, provider_id, model_id, emit)
 
 
 def read_clipboard_text(timeout=1.5):

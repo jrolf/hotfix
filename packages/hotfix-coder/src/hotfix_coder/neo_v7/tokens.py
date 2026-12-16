@@ -120,14 +120,18 @@ THINK_LEVELS = [
     {"id": "high", "label": mark("High"), "hint": mark("Deep reasoning for complex debugging and refactors.")},
 ]
 
+# Cloud providers the add-model flow offers, in display order. Every ``id`` except
+# ``custom_api`` is a provider in the harness catalog (``hotfix_harness/data/models.json``)
+# with a working chat path: OpenRouter, OpenAI, and DeepSeek speak OpenAI chat-completions;
+# Anthropic and Gemini go through the harness's native adapters. ``custom_api`` is any other
+# OpenAI-compatible endpoint (Z.ai, Groq, Together, a company gateway) saved under its host.
 API_PROVIDERS = [
     {"id": "openrouter", "label": "OpenRouter (Recommended)", "hint": mark("One key for DeepSeek V4.1 and frontier models"), "fast": True},
-    {"id": "anthropic", "label": "Anthropic Claude", "hint": mark("Direct Anthropic API key + model ID"), "fast": False},
-    {"id": "google", "label": "Google Gemini", "hint": mark("Google AI Studio API key + model ID"), "fast": False},
-    {"id": "openai", "label": "OpenAI GPT", "hint": mark("OpenAI API key + model ID"), "fast": False},
-    {"id": "deepseek", "label": "DeepSeek", "hint": mark("DeepSeek API key + model ID"), "fast": False},
-    {"id": "zai", "label": "Z.ai", "hint": mark("Z.ai API key + model ID"), "fast": False},
-    {"id": "custom_api", "label": "Custom (OpenAI-compatible)", "hint": mark("Base URL, API key, and model ID"), "fast": False},
+    {"id": "anthropic", "label": "Anthropic Claude", "hint": mark("Anthropic API key, Claude models direct"), "fast": False},
+    {"id": "google", "label": "Google Gemini", "hint": mark("Google AI Studio API key, Gemini models direct"), "fast": False},
+    {"id": "openai", "label": "OpenAI GPT", "hint": mark("OpenAI API key, GPT models direct"), "fast": False},
+    {"id": "deepseek", "label": "DeepSeek", "hint": mark("DeepSeek API key, DeepSeek models direct"), "fast": False},
+    {"id": "custom_api", "label": "Custom (OpenAI-compatible)", "hint": mark("Z.ai, Groq, or any OpenAI-compatible URL and key"), "fast": False},
 ]
 
 LOCAL_PROVIDERS = [
@@ -385,6 +389,24 @@ def short_model_name(model_id):
     if "/" in raw:
         return raw.rsplit("/", 1)[1]
     return raw
+
+
+def model_chip_label(state):
+    """Return the compact model label shared by the composer chip and the rail.
+
+    Local servers read ``local - <name>`` so a person can tell at a glance that turns are
+    served on their own machine; cloud models show the short model id.
+
+    Example::
+
+        >>> model_chip_label({"model": "default", "model_name": "Qwen 4", "is_local": True})
+        'local - Qwen 4'
+        >>> model_chip_label({"model": "anthropic/claude-sonnet-5.5", "is_local": False})
+        'claude-sonnet-5.5'
+    """
+    if state.get("is_local"):
+        return "local - %s" % short_model_name(state.get("model_name") or state.get("model"))
+    return short_model_name(state.get("model") or "")
 
 
 def gradient_text(text, stops, bold=True):
