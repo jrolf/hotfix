@@ -11,6 +11,7 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 ### Changed
 
 - **Model switching overhaul (`hotfix-coder`, `hotfix-harness`)**: adding a model starts at Cloud API or Local, checks the connection live, lists the models it can use, saves only a working connection, then asks whether to switch now or keep the current model. The picker shows route, id, price, and context, keeps the running model under the cursor, takes typed ids, and only lists what the serving policy allows. The chip and rail follow every switch immediately.
+- **OpenRouter settings and provider pins now apply (`hotfix-harness`)**: on the OpenRouter route, the output-token cap, sampling, and thinking effort were silently dropped, and the catalog's provider pin was never sent. Both now reach OpenRouter, so each catalog model is served by the provider and quantization it names, and the picker shows that pin in the Route column.
 
 ## [0.14.6] - 2026-12-15
 

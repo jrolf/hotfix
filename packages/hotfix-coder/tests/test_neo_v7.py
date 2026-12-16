@@ -1139,7 +1139,8 @@ def test_add_model_switch_now_moves_the_session_and_chip(monkeypatch, tmp_path):
             assert screen._step == "switch"
             assert not (tmp_path / "models.json").exists()
             await pilot.click("#onb-switch-now")
-            await _wait_for(pilot, lambda: isinstance(app.screen, TablePickerModal))
+            # The screen becomes the picker before its table mounts, so wait for both.
+            await _wait_for(pilot, lambda: isinstance(app.screen, TablePickerModal) and bool(app.screen.query(DataTable)))
             assert eng.set_model_calls == [("anthropic", "claude-sonnet-5-5")]
             assert "claude-sonnet-5-5" in str(app.query_one("#neo-model-btn").label)
             table = app.screen.query_one(DataTable)
@@ -1899,6 +1900,16 @@ def test_model_picker_rows_current_row_typed_commit_and_noop():
             assert "grok-5" in str(app.query_one("#neo-model-btn").label)
 
     asyncio.run(_run())
+
+
+def test_picker_route_names_local_ports_and_openrouter_pins():
+    """The Route column says where a turn is served: local port, provider, or the OpenRouter pin."""
+    from hotfix_coder.neo_v7.app import _picker_route_label
+
+    assert _picker_route_label({"is_local": True, "base_url": "http://localhost:8741/v1"}) == "Local :8741"
+    assert _picker_route_label({"provider": "anthropic", "provider_name": "Anthropic"}) == "Anthropic"
+    pinned = {"provider": "openrouter", "provider_name": "OpenRouter", "pinned_providers": ["z-ai/fp8"]}
+    assert _picker_route_label(pinned) == "OpenRouter (z-ai/fp8)"
 
 
 def test_model_chip_says_local_for_local_routes():
