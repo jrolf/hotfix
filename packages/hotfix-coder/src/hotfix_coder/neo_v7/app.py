@@ -72,6 +72,7 @@ from hotfix_coder.neo_v7.tokens import (
     get_palette,
     gradient_text,
     palette_css_variables,
+    model_chip_label,
     short_model_name,
 )
 from hotfix_coder.neo_v7.transcript import (
@@ -102,6 +103,57 @@ def _format_header_clock(dt=None):
     now = dt or datetime.now()
     text = now.strftime("%a %b %d ~ %H:%M:%S")
     return text.replace(" Sep ", " Sept ")
+
+
+def _model_row_id(provider, model):
+    """The model picker's row key: the same id can live under two providers, so both are in it."""
+    return "%s::%s" % (provider, model)
+
+
+def _picker_route_label(item):
+    """Short route name for a picker row: ``Local :8741`` for local servers, else the provider name.
+
+    ``item`` is a ``list_catalog_models`` row (``provider``, ``provider_name``, ``base_url``,
+    ``is_local``). Example: ``{"provider": "anthropic", "provider_name": "Anthropic"}`` is
+    ``"Anthropic"``; ``{"is_local": True, "base_url": "http://localhost:8741/v1"}`` is
+    ``"Local :8741"``.
+    """
+    if item.get("is_local"):
+        base_url = str(item.get("base_url") or "")
+        port = ""
+        if ":" in base_url.split("//", 1)[-1]:
+            port = base_url.split("//", 1)[-1].split("/", 1)[0].rsplit(":", 1)[-1]
+        return "Local :%s" % port if port.isdigit() else "Local"
+    return str(item.get("provider_name") or item.get("provider") or "openrouter")
+
+
+def _model_picker_row(item, live=False):
+    """Turn one catalog row into a model picker row (``None`` without an id).
+
+    Cells: display name, route, wire id, ``$in / $out`` per million tokens, and context
+    window. ``live`` marks a model a running local server reported (not in the catalog).
+    """
+    model_id = str(item.get("id") or "")
+    if not model_id:
+        return None
+    provider = str(item.get("provider") or "openrouter")
+    name = str(item.get("name") or "") or short_model_name(model_id)
+    cost = item.get("cost") or {}
+    if cost.get("input") is not None and cost.get("output") is not None:
+        price = "$%.2f / $%.2f" % (float(cost["input"]), float(cost["output"]))
+    else:
+        price = "-"
+    context = item.get("contextWindow")
+    context_label = ("%dk" % (int(context) // 1000)) if context else "-"
+    route = _picker_route_label(item)
+    if live:
+        route = "%s (%s)" % (route, t("live"))
+    return {
+        "id": _model_row_id(provider, model_id),
+        "provider": provider,
+        "model": model_id,
+        "cells": [name, route, model_id, price, context_label],
+    }
 
 
 class _BrandLink(Static):
@@ -290,14 +342,54 @@ class NeoV7App(App):
         ]
         self._state = self._initial_state()
 
+    def _engine_current_model(self):
+        """Return the engine's ``current_model()`` dict, or one derived from session config.
+
+        ``SessionEngine.current_model()`` is the single source of truth for the active model
+        (provider, model id, display name, base URL, local or cloud). Older or fake engines
+        without it fall back to ``session.config``; there is no attribute probing on the
+        session object, which is what used to leave the chip stale after a switch.
+        """
+        engine = self._engine
+        if engine is None or getattr(engine, "session", None) is None:
+            return None
+        if hasattr(engine, "current_model"):
+            try:
+                current = engine.current_model()
+            except Exception as exc:
+                self._log("model", "Could not read the current model: %s" % exc)
+                current = None
+            if isinstance(current, dict) and current.get("model"):
+                return current
+        cfg = getattr(engine.session, "config", None) or {}
+        model_id = str(cfg.get("default_model") or "deepseek/deepseek-v4.1-flash-1017")
+        return {
+            "provider": str(cfg.get("default_provider") or "openrouter"),
+            "model": model_id,
+            "name": model_id,
+            "is_local": False,
+        }
+
+    def _apply_current_model(self, current):
+        """Copy a ``current_model()`` dict into ``self._state`` (provider, model, name, is_local)."""
+        if not isinstance(current, dict):
+            return
+        self._state["provider"] = str(current.get("provider") or "openrouter")
+        self._state["model"] = str(current.get("model") or "")
+        self._state["model_name"] = str(current.get("name") or current.get("model") or "")
+        self._state["is_local"] = bool(current.get("is_local"))
+
     def _initial_state(self):
         """Build initial state dict from ``self._engine`` when present."""
         if self._engine is not None and getattr(self._engine, "session", None) is not None:
             sess = self._engine.session
             cfg = getattr(sess, "config", None) or {}
+            current = self._engine_current_model() or {}
             return {
-                "provider": str(getattr(sess, "provider", None) or cfg.get("default_provider") or "openrouter"),
-                "model": str(getattr(sess, "model", None) or cfg.get("default_model") or "deepseek/deepseek-v4.1-flash-1017"),
+                "provider": str(current.get("provider") or "openrouter"),
+                "model": str(current.get("model") or ""),
+                "model_name": str(current.get("name") or current.get("model") or ""),
+                "is_local": bool(current.get("is_local")),
                 "mode": canonical_mode(getattr(sess, "mode", None) or "coder"),
                 "thinking": str(cfg.get("default_thinking_level") or "medium"),
                 "cwd": str(getattr(sess, "cwd", None) or "."),
@@ -315,6 +407,8 @@ class NeoV7App(App):
         return {
             "provider": "openrouter",
             "model": "deepseek/deepseek-v4.1-flash-1017",
+            "model_name": "deepseek/deepseek-v4.1-flash-1017",
+            "is_local": False,
             "mode": "coder",
             "thinking": "medium",
             "cwd": ".",
@@ -366,7 +460,7 @@ class NeoV7App(App):
                         self.open_add_connection,
                         self._set_mode,
                         cwd=self._state.get("cwd", "."),
-                        model=self._state.get("model", ""),
+                        model=model_chip_label(self._state),
                         mode=self._state.get("mode", "coder"),
                         palette_name=self._settings["palette"],
                         motion=self._settings["motion"],
@@ -519,19 +613,34 @@ class NeoV7App(App):
         self._state["session_elapsed"] = "%02d:%02d" % (secs // 60, secs % 60)
 
     def _on_onboarding_done(self, result):
-        """Apply chosen language, theme, and model from onboarding and focus the composer."""
+        """Apply language, theme, and model from setup or the add flow, then focus the composer.
+
+        With a live engine the model state is re-read from ``current_model()``; the result's
+        ``model`` is only trusted without one (fixture mode), and never when the person chose
+        "Keep current". After an add (``added`` plus ``switched``) the model picker reopens
+        with the cursor on the new row, so the person sees where it lives.
+        """
         if isinstance(result, dict):
             if result.get("language"):
                 self._set_language(result["language"], persist=True)
             if result.get("palette"):
                 self._set_palette(result["palette"], apply=False)
-            if result.get("model"):
+            took_model = not result.get("skipped") and result.get("switched", True)
+            if self._engine is None and took_model and result.get("model"):
                 self._state["model"] = result["model"]
-            if result.get("provider"):
-                self._state["provider"] = result["provider"]
+                self._state["model_name"] = result["model"]
+                if result.get("provider"):
+                    self._state["provider"] = result["provider"]
             self._refresh_from_engine()
             self._apply_settings()
+            self._sync_chips()
+            self._sync_rail()
             self._log("onboard", "Completed (%s)" % result.get("model", ""))
+            added = result.get("added")
+            if isinstance(added, dict) and "switched" in result:
+                route = (added.get("provider"), added.get("model"))
+                self.call_after_refresh(lambda: self.open_model_modal(cursor_route=route))
+                return
         self.query_one("#neo-composer", NeoComposer).focus()
 
     def _set_palette(self, name, persist=True, apply=True):
@@ -584,7 +693,7 @@ class NeoV7App(App):
             for forge in self.query(WelcomeForge):
                 forge.refresh_status(
                     cwd=self._state.get("cwd"),
-                    model=self._state.get("model"),
+                    model=model_chip_label(self._state),
                     mode=self._state.get("mode"),
                     palette_name=self._settings["palette"],
                     motion=self._settings["motion"],
@@ -713,8 +822,7 @@ class NeoV7App(App):
             return
         sess = self._engine.session
         cfg = getattr(sess, "config", None) or {}
-        self._state["provider"] = str(getattr(sess, "provider", None) or self._state.get("provider") or "openrouter")
-        self._state["model"] = str(getattr(sess, "model", None) or self._state.get("model") or "")
+        self._apply_current_model(self._engine_current_model())
         pinned = cfg.get("openrouter_provider") or cfg.get("provider_order") or ""
         if isinstance(pinned, (list, tuple)):
             pinned = ", ".join(str(x) for x in pinned if x)
@@ -883,7 +991,7 @@ class NeoV7App(App):
         for btn in self.query("#neo-mode-btn"):
             btn.label = self._mode_label(self._state["mode"]) + " " + GLYPHS["caret"]
         for btn in self.query("#neo-model-btn"):
-            btn.label = short_model_name(self._state["model"]) + " " + GLYPHS["caret"]
+            btn.label = model_chip_label(self._state) + " " + GLYPHS["caret"]
             prov = str(self._state.get("provider") or "openrouter")
             btn.tooltip = "%s / %s" % (prov, self._state["model"])
         for btn in self.query("#neo-think-btn"):
@@ -893,7 +1001,7 @@ class NeoV7App(App):
         for wf in self.query(WelcomeForge):
             wf.refresh_status(
                 cwd=self._state.get("cwd"),
-                model=self._state.get("model"),
+                model=model_chip_label(self._state),
                 mode=self._state.get("mode"),
                 palette_name=self._settings["palette"],
                 motion=self._settings["motion"],
@@ -1266,7 +1374,7 @@ class NeoV7App(App):
                 self.open_add_connection,
                 self._set_mode,
                 cwd=self._state.get("cwd", "."),
-                model=self._state.get("model", ""),
+                model=model_chip_label(self._state),
                 mode=self._state.get("mode", "coder"),
                 palette_name=self._settings["palette"],
                 motion=self._settings["motion"],
@@ -1291,7 +1399,8 @@ class NeoV7App(App):
         if text.startswith("/") and self._engine is not None and hasattr(self._engine, "handle_slash"):
             try:
                 res = self._engine.handle_slash(text)
-                msg = res.get("message") if isinstance(res, dict) else str(res or "")
+                # ``SessionEngine.handle_slash`` returns ``{"output": str, "quit": bool}``.
+                msg = res.get("output") if isinstance(res, dict) else str(res or "")
                 if msg:
                     self._mount_to_stage(NoticeLine(msg))
                 self._refresh_from_engine()
@@ -1918,6 +2027,8 @@ class NeoV7App(App):
             self._mount_to_stage(NoticeLine(t("Mode: %(label)s - %(summary)s", label=spec["label"], summary=t(spec["summary"]))))
         elif kind in ("model_changed", "thinking_level_changed", "workspace_changed"):
             self._refresh_from_engine()
+            if kind == "model_changed" and isinstance(ev.get("current"), dict):
+                self._apply_current_model(ev["current"])
             self._sync_chips()
             self._sync_rail()
         elif kind == "theme_changed":
@@ -2123,49 +2234,151 @@ class NeoV7App(App):
         nxt = ids[(idx + 1) % len(ids)]
         self._set_mode(nxt)
 
-    def open_model_modal(self):
-        """Open the keyboard-navigable ``DataTable`` Model picker backed by ``engine.list_models()``."""
+    def open_model_modal(self, cursor_route=None):
+        """Open the Model picker: every catalog and live local model, with the current one focused.
+
+        Rows come from ``engine.list_models()`` (already filtered by the serving policy) and
+        show name, route (``OpenRouter``, ``Anthropic``, ``Local :8741``...), id, price, and
+        context. The model in use is always a row, bulleted, with the cursor on it, even
+        when the catalog does not list it. Typing an id the list does not have offers a
+        ``Use: <route> - <id>`` row that commits it through ``engine.parse_model_target``.
+        Local servers are probed on a worker thread and their mounted models are added as
+        rows when the probe answers, so opening the picker never waits on the network.
+        Enter on the row already in use writes nothing.
+
+        ``cursor_route`` (``(provider, model)``) starts the cursor on that row instead; the
+        add flow uses it so the picker reopens on the model that was just added.
+        """
         catalog = []
         if self._engine is not None and hasattr(self._engine, "list_models"):
             try:
                 catalog = list(self._engine.list_models() or [])
             except Exception:
                 catalog = []
+        current = (str(self._state.get("provider") or "openrouter"), str(self._state.get("model") or ""))
         rows = []
-        for m in catalog:
-            mid = str(m.get("id") or "")
-            prov = str(m.get("provider") or "openrouter")
-            cost = m.get("cost") or {}
-            price = ("$%.2f" % float(cost["input"])) if cost.get("input") is not None else "-"
-            ctx = ("%dk" % (int(m["contextWindow"]) // 1000)) if m.get("contextWindow") else "-"
-            rows.append(
-                {
-                    "id": mid,
-                    "provider": prov,
-                    "cells": [short_model_name(mid), "%s / %s" % (prov, mid), price, ctx],
-                }
+        provider_names = {}
+        for item in catalog:
+            row = _model_picker_row(item)
+            if row is not None:
+                rows.append(row)
+            if item.get("provider") and item.get("provider_name"):
+                provider_names[str(item["provider"])] = str(item["provider_name"])
+        current_id = _model_row_id(current[0], current[1])
+        if current[1] and current_id not in set(row["id"] for row in rows):
+            rows.insert(
+                0,
+                _model_picker_row(
+                    {
+                        "provider": current[0],
+                        "id": current[1],
+                        "name": self._state.get("model_name") or current[1],
+                        "is_local": self._state.get("is_local"),
+                    }
+                ),
             )
-        self.push_screen(
-            TablePickerModal(
-                t("Select Model"),
-                [t("Model"), t("Provider / ID"), t("Input / M"), t("Context")],
-                rows,
-                active_id=self._state["model"],
-                on_select=lambda row: self._set_model(row.get("provider") or "openrouter", row["id"]),
-                add_label=t("+ Add New Model Connection"),
-                on_add=self.open_add_connection,
-                motion=self._settings["motion"],
-            )
+
+        def _on_pick(row):
+            route = (row["provider"], row["model"])
+            if route == current:
+                return
+            self._set_model(row["provider"], row["model"])
+
+        picker = TablePickerModal(
+            t("Select Model"),
+            [t("Model"), t("Route"), t("ID"), t("$ in / out per M"), t("Context")],
+            rows,
+            active_id=current_id,
+            on_select=_on_pick,
+            add_label=t("+ Add Model"),
+            on_add=self.open_add_connection,
+            motion=self._settings["motion"],
+            focus_filter=True,
+            custom_row_for=lambda text: self._typed_model_row(text, provider_names),
+            cursor_id=_model_row_id(*cursor_route) if cursor_route else None,
         )
+        self.push_screen(picker)
+        self._probe_local_rows(picker)
+
+    def _typed_model_row(self, text, provider_names=None):
+        """Build the ``Use: <route> - <id>`` commit row for typed ``text``, or ``None``.
+
+        The route comes from ``engine.parse_model_target`` (the same rules ``/model`` uses),
+        so what the row says is what Enter does. ``None`` when the engine refuses the id.
+        ``provider_names`` maps provider ids to display names (``openrouter`` is ``OpenRouter``).
+        """
+        if self._engine is None or not hasattr(self._engine, "parse_model_target"):
+            return None
+        try:
+            provider, model = self._engine.parse_model_target(text)
+        except ValueError:
+            return None
+        route = _picker_route_label({"provider": provider, "provider_name": (provider_names or {}).get(provider)})
+        return {
+            "id": "typed::" + _model_row_id(provider, model),
+            "provider": provider,
+            "model": model,
+            "custom": True,
+            "cells": [t("Use: %(route)s - %(model)s", route=route, model=model), route, model, "-", "-"],
+        }
+
+    def _probe_local_rows(self, picker):
+        """Probe policy-allowed local servers on a worker thread and add their models to ``picker``."""
+        engine = self._engine
+        if engine is None or getattr(engine, "session", None) is None or not hasattr(engine, "current_model"):
+            return
+
+        def _probe():
+            try:
+                from hotfix_harness.onboarding import list_local_provider_options
+
+                options = list_local_provider_options(
+                    config=getattr(engine.session, "config", None),
+                    probe=True,
+                    timeout=0.35,
+                    cwd=getattr(engine.session, "cwd", None),
+                )
+            except Exception:
+                return
+            live_rows = []
+            for opt in options or []:
+                if not opt.get("ready"):
+                    continue
+                for model_id in opt.get("detected_models") or []:
+                    row = _model_picker_row(
+                        {
+                            "provider": opt["provider"],
+                            "id": model_id,
+                            "name": model_id,
+                            "base_url": opt.get("base_url"),
+                            "is_local": True,
+                            "provider_name": opt.get("name"),
+                        },
+                        live=True,
+                    )
+                    live_rows.append(row)
+            if not live_rows:
+                return
+            try:
+                self.call_from_thread(picker.add_rows, live_rows)
+            except Exception:
+                # The app closed while the probe ran.
+                pass
+
+        self.run_worker(_probe, thread=True, exclusive=True, group="model-picker-probe")
 
     def open_add_connection(self):
-        """Launch the DeepSeek-first ModelChooser / Onboarding modal to add a connection."""
+        """Open the standard add-model flow at the Cloud API / Local server choice.
+
+        Every add entry (picker ``+ Add Model``, the welcome screen, the recovery card,
+        and Settings) lands here, so none of them assumes a route or a provider.
+        """
         self.push_screen(
             OnboardingScreen(
                 self._settings,
                 self._preview_palette,
                 engine=self._engine,
-                start_step="config",
+                start_step="route",
                 single_purpose=True,
             ),
             self._on_onboarding_done,
@@ -2207,11 +2420,8 @@ class NeoV7App(App):
                 self.open_mode_modal()
             elif action == "open_think":
                 self.open_think_modal()
-            elif action == "replay_onboarding":
-                self.push_screen(
-                    OnboardingScreen(self._settings, self._preview_palette, engine=self._engine),
-                    self._on_onboarding_done,
-                )
+            elif action in ("replay_onboarding", "add_model"):
+                self.open_add_connection()
             elif action == "edit_credential":
                 def _on_cred_done(res):
                     if isinstance(res, dict) and res.get("action"):
@@ -2262,6 +2472,7 @@ class NeoV7App(App):
         else:
             self._state["provider"] = provider
             self._state["model"] = model_id
+            self._state["model_name"] = model_id
         self._sync_chips()
         self._sync_rail()
 

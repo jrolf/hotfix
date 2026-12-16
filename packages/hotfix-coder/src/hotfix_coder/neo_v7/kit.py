@@ -28,7 +28,7 @@ from hotfix_coder.neo_v7.tokens import (
     get_palette,
     is_newline_key,
     lerp_hex,
-    short_model_name,
+    model_chip_label,
 )
 
 ENABLE_KEYS_SEQ = "\x1b[>4;2m"
@@ -1100,9 +1100,41 @@ class OptionPickerModal(CenteredModal):
 
 
 class TablePickerModal(CenteredModal):
-    """Keyboard-first multi-column picker with filter ``Input`` and ``DataTable``."""
+    """Keyboard-first multi-column picker with filter ``Input`` and ``DataTable``.
 
-    def __init__(self, title, columns, rows, active_id=None, on_select=None, add_label=None, on_add=None, motion="full"):
+    Each row is a dict with a unique ``id`` (the DataTable key) and ``cells`` (one string per
+    column); any other keys ride along to ``on_select``. The row whose ``id`` equals
+    ``active_id`` gets the bullet and the initial cursor.
+
+    Optional behavior, all off by default so other pickers are unchanged:
+
+    - ``focus_filter``: focus the filter on open, so typing narrows the list at once. Down
+      moves into the table; Enter in the filter picks the commit row when one is showing,
+      otherwise the highlighted table row.
+    - ``custom_row_for(query)``: return a row for free text (or ``None``). It is shown first
+      while the filter is non-empty, so a person can commit an id the catalog does not list
+      (for example ``Use: openrouter - x-ai/grok-5``).
+    - ``add_rows(rows)``: append rows after open (live local server models found by a
+      background probe) without losing the filter or the cursor.
+    - ``cursor_id``: start the cursor on this row instead of the active one (the model
+      picker reopened after an add lands on the new row while the bullet stays on the
+      model in use).
+    """
+
+    def __init__(
+        self,
+        title,
+        columns,
+        rows,
+        active_id=None,
+        on_select=None,
+        add_label=None,
+        on_add=None,
+        motion="full",
+        focus_filter=False,
+        custom_row_for=None,
+        cursor_id=None,
+    ):
         super().__init__(motion=motion)
         self._title = title
         self._columns = list(columns)
@@ -1111,6 +1143,9 @@ class TablePickerModal(CenteredModal):
         self._on_select = on_select
         self._add_label = add_label
         self._on_add = on_add
+        self._focus_filter = bool(focus_filter)
+        self._custom_row_for = custom_row_for
+        self._cursor_id = cursor_id
         self._visible_rows = list(rows)
 
     def compose(self):
@@ -1132,19 +1167,42 @@ class TablePickerModal(CenteredModal):
         for col in self._columns:
             tbl.add_column(col)
         self._populate("")
-        tbl.focus()
+        if self._focus_filter:
+            self.query_one("#tbl-filter", Input).focus()
+        else:
+            tbl.focus()
+
+    def add_rows(self, rows):
+        """Append ``rows`` (skipping ids already present) and repaint under the current filter."""
+        known = set(row["id"] for row in self._rows)
+        added = False
+        for row in rows or []:
+            if row["id"] not in known:
+                self._rows.append(row)
+                known.add(row["id"])
+                added = True
+        if added and self.is_mounted:
+            self._populate(self.query_one("#tbl-filter", Input).value)
 
     def _populate(self, query):
-        """Rebuild table rows matching ``query`` and highlight active item."""
+        """Rebuild table rows matching ``query``, put any commit row first, and highlight the active item."""
         tbl = self.query_one("#tbl-picker", DataTable)
         tbl.clear(columns=False)
         needle = query.strip().lower()
         self._visible_rows = []
         active_row = 0
+        cursor_row = None
+        candidates = []
+        if needle and callable(self._custom_row_for):
+            custom = self._custom_row_for(query.strip())
+            if custom is not None:
+                candidates.append(custom)
         for row in self._rows:
             hay = " ".join(str(v) for v in row["cells"]).lower()
             if needle and needle not in hay:
                 continue
+            candidates.append(row)
+        for row in candidates:
             idx = len(self._visible_rows)
             self._visible_rows.append(row)
             cells = list(row["cells"])
@@ -1153,9 +1211,30 @@ class TablePickerModal(CenteredModal):
                 cells[0] = GLYPHS["bullet_done"] + " " + str(cells[0])
             else:
                 cells[0] = "  " + str(cells[0])
+            if self._cursor_id and row["id"] == self._cursor_id:
+                cursor_row = idx
             tbl.add_row(*cells, key=row["id"])
         if self._visible_rows:
-            tbl.move_cursor(row=active_row)
+            tbl.move_cursor(row=active_row if cursor_row is None else cursor_row)
+
+    def _pick(self, row):
+        """Dismiss with ``row``'s id and hand the row to ``on_select``."""
+        self.dismiss(row["id"])
+        if callable(self._on_select):
+            self._on_select(row)
+
+    def on_input_submitted(self, event):
+        """Enter in the filter picks the commit row if shown, else the highlighted row."""
+        if event.input.id != "tbl-filter" or not self._visible_rows:
+            return
+        event.stop()
+        first = self._visible_rows[0]
+        if first.get("custom"):
+            self._pick(first)
+            return
+        tbl = self.query_one("#tbl-picker", DataTable)
+        index = min(max(tbl.cursor_row, 0), len(self._visible_rows) - 1)
+        self._pick(self._visible_rows[index])
 
     def on_key(self, event):
         """Let Down from filter jump into the table, and Up at row 0 jump back to filter."""
@@ -1177,9 +1256,10 @@ class TablePickerModal(CenteredModal):
         """Select the highlighted row on Enter or click."""
         row_id = str(event.row_key.value)
         row = next((r for r in self._visible_rows if r["id"] == row_id), None)
-        self.dismiss(row_id)
-        if row and callable(self._on_select):
-            self._on_select(row)
+        if row is None:
+            self.dismiss(row_id)
+            return
+        self._pick(row)
 
     def on_button_pressed(self, event):
         """Close or launch the optional Add Connection flow."""
@@ -1300,13 +1380,15 @@ class SettingsModal(CenteredModal):
         route = "%s / %s" % (provider, full_model)
         if provider == "openrouter" and pinned:
             route += " (%s: %s)" % (t("pinned"), pinned)
-        tbl.add_row(t("Active model"), short_model_name(full_model))
+        route += "  (%s)" % (t("local") if self._state.get("is_local") else t("cloud"))
+        tbl.add_row(t("Active model"), model_chip_label(self._state))
         tbl.add_row(t("Model route"), route)
         tbl.add_row(t("Mode"), get_mode_spec(self._state["mode"])["label"])
         tbl.add_row(t("Thinking depth"), self._state["thinking"])
         acts = self.query_one("#set-model-actions", OptionList)
         acts.clear_options()
         acts.add_option(Option(t("Switch model..."), id="open_model"))
+        acts.add_option(Option(t("Add a model..."), id="add_model"))
         acts.add_option(Option(t("Switch mode..."), id="open_mode"))
         acts.add_option(Option(t("Switch thinking depth..."), id="open_think"))
 
@@ -1365,6 +1447,29 @@ class SettingsModal(CenteredModal):
             self._populate_appearance()
         elif lid in ("set-model-actions", "set-keys-actions"):
             self.dismiss("replay_onboarding" if oid.startswith("replay_onboarding") else oid)
+
+    TAB_ORDER = ("tab-appearance", "tab-model", "tab-keys", "tab-env")
+
+    def on_key(self, event):
+        """Left/Right move between tabs, as the hint line promises, unless a text field has focus."""
+        if event.key not in ("left", "right") or isinstance(self.focused, Input):
+            return
+        tabs = self.query_one(TabbedContent)
+        current = tabs.active if tabs.active in self.TAB_ORDER else self.TAB_ORDER[0]
+        step = 1 if event.key == "right" else -1
+        index = (self.TAB_ORDER.index(current) + step) % len(self.TAB_ORDER)
+        tabs.active = self.TAB_ORDER[index]
+        event.stop()
+        self.call_after_refresh(self._focus_active_tab)
+
+    def _focus_active_tab(self):
+        """Put focus on the first focusable list or table of the active tab."""
+        tabs = self.query_one(TabbedContent)
+        pane = tabs.get_pane(tabs.active)
+        for widget in pane.query("OptionList, DataTable"):
+            if widget.can_focus:
+                widget.focus()
+                return
 
     def on_button_pressed(self, event):
         """Close on Close button."""
