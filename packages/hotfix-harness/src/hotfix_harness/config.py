@@ -146,6 +146,35 @@ DEFAULT_CONFIG = {
     "scout_preloc_wall_ratio": 0.12,
     "scout_preloc_max_tokens": 80000,
     "scout_preloc_token_ratio": 0.08,
+    # V7c scope before search and closing discipline (docs/HOTFIX_V7C_MASTER_PLAN.md).
+    # Every key below applies identically in eval and interactive sessions: V7c keeps the
+    # two profiles apart only by identity and persona.
+    #   find_wall_seconds / survey_wall_seconds: walls after which find and ls(survey=true)
+    #     return the partial answer they have, labeled as partial.
+    #   grep_broad_file_threshold: a content grep over a directory that matches more files
+    #     than this answers with per-file counts first.
+    #   survey_file_cap / survey_large_file_count: per-folder counting cap and the "large" tag.
+    #   evidence_preread_cap_tokens: budget for cited spans pre-read into a consumer's brief.
+    #   handoff_reask_max_iterations: turns granted to an empty scout handoff's single re-ask.
+    #   scout_saturation_calls: calls without a new file path before a scout's close notice.
+    #   post_green_fuse_calls: non-mutating calls after a green check before the close notice.
+    #   scout_preloc_min_source_modules: Lane T scouts once a container holds this many
+    #     source files, whatever git says about tracked files.
+    #   recon_split_max_areas: most parallel area scouts one broad scout contract becomes.
+    "find_wall_seconds": 10,
+    "grep_broad_file_threshold": 20,
+    "survey_wall_seconds": 6,
+    "survey_file_cap": 20000,
+    "survey_large_file_count": 5000,
+    "evidence_preread_cap_tokens": 3000,
+    "handoff_reask_max_iterations": 2,
+    "enable_search_memo": True,
+    "scout_saturation_calls": 4,
+    "post_green_fuse_calls": 3,
+    "scout_preloc_min_source_modules": 3,
+    "enable_recon_auto_split": True,
+    "recon_split_max_areas": 4,
+    "enable_architect_locked_parallel_builders": False,
     "builder_max_scout_delegations": 2,
     "builder_max_debugger_delegations": 1,
     "enable_lane_c_multi_contract": True,

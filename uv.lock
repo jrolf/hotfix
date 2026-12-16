@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 
 [manifest]
@@ -12,7 +12,7 @@ members = [
 
 [[package]]
 name = "hotfix-coder"
-version = "0.6.0"
+version = "0.14.0"
 source = { editable = "packages/hotfix-coder" }
 dependencies = [
     { name = "hotfix-harness" },
@@ -36,7 +36,7 @@ provides-extras = ["studio"]
 
 [[package]]
 name = "hotfix-harness"
-version = "0.6.0"
+version = "0.14.0"
 source = { editable = "packages/hotfix-harness" }
 dependencies = [
     { name = "numpy" },
@@ -51,7 +51,7 @@ requires-dist = [
 
 [[package]]
 name = "hotfix-studio"
-version = "0.6.0"
+version = "0.14.0"
 source = { editable = "packages/hotfix-studio" }
 dependencies = [
     { name = "hotfix-harness" },

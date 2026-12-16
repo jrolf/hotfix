@@ -198,7 +198,86 @@ def rewrite_shell_tmp_to_scratch(command, scratch_root):
     )
 
 
+def normalize_exclude_paths(cwd, raw_paths):
+    """Turn the person's exclusion strings into absolute real directory or file roots.
+
+    ``raw_paths`` holds what a contract or the session recorded, such as ``"Dropbox"``,
+    ``"~/Library"``, or ``"/Volumes/backup"``. Relative entries resolve against ``cwd`` and
+    ``~`` expands, so ``["vendor", "~/Pictures"]`` under ``/work/app`` becomes
+    ``["/work/app/vendor", "/Users/me/Pictures"]``. Duplicates collapse and order is kept.
+    The result is what ``runtime_ctx["exclude_paths"]`` carries into every tool.
+    """
+    roots = []
+    for item in raw_paths or []:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        expanded = os.path.expanduser(text)
+        joined = expanded if os.path.isabs(expanded) else os.path.join(cwd or ".", expanded)
+        real = os.path.realpath(os.path.abspath(joined)).rstrip(os.sep)
+        if real and real not in roots:
+            roots.append(real)
+    return roots
+
+
+def path_is_excluded(abs_path, exclude_roots):
+    """Return the exclusion root that contains ``abs_path``, or ``""`` when none does.
+
+    ``exclude_roots`` must already be normalized by ``normalize_exclude_paths``. The match is
+    on whole path components, so excluding ``/work/app/vendor`` leaves ``/work/app/vendored``
+    reachable.
+    """
+    if not exclude_roots:
+        return ""
+    real = os.path.realpath(os.path.abspath(abs_path))
+    for root in exclude_roots:
+        if real == root or real.startswith(root + os.sep):
+            return root
+    return ""
+
+
 def resolve_workspace_path(
+    cwd,
+    path_arg,
+    allow_self_read=False,
+    allow_scratch=False,
+    scratch_root=None,
+    config=None,
+    home_dir=None,
+    engine_root=None,
+    allow_forge_write=False,
+    exclude_paths=None,
+):
+    """Resolve ``path_arg`` like ``_resolve_workspace_path_unchecked`` and enforce exclusions.
+
+    ``exclude_paths`` is the normalized list from ``runtime_ctx["exclude_paths"]`` (the
+    contract's own exclusions plus every session-level exclusion the gateway has seen). A
+    target inside one of those roots raises ``ToolError`` tagged ``[EXCLUDED_PATH]``, and the
+    message names the replacement (search elsewhere) so the refusal does not cost a second
+    turn. Every other rule is documented on the unchecked resolver below.
+    """
+    target_real, rel_label = _resolve_workspace_path_unchecked(
+        cwd,
+        path_arg,
+        allow_self_read=allow_self_read,
+        allow_scratch=allow_scratch,
+        scratch_root=scratch_root,
+        config=config,
+        home_dir=home_dir,
+        engine_root=engine_root,
+        allow_forge_write=allow_forge_write,
+    )
+    hit_root = path_is_excluded(target_real, exclude_paths)
+    if hit_root:
+        raise ToolError(
+            "[EXCLUDED_PATH] %r is inside %s, which the person excluded for this session. "
+            "Do not retry it under another spelling; search the remaining folders instead."
+            % (path_arg, hit_root)
+        )
+    return target_real, rel_label
+
+
+def _resolve_workspace_path_unchecked(
     cwd,
     path_arg,
     allow_self_read=False,
