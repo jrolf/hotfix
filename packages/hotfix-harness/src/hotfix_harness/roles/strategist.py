@@ -82,7 +82,7 @@ from hotfix_harness.roles.contracts import (
 )
 from hotfix_harness.roles.eval_guidance import with_contract_checkpoint, with_verifier_probes
 from hotfix_harness.index.symbols import SKIP_DIRS, SOURCE_EXTENSIONS
-from hotfix_harness.roles.gateway import WAVES_SCHEMA, AdmissionGateway, merge_wave_plans
+from hotfix_harness.roles.gateway import WAVES_SCHEMA, AdmissionGateway, list_source_areas, merge_wave_plans
 from hotfix_harness.roles.mmu_agent import MMUAgent, _MMUChatProxy
 from hotfix_harness.roles.registry import AgentRegistry, _parse_budget_share
 from hotfix_harness.roles.specialists import (
@@ -1789,6 +1789,24 @@ def run_verified_build_workflow(
     return collected_runs
 
 
+def _batch_includes_mutating_role(gateway, contracts):
+    """Return True when any task contract in ``contracts`` names a mutating specialist role.
+
+    Read-only batches (scouts, researchers) must skip verified-workflow recovery and Tier-1
+    even when ``verified_workflow=true`` was set on the delegate call by mistake.
+    """
+    registry = getattr(gateway, "agent_registry", None)
+    if registry is None:
+        return False
+    for raw in contracts or []:
+        if not isinstance(raw, dict):
+            continue
+        role = str(raw.get("role") or "").strip().lower()
+        if role and registry.is_mutating(role):
+            return True
+    return False
+
+
 def run_verified_multi_contract_workflow(
     gateway,
     raw_contracts,
@@ -1797,6 +1815,7 @@ def run_verified_multi_contract_workflow(
     turn_start_monotonic=None,
     verifier_role="verifier",
     repair_role="debugger",
+    waves=None,
 ):
     """Execute a multi-contract wave and run Tier-1 + Completion Critic + repair if files changed."""
     items = list(raw_contracts or [])
@@ -1837,7 +1856,11 @@ def run_verified_multi_contract_workflow(
             parent_role="strategist",
             parent_task_id="root",
             concurrency=concurrency,
+            waves=waves,
         )
+
+    if not _batch_includes_mutating_role(gateway, items):
+        return outcomes
 
     reported_mutated = []
     combined_allowed = []
@@ -2657,6 +2680,66 @@ class StrategistSession:
             and self.worktree_manager is not None
         )
 
+    def _strategist_led_eval(self):
+        """Return True when eval enforcement is on and strategist-led eval is enabled."""
+        return bool(
+            eval_enforced(self.config)
+            and bool(self.config.get("eval_strategist_led", False))
+        )
+
+    def _remaining_trial_wall_seconds(self):
+        """Return seconds left on the trial wall clock for this turn, or None if unset."""
+        budget = self.config.get("trial_wall_budget_seconds")
+        if budget is None:
+            return None
+        start = getattr(self, "_turn_start_monotonic", None)
+        if start is None:
+            return float(budget)
+        elapsed = time.monotonic() - start
+        return max(0.0, float(budget) - elapsed)
+
+    def _format_strategist_led_workspace_shape(self):
+        """Build plain-text Workspace Shape facts for strategist-led eval Zone 2 context."""
+        env_info = probe_workspace_environment(self.cwd) if self.cwd else {}
+        areas = list_source_areas(self.cwd)[:8] if self.cwd else []
+        tracked = int(env_info.get("tracked_file_count") or 0)
+        has_tb = bool(env_info.get("has_tb_exec"))
+        host_runnable = bool(has_tb) or not (
+            env_info.get("has_unbuilt_native_ext")
+            or env_info.get("host_import_error")
+            or env_info.get("requires_external_services")
+        )
+        wall = self.config.get("trial_wall_budget_seconds")
+        lines = [
+            "- Tracked workspace files: ~%d" % tracked,
+            "- Source areas (up to 8): %s" % (", ".join(areas) if areas else "(none listed)"),
+            "- Container wrapper ./tb_exec: %s" % ("present" if has_tb else "absent"),
+            "- Host can run tests: %s" % ("yes" if host_runnable else "no"),
+        ]
+        if wall is not None:
+            lines.append("- Trial wall budget: %ds" % int(wall))
+        else:
+            lines.append("- Trial wall budget: (not set)")
+        return "## Workspace Shape\n" + "\n".join(lines)
+
+    def _batch_assignments_include_mutating(self, items):
+        """Return True when any assignment dict names a mutating specialist role."""
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+            role_name = str(item.get("role") or "").strip().lower()
+            if role_name and self.agent_registry.is_mutating(role_name):
+                return True
+        return False
+
+    def _completed_runs_include_mutating(self):
+        """Return True when any finished specialist run used a mutating role this turn."""
+        for run in self.gateway.completed_runs or []:
+            role_name = str(run.get("role") or "").strip().lower()
+            if role_name and self.agent_registry.is_mutating(role_name):
+                return True
+        return False
+
     def _run_architect_lock(self, task_id, objective_text, clusters):
         """Run one architect to lock the interface shared by ``clusters``; return the lock text.
 
@@ -2766,6 +2849,8 @@ class StrategistSession:
                 with_conversation_brief(with_verbatim_task(item, user_task), brief) if brief else with_verbatim_task(item, user_task)
                 for item in items
             ]
+            if eval_enforced(self.config) and self._batch_assignments_include_mutating(items):
+                verified_workflow = True
             if verified_workflow:
                 outcomes = run_verified_multi_contract_workflow(
                     self.gateway,
@@ -2775,6 +2860,7 @@ class StrategistSession:
                     turn_start_monotonic=getattr(self, "_turn_start_monotonic", None),
                     verifier_role=self.routing.get("verifier_role"),
                     repair_role=self.routing.get("repair_role"),
+                    waves=waves,
                 )
                 return "\n\n".join(o["quarantined_text"] for o in outcomes)
 
@@ -3063,6 +3149,9 @@ class StrategistSession:
             user_task = getattr(self, "_turn_user_task", "")
             enriched = [with_conversation_brief(with_verbatim_task(item, user_task), brief) for item in merged_contracts]
 
+            if eval_enforced(self.config) and self._batch_assignments_include_mutating(merged_contracts):
+                any_verified = True
+            merged_waves = merge_wave_plans(wave_plans) or None
             if any_verified:
                 outcomes = run_verified_multi_contract_workflow(
                     self.gateway,
@@ -3072,6 +3161,7 @@ class StrategistSession:
                     turn_start_monotonic=getattr(self, "_turn_start_monotonic", None),
                     verifier_role=self.routing.get("verifier_role"),
                     repair_role=self.routing.get("repair_role"),
+                    waves=merged_waves,
                 )
             elif chosen_concurrency == "worktree_parallel" and self.worktree_manager is not None:
                 outcomes = self.worktree_manager.run_parallel_builders(
@@ -3085,7 +3175,7 @@ class StrategistSession:
                     parent_role="strategist",
                     parent_task_id="root",
                     concurrency=chosen_concurrency,
-                    waves=merge_wave_plans(wave_plans) or None,
+                    waves=merged_waves,
                 )
             out_texts = []
             for idx, (s, e) in enumerate(slices):
@@ -3478,6 +3568,8 @@ class StrategistSession:
                 hint = self._external_import_note()
                 if hint:
                     sections.append(hint)
+        if self._strategist_led_eval():
+            sections.append(self._format_strategist_led_workspace_shape())
         return "\n\n".join(sections)
 
     def _external_import_note(self):
@@ -4647,6 +4739,7 @@ class StrategistSession:
             and route_hint == "single_specialist"
             and not _is_mem_suspended(self.memory)
             and not (self.cancel_event is not None and self.cancel_event.is_set())
+            and not self._strategist_led_eval()
         )
 
         escalation_note = None
@@ -4681,8 +4774,12 @@ class StrategistSession:
             escalation_note = fp_res.get("escalation_note")
 
         # Full Hop 0 Thin Strategist Loop (for planned_dag, direct_answer, monolithic-50k, or escalated fast-path).
-        self._last_execution_route = "hop0_escalated" if escalation_note else "hop0"
+        if self._strategist_led_eval():
+            self._last_execution_route = "hop0_eval_led"
+        else:
+            self._last_execution_route = "hop0_escalated" if escalation_note else "hop0"
         self._last_verifier_tier = "none"
+        self._turn_fallback_used = False
 
         prompt_for_mem = str(user_prompt)
         if escalation_note:
@@ -4693,7 +4790,12 @@ class StrategistSession:
         self.memory.add_msg("user", prompt_for_mem)
 
         hop_caps = list(self.config.get("hop_max_iterations") or [44, 44, 16, 8])
-        max_iters = hop_caps[0]
+        if self._strategist_led_eval():
+            max_iters = int(self.config.get("eval_strategist_max_iterations", 8))
+        else:
+            max_iters = hop_caps[0]
+        if self._strategist_led_eval():
+            max_gate_retries = min(int(max_gate_retries), 1)
 
         orch_prompt = (
             str((self.team_config.get("orchestrator") or {}).get("system_prompt") or "").strip()
@@ -4722,6 +4824,38 @@ class StrategistSession:
         )
 
         self.memory = agent(self.memory)
+
+        # V7D B5 safety net: a Strategist that talks instead of delegating must still leave a
+        # patch. Skipped for direct-answer turns, where no edit is the correct outcome and V7A
+        # never ran a builder either.
+        if (
+            self._strategist_led_eval()
+            and route_hint != "direct_answer"
+            and not _is_mem_suspended(self.memory)
+            and not (self.cancel_event is not None and self.cancel_event.is_set())
+        ):
+            changed_since_turn = tree_changes(self.cwd, turn_start_tree) if turn_start_tree else []
+            min_remain = float(self.config.get("eval_strategist_fallback_min_seconds", 120))
+            remaining = self._remaining_trial_wall_seconds()
+            wall_ok = remaining is None or remaining >= min_remain
+            if not changed_since_turn and wall_ok:
+                if not self._completed_runs_include_mutating():
+                    fallback_reason = "no_dispatch"
+                else:
+                    fallback_reason = "no_edit"
+                remaining_s = None if remaining is None else round(remaining, 1)
+                if callable(self.emit_event):
+                    self.emit_event({
+                        "type": "hotfix_strategist_fallback",
+                        "reason": fallback_reason,
+                        "remaining_s": remaining_s,
+                    })
+                self._turn_fallback_used = True
+                fp_res = self._try_single_specialist_fast_path(user_prompt, turn_start_tree)
+                if fp_res.get("handled"):
+                    final_reply = strip_internal_verdict_markers(fp_res.get("reply") or "")
+                    self.memory.add_msg("assistant", final_reply)
+                    self._last_verifier_tier = str(fp_res.get("verifier_tier") or "tier1")
 
         # Deterministic Root Completion Gate (enforced when force_strategist_delegation is True).
         gate_attempts = 0

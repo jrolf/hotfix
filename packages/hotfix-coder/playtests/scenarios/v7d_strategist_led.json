@@ -1,0 +1,46 @@
+{
+  "id": "v7d_strategist_led",
+  "tags": [
+    "coding",
+    "v7d",
+    "parallel"
+  ],
+  "brief": "Add a one-line comment in api and ui without touching core. V7D strategist-led eval expects hotfix_wave_start and two parallel builders on disjoint folders.",
+  "turn_timeout_s": 360,
+  "harness": {
+    "profile": "eval",
+    "eval_enforcement": true,
+    "eval_strategist_led": true,
+    "enable_fast_path": true
+  },
+  "world": {
+    "kind": "host",
+    "fixture": "three_areas"
+  },
+  "agent": {},
+  "person": {
+    "policy": "script",
+    "steps": [
+      {
+        "action": "say",
+        "text": "Add a short comment at the top of api/routes.py and ui/banner.py explaining each module. Do not edit anything under core/.",
+        "why": "Two disjoint folders: strategist-led dispatch should fan out parallel builders after any scout wave."
+      },
+      {
+        "action": "stop",
+        "reason": "goal_met",
+        "why": "One coordinated edit across api and ui is the whole session."
+      }
+    ]
+  },
+  "probes": [
+    {
+      "argv": [
+        "git",
+        "status",
+        "--short"
+      ],
+      "cwd": "workspace"
+    }
+  ]
+}

@@ -64,7 +64,7 @@ Status: landed (uncommitted). A1: MMUAgent counts LEASE_DENIED per path, emits h
 
 ## 5. Part B - Strategist-led eval (`hfx-v7d` arm)
 
-Status: pending. Route, workspace shape in Zone 2, forced verified delegation with waves, iteration cap, zero-edit safety net, completion gate check, dispatch card in the eval Strategist prompt.
+Status: landed (uncommitted). B1: eval_strategist_led skips fast_path and tags execution_route hop0_eval_led via _strategist_led_eval in run_turn. B2: _build_zone2_strategist_context appends Workspace Shape from probe_workspace_environment and list_source_areas when the flag is on. B3: eval_enforced mutating delegations force verified_workflow in _delegate_task and _coalesce_strategist_delegate; waves flow through run_verified_multi_contract_workflow into dispatch_contracts. B4: strategist-led turns cap hop-0 iterations at eval_strategist_max_iterations. B5: zero-edit/no-dispatch turns emit hotfix_strategist_fallback and run _try_single_specialist_fast_path when trial wall remains. B6: verified runs record verifier_tier1 on the work graph for the completion gate; max_gate_retries is 1 under strategist-led. B7: eval strategist.md Dispatch card plus tests/test_modes.py frame digest re-pin. Guard: scouts-only verified batches skip multi-contract recovery. Tests in tests/test_v7d_strategist_led.py; playtest playtests/scenarios/v7d_strategist_led.json.
 
 ## 6. Part C - Telemetry
 

@@ -154,6 +154,58 @@ class TestV7dMultiContractRecovery(unittest.TestCase):
                 ev = next(e for e in gw.emit_event if e.get("type") == "hotfix_multi_contract_recovery")
                 self.assertEqual(ev["reason"], "no_edit")
 
+    def test_scouts_only_verified_batch_skips_recovery(self):
+        """Read-only verified batches dispatch once and never run multi-contract recovery."""
+        with tempfile.TemporaryDirectory() as tmp:
+            gw = AdmissionGateway(
+                cwd=tmp,
+                config=DEFAULT_CONFIG,
+                llm_builder=lambda role=None: (None, {"model": "stub", "cost": {}}),
+                artifact_store=ArtifactStore(os.path.join(tmp, ".hotfix")),
+                work_graph=WorkGraph(cwd=tmp),
+            )
+            gw.emit_event = []
+            gw._emit = lambda ev: gw.emit_event.append(ev)
+            dispatch_calls = []
+
+            def _dispatch(raw_contracts, **kwargs):
+                dispatch_calls.append(kwargs)
+                return [
+                    {
+                        "ok": True,
+                        "task_id": raw.get("task_id"),
+                        "role": raw.get("role"),
+                        "contract": raw,
+                        "verdict": {"status": "completed", "summary": "mapped"},
+                        "mutated_paths": [],
+                        "quarantined_text": "scout ok",
+                    }
+                    for raw in raw_contracts
+                ]
+
+            gw.dispatch_contracts = _dispatch
+            recovery_runs = [{"ok": True, "task_id": "T_recovery", "role": "builder"}]
+
+            with mock.patch(
+                "hotfix_harness.roles.strategist.run_verified_build_workflow",
+                return_value=recovery_runs,
+            ) as recovery_mock:
+                scouts = [
+                    {"task_id": "S1", "role": "scout", "objective": "Map alpha"},
+                    {"task_id": "S2", "role": "scout", "objective": "Map beta"},
+                ]
+                out = run_verified_multi_contract_workflow(
+                    gw,
+                    scouts,
+                    user_task="Map both",
+                    waves=[["S1", "S2"]],
+                )
+                self.assertEqual(len(out), 2)
+                recovery_mock.assert_not_called()
+                self.assertFalse(any(e.get("type") == "hotfix_multi_contract_recovery" for e in gw.emit_event))
+                self.assertTrue(dispatch_calls)
+                self.assertEqual(dispatch_calls[0].get("waves"), [["S1", "S2"]])
+
 
 class TestV7dScoutMerge(unittest.TestCase):
     """A3: split-scout spans interleave across areas and block Lane C."""

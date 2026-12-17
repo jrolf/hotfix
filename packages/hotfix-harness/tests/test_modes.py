@@ -56,8 +56,8 @@ def _eval_wire_messages(tmp_dir):
     return prepare_wire_messages(compiled, service="openai")
 
 
-# Pinned at Slice 0 before any mode changes land; must stay identical across all slices.
-PINNED_EVAL_FRAME_SHA256 = "44ed66c6b11a4c78bf07f9447bdb2b91a8cf2e4120490fe73bd9aa22925af05f"
+# V7D Part B7 added the eval Strategist Dispatch card to strategist.md; re-pin when that text changes.
+PINNED_EVAL_FRAME_SHA256 = "2a08ad0819133b6d7515e13ff5f7638f5401d429ccf528f0bf93b42beca3b830"
 
 
 class ModeSliceZeroTests(unittest.TestCase):

@@ -381,6 +381,28 @@ def apply_defaults(scenario, defaults):
     return merged
 
 
+def _harness_config_from_scenario(base, scenario):
+    """Merge optional ``harness`` keys from a scenario onto a config dict.
+
+    Host scenarios may set ``profile``, ``eval_enforcement``, or ``eval_strategist_led``
+    so a playtest exercises the eval turn loop without editing user settings.
+    """
+    merged = dict(base)
+    harness = scenario.get("harness") or {}
+    profile = str(harness.get("profile") or "").strip()
+    if profile:
+        merged["profile"] = profile
+    for key in (
+        "eval_enforcement",
+        "eval_strategist_led",
+        "enable_fast_path",
+        "trial_wall_budget_seconds",
+    ):
+        if key in harness:
+            merged[key] = harness[key]
+    return merged
+
+
 def build_engine(scenario, world):
     """Build the ``SessionEngine`` for this world.
 
@@ -407,12 +429,7 @@ def build_engine(scenario, world):
                 "cost": {},
             }
 
-        config = dict(INTERACTIVE_CONFIG)
-        # A scenario can ask for the eval turn loop so a scripted edit reaches
-        # the specialist and its decision log. Other proofs stay interactive.
-        requested = str((scenario.get("harness") or {}).get("profile") or "").strip()
-        if requested:
-            config["profile"] = requested
+        config = _harness_config_from_scenario(INTERACTIVE_CONFIG, scenario)
         session = StrategistSession(
             cwd=world["workspace"],
             llm_builder=builder,
@@ -428,7 +445,7 @@ def build_engine(scenario, world):
     from hotfix_harness.conversation import INTERACTIVE_CONFIG, SessionEngine
     from hotfix_harness.session_factory import build_session
 
-    overrides = dict(INTERACTIVE_CONFIG)
+    overrides = _harness_config_from_scenario(INTERACTIVE_CONFIG, scenario)
     if agent.get("provider"):
         overrides["default_provider"] = agent["provider"]
     if agent.get("model"):

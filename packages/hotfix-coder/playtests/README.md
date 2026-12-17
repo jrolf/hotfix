@@ -93,3 +93,11 @@ Three host scenarios measure the V7C mechanisms (see [HOTFIX_V7C_MASTER_PLAN.md]
 python -m hotfix_coder.playtest batch playtests/batches/v7c_weak.json
 python -m hotfix_coder.playtest batch playtests/batches/v7c_strong.json
 ```
+
+## V7D strategist-led scenario
+
+- `v7d_strategist_led` over `fixtures/three_areas`: edit `api/` and `ui/` in parallel while keeping `core/` untouched. Set `harness.eval_strategist_led` true (with `profile: eval` and `eval_enforcement: true`) so the session skips the single-specialist fast path. A successful live run should emit `hotfix_wave_start` and show two builder delegations with disjoint `allowed_paths`. Debrief from `events.jsonl` in the record directory; the scenario brief states the expectation.
+
+```bash
+python -m hotfix_coder.playtest run playtests/scenarios/v7d_strategist_led.json
+```
