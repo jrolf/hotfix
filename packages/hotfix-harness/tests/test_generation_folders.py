@@ -337,7 +337,7 @@ class ResolveLaunchBuildTests(unittest.TestCase):
         _mark_verified(self.home, "hotfix-v7z")
         self._pin("hotfix-v7z")
 
-        choice = resolve_launch_build(HARNESS_ID, home_dir=self.home, running_root=self.builtin_root)
+        choice = resolve_launch_build("default", home_dir=self.home, running_root=self.builtin_root)
 
         self.assertEqual(choice, {"build": None, "id": default_generation_id(), "error": ""})
 
