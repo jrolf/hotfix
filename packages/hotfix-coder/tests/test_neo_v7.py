@@ -423,6 +423,12 @@ def test_next_step_chips_render_send_and_clear():
             # The tool call itself is hidden; the chips are its only rendering.
             assert not list(app.query(ToolRow))
             # Once drawn, the engine gets the receipt that lands in the event log.
+            # It is sent after the next refresh, so wait for it rather than
+            # betting a fixed pause covers that refresh on a busy machine.
+            for _ in range(200):
+                if eng.shown_steps:
+                    break
+                await pilot.pause(0.05)
             assert eng.shown_steps == [steps]
 
             chips[0].query(".neo-next-step").first().press()
