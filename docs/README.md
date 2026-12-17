@@ -11,7 +11,30 @@ Later generations do not land on `develop` as edits to the shared harness. Each 
 - `v7b` - V7B (critic and ceiling unblock). Never passed certification. Parked.
 - `v7c` - V7C (scope and acceleration discipline), including its merge onto the 0.14.x line. Parked, not yet certified.
 
-The production goal is to ship generations side by side, each in its own folder, with V7A as the default and a newer generation selectable or promoted to default only after it beats V7A on the eval. The existing version forge (`hotfix_harness/ext/version_forge.py`, which clones a harness into `~/.hotfix/versions/hotfix-<id>` and switches sessions with `default_harness`) is the natural base for that. It is follow-up work and is not built yet.
+### Running generations side by side
+
+A generation other than the built-in one runs from its own folder, never as an edit to the shared harness. The version forge (`hotfix_harness/ext/version_forge.py`) builds it from its branch into `~/.hotfix/versions/hotfix-<gen>`: harness, coder, studio, and harness tests all come from that one commit, so the folder is a complete, internally consistent build with its own launcher. The built-in install is never touched, and two terminals can run two generations at the same time.
+
+```text
+hotfix generation forge hfx-v7b          build branch v7b into ~/.hotfix/versions/hotfix-v7b (--ref, --repo, --force)
+hotfix generation test hfx-v7b           self-check, package imports, and the folder's own unit tests
+hotfix --harness hfx-v7b                 one launch on that generation; the pin is unchanged
+hotfix generation use hfx-v7b            pin it, so a plain `hotfix` launch runs it
+hotfix generation use hfx-v7a            pin the built-in generation again
+hotfix generation list                   built-in and forged generations, with what a plain launch runs
+```
+
+The rules that keep generations separate:
+
+- **A folder is what it says it is.** `forge_generation` refuses a tree whose `HARNESS_ID` is not the requested name, so each branch sets its own identity (`v7b` declares `HFX-V7B`, `v7c` declares `HFX-V7C`). The banner, the Zone 2 identity block, `introspect_self`, and turn telemetry all report the generation that actually ran.
+- **Only a verified build runs.** `hotfix --harness` and the `default_harness` pin both require a passing `generation test`. An explicit `--harness` that cannot run is an error; a stale or broken pin prints a warning and starts the built-in harness, so a pin can never lock anyone out. `generation` commands always run in the built-in install for the same reason.
+- **No redirect chains.** A process already running from a forged folder never re-execs into another one, so launching a folder's own `bin/hotfix` always runs that folder (an explicit `--harness` there is an error).
+- **The pin governs `hotfix`, the interactive client.** The headless `hotfix-harness` entry point always runs the installed harness; eval runners pick a build explicitly through the forge.
+- **The built-in name means the built-in install.** `hfx-v7a` (whatever `HARNESS_ID` is), `hotfix`, and `default` resolve to the installed harness; any other `hfx-<gen>` resolves to the folder `hotfix-<gen>`.
+
+Forging needs a Hotfix git checkout, because a generation's source lives on its branch. A parked generation is a development and evaluation build, not something a PyPI install receives. Promotion is a separate, deliberate step once a generation beats V7A on `SAGE-50-V1`: its changes land on `develop`, its identity becomes `HARNESS_ID`, and V7A in turn becomes a forgeable folder from its release tag.
+
+Known gap: `v7c` fails one harness test of its own, `test_modes.test_eval_profile_frame_is_byte_identical`, because V7C changes the Strategist frame and never re-pinned the hash. So `generation test hfx-v7c` does not pass until that is resolved on the branch. Eval runners that build a snapshot through `ensure_forged_harness` do not require verification.
 
 ## Active Roadmap and Empirical Forensics
 

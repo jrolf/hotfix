@@ -12,6 +12,14 @@ cloning, isolated verification, and atomic session handoff:
   3. ``activate_harness_version(version, ...)`` verifies that the forged build passed testing,
      persists ``default_harness`` in ``settings.json``, and triggers ``SessionEngine.switch_harness``
      so CLI, TUI, and Studio seamlessly resume the live conversation on the new version.
+  4. ``forge_generation(generation_id, ref, ...)`` builds a whole harness generation (for
+     example ``hfx-v7b`` from branch ``v7b``) into ``hotfix-<gen>`` from a git ref: harness,
+     coder, studio, and tests all from that one commit, refused unless the tree declares the
+     same ``HARNESS_ID``. Generations live side by side this way instead of as edits to the
+     shared built-in harness.
+  5. ``resolve_launch_build(requested, ...)`` decides whether a fresh ``hotfix`` launch should
+     exec a verified forged build (an explicit ``--harness`` or the ``default_harness`` pin)
+     or stay on the built-in harness.
 """
 
 import datetime
@@ -23,10 +31,11 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 from hotfix_harness import __version__
-from hotfix_harness.config import hotfix_home, project_root, save_user_settings
+from hotfix_harness.config import hotfix_home, normalize_harness_id, project_root, save_user_settings
 from hotfix_harness.ext.evolution import CONSTITUTIONAL_FROZEN_PATHS, check_constitutional_guard
 from hotfix_harness.tools.common import coder_package_root, harness_package_root, studio_package_root
 
@@ -71,6 +80,66 @@ def compute_source_tree_hash(pkg_root=None):
     return hasher.hexdigest()
 
 
+def forged_manifest_for(pkg_root=None):
+    """Return the forge ``manifest.json`` of the build that owns ``pkg_root``, or ``None``.
+
+    A forged build lays out as ``<build>/src/hotfix_harness`` beside
+    ``<build>/manifest.json``, so a package root two levels under a manifest
+    whose id starts with ``hotfix-`` is a forged build. Anything else (an
+    editable checkout, a site-packages install) returns ``None``.
+
+    This is the one answer to "am I running from a side-by-side folder?":
+    ``inspect_build_identity`` reports it, and ``resolve_launch_build`` uses it
+    so a forged build never re-execs into another one.
+    """
+    root = os.path.abspath(pkg_root or harness_package_root())
+    parent_src = os.path.dirname(root)
+    if os.path.basename(parent_src) != "src":
+        return None
+    manifest_path = os.path.join(os.path.dirname(parent_src), "manifest.json")
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or not str(doc.get("id") or "").startswith("hotfix-"):
+        return None
+    return doc
+
+
+def read_tree_identity(pkg_dir):
+    """Return the identity a ``hotfix_harness`` source tree declares about itself.
+
+    Reads ``__version__``, ``HARNESS_GENERATION``, and ``HARNESS_ID`` from the
+    tree's ``__init__.py`` as text, without importing it: the tree may be a
+    different generation than the running process, and importing a second
+    ``hotfix_harness`` into this interpreter would shadow the live one.
+
+    Example::
+
+        >>> read_tree_identity("/tmp/x/src/hotfix_harness")
+        {'version': '0.14.6', 'generation': 'HFX-V7B', 'harness_id': 'hfx-v7b'}
+
+    Missing names come back as empty strings.
+    """
+    identity = {"version": "", "generation": "", "harness_id": ""}
+    try:
+        with open(os.path.join(pkg_dir, "__init__.py"), "r", encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError:
+        return identity
+    names = (
+        ("version", "__version__"),
+        ("generation", "HARNESS_GENERATION"),
+        ("harness_id", "HARNESS_ID"),
+    )
+    for key, name in names:
+        match = re.search(r'^%s\s*=\s*"([^"]*)"' % name, text, re.MULTILINE)
+        if match:
+            identity[key] = match.group(1)
+    return identity
+
+
 def inspect_build_identity(pkg_root=None):
     """Return version, deterministic ``source_hash``, git commit, dirty state, and forged flag.
 
@@ -80,20 +149,9 @@ def inspect_build_identity(pkg_root=None):
     """
     root = os.path.abspath(pkg_root or harness_package_root())
     src_hash = compute_source_tree_hash(root)
-    parent_src = os.path.dirname(root)
-    forge_root = os.path.dirname(parent_src)
-    manifest_candidate = os.path.join(forge_root, "manifest.json")
-    forged = False
-    forged_id = ""
-    if os.path.basename(parent_src) == "src" and os.path.isfile(manifest_candidate):
-        try:
-            with open(manifest_candidate, "r", encoding="utf-8") as handle:
-                m_doc = json.load(handle)
-            if isinstance(m_doc, dict) and str(m_doc.get("id") or "").startswith("hotfix-"):
-                forged = True
-                forged_id = str(m_doc.get("id") or "")
-        except (OSError, ValueError):
-            pass
+    forge_manifest = forged_manifest_for(root)
+    forged = forge_manifest is not None
+    forged_id = str(forge_manifest.get("id") or "") if forged else ""
 
     git_commit = ""
     dirty = False
@@ -224,8 +282,22 @@ def fork_harness_version(
     source_root=None,
     overwrite=False,
     version=None,
+    checkout_root=None,
+    manifest_extra=None,
 ):
-    """Clone the active ``hotfix_harness`` source into ``<HOTFIX_HOME>/versions/hotfix-<version>``."""
+    """Clone a ``hotfix_harness`` source into ``<HOTFIX_HOME>/versions/hotfix-<version>``.
+
+    By default the clone is the running harness plus the coder and studio this
+    process imports. ``checkout_root`` instead names a monorepo tree (the
+    ``packages/hotfix-*`` layout) and takes all three packages and the harness
+    tests from that one tree, so the build is internally consistent: this is
+    how ``forge_generation`` builds a parked branch whose coder differs from
+    the installed one. ``manifest_extra`` is merged into the manifest last.
+
+    Every manifest records the ``generation`` the cloned tree declares in its
+    own ``__init__.py``, so listings show what a folder
+    really contains rather than the identity of the process that forged it.
+    """
     chosen_version = new_version if new_version is not None else version
     slug = _normalize_version_slug(chosen_version)
     harness_id = "hotfix-%s" % slug
@@ -239,6 +311,11 @@ def fork_harness_version(
             "id": harness_id,
             "path": dest_dir,
         }
+
+    checkout = None
+    if checkout_root:
+        checkout = os.path.abspath(checkout_root)
+        source_root = os.path.join(checkout, "packages", "hotfix-harness", "src", "hotfix_harness")
 
     resolved_src = source_root
     if resolved_src is None and base_version and str(base_version).strip().lower() not in ("", "self", "active"):
@@ -260,33 +337,46 @@ def fork_harness_version(
         os.makedirs(stage_src_root, exist_ok=True)
         shutil.copytree(pkg_src, stage_pkg_dir, ignore=_ignore_copy_junk)
 
-        # Also copy sibling hotfix_coder source if running from editable monorepo checkout,
-        # and copy unit tests when available so `test_harness_version` can run full regression checks.
-        proj_root = project_root()
-        tests_src = os.path.join(proj_root, "tests")
+        if checkout is not None:
+            # A checkout build takes everything from the one tree. A package the
+            # tree does not have (an old ref without studio) is simply absent,
+            # never borrowed from the running install.
+            checkout_pkgs = os.path.join(checkout, "packages")
+            tests_src = os.path.join(checkout_pkgs, "hotfix-harness", "tests")
+            coder_pkg_src = os.path.join(checkout_pkgs, "hotfix-coder", "src", "hotfix_coder")
+            studio_pkg_src = os.path.join(checkout_pkgs, "hotfix-studio", "src", "hotfix_studio")
+            if not os.path.isdir(coder_pkg_src):
+                coder_pkg_src = ""
+            if not os.path.isdir(studio_pkg_src):
+                studio_pkg_src = ""
+        else:
+            # Copy unit tests when available so `test_harness_version` can run full regression checks.
+            proj_root = project_root()
+            tests_src = os.path.join(proj_root, "tests")
+
+            # Prefer the package this process would import. A sibling lookup only
+            # works in a monorepo checkout. The playtest container mounts the
+            # coder tree on PYTHONPATH, not next to the v5c harness export.
+            monorepo_pkgs = os.path.dirname(proj_root)
+            sibling_coder = os.path.join(monorepo_pkgs, "hotfix-coder", "src", "hotfix_coder")
+            live_coder = coder_package_root()
+            coder_pkg_src = live_coder if live_coder and os.path.isdir(live_coder) else ""
+            if not coder_pkg_src and os.path.isdir(sibling_coder):
+                coder_pkg_src = sibling_coder
+
+            # Studio is optional the same way the terminal interface is. A harness-only
+            # process has nothing to copy, and a Studio session forges the browser IDE
+            # beside the engine so test/activate can import both trees.
+            sibling_studio = os.path.join(monorepo_pkgs, "hotfix-studio", "src", "hotfix_studio")
+            live_studio = studio_package_root()
+            studio_pkg_src = live_studio if live_studio and os.path.isdir(live_studio) else ""
+            if not studio_pkg_src and os.path.isdir(sibling_studio):
+                studio_pkg_src = sibling_studio
+
         if os.path.isdir(tests_src):
             shutil.copytree(tests_src, os.path.join(stage_dir, "tests"), ignore=_ignore_copy_junk)
-
-        # Prefer the package this process would import. A sibling lookup only
-        # works in a monorepo checkout. The playtest container mounts the
-        # coder tree on PYTHONPATH, not next to the v5c harness export.
-        monorepo_pkgs = os.path.dirname(proj_root)
-        sibling_coder = os.path.join(monorepo_pkgs, "hotfix-coder", "src", "hotfix_coder")
-        live_coder = coder_package_root()
-        coder_pkg_src = live_coder if live_coder and os.path.isdir(live_coder) else ""
-        if not coder_pkg_src and os.path.isdir(sibling_coder):
-            coder_pkg_src = sibling_coder
         if coder_pkg_src:
             shutil.copytree(coder_pkg_src, os.path.join(stage_src_root, "hotfix_coder"), ignore=_ignore_copy_junk)
-
-        # Studio is optional the same way the terminal interface is. A harness-only
-        # process has nothing to copy, and a Studio session forges the browser IDE
-        # beside the engine so test/activate can import both trees.
-        sibling_studio = os.path.join(monorepo_pkgs, "hotfix-studio", "src", "hotfix_studio")
-        live_studio = studio_package_root()
-        studio_pkg_src = live_studio if live_studio and os.path.isdir(live_studio) else ""
-        if not studio_pkg_src and os.path.isdir(sibling_studio):
-            studio_pkg_src = sibling_studio
         if studio_pkg_src:
             shutil.copytree(studio_pkg_src, os.path.join(stage_src_root, "hotfix_studio"), ignore=_ignore_copy_junk)
 
@@ -298,9 +388,11 @@ def fork_harness_version(
 
         src_identity = inspect_build_identity(pkg_src)
         forged_hash = compute_source_tree_hash(stage_pkg_dir)
+        tree_identity = read_tree_identity(stage_pkg_dir)
         manifest = {
             "id": harness_id,
             "version": slug,
+            "generation": tree_identity["generation"],
             "parent_version": __version__,
             "source_hash": forged_hash,
             "parent_git_commit": src_identity.get("git_commit") or "",
@@ -316,6 +408,7 @@ def fork_harness_version(
             "coder_source_root": coder_pkg_src,
             "studio_source_root": studio_pkg_src,
         }
+        manifest.update(manifest_extra or {})
         stage_manifest_path = os.path.join(stage_dir, "manifest.json")
         with open(stage_manifest_path, "w", encoding="utf-8") as handle:
             json.dump(manifest, handle, indent=2, sort_keys=True)
@@ -459,10 +552,16 @@ def test_harness_version(
     test_tail = ""
     tests_dir = os.path.join(dest_dir, "tests")
     if run_unit_tests and os.path.isdir(tests_dir):
+        # The suite builds throwaway homes of its own. A Hotfix home override
+        # inherited from this process would win over them and fail tests that
+        # pass everywhere else, so the unit tests never see it.
+        test_env = dict(env)
+        test_env.pop("HOTFIX_HOME", None)
+        test_env.pop("TFC_HOME", None)
         t_proc = subprocess.run(
             [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", ".", "-q"],
             cwd=dest_dir,
-            env=env,
+            env=test_env,
             capture_output=True,
             text=True,
             timeout=max(30, int(timeout_s)),
@@ -523,6 +622,9 @@ def list_forged_versions(home_dir=None, active_root=None):
         rows.append({
             "id": m.get("id") or entry,
             "version": m.get("version") or entry[len("hotfix-"):],
+            # Older manifests predate the field; the folder's own source is the fallback.
+            "generation": m.get("generation") or read_tree_identity(src_pkg)["generation"],
+            "git_commit": m.get("git_commit") or "",
             "label": m.get("summary") or (m.get("id") or entry),
             "source_hash": m.get("source_hash") or compute_source_tree_hash(src_pkg),
             "path": folder,
@@ -743,3 +845,144 @@ def revert_to_previous(home_dir=None, engine=None):
         return {"ok": True, "id": target, "previous_id": leaving, "pinned": True, "switched": False}
     slug = str(previous)[len("hotfix-"):]
     return activate_harness_version(slug, engine=engine, home_dir=home_dir, require_verified=True)
+
+
+_GENERATION_ID_RE = re.compile(r"^hfx-[a-z0-9][a-z0-9._-]{0,40}$")
+
+
+def _git_output(args, cwd):
+    """Run one git command in ``cwd`` and return stripped stdout, or ``""`` on any failure."""
+    try:
+        proc = subprocess.run(["git"] + list(args), cwd=cwd, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if proc.returncode != 0:
+        return ""
+    return (proc.stdout or "").strip()
+
+
+def forge_generation(generation_id, ref, repo_dir=None, home_dir=None, overwrite=False):
+    """Build one harness generation from a git ref into its own side-by-side build folder.
+
+    A generation (``hfx-v7b``, ``hfx-v7c``) is developed on its own branch and
+    never lands on the shared built-in harness until it is certified. This
+    gives it a runnable home anyway: the whole ``packages/`` tree at ``ref`` is
+    extracted with ``git archive`` and forged into
+    ``<HOTFIX_HOME>/versions/hotfix-<gen>`` (``hfx-v7b`` becomes
+    ``hotfix-v7b``), harness, coder, studio, and tests all from that one commit.
+    The built-in install is never touched.
+
+    The forge refuses a tree whose ``HARNESS_ID`` is not ``generation_id``. A
+    folder named for V7B that reports itself as V7A would mislabel every
+    banner, identity block, and eval record it produces, which is exactly the
+    separation this folder exists to guarantee.
+
+    Where ``repo_dir`` is a Hotfix git checkout (defaults to the checkout the
+    running harness lives in), ``ref`` is any branch, tag, or commit in it, and
+    ``overwrite`` replaces an existing folder of the same name.
+
+    Returns the ``fork_harness_version`` result; its manifest adds
+    ``git_ref`` and the resolved ``git_commit``. The build is unverified until
+    ``test_harness_version`` passes, and only a verified build can be pinned
+    or launched with ``--harness``.
+
+    Example::
+
+        >>> forge_generation("hfx-v7b", "v7b")["manifest"]["id"]
+        'hotfix-v7b'
+    """
+    gen = str(generation_id or "").strip().lower()
+    if not _GENERATION_ID_RE.match(gen):
+        return {"ok": False, "error": "Generation ids look like hfx-v7b; got %r." % generation_id}
+    slug = gen[len("hfx-"):]
+
+    repo = repo_dir or _git_output(["rev-parse", "--show-toplevel"], harness_package_root())
+    if not repo or not os.path.isdir(repo):
+        return {
+            "ok": False,
+            "error": "Forging a generation needs a Hotfix git checkout; pass repo_dir or run from one.",
+        }
+    commit = _git_output(["rev-parse", "--verify", "%s^{commit}" % ref], repo)
+    if not commit:
+        return {"ok": False, "error": "Git ref %r was not found in %s." % (ref, repo)}
+
+    with tempfile.TemporaryDirectory(prefix="hotfix-generation-") as tmp:
+        archive_path = os.path.join(tmp, "tree.tar")
+        tree_root = os.path.join(tmp, "tree")
+        archived = _git_output(["archive", "--format=tar", "-o", archive_path, commit, "packages"], repo)
+        if not os.path.isfile(archive_path):
+            return {"ok": False, "error": "git archive of %s produced nothing (%s)." % (commit[:12], archived)}
+        with tarfile.open(archive_path) as tar:
+            tar.extractall(tree_root, filter="data")
+
+        tree_pkg = os.path.join(tree_root, "packages", "hotfix-harness", "src", "hotfix_harness")
+        identity = read_tree_identity(tree_pkg)
+        if identity["harness_id"].lower() != gen:
+            return {
+                "ok": False,
+                "error": "Ref %r declares HARNESS_ID %r, not %r. Set the generation identity on that "
+                         "branch before forging it." % (ref, identity["harness_id"] or "(none)", gen),
+            }
+
+        summary = "%s frozen from %s (%s)" % (identity["generation"], ref, commit[:12])
+        return fork_harness_version(
+            new_version=slug,
+            summary=summary,
+            home_dir=home_dir,
+            overwrite=overwrite,
+            checkout_root=tree_root,
+            manifest_extra={
+                "git_ref": str(ref),
+                "git_commit": commit,
+                "parent_version": identity["version"],
+                "parent_git_commit": commit,
+                "parent_dirty": False,
+            },
+        )
+
+
+def resolve_launch_build(requested="", home_dir=None, running_root=None):
+    """Decide which build a fresh ``hotfix`` launch should run.
+
+    ``requested`` is an explicit ``--harness`` value; when empty the
+    ``default_harness`` pin in ``settings.json`` decides. Only a forged
+    ``hotfix-<slug>`` build is ever a target: the built-in names
+    (``hfx-v7a``, ``hotfix``, ``default``, ``latest``) and legacy ``tfc-``
+    builds mean "stay on the built-in harness".
+
+    Returns ``{"build": row_or_None, "id": canonical_id, "error": text}``.
+    ``build`` is the ``list_forged_versions`` row to exec. ``error`` explains
+    why a named target cannot run (missing, unverified, launcher gone); the
+    caller fails an explicit request and only warns about a stale pin, so a
+    broken pin can never lock a person out of the built-in harness.
+
+    A process that is itself running from a forged folder never redirects.
+    Launching a build's own ``bin/hotfix`` therefore always runs that build,
+    and a pinned build cannot bounce into another one in a loop. An explicit
+    ``--harness`` there is reported as an error rather than silently ignored.
+    """
+    running_manifest = forged_manifest_for(running_root)
+    if running_manifest is not None:
+        error = ""
+        if requested:
+            error = "This is the side-by-side build %s; run --harness from the built-in hotfix." % (
+                running_manifest.get("id") or "",
+            )
+        return {"build": None, "id": "", "error": error}
+    wanted = normalize_harness_id(requested or current_harness_pin(home_dir))
+    if not wanted.startswith("hotfix-"):
+        return {"build": None, "id": wanted, "error": ""}
+
+    rows = {row["id"]: row for row in list_forged_versions(home_dir=home_dir, active_root=running_root)}
+    row = rows.get(wanted)
+    if row is None:
+        return {"build": None, "id": wanted, "error": "Harness build %r is not installed." % wanted}
+    if not row.get("verified"):
+        return {
+            "build": None,
+            "id": wanted,
+            "error": "Harness build %r has not passed its test yet (hotfix generation test)." % wanted,
+        }
+    if not os.access(row.get("bin") or "", os.X_OK):
+        return {"build": None, "id": wanted, "error": "Harness build %r has no runnable launcher." % wanted}
+    return {"build": row, "id": wanted, "error": ""}

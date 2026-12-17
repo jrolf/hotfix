@@ -53,7 +53,7 @@ Constant-model multi-language benchmark runs (`SAGE-50-V1` and `SAGE-100-V1`) li
 
 - `main` is production. Every PyPI release is cut from `main`.
 - `develop` is staging. Work for the next release lands on `develop` first, is tested there, and reaches `main` in one merge when the release is ready.
-- `v7b` and `v7c` hold harness generations that are parked until they beat the built-in `HFX-V7A` on `SAGE-50-V1`. They do not merge into `develop` as edits to the shared harness. See [Harness generations](docs/README.md#harness-generations).
+- `v7b` and `v7c` hold harness generations that are parked until they beat the built-in `HFX-V7A` on `SAGE-50-V1`. They do not merge into `develop` as edits to the shared harness. To run one locally beside V7A, `hotfix generation forge hfx-v7b`, then `hotfix generation test hfx-v7b`, then `hotfix --harness hfx-v7b`. See [Harness generations](docs/README.md#harness-generations).
 
 ## License
 

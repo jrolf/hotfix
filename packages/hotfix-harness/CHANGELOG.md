@@ -1,5 +1,21 @@
 # Changelog (`hotfix-harness`)
 
+## [Unreleased]
+
+### Added
+
+- **Side-by-side harness generations (`ext/version_forge.py`)**: `forge_generation(generation_id, ref)` builds a generation's whole `packages/` tree at a git ref into `~/.hotfix/versions/hotfix-<gen>` and refuses a tree whose `HARNESS_ID` does not match the name. `resolve_launch_build` decides whether a fresh launch execs a verified forged build or stays on the built-in harness; a forged process never redirects. `fork_harness_version(checkout_root=...)` takes harness, coder, studio, and tests from one tree, and every manifest and `list_forged_versions` row records the tree's own `generation`.
+- **`hotfix generation [list | forge | test | use]`** (`session_factory.py`): the CLI over the forge for harness generations. `MANAGEMENT_SUBCOMMANDS` is now one tuple shared by `hotfix` and `hotfix-harness`.
+
+### Changed
+
+- **`normalize_harness_id`**: any `hfx-<gen>` other than the built-in `HARNESS_ID` resolves to the forged folder `hotfix-<gen>` (it used to become a legacy `tfc-` id). The built-in name is read from `HARNESS_ID` instead of a literal.
+- **`/harness` lists each build's generation** beside its version.
+
+### Fixed
+
+- **`test_harness_version` no longer passes `HOTFIX_HOME` or `TFC_HOME` to the forged unit tests**, which build their own throwaway homes and failed when an override was inherited.
+
 ## [0.14.7] - 2026-12-16
 
 ### Added

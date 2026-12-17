@@ -1,5 +1,11 @@
 # Changelog (`hotfix-coder`)
 
+## [Unreleased]
+
+### Added
+
+- **`hotfix --harness <hfx-id>` and pinned generations at startup (`cli.py`)**: a session launch execs a verified side-by-side harness generation when `--harness` names one or the `default_harness` pin does, forwarding the original arguments. An explicit `--harness` that cannot run exits with an error; a stale pin warns and starts the built-in harness. Setup, doctor, update, and management commands (including `hotfix generation`) always run in the built-in install, and `--version` reports the generation that would run.
+
 ## [0.14.7] - 2026-12-16
 
 ### Fixed

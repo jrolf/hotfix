@@ -2,6 +2,12 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Harness generations run side by side**: `hotfix generation forge hfx-v7b` builds a parked generation from its branch into its own folder under `~/.hotfix/versions`, `hotfix generation test` verifies it, and `hotfix --harness hfx-v7b` (one launch) or `hotfix generation use hfx-v7b` (the pin) runs it. The built-in `HFX-V7A` install is never modified and stays the default. See [Harness generations](docs/README.md#harness-generations).
+
 ## [0.14.7] - 2026-12-16
 
 ### Added
