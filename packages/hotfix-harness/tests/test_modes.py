@@ -57,7 +57,9 @@ def _eval_wire_messages(tmp_dir):
 
 
 # Pinned at Slice 0 before any mode changes land; must stay identical across all slices.
-PINNED_EVAL_FRAME_SHA256 = "44ed66c6b11a4c78bf07f9447bdb2b91a8cf2e4120490fe73bd9aa22925af05f"
+# V7C re-pins it: its Strategist scope and acceleration rules (roles/strategist.py)
+# change the eval frame on purpose. V7A and V7B share 44ed66c6...af05f.
+PINNED_EVAL_FRAME_SHA256 = "5b4a2c5351d211f4fd7697a62d6213b92e1a35f018d7101d9091ff9922522ee5"
 
 
 class ModeSliceZeroTests(unittest.TestCase):
