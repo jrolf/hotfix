@@ -60,7 +60,7 @@ Status: landed. Branch `v7d` cut from `v7c` at `8ed3b96`; identity set to `HFX-V
 
 ## 4. Part A - Defect fixes (both V7D arms)
 
-Status: pending. A1 repeated lease denial ends the specialist; A2 multi-contract recovery builder; A3 split-scout span interleave and Lane C block; A4 Tier-1 timeout is inconclusive; A5 Tier-1 uses the workspace interpreter; A6 bounded eval shell calls with a `timeout` shim.
+Status: landed (uncommitted). A1: MMUAgent counts LEASE_DENIED per path, emits hotfix_lease_denial_stop, and returns a blocked upward verdict after max_lease_denials_per_path. A2: run_verified_multi_contract_workflow runs one recovery builder via run_verified_build_workflow and emits hotfix_multi_contract_recovery when the wave edits nothing or any outcome carries lease_denied_paths. A3: _merge_area_outcomes round-robins spans (cap 12), sets recon_split, and _detect_disjoint_lane_c_clusters skips Lane C when that flag is set. A4: run_tier1_deterministic_checks treats exit 124 as inconclusive evidence with timed_out_checks; run_verify_repair_rounds records an inconclusive tier1 gate when every executable check timed out. A5: Tier-1 resolves python/python3 from the scrubbed PATH before falling back to sys.executable. A6: eval bash_scoped clamps to shell_max_timeout_seconds_eval with a narrow-command hint; _execute_scrubbed_shell installs a scratch timeout shim when the host lacks one.
 
 ## 5. Part B - Strategist-led eval (`hfx-v7d` arm)
 

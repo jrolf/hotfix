@@ -789,6 +789,8 @@ class MMUAgent(AGENT):
         self.multi_call_turns = 0
         self.tokens_at_first_edit = None
         self.lease_denied_paths = []
+        self.lease_denial_counts = {}
+        self.lease_denial_stop = None
         self.substep_checkpoints = 0
         self._pending_substep_checkpoint = False
         self._last_substep_checkpoint_edit = 0
@@ -1294,10 +1296,14 @@ class MMUAgent(AGENT):
             )
             state["tool_calls"] += 1
             answer_immediate(self._format_tool_answer(result))
+            if self.lease_denial_stop is not None:
+                return "final"
             if self.stop_on_suspend and memory.is_suspended():
                 return "suspended"
 
         flush()
+        if self.lease_denial_stop is not None:
+            return "final"
         if self.stop_on_suspend and memory.is_suspended():
             return "suspended"
         if self._closes_turn_with_reply(memory, calls):
@@ -1459,6 +1465,26 @@ class MMUAgent(AGENT):
 
         return {"blocked": False, "error": "", "active_args": active_args}
 
+    def _stop_for_lease_denial(self, denied_path):
+        """End the specialist loop after repeated ``LEASE_DENIED`` on one path (V7D A1)."""
+        if self.lease_denial_stop is not None:
+            return
+        count = int(self.lease_denial_counts.get(denied_path) or 0)
+        self.lease_denial_stop = {
+            "path": denied_path,
+            "summary": (
+                "Stopped after %d lease denial(s) on %s; widen allowed_paths or delegate with a narrower lease."
+                % (count, denied_path)
+            ),
+        }
+        self.max_iterations = min(self.max_iterations, max(1, int(self.iteration_count)))
+        if callable(self.emit_event):
+            self.emit_event({
+                "type": "hotfix_lease_denial_stop",
+                "path": denied_path,
+                "role": self.role_name,
+            })
+
     def _finalize_tool_execution(self, tool_name, active_args, call_id, result):
         """Run HookBus ``after_tool``, update mutation/check counters thread-safely, and emit ``tool_execution_end``."""
         if self.hook_bus is not None:
@@ -1486,8 +1512,13 @@ class MMUAgent(AGENT):
         with self._tool_lock:
             if err_code == "LEASE_DENIED" and isinstance(active_args, dict):
                 denied_p = str(active_args.get("path") or active_args.get("file_path") or "").strip().lstrip("./")
-                if denied_p and denied_p not in self.lease_denied_paths:
-                    self.lease_denied_paths.append(denied_p)
+                if denied_p:
+                    if denied_p not in self.lease_denied_paths:
+                        self.lease_denied_paths.append(denied_p)
+                    self.lease_denial_counts[denied_p] = int(self.lease_denial_counts.get(denied_p) or 0) + 1
+                    limit = int(self.config.get("max_lease_denials_per_path", 2) or 2)
+                    if limit > 0 and self.lease_denial_counts[denied_p] >= limit:
+                        self._stop_for_lease_denial(denied_p)
             mutated_this_call = False
             if not is_err and tool_name in ("edit", "write") and isinstance(active_args, dict):
                 target_p = str(active_args.get("path") or active_args.get("file_path") or "").strip()

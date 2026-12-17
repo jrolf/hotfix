@@ -745,6 +745,29 @@ def _extract_specialist_verdict(
         model_id=model_id,
         calibrator=calibrator,
     )
+    _persist_specialist_handoff(capped, contract, config, cwd)
+    return capped, thought_usage
+
+
+def _apply_lease_denial_stop_verdict(capped, agent):
+    """Override the upward verdict when A1 lease-denial stop fired on the agent."""
+    stop = getattr(agent, "lease_denial_stop", None)
+    if not isinstance(stop, dict) or not stop.get("path"):
+        return capped
+    patched = dict(capped)
+    patched["status"] = "blocked"
+    patched["summary"] = str(stop.get("summary") or "").strip() or (
+        "Blocked after repeated LEASE_DENIED on %s." % stop["path"]
+    )
+    unc = list(patched.get("uncertainties") or [])
+    if stop["path"] not in unc:
+        unc.insert(0, stop["path"])
+    patched["uncertainties"] = unc[:6]
+    return patched
+
+
+def _persist_specialist_handoff(capped, contract, config, cwd):
+    """Persist the capped upward handoff when the scratch area is writable."""
     try:
         from hotfix_harness.roles.handoffs import persist_handoff, synthesize_failure_handoff
         stage_name = str((contract or {}).get("role") or "specialist")
@@ -755,7 +778,6 @@ def _extract_specialist_verdict(
         persist_handoff(payload, cwd=cwd or "", scratch_root=scratch, stage=stage_name)
     except OSError:
         pass
-    return capped, thought_usage
 
 
 def execute_specialist_loop(
@@ -1035,6 +1057,7 @@ def execute_specialist_loop(
         model_id=resolved_model_id,
         calibrator=calibrator,
     )
+    verdict = _apply_lease_denial_stop_verdict(verdict, agent)
     if not prose_reply.strip():
         prose_reply = str(verdict.get("summary") or "").strip()
 

@@ -208,14 +208,13 @@ def _merge_area_outcomes(contract, outcomes, areas):
     summaries = []
     test_command = ""
     any_done = False
+    per_area_spans = []
     stats = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0, "peak_tokens": 0, "cost_usd": 0.0}
     for area, out in zip(areas, outcomes):
         verdict = out.get("verdict") or {}
         any_done = any_done or verdict.get("status") in ("completed", "passed", "partial")
         summaries.append("[%s] %s" % (area, str(verdict.get("summary") or "").strip()[:600]))
-        for item in verdict.get("spans") or []:
-            if len(spans) < 8:
-                spans.append(item)
+        per_area_spans.append(list(verdict.get("spans") or []))
         for item in verdict.get("evidence") or []:
             if len(evidence) < 8 and item not in evidence:
                 evidence.append(item)
@@ -226,6 +225,17 @@ def _merge_area_outcomes(contract, outcomes, areas):
                 stats[key] = max(stats.get(key, 0), int(value or 0))
             elif isinstance(value, (int, float)):
                 stats[key] = stats.get(key, 0) + value
+    # V7D A3: round-robin span picks across areas so early areas cannot starve later callers.
+    span_round = 0
+    while len(spans) < 12:
+        picked = False
+        for area_list in per_area_spans:
+            if span_round < len(area_list) and len(spans) < 12:
+                spans.append(area_list[span_round])
+                picked = True
+        if not picked:
+            break
+        span_round += 1
     verdict = {
         "status": "completed" if any_done else "partial",
         "summary": "Parallel area scouts (%s):\n%s" % (", ".join(areas), "\n".join(summaries)),
@@ -234,6 +244,7 @@ def _merge_area_outcomes(contract, outcomes, areas):
         "locked_micro_decisions": [],
         "uncertainties": uncertainties[:6],
         "recommended_next": "",
+        "recon_split": True,
     }
     if spans:
         verdict["spans"] = spans

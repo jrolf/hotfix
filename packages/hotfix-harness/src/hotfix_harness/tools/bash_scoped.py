@@ -982,6 +982,48 @@ def _process_group_rss_mb(pgid):
     return float(total_kb) / 1024.0
 
 
+def _ensure_timeout_shim(scratch_dir, clean_env):
+    """Install a minimal ``timeout`` executable on ``PATH`` when the host lacks GNU coreutils."""
+    if not scratch_dir:
+        return
+    path_key = clean_env.get("PATH") or os.environ.get("PATH", "")
+    if shutil.which("timeout", path=path_key):
+        return
+    bin_dir = os.path.join(scratch_dir, "bin")
+    os.makedirs(bin_dir, exist_ok=True)
+    shim_path = os.path.join(bin_dir, "timeout")
+    if not os.path.isfile(shim_path):
+        shim_body = (
+            "#!/usr/bin/env python3\n"
+            "import os, signal, subprocess, sys\n"
+            "if len(sys.argv) < 2:\n"
+            "    sys.exit(125)\n"
+            "try:\n"
+            "    seconds = float(sys.argv[1])\n"
+            "except ValueError:\n"
+            "    sys.exit(125)\n"
+            "cmd = sys.argv[2:]\n"
+            "if not cmd:\n"
+            "    sys.exit(125)\n"
+            "proc = subprocess.Popen(cmd, start_new_session=True)\n"
+            "try:\n"
+            "    proc.wait(timeout=max(0.1, seconds))\n"
+            "except subprocess.TimeoutExpired:\n"
+            "    try:\n"
+            "        os.killpg(proc.pid, signal.SIGKILL)\n"
+            "    except OSError:\n"
+            "        pass\n"
+            "    proc.wait(timeout=2)\n"
+            "    sys.exit(124)\n"
+            "sys.exit(proc.returncode if proc.returncode is not None else 0)\n"
+        )
+        with open(shim_path, "w", encoding="utf-8") as handle:
+            handle.write(shim_body)
+        os.chmod(shim_path, 0o755)
+    cur = clean_env.get("PATH", "")
+    clean_env["PATH"] = bin_dir + (os.pathsep + cur if cur else "")
+
+
 def _execute_scrubbed_shell(
     command,
     cwd,
@@ -991,6 +1033,7 @@ def _execute_scrubbed_shell(
     max_output_bytes=MAX_SHELL_STREAM_BYTES,
     home_dir=None,
     memory_watchdog_mb=None,
+    eval_timeout_hint=False,
 ):
     """Run ``command`` via ``/bin/bash -c`` with scrubbed credentials and a live 256 KB stdout cap."""
     clean_env = scrubbed_subprocess_env()
@@ -1016,6 +1059,7 @@ def _execute_scrubbed_shell(
             pass
         clean_env.setdefault("MPLCONFIGDIR", mpl_dir)
         clean_env.setdefault("MPLBACKEND", "Agg")
+        _ensure_timeout_shim(scratch_dir, clean_env)
         if cwd:
             cwd_abs = os.path.abspath(cwd)
             cur_pp = clean_env.get("PYTHONPATH", "")
@@ -1112,7 +1156,10 @@ def _execute_scrubbed_shell(
                 % (mem_killed_mb, mem_limit_mb, text_out[-800:]),
             )
         if timed_out:
-            return 124, text_out + ("\n[Timed out after %ds]" % int(timeout))
+            suffix = "\n[Timed out after %ds]" % int(timeout)
+            if eval_timeout_hint:
+                suffix += " Narrow the command (one test file or one -k filter) and retry."
+            return 124, text_out + suffix
         if state["capped"]:
             rc = proc.returncode if proc.returncode not in (None, 0) else 0
             return rc, text_out + "\n[Output stream capped at 256 KB; narrow command with head, rg, jq, or targeted test flags]"
@@ -1275,14 +1322,21 @@ def make_bash_scoped_tool(runtime_ctx):
             # shell receives real paths it can actually run.
             leased_cmd = translate_forge_paths(clean_cmd, runtime_ctx)
             exec_cmd = rewrite_shell_tmp_to_scratch(leased_cmd, trial_scratch) if trial_scratch else leased_cmd
+            exec_timeout = timeout
+            eval_hint = False
+            if eval_enforced(cfg):
+                cap_s = float(cfg.get("shell_max_timeout_seconds_eval", 150) or 150)
+                exec_timeout = min(float(timeout or 120), cap_s)
+                eval_hint = True
             code, output = _execute_scrubbed_shell(
                 command=exec_cmd,
                 cwd=runtime_ctx["cwd"],
-                timeout=timeout,
+                timeout=exec_timeout,
                 cancel=runtime_ctx.get("cancel"),
                 scratch_dir=trial_scratch,
                 home_dir=runtime_ctx.get("home_dir"),
                 memory_watchdog_mb=cfg.get("shell_memory_watchdog_mb", 2800),
+                eval_timeout_hint=eval_hint,
             )
             reverted = _restore_mutated_protected(runtime_ctx["cwd"], before_hashes) if before_hashes else []
             formatted = "[exit_code=%d]\n%s" % (code, output.rstrip())

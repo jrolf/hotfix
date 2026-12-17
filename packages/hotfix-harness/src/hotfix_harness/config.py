@@ -178,6 +178,13 @@ DEFAULT_CONFIG = {
     "enable_recon_auto_split": True,
     "recon_split_max_areas": 4,
     "enable_architect_locked_parallel_builders": False,
+    # V7D Part A: lease denial stop, Tier-1 timeout semantics, eval shell caps; Part B strategist-led keys.
+    "max_lease_denials_per_path": 2,
+    "tier1_timeout_is_inconclusive": True,
+    "shell_max_timeout_seconds_eval": 150,
+    "eval_strategist_led": False,
+    "eval_strategist_max_iterations": 8,
+    "eval_strategist_fallback_min_seconds": 120,
     "builder_max_scout_delegations": 2,
     "builder_max_debugger_delegations": 1,
     "enable_lane_c_multi_contract": True,

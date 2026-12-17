@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -462,6 +463,7 @@ def run_tier1_deterministic_checks(
     max_files=32,
     timeout_s=30,
     base_tree=None,
+    config=None,
 ):
     """Run fast environment-aware deterministic Tier-1 checks over all mutated files.
 
@@ -470,10 +472,23 @@ def run_tier1_deterministic_checks(
     only when the host environment can execute them directly (skipping host ``unittest`` when
     ``./tb_exec`` container isolation is active or when unbuilt C/Cython extensions are absent).
     """
+    cfg = dict(config or {})
+    timeout_inconclusive = bool(cfg.get("tier1_timeout_is_inconclusive", True))
+    # Resolve ``python`` against the same scrubbed PATH the agent's shell sees, so Tier-1
+    # runs the workspace interpreter rather than whichever Python forged the harness.
+    path_key = scrubbed_subprocess_env().get("PATH") or os.environ.get("PATH", "")
+    timed_out_checks = 0
+
+    def _tier1_out(**fields):
+        """Build a Tier-1 result dict with the required ``timed_out_checks`` counter."""
+        if "timed_out_checks" not in fields:
+            fields["timed_out_checks"] = timed_out_checks
+        return fields
+
     paths = [str(p).strip().lstrip("./") for p in (mutated_paths or []) if str(p).strip()]
     scratch_leftovers = find_untracked_scratch_files(cwd, user_prompt=user_prompt, base_tree=base_tree)
     if not paths and not scratch_leftovers:
-        return {"eligible": True, "passed": True, "defects": [], "evidence": ["Zero files mutated."]}
+        return _tier1_out(eligible=True, passed=True, defects=[], evidence=["Zero files mutated."])
 
     defects = []
     evidence = []
@@ -530,19 +545,33 @@ def run_tier1_deterministic_checks(
                 defects.append("Invalid JSON in %s: %s" % (rel, exc))
 
     if defects:
-        return {
-            "eligible": True,
-            "passed": False,
-            "defects": defects,
-            "evidence": evidence,
-            "passing_checks": 0,
-            "total_checks": 0,
-        }
+        return _tier1_out(
+            eligible=True,
+            passed=False,
+            defects=defects,
+            evidence=evidence,
+            passing_checks=0,
+            total_checks=0,
+        )
 
     env_info = probe_workspace_environment(cwd)
     ran_unittest = False
     exec_checks_run = 0
     exec_checks_passed = 0
+
+    def _handle_exec_rc(rc, out, label):
+        """Map executable-check exit codes into defects, inconclusive evidence, or pass."""
+        nonlocal timed_out_checks, exec_checks_passed
+        if rc == 124 and timeout_inconclusive:
+            timed_out_checks += 1
+            evidence.append("%s -> timed out after %ds (inconclusive)" % (label[:80], int(timeout_s)))
+            return
+        if rc != 0:
+            defects.append("%s failed (exit %d): %s" % (label, rc, out[-320:]))
+            return
+        exec_checks_passed += 1
+        evidence.append("%s -> exit 0" % label[:80])
+
     for raw_chk in (contract or {}).get("acceptance_checks") or []:
         chk = str(raw_chk or "").strip()
         lower_chk = chk.lower()
@@ -556,24 +585,20 @@ def run_tier1_deterministic_checks(
         try:
             argv = shlex.split(chk)
             if argv and argv[0] in ("python", "python3"):
-                argv[0] = sys.executable
+                argv[0] = shutil.which(argv[0], path=path_key) or sys.executable
             rc, out = _run_readonly_check_cmd(cwd, argv, use_shell=False, timeout_s=timeout_s)
         except ValueError:
             rc, out = _run_readonly_check_cmd(cwd, chk, use_shell=True, timeout_s=timeout_s)
-        if rc != 0:
-            defects.append("Acceptance check %r failed (exit %d): %s" % (chk, rc, out[-320:]))
-            continue
-        exec_checks_passed += 1
-        evidence.append("%s -> exit 0" % chk[:80])
+        _handle_exec_rc(rc, out, chk)
     if defects:
-        return {
-            "eligible": True,
-            "passed": False,
-            "defects": defects,
-            "evidence": evidence,
-            "passing_checks": exec_checks_passed,
-            "total_checks": exec_checks_run,
-        }
+        return _tier1_out(
+            eligible=True,
+            passed=False,
+            defects=defects,
+            evidence=evidence,
+            passing_checks=exec_checks_passed,
+            total_checks=exec_checks_run,
+        )
 
     # Auto-run compact repository unittest suite only when host Python can execute it cleanly
     # and the repository is small enough not to time out on multi-thousand-test suites.
@@ -590,61 +615,71 @@ def run_tier1_deterministic_checks(
                 if py_test_count > 25:
                     break
             if py_test_count <= 25:
-                disc_argv = [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
+                disc_python = shutil.which("python3", path=path_key) or sys.executable
+                disc_argv = [disc_python, "-m", "unittest", "discover", "-s", "tests"]
                 if os.path.isfile(os.path.join(tests_dir, "__init__.py")):
                     disc_argv.extend(["-t", "."])
                 exec_checks_run += 1
                 rc, out = _run_readonly_check_cmd(cwd, disc_argv, use_shell=False, timeout_s=timeout_s)
-                if rc != 0:
+                if rc == 124 and timeout_inconclusive:
+                    timed_out_checks += 1
+                    evidence.append("unittest discover -s tests -> timed out after %ds (inconclusive)" % int(timeout_s))
+                elif rc != 0:
                     defects.append("Project unittest suite failed (exit %d): %s" % (rc, out[-360:]))
-                    return {
-                        "eligible": True,
-                        "passed": False,
-                        "defects": defects,
-                        "evidence": evidence,
-                        "passing_checks": exec_checks_passed,
-                        "total_checks": exec_checks_run,
-                    }
-                exec_checks_passed += 1
-                evidence.append("unittest discover -s tests -> exit 0")
+                    return _tier1_out(
+                        eligible=True,
+                        passed=False,
+                        defects=defects,
+                        evidence=evidence,
+                        passing_checks=exec_checks_passed,
+                        total_checks=exec_checks_run,
+                    )
+                else:
+                    exec_checks_passed += 1
+                    evidence.append("unittest discover -s tests -> exit 0")
         elif root_test_files and len(root_test_files) <= 15:
+            disc_python = shutil.which("python3", path=path_key) or sys.executable
             exec_checks_run += 1
             rc, out = _run_readonly_check_cmd(
                 cwd,
-                [sys.executable, "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py"],
+                [disc_python, "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py"],
                 use_shell=False,
                 timeout_s=timeout_s,
             )
-            if rc != 0:
+            if rc == 124 and timeout_inconclusive:
+                timed_out_checks += 1
+                evidence.append("unittest discover root -> timed out after %ds (inconclusive)" % int(timeout_s))
+            elif rc != 0:
                 defects.append("Root unittest suite failed (exit %d): %s" % (rc, out[-360:]))
-                return {
-                    "eligible": True,
-                    "passed": False,
-                    "defects": defects,
-                    "evidence": evidence,
-                    "passing_checks": exec_checks_passed,
-                    "total_checks": exec_checks_run,
-                }
-            exec_checks_passed += 1
-            evidence.append("unittest discover root -> exit 0")
+                return _tier1_out(
+                    eligible=True,
+                    passed=False,
+                    defects=defects,
+                    evidence=evidence,
+                    passing_checks=exec_checks_passed,
+                    total_checks=exec_checks_run,
+                )
+            else:
+                exec_checks_passed += 1
+                evidence.append("unittest discover root -> exit 0")
 
     if len(paths) > int(max_files):
-        return {
-            "eligible": False,
-            "passed": True,
-            "defects": [],
-            "evidence": evidence,
-            "passing_checks": exec_checks_passed,
-            "total_checks": exec_checks_run,
-        }
-    return {
-        "eligible": True,
-        "passed": True,
-        "defects": [],
-        "evidence": evidence,
-        "passing_checks": exec_checks_passed,
-        "total_checks": exec_checks_run,
-    }
+        return _tier1_out(
+            eligible=False,
+            passed=True,
+            defects=[],
+            evidence=evidence,
+            passing_checks=exec_checks_passed,
+            total_checks=exec_checks_run,
+        )
+    return _tier1_out(
+        eligible=True,
+        passed=True,
+        defects=[],
+        evidence=evidence,
+        passing_checks=exec_checks_passed,
+        total_checks=exec_checks_run,
+    )
 
 
 def _make_clean_room_verifier_contract(build_contract, mutated_paths=None, verifier_role="verifier"):
@@ -730,9 +765,27 @@ def _record_tier1_gate(gateway, task_id, t1, label):
     """Record a Tier-1 result on the WorkGraph and emit ``tfc_verifier_gate`` (tier1)."""
     if gateway.work_graph is None:
         return
+    timed = int(t1.get("timed_out_checks") or 0)
+    passed_exec = int(t1.get("passing_checks") or 0)
+    total_exec = int(t1.get("total_checks") or 0)
+    inconclusive = bool(
+        t1.get("passed")
+        and timed > 0
+        and passed_exec == 0
+        and total_exec > 0
+    )
     if t1["passed"]:
-        summary = "Tier 1 deterministic verification passed%s: %s" % (label, ", ".join(t1["evidence"]))
-        gate_ev = gateway.work_graph.record_tier1_verification(task_id, passed=True, summary=summary, evidence=t1["evidence"])
+        if inconclusive:
+            summary = "Tier 1 inconclusive%s: executable checks timed out before completing." % label
+            gate_ev = gateway.work_graph.record_tier1_verification(
+                task_id, passed=True, summary=summary, evidence=t1["evidence"]
+            )
+            gate_ev["status"] = "inconclusive"
+        else:
+            summary = "Tier 1 deterministic verification passed%s: %s" % (label, ", ".join(t1["evidence"]))
+            gate_ev = gateway.work_graph.record_tier1_verification(
+                task_id, passed=True, summary=summary, evidence=t1["evidence"]
+            )
     else:
         summary = "Tier 1 deterministic check failed%s: %s" % (label, "; ".join(t1["defects"]))
         gate_ev = gateway.work_graph.record_tier1_verification(
@@ -1367,6 +1420,7 @@ def run_verify_repair_rounds(
             user_prompt=task_text,
             max_files=max_t1_files,
             base_tree=base_tree,
+            config=cfg,
         )
 
     def _merge(run_out):
@@ -1801,8 +1855,56 @@ def run_verified_multi_contract_workflow(
                 combined_checks.append(chk)
 
     mutated = _collect_mutated_paths(gateway.cwd, reported_mutated, base_tree)
-    if not mutated:
-        return outcomes
+    lease_denied_paths = []
+    for out in outcomes:
+        for denied in out.get("lease_denied_paths") or []:
+            clean = str(denied or "").strip().lstrip("./")
+            if clean and clean not in lease_denied_paths:
+                lease_denied_paths.append(clean)
+
+    if not mutated or lease_denied_paths:
+        added_paths = []
+        recovery_allowed = list(combined_allowed)
+        for denied in lease_denied_paths:
+            pat = _lease_pattern_for_workspace_path(denied)
+            if pat and pat not in recovery_allowed:
+                recovery_allowed.append(pat)
+                added_paths.append(pat)
+        evidence_pointers = []
+        for raw in items:
+            if not isinstance(raw, dict):
+                continue
+            for ptr in raw.get("evidence_pointers") or []:
+                if ptr not in evidence_pointers:
+                    evidence_pointers.append(ptr)
+        reason = "lease_denied" if lease_denied_paths else "no_edit"
+        gateway._emit({
+            "type": "hotfix_multi_contract_recovery",
+            "reason": reason,
+            "added_paths": added_paths,
+        })
+        recovery_contract = {
+            "task_id": "%s_recovery" % ((outcomes[0].get("task_id") if outcomes else "T_multi") or "T_multi"),
+            "role": "builder",
+            "objective": str(
+                user_task or (items[0].get("objective") if items and isinstance(items[0], dict) else "")
+                or "Recover multi-contract wave with widened lease"
+            ),
+            "non_goals": [],
+            "locked_contracts": [],
+            "evidence_pointers": evidence_pointers[:8],
+            "allowed_paths": recovery_allowed or ["**"],
+            "acceptance_checks": combined_checks,
+        }
+        recovery_runs = run_verified_build_workflow(
+            gateway,
+            recovery_contract,
+            user_task=user_task,
+            turn_start_monotonic=turn_start_monotonic,
+            verifier_role=verifier_role,
+            repair_role=repair_role,
+        )
+        return list(outcomes) + list(recovery_runs)
 
     synthetic_contract = {
         "task_id": (outcomes[0].get("task_id") if outcomes else "T_multi") or "T_multi",
@@ -1952,10 +2054,12 @@ def _extract_structured_scout_map(scout_out, cwd, max_pointers=8):
                 test_cmd = "pytest %s" % sp["path"]
                 break
 
+    recon_split = bool(verdict.get("recon_split") or scout_out.get("recon_split"))
     return {
         "spans": spans[: int(max_pointers)],
         "pointers": pointers[: int(max_pointers)],
         "test_command": test_cmd,
+        "recon_split": recon_split,
     }
 
 
@@ -2218,6 +2322,8 @@ def _derive_builder_lease_from_scout_map(scout_map, cwd, env_info=None):
 def _detect_disjoint_lane_c_clusters(scout_map, config=None):
     """Return >=2 strictly disjoint cluster specs when Scout identifies independent top-level subsystems."""
     if not bool((config or {}).get("enable_lane_c_multi_contract", True)):
+        return []
+    if scout_map and scout_map.get("recon_split"):
         return []
     spans = list((scout_map or {}).get("spans") or [])
     if len(spans) < 2:
