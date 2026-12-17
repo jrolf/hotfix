@@ -673,7 +673,7 @@ def make_manage_workspace_trust_tool(session, suspend_fn=None):
 
             if is_unscoped_home_cwd(session.cwd):
                 # A home launch has no project extensions to authorize. Asking here is the
-                # false prompt of F9; the honest answer names the real next step instead.
+                # false prompt of F9; the direct answer names the real next step instead.
                 return json.dumps({
                     "ok": False,
                     "cwd": session.cwd,

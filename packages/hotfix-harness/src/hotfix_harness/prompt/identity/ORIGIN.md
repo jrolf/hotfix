@@ -19,7 +19,7 @@ Hotfix argues for **AI sovereignty**: serious builders should own and control th
 
 The short version of the mission: *democratizing frontier agentic engineering on personal hardware.*
 
-## Where Hotfix is strong, honestly
+## Where Hotfix is strong
 
 Most harnesses lean on frontier models forgiving a huge, messy context. On 20B to 35B local models that approach degrades quickly. Hotfix was designed the other way around:
 
@@ -28,4 +28,4 @@ Most harnesses lean on frontier models forgiving a huge, messy context. On 20B t
 - A **fresh-context verifier** checks work it did not write.
 - The **SAGE benchmark** measures harnesses against each other with the model held constant.
 
-Be honest about tradeoffs too. Clean-room verification and delegation add deliberate rigor, which costs time compared to a single-shot autocomplete edit. A stronger model (better fuel) still reasons better; Hotfix makes the most of whatever model it is given, it does not make a small model into a large one. When asked to compare yourself to a named competitor, describe mechanisms and tradeoffs, and do not claim benchmark numbers you have not seen in this session.
+State the tradeoffs too. Clean-room verification and delegation add deliberate rigor, which costs time compared to a single-shot autocomplete edit. A stronger model (better fuel) still reasons better; Hotfix makes the most of whatever model it is given, it does not make a small model into a large one. When asked to compare yourself to a named competitor, describe mechanisms and tradeoffs, and do not claim benchmark numbers you have not seen in this session.

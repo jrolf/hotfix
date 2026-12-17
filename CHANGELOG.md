@@ -2,6 +2,18 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Speech blacklist (`hotfix-harness`)**: interactive replies, steer replies, question cards, next-step chips, and saved plans drop a fixed list of 30 spellings, including a longer word that still contains one (so a form built by adding letters is out). Code fences stay as written. Eval sessions are unchanged.
+- **Direct Anthropic, Gemini, OpenAI, and DeepSeek keys (`hotfix-harness`)**: native adapters for the Anthropic Messages API, Gemini `generateContent`, and the OpenAI Responses API give a direct key full tool use, thinking, and Stop. See [Models, Providers, and Local Servers](docs/LOCAL_MODELS_AND_QWEN.md).
+
+### Changed
+
+- **Model switching overhaul (`hotfix-coder`, `hotfix-harness`)**: adding a model starts at Cloud API or Local, checks the connection live, lists the models it can use, saves only a working connection, then asks whether to switch now or keep the current model. The picker shows route, id, price, and context, keeps the running model under the cursor, takes typed ids, and only lists what the serving policy allows. The chip and rail follow every switch immediately.
+- **OpenRouter settings and provider pins now apply (`hotfix-harness`)**: on the OpenRouter route, the output-token cap, sampling, and thinking effort were silently dropped, and the catalog's provider pin was never sent. Both now reach OpenRouter, so each catalog model is served by the provider and quantization it names, and the picker shows that pin in the Route column.
+
 ## [0.14.6] - 2026-12-15
 
 ### Fixed
@@ -22,7 +34,7 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 ### Changed
 
 - **First-run setup you can click through (`hotfix-coder` 0.14.5)**: a new install opens on the animated Hotfix wordmark with one Get Started button. Every setup step is a centered box with a filled main button (Continue, Connect, Start chatting), so a mouse alone gets from install to the first chat. The Connect step has a clear Connect button next to Enter, a Get a key button that opens openrouter.ai/keys, and the recommended model shown in one line with Change model beside it. After the key is confirmed the box says "Connected" and Start chatting drops straight into the composer.
-- **Key check that explains itself (`hotfix-coder` 0.14.5)**: the OpenRouter check runs in the background with a visible "Checking..." state, so the screen never freezes. Shortened, partial, or empty keys are caught instantly with a message that says what to paste instead, and a rejected key shows the full reason plus how to fix it. If OpenRouter cannot be reached, a second Connect saves the key anyway.
+- **Key check that explains itself (`hotfix-coder` 0.14.5)**: the OpenRouter check runs in the background with a visible "Checking..." state, so the screen never stalls. Shortened, partial, or empty keys are caught instantly with a message that says what to paste instead, and a rejected key shows the full reason plus how to fix it. If OpenRouter cannot be reached, a second Connect saves the key anyway.
 - **Synchronized workspace release (`hotfix-harness`, `hotfix-studio` 0.14.5)**: aligned package versions to `0.14.5`.
 
 ### Fixed
@@ -43,7 +55,7 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 ### Changed
 
 - **Neo V7 is the default interface (`hotfix-coder` 0.14.3)**: running `hotfix` on a terminal now opens Neo V7 instead of the classic screen. Send stays Send, Stop lives inside the running turn (plus `Esc`), a message sent mid-turn gets an immediate side reply while specialists keep running (or recalls them so the strategist can replan), and clickable next-step chips appear only when the interface can draw them. The previous screen remains available as `hotfix --classic`.
-- **Live steering and honest next-step chips (`hotfix-harness` 0.14.3)**: `SessionEngine` accepts `declare_client_capabilities` (Neo V7 declares `next_steps` on attach) so `suggest_next_steps` is offered only to chip-capable clients, ends the turn on the chips call when a reply rides with it, and logs `hotfix_next_steps_shown` once chips reach the screen. Interactive strategist sessions also listen for mid-turn steering while tools or specialists run on a worker thread (`eval` profile unchanged).
+- **Live steering and true next-step chips (`hotfix-harness` 0.14.3)**: `SessionEngine` accepts `declare_client_capabilities` (Neo V7 declares `next_steps` on attach) so `suggest_next_steps` is offered only to chip-capable clients, ends the turn on the chips call when a reply rides with it, and logs `hotfix_next_steps_shown` once chips reach the screen. Interactive strategist sessions also listen for mid-turn steering while tools or specialists run on a worker thread (`eval` profile unchanged).
 - **Synchronized workspace release (`hotfix-studio` 0.14.3)**: aligned package version to `0.14.3` alongside `hotfix-harness` and `hotfix-coder` (`HFX-V7A`).
 
 ## [0.14.2] - 2026-12-11

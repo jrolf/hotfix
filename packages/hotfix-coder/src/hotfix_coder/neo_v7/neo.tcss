@@ -1525,9 +1525,20 @@ ReviewModal .modal-shell-logs {
     margin: 1 0 0 0;
 }
 
-#onb-model-line {
-    height: 1;
-    margin: 1 0 0 0;
+/* Model step: the check's note, the filter (which also takes a typed id), and the live list. */
+#onb-models-note {
+    height: auto;
+    margin-bottom: 1;
+}
+
+#onb-model-list, #onb-provider-list {
+    height: auto;
+    max-height: 12;
+    margin: 1 0;
+}
+
+#onb-local-anyway {
+    margin-top: 1;
 }
 
 #onb-links {
@@ -1551,19 +1562,11 @@ ReviewModal .modal-shell-logs {
 }
 
 #onb-connected {
-    height: 1;
+    height: auto;
     margin-bottom: 1;
 }
 
-#onb-alt-panel {
-    height: auto;
-    margin: 0 0 1 0;
-    padding: 1 2;
-    background: $neo-stage;
-    border: round $neo-line;
-}
-
-#onb-alt-panel.hidden {
+.onb-link-btn.hidden {
     display: none;
 }
 

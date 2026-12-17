@@ -50,6 +50,13 @@ ORDINARY_OS_VARIABLES = frozenset({
 })
 
 
+# Secret names that answer for another name when the primary is unset. Google documents
+# both GEMINI_API_KEY and GOOGLE_API_KEY for the Gemini API, and people have either one.
+SECRET_ALIASES = {
+    "GEMINI_API_KEY": ("GOOGLE_API_KEY",),
+}
+
+
 def is_ordinary_os_variable(name):
     """Return True when ``name`` is a shell variable that is never a secret."""
     return str(name or "").strip().upper() in ORDINARY_OS_VARIABLES
@@ -122,6 +129,8 @@ def resolve_secret_with_source(name, env=None, home_dir=None, check_keychain=Tru
     workspace ``.env`` -> macOS Keychain. The file that the TUI credentials screen writes is
     first on purpose, so a key saved there takes effect even when an older value for the
     same name is still sitting in ``.env`` (which ``bin/hotfix`` exports into the environment).
+    When the whole chain misses, each name in ``SECRET_ALIASES[name]`` is tried the same way
+    (``GEMINI_API_KEY`` falls back to ``GOOGLE_API_KEY``).
 
     Every resolved value is registered in ``redact.REDACTIONS`` so it can never leak into
     transcripts, traces, artifacts, or SSE streams. ``source_label`` never contains the value.
@@ -175,6 +184,16 @@ def resolve_secret_with_source(name, env=None, home_dir=None, check_keychain=Tru
         if kc_val:
             register_secret_value(clean, kc_val)
             return kc_val, "Keychain"
+
+    for alias in SECRET_ALIASES.get(clean, ()):
+        alias_val, alias_source = resolve_secret_with_source(
+            alias,
+            env=env,
+            home_dir=home_dir,
+            check_keychain=check_keychain,
+        )
+        if alias_val:
+            return alias_val, "%s (as %s)" % (alias_source, alias)
     return "", ""
 
 

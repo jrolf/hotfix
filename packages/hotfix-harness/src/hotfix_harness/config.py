@@ -531,6 +531,37 @@ def is_local_host(hostname):
     return lowered.endswith(".local")
 
 
+# Catalog provider ids that always mean a server on this machine or the local network.
+KNOWN_LOCAL_PROVIDERS = ("ai-server-01", "vllm", "sglang", "llamacpp", "ollama")
+
+
+def is_local_provider(provider_id, base_url=""):
+    """Return True when ``provider_id`` or ``base_url`` targets a local or LAN OpenAI-compatible server.
+
+    Lives here (beside ``is_local_host``) so both the catalog listing in ``llm_factory`` and
+    the connection helpers in ``onboarding`` share one definition of "local".
+
+    Example::
+
+        >>> is_local_provider("vllm"), is_local_provider("custom", "http://127.0.0.1:8741/v1")
+        (True, True)
+        >>> is_local_provider("openrouter", "https://openrouter.ai/api/v1")
+        False
+    """
+    prov = str(provider_id or "").strip().lower()
+    if prov in KNOWN_LOCAL_PROVIDERS:
+        return True
+    if not base_url:
+        return False
+    parsed = urlparse(str(base_url))
+    if is_local_host(parsed.hostname):
+        return True
+    host = str(parsed.hostname or "").lower()
+    if host.endswith(".ts.net") or host.startswith("192.168.") or host.startswith("10."):
+        return True
+    return False
+
+
 def _policy_lists(config=None, env=None):
     """Resolve disallowed backend tokens and allowed localhost ports."""
     cfg = config or {}

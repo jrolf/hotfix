@@ -49,6 +49,12 @@ Constant-model multi-language benchmark runs (`SAGE-50-V1` and `SAGE-100-V1`) li
 - [`packages/hotfix-studio/docs/IDE_VISION_AND_PRODUCT_STRATEGY.md`](packages/hotfix-studio/docs/IDE_VISION_AND_PRODUCT_STRATEGY.md) - Browser IDE architecture and product design.
 - [`CHANGELOG.md`](CHANGELOG.md) and [`scripts/README.md`](scripts/README.md) - Release history and pure-Python PyPI verification / publishing automation.
 
+## Branches
+
+- `main` is production. Every PyPI release is cut from `main`.
+- `develop` is staging. Work for the next release lands on `develop` first, is tested there, and reaches `main` in one merge when the release is ready.
+- Version branches (`v7b` and older) are historical snapshots of earlier architecture generations; new work does not target them.
+
 ## License
 
 MIT - see [LICENSE](LICENSE).

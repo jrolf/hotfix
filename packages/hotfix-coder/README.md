@@ -5,7 +5,7 @@ Terminal coding agent and full-screen TUI powered by `hotfix-harness`.
 ```bash
 pip install hotfix-coder
 hotfix          # launches the full-screen TUI (opens guided Step-0 model setup when unconfigured)
-hotfix setup    # interactive wizard for OpenRouter API keys or a local model server
+hotfix setup    # interactive wizard: OpenRouter, Anthropic, Gemini, OpenAI, DeepSeek, a custom API, or a local server
 hotfix doctor   # verify Python >=3.12, PATH, secrets.json permissions, and model connection
 hotfix update   # upgrade hotfix-coder using the installer that owns this environment
 hfx --repl      # scrolling terminal REPL (/setup re-opens model & credential onboarding anytime)
@@ -14,10 +14,12 @@ hotfix studio   # requires pip install "hotfix-coder[studio]" when hotfix-studio
 
 ## Model & API Credential Onboarding
 
-On a fresh installation without API keys or a running local endpoint, `hotfix-coder` never exposes raw HTTP `401` JSON errors. Instead, it guides you through two first-class setup paths via `hotfix setup`, `/setup`, or `Ctrl+K`:
+On a fresh installation without API keys or a running local endpoint, `hotfix-coder` never exposes raw HTTP `401` JSON errors. Instead, it guides you through setup via `hotfix setup`, `/setup`, or `Ctrl+K`, and Neo V7 offers the same flow any time from Settings -> Model -> Add a model, or `+ Add Model` in the model picker. Every path starts with one choice, Cloud API or Local, and never assumes a provider:
 
-- **OpenRouter (Cloud API)**: Enter `OPENROUTER_API_KEY` through a masked input field, verify the key live against OpenRouter, choose a default model, and persist credentials to `~/.hotfix/secrets.json` (`0600`).
-- **Local Model Server**: Passively detect live OpenAI-compatible local servers (MLX, vLLM, SGLang, llama.cpp, Ollama, or a custom `http://host:port/v1` endpoint) within user policy (`disallowed_local_backends` and `allowed_local_ports` in `~/.hotfix/settings.json`), verify `/v1/models`, and save custom local endpoints to `~/.hotfix/models.json`.
+- **Cloud API**: OpenRouter (recommended, one key for hundreds of models), Anthropic, Google Gemini, OpenAI, DeepSeek, or any OpenAI-compatible URL and key (Z.ai, Groq, a company gateway). Anthropic, Gemini, and OpenAI run on native adapters, so a direct key gets full tool use, thinking, and Stop. The key is entered in a masked field and checked live, and the models that key can use are listed (or type any id).
+- **Local Model Server**: Passively detect live OpenAI-compatible local servers (MLX, vLLM, SGLang, llama.cpp, Ollama, or a custom `http://host:port/v1` endpoint) within user policy (`disallowed_local_backends` and `allowed_local_ports` in `~/.hotfix/settings.json`), show each one's status (ready, needs an API key, running with no model loaded, not running), and list the models it serves.
+
+Only a connection that checks out is saved: the model to `~/.hotfix/models.json` and the key to `~/.hotfix/secrets.json` (`0600`). Added mid-session, Hotfix asks "Switch to it now" or "Keep current", then reopens the model picker on the new row. See [Models, Providers, and Local Servers](../../docs/LOCAL_MODELS_AND_QWEN.md) for routes, the picker, and how typed model ids resolve.
 
 Modules: `cli`, `onboarding`, `interface`, `panels`, `workbench`, `repl`, `rich_repl`, `state`, `surface`, `themes` (Textual CSS variables `$hotfix-*` and legacy `$tfc-*`), `playtest`.
 
@@ -36,7 +38,7 @@ Modules: `cli`, `onboarding`, `interface`, `panels`, `workbench`, `repl`, `rich_
 `hotfix --classic` opens the previous full-screen UI (`interface.py`):
 
 - **Top bar.** Row one is the workspace on the left, the model and session cost on the right, and the action links `logs`, `settings`, and `copy chat`. Row two is the version line: hotfix coder, the harness generation and package version, ThoughtFlow, and Python. Both versions are always visible, at any terminal width.
-- **Status strip.** Below the composer: a clickable mode chip (opens a mode picker), a clickable thinking chip (cycles the level), and the live status. The mode and thinking labels live nowhere else, which is what freed the top bar.
+- **Status strip.** Below the composer: a clickable mode chip (opens a mode picker), a clickable thinking chip (cycles the level), and the live status. The mode and thinking labels live nowhere else, which is what cleared the top bar.
 - **Settings** (`Ctrl+S`, `Cmd+S` where the terminal forwards it, or the `settings` link) is one tabbed modal: Environment (versions, session identity, paths, credential status, terminal key-mapping help, and a copyable summary), Model (hand off to the searchable picker or to guided connect), API Keys (masked edit and clear per slot, plus custom keys), Preferences (mode, thinking, theme, and harness version). The older shortcuts still jump straight in: `Ctrl+P` model, `Ctrl+K` credentials, `Ctrl+Y` theme, `Ctrl+O` version.
 - **Event log** (`Ctrl+L`, `Cmd+L` where forwarded, or the `logs` link) lists the session's stamped events newest first, filters by event id, type, tool, or text, shows the selected record as JSON, and copies either that record or the whole metadata bundle.
 - **A turn** draws reasoning in a collapsed thought group that opens on click, tool rows in collapsible groups, and the reply as Markdown. Once a reply is finished, each fenced code block becomes a card with its own copy control, and the footer carries elapsed time, per-turn and session cost, changed files, a local timestamp, the turn's 16-character event id, and a second copy control.

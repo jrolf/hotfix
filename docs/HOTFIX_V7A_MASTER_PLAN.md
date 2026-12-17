@@ -10,7 +10,7 @@ V7a has one job: make those two conversations succeed, and make them pleasant. T
 
 1. **Plug and play.** A fresh install plus one model key must be a working product. Each further integration is unlocked by registering one API key through a masked prompt, and by nothing else: no config file editing, no restart, no relaunch in a different directory, and no approval card that does not grant anything.
 2. **Only witnessed failures.** Every change below traces to something that went wrong in Session 1 or Session 2 and was reproduced on disk. Anything else is listed in section 5 as deferred, with the reason.
-3. **Honest capability.** The agent never claims an ability it lacks, never invents a workaround ritual, and every refusal names its real cause and the one action that clears it.
+3. **Real capability.** The agent never claims an ability it lacks, never invents a workaround ritual, and every refusal names its real cause and the one action that clears it.
 
 ## 2. What Went Wrong, and What the User Should Experience Instead
 
@@ -69,7 +69,7 @@ Specialists         = multi-file reconnaissance, every edit and write, shell, te
 ### 3.3 MCP That Connects First Time (F5)
 
 - **Streamable HTTP client.** `connect_mcp_server` already accepts a `client_factory`. Supply a small harness-side client as the default for HTTP servers that: sends `Accept: application/json, text/event-stream` on every POST while preserving user headers; parses an event-stream reply by reading `data:` lines and matching the JSON-RPC id; treats `202` and empty bodies as an acknowledged notification; performs `initialize` then `notifications/initialized`; and echoes `Mcp-Session-Id` when the server issues one. Probed against the GitBook endpoint: with the `Accept` header it answers `200` as an event stream, issues no session id, and serves `tools/list`.
-- **Honest failures.** A `401` or `403` from an HTTP server is reported as "this server needs browser sign-in" with the `mcp-remote` bridge command as the suggested entry, instead of a raw error.
+- **Plain failures.** A `401` or `403` from an HTTP server is reported as "this server needs browser sign-in" with the `mcp-remote` bridge command as the suggested entry, instead of a raw error.
 - **Visible targets.** Every `mcp_status` row includes the transport and a secret-redacted target (URL or command), so the agent can see that a server it is about to add is already connected.
 - **Verify before persisting.** `manage_mcp` add follows the block below.
 

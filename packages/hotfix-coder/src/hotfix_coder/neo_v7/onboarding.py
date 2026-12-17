@@ -1,6 +1,7 @@
 """First-run onboarding (splash, language, route, connect, theme), the welcome forge, and pickers for Neo V7."""
 
 import os
+import urllib.parse
 
 from rich.cells import cell_len
 from rich.text import Text
@@ -8,6 +9,8 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option
+
+from hotfix_harness.onboarding import custom_provider_id, custom_secret_slot
 
 from hotfix_coder.neo_v7.i18n import (
     LANGUAGES,
@@ -112,6 +115,32 @@ def openrouter_key_problem(key, has_saved_key=False):
     return ""
 
 
+def _url_site(url):
+    """Return the host and path of ``url`` without the scheme, for short labels.
+
+    Example: ``_url_site("https://console.anthropic.com/settings/keys")`` is
+    ``"console.anthropic.com/settings/keys"``.
+    """
+    parsed = urllib.parse.urlparse(str(url or "").strip())
+    if not parsed.netloc:
+        return str(url or "")
+    return (parsed.netloc + parsed.path).rstrip("/")
+
+
+def _local_status_label(option):
+    """One-word-ish status for a detected local server row."""
+    if option.get("ready"):
+        detected = option.get("detected_models") or []
+        if detected:
+            return t("ready, serving %(model)s", model=short_model_name(detected[0]))
+        return t("ready")
+    if option.get("auth_required"):
+        return t("needs an API key")
+    if option.get("reachable"):
+        return t("running, no model loaded")
+    return t("not running")
+
+
 def render_theme_preview(palette_name):
     """Build a Rich ``Text`` sample showing user msg, prose, code, diff, and heat bar."""
     pal = get_palette(palette_name)
@@ -139,25 +168,37 @@ def render_theme_preview(palette_name):
 
 
 class OnboardingScreen(CenteredModal):
-    """Setup wizard: Splash -> Language -> Route -> Connect -> Theme, in one centered box.
+    """Setup wizard and the one standard add-model flow, in one centered box.
 
-    ``start_step`` picks the entry point:
+    Steps, in order (``_step_order`` lists the ones that apply):
 
-    - ``"welcome"``: a brand new install. The animated wordmark with one "Get Started"
-      button, then every step below.
-    - ``"language"``: language only or language first (``language_only`` decides).
-    - ``"route"``: an existing install that lost its model connection.
-    - ``"config"`` with ``single_purpose``: "Add connection" from Settings; it closes as
-      soon as the connection is saved.
+    - ``welcome``: a brand new install. The animated wordmark with one "Get Started" button.
+    - ``language``: language only or language first (``language_only`` decides).
+    - ``route``: Cloud API or Local server. Every add-model entry starts here; nothing
+      assumes a cloud provider or OpenRouter.
+    - ``provider`` (cloud only): OpenRouter, Anthropic, Gemini, OpenAI, DeepSeek, or Custom.
+    - ``config``: the cloud key (a saved key is reused when the field is left blank) or the
+      local server address. The check runs on a worker thread so the box keeps painting.
+    - ``models``: the provider's live model list from that check, filterable, and any typed
+      id is accepted. Picking one saves the connection (``models.json``) and key
+      (``secrets.json``). A failed check never reaches this step, so it saves nothing.
+    - ``switch`` (``single_purpose`` only): "Switch to <new> now" or "Keep <current>".
+    - ``theme`` (first run only): "You're connected" plus the theme picker.
 
-    Every action on every step is a clickable button or list row, and Enter does the
-    same as the main button. The OpenRouter key check runs on a worker thread so the box
-    keeps painting (a visible "Checking..." state) while OpenRouter answers.
+    ``start_step`` picks the entry point (``welcome``, ``language``, or ``route``).
+    ``single_purpose`` is the add-model flow opened from the workspace; it closes after the
+    switch question and its result carries ``added`` and ``switched`` so the app can reopen
+    the model picker on the new row. Every action is a clickable button or list row, and
+    Enter does the same as the main button.
     """
 
     BINDINGS = [
         Binding("escape", "skip_onboarding", "Close", priority=True),
     ]
+
+    # The model step shows at most this many rows; OpenRouter lists hundreds and the filter
+    # (or a typed id) reaches the rest.
+    MAX_MODEL_ROWS = 300
 
     def __init__(
         self,
@@ -188,18 +229,26 @@ class OnboardingScreen(CenteredModal):
         self._provider = API_PROVIDERS[0]
         self._catalog = _catalog_models(engine)
         self._model_id = _recommended_model_id()
-        # The model the Connect button will use; "Change model" edits this before connecting.
-        self._chosen_model = _recommended_model_id()
         self._local_options = []
         self._selected_palette = settings.get("palette", "crimson")
-        self._alt_expanded = False
         self._allow_offline = False
-        # True while the key check worker is out; repeat clicks and Enter are ignored.
+        # True while a connection check worker is out; repeat clicks and Enter are ignored.
         self._connecting = False
         # Bumped on every step rebuild; a check that answers after the person moved on is dropped.
         self._connect_attempt = 0
         # Set after a verified connection; the theme step then opens with "You're connected".
         self._connected_note = ""
+        # The checked-but-unsaved connection (provider, base URL, pasted key, secret slot,
+        # label, local or custom), filled by a successful check and read by the model step.
+        self._pending = {}
+        self._live_models = []
+        self._models_note = ""
+        # The text typed into the model filter when it is not a listed id ("Use: <id>").
+        self._typed_model = ""
+        # ``{"provider", "model"}`` once a connection is saved.
+        self._added = {}
+        # Remembered across Back so the local form keeps what the person typed.
+        self._custom_url = ""
 
     def compose(self):
         """Compose header, step dots, dynamic body container, hints, and footer."""
@@ -283,12 +332,28 @@ class OnboardingScreen(CenteredModal):
 
         greeting_widget.styles.animate("opacity", value=0.0, duration=0.3, on_complete=_swap_and_fade_in)
 
+    def _step_order(self):
+        """Return the steps this run walks through, in order (the splash is not a numbered step)."""
+        order = []
+        if self._started_at_language:
+            order.append("language")
+        order.append("route")
+        if self._route == "api":
+            order.append("provider")
+        order.extend(["config", "models"])
+        order.append("switch" if self._single_purpose else "theme")
+        return order
+
     def _step_number(self):
-        """Return the 1-based step index for the dots; the splash is not a numbered step."""
-        order = ["language", "route", "config", "theme"] if self._started_at_language else ["route", "config", "theme"]
+        """Return the 1-based step index for the dots."""
+        order = self._step_order()
         if self._step in order:
             return order.index(self._step) + 1
         return len(order)
+
+    def _provider_name(self):
+        """The chosen cloud provider's label without the "(Recommended)" tag."""
+        return self._provider["label"].replace(" (Recommended)", "")
 
     def _dismiss_payload(self, skipped=False):
         """Build the result dict passed to ``dismiss()``, carrying language when started there."""
@@ -298,7 +363,9 @@ class OnboardingScreen(CenteredModal):
             "model": self._model_id,
         }
         if not skipped:
-            payload["provider"] = self._provider["id"]
+            payload["provider"] = self._added.get("provider") or self._provider["id"]
+        if self._added:
+            payload["added"] = dict(self._added)
         if self._started_at_language:
             payload["language"] = self._selected_language
         return payload
@@ -336,11 +403,16 @@ class OnboardingScreen(CenteredModal):
             greeting.display = show_greeting
         for lang_list in self.query("#onb-language-list"):
             lang_list.styles.max_height = max(3, min(9, budget - (12 if show_greeting else 7)))
+        # The model and provider lists give up rows so their buttons stay on screen.
+        for model_list in self.query("#onb-model-list"):
+            model_list.styles.max_height = max(3, min(12, budget - 10))
+        for provider_list in self.query("#onb-provider-list"):
+            provider_list.styles.max_height = max(4, min(14, budget - 6))
 
     def _build_step(self):
         """Rebuild body, step dots, hints, and footer for ``self._step``."""
         self._stop_greeting_timer()
-        # Any rebuild replaces the Connect widgets, so a key check still in flight is stale
+        # Any rebuild replaces the Connect widgets, so a check still in flight is stale
         # (``_after_verify`` drops it) and the offline retry offer starts over.
         self._connect_attempt += 1
         self._connecting = False
@@ -349,7 +421,7 @@ class OnboardingScreen(CenteredModal):
         step_num = self._step_number()
         dots = Text()
         if not self._language_only:
-            total = 2 if self._single_purpose else (4 if self._started_at_language else 3)
+            total = len(self._step_order())
             for idx in range(1, total + 1):
                 active = idx == min(step_num, total)
                 dots.append(GLYPHS["bullet_done"] if active else GLYPHS["heat_dim"], style=pal["heat"][1] if active else pal["faint"])
@@ -368,6 +440,7 @@ class OnboardingScreen(CenteredModal):
         self.query_one("#onb-top").display = self._step != "welcome"
         footer.display = self._step != "welcome"
         self.set_class(self._step == "welcome", "-splash")
+        skip_label = t("Cancel") if self._single_purpose else t("Skip for now")
 
         if self._step == "welcome":
             self._render_welcome_step(body, hints)
@@ -386,19 +459,33 @@ class OnboardingScreen(CenteredModal):
             self._render_route_step(body, hints)
             if self._started_at_language:
                 footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
-            footer.mount(Button(t("Skip for now") if not self._single_purpose else t("Cancel"), name="onb-skip", classes="onb-foot-btn"))
+            footer.mount(Button(skip_label, name="onb-skip", classes="onb-foot-btn"))
             return
 
-        if self._step == "config":
-            title.update(t("Connect %(provider)s", provider=self._provider["label"].replace(" (Recommended)", "")))
+        if self._step == "provider":
+            title.update(t("Choose a Cloud Provider"))
+            self._render_provider_step(body, hints)
+        elif self._step == "config" and self._route == "api":
+            title.update(t("Connect %(provider)s", provider=self._provider_name()))
             self._render_config_step(body, hints)
+        elif self._step == "config":
+            title.update(t("Connect Local Server"))
+            self._render_local_step(body, hints)
+        elif self._step == "models":
+            title.update(t("Choose a Model"))
+            self._render_models_step(body, hints)
+        elif self._step == "switch":
+            title.update(t("Model Added"))
+            self._render_switch_step(body, hints)
             footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
-            footer.mount(Button(t("Skip for now") if not self._single_purpose else t("Cancel"), name="onb-skip", classes="onb-foot-btn"))
             return
-
-        title.update(t("You're connected") if self._connected_note else t("Choose Your Theme"))
-        self._render_theme_step(body, hints)
+        else:
+            title.update(t("You're connected") if self._connected_note else t("Choose Your Theme"))
+            self._render_theme_step(body, hints)
+            footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
+            return
         footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
+        footer.mount(Button(skip_label, name="onb-skip", classes="onb-foot-btn"))
 
     def _render_welcome_step(self, body, hints):
         """Render the splash: the animated ember wordmark, a tagline, and one Get Started button."""
@@ -470,7 +557,7 @@ class OnboardingScreen(CenteredModal):
         cards.mount(api_card)
         api_card.mount(Static(t("CLOUD API"), classes="onb-card-kicker"))
         api_card.mount(Static(t("OpenRouter & Frontier APIs"), classes="onb-card-name"))
-        api_card.mount(Static(t("DeepSeek V4.1 (recommended) or any OpenRouter model."), classes="onb-card-copy"))
+        api_card.mount(Static(t("OpenRouter, Anthropic, Gemini, OpenAI, DeepSeek, or your own endpoint."), classes="onb-card-copy"))
         api_card.mount(Button(t("Connect Cloud API"), id="onb-choose-api", classes="onb-primary-btn"))
 
         loc_cls = "onb-card selected" if self._route == "local" else "onb-card"
@@ -482,105 +569,129 @@ class OnboardingScreen(CenteredModal):
         loc_card.mount(Button(t("Connect Local Server"), id="onb-choose-local", classes="onb-primary-btn"))
 
         hints.update(t("Left/Right switch card") + "  " + GLYPHS["dot"] + "  " + t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
-        self.call_after_refresh(lambda: self.query_one("#onb-choose-api", Button).focus())
+        target = "#onb-choose-api" if self._route == "api" else "#onb-choose-local"
+        self.call_after_refresh(lambda: self.query_one(target, Button).focus())
+
+    def _render_provider_step(self, body, hints):
+        """Render the cloud provider list; a provider with a saved key says so."""
+        body.mount(Static(t("Which provider do you have a key for?"), classes="rail-row"))
+        plist = OptionList(id="onb-provider-list", classes="modal-options")
+        body.mount(plist)
+        pal = get_palette(self._selected_palette)
+        hi = 0
+        for idx, prov in enumerate(API_PROVIDERS):
+            if prov["id"] == self._provider["id"]:
+                hi = idx
+            prompt = Text(prov["label"], style="bold")
+            if prov["id"] != "custom_api" and self._saved_key(prov["id"]):
+                prompt.append("   " + t("key saved"), style=pal["ok"])
+            prompt.append("\n  " + t(prov["hint"]), style="dim")
+            plist.add_option(Option(prompt, id=prov["id"]))
+        plist.highlighted = hi
+        body.mount(Button(t("Continue"), id="onb-provider-continue", classes="onb-primary-btn"))
+        hints.update(t("Up/Down choose") + "  " + GLYPHS["dot"] + "  " + t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
+        self.call_after_refresh(lambda: self.query_one("#onb-provider-list", OptionList).focus())
 
     def _render_config_step(self, body, hints):
-        """Render the Connect step: paste key + Connect for the Cloud API, or the local server form.
+        """Render the cloud Connect step: (custom URL), key field, Connect, status, and key link.
 
-        Cloud API layout, top to bottom, so the eye lands on the one thing to do:
-        the key field, the Connect button right under it, the status (checking, error,
-        or how to fix it), the model that will be used, then the secondary links
-        ("Get a key", "Change model") and the hidden model list.
+        Top to bottom, so the eye lands on the one thing to do: the key field, the Connect
+        button right under it, the status (checking, error, or how to fix it), then the
+        "Get a key" link. The model is chosen after the key checks out, from the live list.
         """
-        if self._route == "api":
+        pid = self._provider["id"]
+        has_saved = self._saved_key(pid) if pid != "custom_api" else ""
+        if pid == "openrouter":
             body.mount(Static(t("Paste your OpenRouter API key, then click Connect."), classes="rail-row"))
-            key_placeholder = (
-                t("Key already saved. Leave blank to keep it, or paste a new one.")
-                if self._has_saved_openrouter_key()
-                else t("Paste your key here (it starts with sk-or-v1-)")
-            )
-            body.mount(Input(placeholder=key_placeholder, password=True, id="onb-api-key", classes="onb-input"))
-            body.mount(Button(t("Connect"), id="onb-connect", classes="onb-primary-btn"))
-            body.mount(Static("", id="onb-status"))
-            body.mount(Static(self._model_line(), id="onb-model-line"))
-
-            links = Horizontal(id="onb-links")
-            body.mount(links)
-            links.mount(Button(t("Get a key at openrouter.ai/keys"), id="onb-get-key", classes="onb-link-btn"))
-            links.mount(Button(self._alt_toggle_label(), id="onb-alt-toggle", classes="onb-link-btn"))
-
-            alt_cls = "" if self._alt_expanded else "hidden"
-            alt_panel = Vertical(id="onb-alt-panel", classes=alt_cls)
-            body.mount(alt_panel)
-            alt_list = OptionList(id="onb-or-list", classes="modal-options")
-            alt_panel.mount(alt_list)
-            for item in self._shortlist_models():
-                label = short_model_name(item["id"])
-                price = _format_price_from_catalog(item["id"], self._catalog)
-                if price:
-                    label = "%s   (%s)" % (label, price)
-                alt_list.add_option(Option(label, id=item["id"]))
-            alt_panel.mount(
+        else:
+            body.mount(Static(t("Paste your %(provider)s API key, then click Connect.", provider=self._provider_name()), classes="rail-row"))
+        if pid == "custom_api":
+            body.mount(
                 Input(
-                    placeholder=t("Or enter any OpenRouter model id (e.g. openai/gpt-5.4)"),
-                    id="onb-or-custom",
+                    value=self._custom_url,
+                    placeholder=t("Base URL (e.g. https://api.z.ai/api/paas/v4)"),
+                    id="onb-api-url",
                     classes="onb-input",
                 )
             )
-            hints.update(t("Enter connect") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
-            self.call_after_refresh(lambda: self.query_one("#onb-api-key", Input).focus())
-            return
+        if has_saved:
+            key_placeholder = t("Key already saved. Leave blank to keep it, or paste a new one.")
+        elif pid == "openrouter":
+            key_placeholder = t("Paste your key here (it starts with sk-or-v1-)")
+        else:
+            key_placeholder = t("Paste your key here")
+        body.mount(Input(placeholder=key_placeholder, password=True, id="onb-api-key", classes="onb-input"))
+        body.mount(Button(t("Connect"), id="onb-connect", classes="onb-primary-btn"))
+        body.mount(Static("", id="onb-status"))
+        keys_url = self._keys_url(pid)
+        if keys_url:
+            links = Horizontal(id="onb-links")
+            body.mount(links)
+            if pid == "openrouter":
+                link_label = t("Get a key at openrouter.ai/keys")
+            else:
+                link_label = t("Get a key at %(site)s", site=_url_site(keys_url))
+            links.mount(Button(link_label, id="onb-get-key", classes="onb-link-btn"))
+        hints.update(t("Enter connect") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
+        first = "#onb-api-url" if pid == "custom_api" else "#onb-api-key"
+        self.call_after_refresh(lambda: self.query_one(first, Input).focus())
 
-        # Local server route
+    def _render_local_step(self, body, hints):
+        """Render the local server form: detected servers, address, optional key, and Check.
+
+        The list reads the real ``list_local_provider_options`` keys (``name``, ``ready``,
+        ``reachable``, ``detail``, ``detected_models``, ``default_model``). "Connect anyway"
+        appears only after a check finds the server unreachable.
+        """
         self._local_options = self._load_local_options()
+        body.mount(Static(t("Pick a server Hotfix found, or enter its address."), classes="rail-row"))
         loc_list = OptionList(id="onb-local-list", classes="modal-options")
         body.mount(loc_list)
         for idx, opt in enumerate(self._local_options):
-            status = t("running") if opt.get("running") else opt.get("base_url", "")
-            loc_list.add_option(Option("%s  (%s)" % (opt.get("label") or opt.get("provider"), status), id=str(idx)))
+            loc_list.add_option(Option("%s  (%s)" % (opt["name"], _local_status_label(opt)), id=str(idx)))
         loc_list.add_option(Option(t("Custom (OpenAI-compatible server)"), id="custom"))
-        first_url = self._local_options[0].get("base_url", "http://localhost:8741/v1") if self._local_options else "http://localhost:8741/v1"
-        first_mod = (self._local_options[0].get("models") or ["default"])[0] if self._local_options else "default"
-        body.mount(Input(value=first_url, placeholder=t("Base URL (e.g. http://localhost:8741/v1)"), id="onb-local-url", classes="onb-input"))
-        body.mount(Input(value=first_mod, placeholder=t("Model ID"), id="onb-local-model", classes="onb-input"))
+        first_url = self._local_options[0]["base_url"] if self._local_options else ""
+        body.mount(
+            Input(
+                value=self._custom_url or first_url,
+                placeholder=t("Base URL (e.g. http://localhost:8741/v1)"),
+                id="onb-local-url",
+                classes="onb-input",
+            )
+        )
         body.mount(Input(placeholder=t("Optional local API key"), password=True, id="onb-local-key", classes="onb-input"))
-        body.mount(Static("", id="onb-status", classes="rail-muted"))
-        body.mount(Button(t("Verify & Connect Local Server"), id="onb-save-local", classes="onb-primary-btn"))
+        body.mount(Static("", id="onb-status"))
+        body.mount(Button(t("Check & Continue"), id="onb-save-local", classes="onb-primary-btn"))
+        body.mount(Button(t("Connect anyway"), id="onb-local-anyway", classes="onb-link-btn hidden"))
         hints.update(t("Up/Down pick server") + "  " + GLYPHS["dot"] + "  " + t("Enter connect") + "  " + GLYPHS["dot"] + "  " + t("Esc close"))
         self.call_after_refresh(lambda: self.query_one("#onb-local-list", OptionList).focus())
 
-    def _shortlist_models(self):
-        """Return shortlist of OpenRouter models from harness + catalog."""
-        seen = set()
-        out = []
-        try:
-            from hotfix_harness.onboarding import RECOMMENDED_OPENROUTER_MODELS
+    def _render_models_step(self, body, hints):
+        """Render the live model list: the check's note, a filter that also takes any id, and Use."""
+        pal = get_palette(self._selected_palette)
+        if self._models_note:
+            note = Text(GLYPHS["bullet_done"] + " ", style=pal["ok"])
+            note.append(self._models_note, style=pal["ok"])
+            body.mount(Static(note, id="onb-models-note"))
+        body.mount(Input(placeholder=t("Filter, or type any model id"), id="onb-model-filter", classes="onb-input"))
+        body.mount(OptionList(id="onb-model-list", classes="modal-options"))
+        body.mount(Button(t("Use This Model"), id="onb-use-model", classes="onb-primary-btn"))
+        hints.update(t("Type to filter") + "  " + GLYPHS["dot"] + "  " + t("Up/Down choose") + "  " + GLYPHS["dot"] + "  " + t("Enter use model"))
+        self.call_after_refresh(self._fill_model_list, "")
+        self.call_after_refresh(lambda: self.query_one("#onb-model-filter", Input).focus())
 
-            for mid in RECOMMENDED_OPENROUTER_MODELS:
-                if mid not in seen:
-                    seen.add(mid)
-                    out.append({"id": mid})
-        except Exception:
-            pass
-        for item in self._catalog:
-            mid = str(item.get("id") or "")
-            if mid and mid not in seen and str(item.get("provider") or "openrouter").lower() == "openrouter":
-                seen.add(mid)
-                out.append({"id": mid})
-            if len(out) >= 8:
-                break
-        return out
-
-    def _load_local_options(self):
-        """Probe local servers via ``hotfix_harness.onboarding.list_local_provider_options``."""
-        try:
-            from hotfix_harness.onboarding import list_local_provider_options
-
-            cfg = self._engine.session.config if self._engine is not None else None
-            cwd = self._engine.session.cwd if self._engine is not None else None
-            return list(list_local_provider_options(config=cfg, probe=True, timeout=0.25, cwd=cwd) or [])
-        except Exception:
-            return [{"provider": p["id"], "label": p["label"], "base_url": "http://localhost:%d/v1" % p["port"], "models": []} for p in LOCAL_PROVIDERS]
+    def _render_switch_step(self, body, hints):
+        """Render the "Switch to <new> now / Keep <current>" question after an add."""
+        pal = get_palette(self._selected_palette)
+        new_name = self._friendly_model(self._added.get("model", ""))
+        note = Text(GLYPHS["bullet_done"] + " ", style=pal["ok"])
+        note.append(t("%(model)s is saved and ready.", model=new_name), style="bold " + pal["ok"])
+        body.mount(Static(note, id="onb-connected"))
+        body.mount(Button(t("Switch to %(model)s now", model=new_name), id="onb-switch-now", classes="onb-primary-btn"))
+        body.mount(Button(t("Keep %(model)s", model=self._current_model_name()), id="onb-keep", classes="onb-primary-btn"))
+        body.mount(Static("", id="onb-status"))
+        hints.update(t("Enter choose") + "  " + GLYPHS["dot"] + "  " + t("Esc keep current"))
+        self.call_after_refresh(lambda: self.query_one("#onb-switch-now", Button).focus())
 
     def _render_theme_step(self, body, hints):
         """Render the last step: the connected note, theme list with live preview, and Start chatting.
@@ -631,121 +742,247 @@ class OnboardingScreen(CenteredModal):
                 # On a short window the message can sit below the fold; bring it into view.
                 self.call_after_refresh(st.scroll_visible, animate=False)
 
-    def _has_saved_openrouter_key(self):
-        """Return True when an OpenRouter key is already saved (secrets.json, env, or workspace .env).
+    # Catalog, keys, and names
+    def _cwd(self):
+        """The live session's workspace, or ``None`` without an engine."""
+        if self._engine is None or getattr(self._engine, "session", None) is None:
+            return None
+        return getattr(self._engine.session, "cwd", None)
+
+    def _config(self):
+        """The live session's config (the serving policy every save is checked against)."""
+        if self._engine is None or getattr(self._engine, "session", None) is None:
+            return None
+        return getattr(self._engine.session, "config", None)
+
+    def _provider_entry(self, provider_id):
+        """Return the merged catalog entry for ``provider_id`` (``{}`` when unknown)."""
+        try:
+            from hotfix_harness.llm_factory import load_models_catalog
+
+            return load_models_catalog(cwd=self._cwd()).get(provider_id) or {}
+        except Exception:
+            return {}
+
+    def _secret_slot(self, provider_id):
+        """Return the secret name (``ANTHROPIC_API_KEY``...) the catalog uses for ``provider_id``."""
+        try:
+            from hotfix_harness.onboarding import provider_secret_slot
+
+            return provider_secret_slot(provider_id, self._provider_entry(provider_id))
+        except Exception:
+            return "OPENROUTER_API_KEY" if provider_id == "openrouter" else ""
+
+    def _saved_key(self, provider_id):
+        """Return the key already saved for ``provider_id`` (secrets.json, env, or workspace .env).
 
         The Keychain is skipped on purpose: asking it can raise a macOS permission dialog,
-        and this check only decides whether a blank key field is allowed.
+        and this check only decides whether a blank key field is allowed. Aliases apply,
+        so a saved ``GOOGLE_API_KEY`` counts for Gemini.
         """
+        slot = self._secret_slot(provider_id)
+        if not slot:
+            return ""
         try:
             from hotfix_harness.sovereignty.secrets import get_secret
 
-            return bool(get_secret("OPENROUTER_API_KEY", check_keychain=False).strip())
+            return get_secret(slot, check_keychain=False).strip()
         except Exception:
-            return bool(os.environ.get("OPENROUTER_API_KEY", "").strip())
+            return os.environ.get(slot, "").strip()
 
-    def _model_line(self):
-        """Return the muted "Model: ..." line naming what Connect will use."""
-        pal = get_palette(self._selected_palette)
-        if self._chosen_model == _recommended_model_id():
-            name = t("DeepSeek V4.1 (recommended)")
-        else:
-            name = short_model_name(self._chosen_model)
-        price = _format_price_from_catalog(self._chosen_model, self._catalog)
-        line = Text()
-        line.append(t("Model:") + " ", style=pal["faint"])
-        line.append(name, style=pal["body"])
-        if price:
-            line.append("   " + price, style=pal["faint"])
-        return line
+    def _keys_url(self, provider_id):
+        """Where a person creates a key for ``provider_id`` (``""`` for custom endpoints)."""
+        if provider_id == "openrouter":
+            return OPENROUTER_KEYS_URL
+        try:
+            from hotfix_harness.onboarding import CLOUD_PROVIDER_HELP
 
-    def _alt_toggle_label(self):
-        """Label for the button that shows or hides the other-model list."""
-        if self._alt_expanded:
-            return t("Hide models") + " " + GLYPHS["caret"]
-        return t("Change model") + " " + GLYPHS["caret"]
+            return CLOUD_PROVIDER_HELP.get(provider_id, ("", ""))[1]
+        except Exception:
+            return ""
 
-    def _choose_model(self, model_id):
-        """Make ``model_id`` the model Connect will use, fold the list away, and return to the key."""
-        self._chosen_model = str(model_id)
-        self._alt_expanded = False
-        for panel in self.query("#onb-alt-panel"):
-            panel.add_class("hidden")
-        for btn in self.query("#onb-alt-toggle"):
-            btn.label = self._alt_toggle_label()
-        for line in self.query("#onb-model-line"):
-            line.update(self._model_line())
-        for inp in self.query("#onb-api-key"):
-            inp.focus()
+    def _catalog_rows(self, provider_id):
+        """Catalog model rows for ``provider_id`` from the engine's (policy-filtered) list."""
+        rows = []
+        for item in self._catalog:
+            if str(item.get("provider") or "openrouter") == provider_id and item.get("id"):
+                rows.append(item)
+        return rows
+
+    def _friendly_model(self, model_id):
+        """A short display name for ``model_id`` (catalog name when known)."""
+        if model_id == _recommended_model_id():
+            return "DeepSeek V4.1"
+        for item in self._catalog:
+            if str(item.get("id") or "") == model_id and item.get("name") and item["name"] != model_id:
+                return str(item["name"])
+        return short_model_name(model_id)
+
+    def _current_model_name(self):
+        """Display name of the model the session uses right now (for "Keep <current>")."""
+        if self._engine is not None and hasattr(self._engine, "current_model"):
+            try:
+                current = self._engine.current_model() or {}
+                if current.get("name") or current.get("model"):
+                    return str(current.get("name") or short_model_name(current["model"]))
+            except Exception:
+                pass
+        session = getattr(self._engine, "session", None)
+        config = getattr(session, "config", None) or {}
+        model_id = str(config.get("default_model") or getattr(session, "model", "") or "")
+        return short_model_name(model_id) if model_id else t("current model")
+
+    def _current_route(self):
+        """``(provider, model)`` the session uses right now, or ``("", "")`` when unknown."""
+        if self._engine is not None and hasattr(self._engine, "current_model"):
+            try:
+                current = self._engine.current_model() or {}
+                return str(current.get("provider") or ""), str(current.get("model") or "")
+            except Exception:
+                pass
+        session = getattr(self._engine, "session", None)
+        return str(getattr(session, "provider", "") or ""), str(getattr(session, "model", "") or "")
+
+    def _load_local_options(self):
+        """Probe policy-allowed local servers via ``hotfix_harness.onboarding.list_local_provider_options``.
+
+        Each option keeps the harness keys. When the harness cannot be asked, the packaged
+        presets are listed unprobed so the form still works.
+        """
+        try:
+            from hotfix_harness.onboarding import list_local_provider_options
+
+            options = list(list_local_provider_options(config=self._config(), probe=True, timeout=0.25, cwd=self._cwd()) or [])
+        except Exception:
+            options = []
+            for preset in LOCAL_PROVIDERS:
+                if preset["id"] == "local-custom":
+                    continue
+                options.append({"provider": preset["id"], "name": preset["label"], "base_url": "http://localhost:%d/v1" % preset["port"]})
+        clean = []
+        for opt in options:
+            row = dict(opt)
+            row.setdefault("name", row.get("provider") or "")
+            row.setdefault("base_url", "")
+            row.setdefault("detected_models", [])
+            row.setdefault("default_model", "")
+            row.setdefault("ready", False)
+            row.setdefault("reachable", False)
+            row.setdefault("detail", "")
+            clean.append(row)
+        return clean
+
+    # Cloud: provider, key, and check
+    def _choose_provider(self, provider_id):
+        """Make ``provider_id`` the cloud provider and open its key step."""
+        for prov in API_PROVIDERS:
+            if prov["id"] == provider_id:
+                self._provider = prov
+        self._step = "config"
+        self._render_step()
 
     def _set_connecting(self, busy):
-        """Lock the key field and Connect button while the check runs, and say so."""
+        """Lock the inputs and main button while a check runs, and say so."""
         self._connecting = bool(busy)
-        for inp in self.query("#onb-api-key"):
+        for inp in self.query("#onb-api-key, #onb-api-url, #onb-local-url, #onb-local-key"):
             inp.disabled = self._connecting
         for btn in self.query("#onb-connect"):
             btn.disabled = self._connecting
             btn.label = t("Checking...") if self._connecting else t("Connect")
-        if self._connecting:
+        for btn in self.query("#onb-save-local"):
+            btn.disabled = self._connecting
+            btn.label = t("Checking...") if self._connecting else t("Check & Continue")
+        if not self._connecting:
+            return
+        if self._route == "local":
+            self._set_status(t("Checking the server..."))
+        elif self._provider["id"] == "openrouter":
             self._set_status(t("Checking your key with OpenRouter..."))
+        else:
+            self._set_status(t("Checking your key with %(provider)s...", provider=self._provider_name()))
 
     def _start_connect(self):
-        """Connect OpenRouter with the pasted key; the Connect button and Enter both land here.
+        """Check the cloud key; the Connect button and Enter both land here.
 
-        Obvious copy mistakes are answered instantly by ``openrouter_key_problem``. A key
-        that looks right is checked against OpenRouter on a worker thread, so the box keeps
-        painting "Checking..." instead of freezing; ``_after_verify`` picks up the answer.
-        A blank field with a key already saved just switches the model.
+        Obvious OpenRouter copy mistakes are answered instantly by ``openrouter_key_problem``.
+        A blank field reuses the saved key. The check itself runs on a worker thread, so the
+        box keeps painting "Checking..." instead of freezing; ``_after_verify`` picks it up.
         """
         if self._connecting:
             return
+        pid = self._provider["id"]
         raw_key = ""
         for inp in self.query("#onb-api-key"):
             # Pasting can drag along a trailing newline or wrapped spaces; no key contains whitespace.
             raw_key = "".join(inp.value.split())
-        problem = openrouter_key_problem(raw_key, has_saved_key=self._has_saved_openrouter_key())
+        saved_key = self._saved_key(pid) if pid != "custom_api" else ""
+
+        base_url = ""
+        if pid == "custom_api":
+            for inp in self.query("#onb-api-url"):
+                base_url = inp.value.strip().rstrip("/")
+            self._custom_url = base_url
+            if not base_url.startswith(("http://", "https://")):
+                self._set_status(t("Enter the endpoint's base URL first (it starts with https://)."), "err")
+                return
+            target_id = custom_provider_id(base_url)
+        else:
+            target_id = pid
+
+        if pid == "openrouter":
+            problem = openrouter_key_problem(raw_key, has_saved_key=bool(saved_key))
+        elif not raw_key and not saved_key and pid != "custom_api":
+            problem = t("Paste your %(provider)s API key first.", provider=self._provider_name())
+        else:
+            problem = ""
         if problem:
             self._set_status(problem, "err")
             for inp in self.query("#onb-api-key"):
                 inp.focus()
             return
 
-        resolved_model = self._chosen_model
-        if self._engine is not None:
-            try:
-                _prov, resolved_model = self._engine.parse_model_target(self._chosen_model)
-            except ValueError as exc:
-                self._set_status(str(exc), "err")
-                return
-        if not raw_key or self._engine is None:
-            self._apply_openrouter(resolved_model, raw_key)
+        self._pending = {
+            "provider": target_id,
+            "base_url": base_url,
+            "raw_key": raw_key,
+            "slot": custom_secret_slot(target_id) if pid == "custom_api" else self._secret_slot(pid),
+            "label": _url_site(base_url) if pid == "custom_api" else self._provider_name(),
+            "custom": pid == "custom_api",
+            "local": False,
+            "default_model": "",
+        }
+        if self._engine is None:
+            self._connection_ready([], "")
             return
+        self._run_check(target_id, base_url, raw_key or saved_key, timeout=8.0)
 
+    def _run_check(self, provider_id, base_url, api_key, timeout):
+        """Start ``verify_provider_connection`` on a worker thread for the current step."""
         self._set_connecting(True)
         attempt = self._connect_attempt
         self.run_worker(
-            lambda: self._verify_in_thread(raw_key, resolved_model, attempt),
+            lambda: self._verify_in_thread(provider_id, base_url, api_key, timeout, attempt),
             thread=True,
             exclusive=True,
             group="onb-connect",
         )
 
-    def _verify_in_thread(self, raw_key, resolved_model, attempt):
-        """Worker body: ask OpenRouter about ``raw_key`` and hand the answer back to the UI thread."""
+    def _verify_in_thread(self, provider_id, base_url, api_key, timeout, attempt):
+        """Worker body: run the check and hand the answer back to the UI thread."""
         try:
             from hotfix_harness.onboarding import verify_provider_connection
 
-            check = verify_provider_connection("openrouter", api_key=raw_key, timeout=8.0)
+            check = verify_provider_connection(provider_id, base_url=base_url, api_key=api_key, timeout=timeout)
         except Exception as exc:
             check = {"ok": False, "message": str(exc), "network_error": True}
         try:
-            self.app.call_from_thread(self._after_verify, raw_key, resolved_model, check, attempt)
+            self.app.call_from_thread(self._after_verify, check, attempt)
         except Exception:
-            # The app closed while OpenRouter was answering; nothing is left to update.
+            # The app closed while the provider was answering; nothing is left to update.
             pass
 
-    def _after_verify(self, raw_key, resolved_model, check, attempt):
-        """Turn OpenRouter's answer into the next screen or a message that says what to do.
+    def _after_verify(self, check, attempt):
+        """Turn the check's answer into the model step or a message that says what to do.
 
         ``attempt`` is the rebuild counter when the check started; if the person pressed
         Back (or anything else rebuilt the step) since then, the answer is dropped.
@@ -753,25 +990,33 @@ class OnboardingScreen(CenteredModal):
         if not self.is_attached or attempt != self._connect_attempt:
             return
         self._set_connecting(False)
+        if self._route == "local":
+            self._after_local_verify(check)
+            return
         detail = str(check.get("message") or "")
+        is_openrouter = self._provider["id"] == "openrouter"
         if check.get("ok"):
-            self._apply_openrouter(resolved_model, raw_key)
+            self._connection_ready(check.get("models") or [], detail)
             return
         if check.get("network_error"):
-            # One retry is offered; if OpenRouter is still unreachable, save and check later.
+            # One retry is offered; if the provider is still unreachable, continue and check later.
             if self._allow_offline:
-                self._apply_openrouter(resolved_model, raw_key)
+                self._connection_ready([], "")
                 return
             self._allow_offline = True
-            self._set_status(
-                t(
+            if is_openrouter:
+                message = t(
                     "Could not reach OpenRouter. Check your internet connection, then click Connect "
                     "again. If it still cannot connect, Hotfix saves the key and checks it later."
-                ),
-                "warn",
-                detail,
-            )
-        elif check.get("auth_required"):
+                )
+            else:
+                message = t(
+                    "Could not reach %(provider)s. Check your internet connection, then click Connect "
+                    "again. If it still cannot connect, Hotfix saves the key and checks it later.",
+                    provider=self._pending.get("label") or self._provider_name(),
+                )
+            self._set_status(message, "warn", detail)
+        elif check.get("auth_required") and is_openrouter:
             self._set_status(
                 t(
                     "OpenRouter did not accept this key. It may be mistyped, cut off, or deleted. "
@@ -781,78 +1026,298 @@ class OnboardingScreen(CenteredModal):
                 detail,
             )
         else:
-            self._set_status(detail or t("OpenRouter could not check this key. Click Connect to try again."), "err")
+            self._set_status(detail or t("The key could not be checked. Click Connect to try again."), "err")
         for inp in self.query("#onb-api-key"):
             inp.focus()
 
-    def _apply_openrouter(self, resolved_model, raw_key):
-        """Save the verified key, switch the engine to ``resolved_model``, and move on."""
-        if self._engine is not None:
-            try:
-                if raw_key:
-                    from hotfix_harness.sovereignty.credentials import save_credential
+    # Local: server, check, and connect anyway
+    def _local_selection(self):
+        """Return the highlighted local option dict, or ``None`` for Custom."""
+        for loc_list in self.query("#onb-local-list"):
+            idx = loc_list.highlighted if loc_list.highlighted is not None else 0
+            if 0 <= idx < len(self._local_options):
+                return self._local_options[idx]
+        return None
 
-                    save_credential("OPENROUTER_API_KEY", raw_key)
-                self._engine.set_model("openrouter", resolved_model)
-            except Exception as exc:
-                self._set_status(str(exc), "err")
-                return
-        self._model_id = resolved_model
-
-        if self._single_purpose:
-            payload = self._dismiss_payload(skipped=False)
-            payload["provider"] = "openrouter"
-            self.dismiss(payload)
+    def _connect_local(self, anyway=False):
+        """Check the local server (or, with ``anyway``, skip the check after it was unreachable)."""
+        if self._connecting:
             return
-        friendly = "DeepSeek V4.1" if resolved_model == _recommended_model_id() else short_model_name(resolved_model)
-        self._connected_note = t("Connected. %(model)s is ready.", model=friendly)
-        self._step = "theme"
-        self._render_step()
-
-    def _connect_local(self):
-        """Validate and connect a local OpenAI-compatible server."""
-        url = self.query_one("#onb-local-url", Input).value.strip()
-        model_id = self.query_one("#onb-local-model", Input).value.strip() or "default"
-        raw_key = self.query_one("#onb-local-key", Input).value.strip()
-        loc_list = self.query_one("#onb-local-list", OptionList)
-        idx = loc_list.highlighted if loc_list.highlighted is not None else 0
-        preset = self._local_options[idx] if 0 <= idx < len(self._local_options) else None
-        prov_id = (preset or {}).get("provider", "local-custom")
-
+        url = self.query_one("#onb-local-url", Input).value.strip().rstrip("/")
+        raw_key = "".join(self.query_one("#onb-local-key", Input).value.split())
+        if not url.startswith(("http://", "https://")):
+            self._set_status(t("Enter the server's base URL first (for example http://localhost:8741/v1)."), "err")
+            return
+        self._custom_url = url
+        preset = self._local_selection()
+        if preset is not None:
+            prov_id = preset["provider"]
+            label = preset["name"]
+            slot = self._secret_slot(prov_id)
+            custom = False
+            default_model = (preset.get("detected_models") or [preset.get("default_model") or ""])[0]
+        else:
+            prov_id = custom_provider_id(url, local=True)
+            label = t("Local (%(site)s)", site=_url_site(url))
+            slot = custom_secret_slot(prov_id) if raw_key else ""
+            custom = True
+            default_model = ""
+        self._pending = {
+            "provider": prov_id,
+            "base_url": url,
+            "raw_key": raw_key,
+            "slot": slot,
+            "label": label,
+            "custom": custom,
+            "local": True,
+            "default_model": default_model,
+        }
         if self._engine is not None:
             try:
                 from hotfix_harness.config import assert_policy_safe_provider
-                from hotfix_harness.onboarding import verify_provider_connection
 
-                assert_policy_safe_provider(prov_id, base_url=url, model_id=model_id, config=self._engine.session.config)
-                check = verify_provider_connection(prov_id, base_url=url, api_key=raw_key, timeout=2.0)
-                if not check.get("ok") and not self._allow_offline:
-                    self._allow_offline = True
-                    self._set_status(t("%(message)s Click again to connect anyway.", message=check.get("message")), "warn")
-                    return
-                self._engine.set_model(prov_id, model_id)
-            except Exception as exc:
+                assert_policy_safe_provider(prov_id, base_url=url, model_id=default_model or "default", config=self._config())
+            except ValueError as exc:
                 self._set_status(str(exc), "err")
                 return
-
-        self._model_id = model_id
-        if self._single_purpose:
-            payload = self._dismiss_payload(skipped=False)
-            payload["provider"] = prov_id
-            self.dismiss(payload)
+        if anyway or self._engine is None:
+            self._connection_ready([], "")
             return
-        self._connected_note = t("Connected. %(model)s is ready.", model=short_model_name(model_id))
+        key = raw_key or (self._saved_key(prov_id) if slot else "")
+        self._run_check(prov_id, url, key, timeout=3.0)
+
+    def _after_local_verify(self, check):
+        """Local check answer: models on success, "Connect anyway" only when unreachable."""
+        detail = str(check.get("message") or "")
+        if check.get("ok"):
+            self._connection_ready(check.get("models") or [], detail)
+            return
+        if check.get("auth_required"):
+            self._set_status(detail + " " + t("Paste the server's API key above, then check again."), "err")
+            return
+        if check.get("network_error"):
+            for btn in self.query("#onb-local-anyway"):
+                btn.remove_class("hidden")
+            self._set_status(detail or t("No server answered at that address."), "warn", t("Start the server, then check again, or connect anyway."))
+            return
+        # Reachable but not ready (for example no model mounted): connecting anyway would fail.
+        self._set_status(detail, "warn")
+
+    # Models, save, and switch
+    def _connection_ready(self, models, note):
+        """The check passed (or was waived): remember the live list and open the model step."""
+        self._live_models = [str(mid) for mid in models if str(mid or "").strip()]
+        self._models_note = str(note or "")
+        self._step = "models"
+        self._render_step()
+
+    def _model_candidates(self):
+        """Return ``[{"id", "label"}]`` for the model step and the id to highlight first.
+
+        With a live list: the catalog's models the key can use come first (they carry names
+        and prices), then the rest of the live list in the provider's order. Without one
+        (offline, no engine, or a provider that does not list), the catalog's models.
+        """
+        pid = self._pending.get("provider") or self._provider["id"]
+        catalog_rows = self._catalog_rows(pid)
+        live = list(self._live_models)
+        live_set = set(live)
+        rows = []
+        seen = set()
+        for item in catalog_rows:
+            mid = str(item["id"])
+            if live and mid not in live_set:
+                continue
+            label = str(item.get("name") or "") or short_model_name(mid)
+            if label != mid:
+                label = "%s   %s" % (label, mid)
+            price = _format_price_from_catalog(mid, [item])
+            if price:
+                label = "%s   (%s)" % (label, price)
+            rows.append({"id": mid, "label": label})
+            seen.add(mid)
+        for mid in live:
+            if mid not in seen:
+                rows.append({"id": mid, "label": mid})
+                seen.add(mid)
+        # A server's configured default (for example a local preset's model) is offered even
+        # when the check listed nothing, so "Connect anyway" still has a one-Enter path.
+        default_model = str(self._pending.get("default_model") or "")
+        if default_model and default_model not in seen:
+            rows.insert(0, {"id": default_model, "label": default_model})
+            seen.add(default_model)
+        preferred = ""
+        if pid == "openrouter" and _recommended_model_id() in seen:
+            preferred = _recommended_model_id()
+        elif self._pending.get("default_model") in seen:
+            preferred = self._pending["default_model"]
+        elif rows:
+            preferred = rows[0]["id"]
+        return rows, preferred
+
+    def _fill_model_list(self, query):
+        """Repaint the model list for ``query``; unknown typed text becomes a "Use: <id>" row."""
+        lists = list(self.query("#onb-model-list"))
+        if not lists:
+            return
+        mlist = lists[0]
+        mlist.clear_options()
+        rows, preferred = self._model_candidates()
+        needle = str(query or "").strip()
+        lowered = needle.lower()
+        self._typed_model = ""
+        hi = 0
+        if needle and needle not in set(row["id"] for row in rows):
+            self._typed_model = needle
+            mlist.add_option(Option(t("Use: %(model)s", model=needle), id="__typed__"))
+        shown = 0
+        for row in rows:
+            if lowered and lowered not in row["label"].lower() and lowered not in row["id"].lower():
+                continue
+            if shown >= self.MAX_MODEL_ROWS:
+                break
+            if not needle and row["id"] == preferred:
+                hi = mlist.option_count
+            mlist.add_option(Option(row["label"], id="m:" + row["id"]))
+            shown += 1
+        if mlist.option_count:
+            mlist.highlighted = hi
+
+    def _use_highlighted_model(self):
+        """Pick the highlighted row of the model list (the "Use:" row commits the typed id)."""
+        for mlist in self.query("#onb-model-list"):
+            idx = mlist.highlighted
+            if idx is None or idx >= mlist.option_count:
+                self._set_model_status(t("Type a model id, or pick one from the list."))
+                return
+            self._pick_option(mlist.get_option_at_index(idx).id)
+
+    def _pick_option(self, option_id):
+        """Turn a model-list option id into a model id and save the connection."""
+        oid = str(option_id or "")
+        if oid == "__typed__":
+            model_id = self._typed_model
+        elif oid.startswith("m:"):
+            model_id = oid[2:]
+        else:
+            model_id = ""
+        if model_id:
+            self._save_connection(model_id)
+
+    def _set_model_status(self, message):
+        """Show ``message`` under the model filter (the model step has no status line)."""
+        for note in self.query("#onb-models-note"):
+            note.update(Text(str(message), style=get_palette(self._selected_palette)["error"]))
+            return
+        self.notify(str(message), severity="error")
+
+    def _save_connection(self, model_id):
+        """Save the checked connection with ``model_id``, then ask Switch/Keep or finish setup.
+
+        Write order: the connection first (``models.json``, checked against the serving
+        policy), then the pasted key (``secrets.json``), so a refused connection leaves no
+        orphan key behind. A model the catalog already lists for a known provider needs no
+        write; a new id or a custom endpoint is added through ``save_model_connection``.
+        """
+        pending = dict(self._pending)
+        pid = pending.get("provider") or self._provider["id"]
+        if self._engine is not None:
+            try:
+                self._write_connection(pid, model_id, pending)
+                if pending.get("raw_key") and pending.get("slot"):
+                    from hotfix_harness.sovereignty.credentials import save_credential
+
+                    save_credential(pending["slot"], pending["raw_key"])
+            except Exception as exc:
+                self._set_model_status(str(exc))
+                return
+            self._catalog = _catalog_models(self._engine)
+        self._model_id = model_id
+        self._added = {"provider": pid, "model": model_id}
+
+        if self._single_purpose:
+            if (pid, model_id) == self._current_route():
+                self._finish_add(switch=True)
+                return
+            self._step = "switch"
+            self._render_step()
+            return
+        if self._engine is not None:
+            try:
+                self._engine.set_model(pid, model_id)
+            except Exception as exc:
+                self._set_model_status(str(exc))
+                return
+        self._connected_note = t("Connected. %(model)s is ready.", model=self._friendly_model(model_id))
         self._step = "theme"
         self._render_step()
 
+    def _write_connection(self, pid, model_id, pending):
+        """Persist ``pid``/``model_id`` to ``models.json`` when the catalog does not already have it."""
+        from hotfix_harness.llm_factory import provider_base_url, save_model_connection
+        from hotfix_harness.onboarding import save_custom_local_provider
+
+        config = self._config()
+        base_url = pending.get("base_url") or ""
+        if pending.get("custom") and pending.get("local"):
+            save_custom_local_provider(
+                pid,
+                base_url,
+                model_id,
+                name=pending.get("label") or "",
+                api_key_slot=pending.get("slot") or "",
+                config=config,
+            )
+            return
+        if pending.get("custom"):
+            save_model_connection(
+                pid,
+                model_id,
+                base_url=base_url,
+                api_key_slot=pending.get("slot") or "",
+                config=config,
+                provider_fields={"name": pending.get("label") or pid, "api": "openai-completions"},
+                keep_existing_fields=("name",),
+            )
+            return
+        entry = self._provider_entry(pid)
+        known_ids = set(str(m.get("id") or "") for m in entry.get("models") or [] if isinstance(m, dict))
+        catalog_url = str(provider_base_url(pid, entry) or "").rstrip("/")
+        moved = bool(base_url) and base_url != catalog_url
+        if model_id in known_ids and not moved:
+            return
+        save_model_connection(pid, model_id, base_url=base_url if moved else "", config=config)
+
+    def _finish_add(self, switch):
+        """Close the add flow; ``switch`` moves the session to the new model first."""
+        if switch and self._engine is not None and self._added:
+            try:
+                self._engine.set_model(self._added["provider"], self._added["model"])
+            except Exception as exc:
+                self._set_status(str(exc), "err")
+                return
+        payload = self._dismiss_payload(skipped=False)
+        payload["switched"] = bool(switch)
+        self.dismiss(payload)
+
+    # Navigation and events
     def _choose_route(self, route):
-        """Pick ``route`` (``api`` or ``local``) and open its Connect step."""
+        """Pick ``route`` (``api`` or ``local``) and open its next step."""
         self._route = route
-        self._step = "config"
+        self._step = "provider" if route == "api" else "config"
+        self._render_step()
+
+    def _go_back(self):
+        """Step back one step in ``_step_order`` (the first step stays put)."""
+        order = self._step_order()
+        if self._step in order:
+            idx = order.index(self._step)
+            if idx > 0:
+                self._step = order[idx - 1]
         self._render_step()
 
     def on_key(self, event):
-        """Support Left/Right on Tier 1 cards and Enter on custom model input."""
+        """Left/Right on the route cards; Down from the model filter into the list and Up back."""
         if self._step == "route" and event.key in ("left", "right"):
             self._route = "local" if self._route == "api" else "api"
             self.query_one("#onb-api-card").set_class(self._route == "api", "selected")
@@ -860,6 +1325,16 @@ class OnboardingScreen(CenteredModal):
             target = "#onb-choose-api" if self._route == "api" else "#onb-choose-local"
             self.query_one(target, Button).focus()
             event.stop()
+            return
+        if self._step != "models":
+            return
+        focused = self.focused
+        if event.key == "down" and isinstance(focused, Input):
+            event.stop()
+            self.query_one("#onb-model-list", OptionList).focus()
+        elif event.key == "up" and isinstance(focused, OptionList) and not focused.highlighted:
+            event.stop()
+            self.query_one("#onb-model-filter", Input).focus()
 
     def _advance_from_language(self):
         """Confirm the chosen language and either dismiss or advance to the route step."""
@@ -870,7 +1345,7 @@ class OnboardingScreen(CenteredModal):
         self._render_step()
 
     def on_option_list_option_highlighted(self, event):
-        """Preview theme or language immediately on highlight change, or update local URL/model."""
+        """Preview theme or language on highlight, follow the provider, or fill the local URL."""
         lid = event.option_list.id
         if lid == "onb-language-list":
             lang_id = str(event.option.id)
@@ -894,19 +1369,30 @@ class OnboardingScreen(CenteredModal):
                 self._on_palette_preview(key)
                 for prev in self.query("#onb-theme-preview"):
                     prev.update(render_theme_preview(key))
+        elif lid == "onb-provider-list":
+            for prov in API_PROVIDERS:
+                if prov["id"] == str(event.option.id):
+                    self._provider = prov
         elif lid == "onb-local-list":
             oid = str(event.option.id)
+            for btn in self.query("#onb-local-anyway"):
+                btn.add_class("hidden")
             if oid.isdigit() and int(oid) < len(self._local_options):
                 opt = self._local_options[int(oid)]
                 for u in self.query("#onb-local-url"):
                     u.value = opt.get("base_url") or ""
-                models = opt.get("models") or []
-                if models:
-                    for m in self.query("#onb-local-model"):
-                        m.value = str(models[0])
+                self._set_status(opt.get("detail") or "")
+            else:
+                for u in self.query("#onb-local-url"):
+                    u.value = self._custom_url if self._custom_url and not self._is_preset_url(self._custom_url) else "http://localhost:8000/v1"
+                self._set_status(t("Enter the server's address, for example http://localhost:8000/v1."))
+
+    def _is_preset_url(self, url):
+        """True when ``url`` is one of the detected servers' addresses."""
+        return any(opt.get("base_url") == url for opt in self._local_options)
 
     def on_option_list_option_selected(self, event):
-        """Handle Enter in language list, theme list, or alternate model shortlist."""
+        """Enter on a list row: language, theme, provider, local server, or model."""
         lid = event.option_list.id
         if lid == "onb-language-list":
             self._selected_language = str(event.option.id)
@@ -917,16 +1403,27 @@ class OnboardingScreen(CenteredModal):
             self._selected_palette = str(event.option.id)
             self._on_palette_preview(self._selected_palette)
             self.dismiss(self._dismiss_payload(skipped=False))
-        elif lid == "onb-or-list":
-            self._choose_model(str(event.option.id))
+        elif lid == "onb-provider-list":
+            self._choose_provider(str(event.option.id))
+        elif lid == "onb-local-list":
+            self.query_one("#onb-local-url", Input).focus()
+        elif lid == "onb-model-list":
+            self._pick_option(event.option.id)
+
+    def on_input_changed(self, event):
+        """Filter the model list as the person types."""
+        if event.input.id == "onb-model-filter":
+            self._fill_model_list(event.value)
 
     def on_input_submitted(self, event):
-        """Enter in the key field connects; Enter in the custom model field picks that model."""
+        """Enter in a field does what that step's main button does."""
         iid = event.input.id
-        if iid == "onb-or-custom" and event.value.strip():
-            self._choose_model(event.value.strip())
-        elif iid == "onb-api-key":
+        if iid in ("onb-api-key", "onb-api-url"):
             self._start_connect()
+        elif iid in ("onb-local-url", "onb-local-key"):
+            self._connect_local()
+        elif iid == "onb-model-filter":
+            self._use_highlighted_model()
 
     def on_button_pressed(self, event):
         """Handle all onboarding buttons."""
@@ -939,34 +1436,40 @@ class OnboardingScreen(CenteredModal):
         elif bid == "onb-lang-continue":
             self._advance_from_language()
         elif bid == "onb-back":
-            if self._step == "theme":
-                self._step = "config"
-            elif self._step == "config":
-                self._step = "route"
-            elif self._step == "route" and self._started_at_language:
-                self._step = "language"
-            self._render_step()
+            self._go_back()
         elif bid == "onb-choose-api":
             self._choose_route("api")
         elif bid == "onb-choose-local":
             self._choose_route("local")
+        elif bid == "onb-provider-continue":
+            self._choose_provider(self._provider["id"])
         elif bid == "onb-connect":
             self._start_connect()
         elif bid == "onb-get-key":
-            self.app.open_url(OPENROUTER_KEYS_URL)
-            self._set_status(t("Opened openrouter.ai/keys in your browser. Create a key, copy it, and paste it above."))
-        elif bid == "onb-alt-toggle":
-            self._alt_expanded = not self._alt_expanded
-            for panel in self.query("#onb-alt-panel"):
-                panel.set_class(not self._alt_expanded, "hidden")
-            event.button.label = self._alt_toggle_label()
+            keys_url = self._keys_url(self._provider["id"])
+            self.app.open_url(keys_url)
+            if self._provider["id"] == "openrouter":
+                self._set_status(t("Opened openrouter.ai/keys in your browser. Create a key, copy it, and paste it above."))
+            else:
+                self._set_status(t("Opened %(site)s in your browser. Create a key, copy it, and paste it above.", site=_url_site(keys_url)))
         elif bid == "onb-save-local":
             self._connect_local()
+        elif bid == "onb-local-anyway":
+            self._connect_local(anyway=True)
+        elif bid == "onb-use-model":
+            self._use_highlighted_model()
+        elif bid == "onb-switch-now":
+            self._finish_add(switch=True)
+        elif bid == "onb-keep":
+            self._finish_add(switch=False)
         elif bid == "onb-done":
             self.dismiss(self._dismiss_payload(skipped=False))
 
     def action_skip_onboarding(self):
-        """Escape closes onboarding."""
+        """Escape closes onboarding; on the switch question it keeps the current model."""
+        if self._step == "switch" and self._added:
+            self._finish_add(switch=False)
+            return
         self.dismiss(self._dismiss_payload(skipped=True))
 
 

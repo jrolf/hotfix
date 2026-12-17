@@ -28,6 +28,10 @@ from hotfix_harness.sovereignty.secrets import (
 # The built-in slots, grouped for display. ``purpose`` is one plain sentence a person can act on.
 KNOWN_CREDENTIAL_SLOTS = [
     {"name": "OPENROUTER_API_KEY", "label": "OpenRouter", "category": "Models", "purpose": "Remote models through OpenRouter."},
+    {"name": "ANTHROPIC_API_KEY", "label": "Anthropic", "category": "Models", "purpose": "Claude models through the native Anthropic Messages API."},
+    {"name": "GEMINI_API_KEY", "label": "Google Gemini", "category": "Models", "purpose": "Gemini models through the native Gemini API. GOOGLE_API_KEY also works."},
+    {"name": "OPENAI_API_KEY", "label": "OpenAI", "category": "Models", "purpose": "OpenAI models through api.openai.com."},
+    {"name": "DEEPSEEK_API_KEY", "label": "DeepSeek", "category": "Models", "purpose": "DeepSeek models through api.deepseek.com."},
     {"name": "AI_SERVER_API_KEY", "label": "AI-SERVER-01 (this Mac)", "category": "Models", "purpose": "Local MLX model server."},
     {"name": "AI_SERVER_MBP_API_KEY", "label": "AI-SERVER-MBP (Tailscale)", "category": "Models", "purpose": "MLX server on the other Mac."},
     # The recommended web pair, in the order a person should register them. Brave

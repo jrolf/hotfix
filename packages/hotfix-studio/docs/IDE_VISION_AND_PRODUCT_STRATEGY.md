@@ -101,7 +101,7 @@ Define "launch_tfc_daemon", given [workspace_cwd, cli_flags]:
     Start background symbol and embedding indexing for workspace_cwd without blocking startup.
     Probe configured compute sources and secret locations asynchronously for the status bar.
     Print the structured startup banner and live flight-log stream to the launching terminal.
-    Open the browser IDE window with the single-use bootstrap token so it exchanges for an HttpOnly cookie.
+    Open the browser IDE window with the single-use bootstrap token so it exchanges for an HttpOnly session token.
 
     # Keep the daemon alive even if the browser tab reloads or closes mid-run.
     While the server has not received an explicit shutdown or interrupt signal:
@@ -135,7 +135,7 @@ Before asking the user anything, the Python daemon runs a non-invasive 400 ms lo
 Right inside Step 2 of the onboarding card (and anytime later in the Vault), the engineer can paste any missing API key into a write-only password box, pick `OS Keychain` (default) or `~/.hotfix/secrets.json (0600)`, and click **Verify** for an instant live latency + credit-balance check. They then pick a starting **7-Role Routing Preset** (changeable per turn in one click):
 
 1. **Sovereign Local (`$0.00/task`)**: Routes `Strategist` + all 6 Specialists to `AI-SERVER-01` MLX (`localhost:8741`).
-2. **Hybrid Architect (`Recommended when both Local MLX + Cloud exist`)**: Routes `Strategist` and `Architect` to a high-reasoning cloud or peer model while keeping high-frequency `Scout`, `Builder`, and `Verifier` loops fast and free on local MLX.
+2. **Hybrid Architect (`Recommended when both Local MLX + Cloud exist`)**: Routes `Strategist` and `Architect` to a high-reasoning cloud or peer model while keeping high-frequency `Scout`, `Builder`, and `Verifier` loops fast, and local, on MLX.
 3. **Cloud Velocity**: Routes all roles through OpenRouter (`z-ai/glm-5.3` or selected frontier model) with automatic prefix-cache optimization.
 
 ### Step 3: Engineering Posture & `USER.md` Seed
@@ -350,7 +350,7 @@ All domain intelligence, filesystem sandboxing, git operations, secret storage, 
 
 ```text
 tfc/studio/
-    daemon.py           HTTP + SSE + WebSocket server (127.0.0.1 default, HttpOnly cookie auth, Origin/Host CSRF guards)
+    daemon.py           HTTP + SSE + WebSocket server (127.0.0.1 default, HttpOnly session token auth, Origin/Host CSRF guards)
     protocol_v2.py      Canonical plain-dict event & command envelopes (Layer 1 Pi compat + Layer 2 DAG/MMU + Layer 3 IDE)
     rpc_server.py       In-process & subprocess StrategistSession manager, steering/follow-up queues, Arena coordinator
     vault_api.py        Write-only secret storage (OS Keychain / 0600 JSON / RAM), live provider probes, scope bindings
@@ -394,7 +394,7 @@ Because Slices 1 through 6 of the TFC V2 engine, `50k` MMU, 6-Specialist kernel,
 - **Exit Gate**: `tfc-v2` preserves `>=97%-100%` pass rate on `bench_v2` while cutting Tier-1 single-file latency from `~102s` to `<12s` and overall cost/wall-time multiplier into the `~2x-3x` target band.
 
 ### Phase B: The Unified `hotfix studio` Jupyter Daemon & First-Run Calibration Sheet
-- Upgrade default `hotfix studio` invocation so running `hotfix studio` starts `tfc/studio/daemon.py`, streams the structured 1-line flight log in the launching terminal (`tfc --tui` and `tfc -p` remain available for headless/SSH workflows), and opens the browser IDE automatically with `HttpOnly` cookie bootstrap.
+- Upgrade default `hotfix studio` invocation so running `hotfix studio` starts `tfc/studio/daemon.py`, streams the structured 1-line flight log in the launching terminal (`tfc --tui` and `tfc -p` remain available for headless/SSH workflows), and opens the browser IDE automatically with `HttpOnly` session-token bootstrap.
 - Build the **Write-Only Scoped Vault (`vault_api.py`)**, passive hardware/`AI-SERVER-01`/Keychain discovery probe, and the 90-second **First-Run Calibration Sheet** + **Visual 7-Role Model Router**.
 - **Exit Gate**: A fresh user with zero `.env` files runs `hotfix studio`, configures `AI-SERVER-01` + `OpenRouter` + `Brave` visually in the browser, verifies zero secret values ever appear in DevTools Network responses or `.tfc/traces/`, and completes the 60-second read-only 3-Scout repo recon.
 
@@ -409,7 +409,7 @@ Because Slices 1 through 6 of the TFC V2 engine, `50k` MMU, 6-Specialist kernel,
 
 ### Phase E: Native `--app` Window Polish & Standalone Distribution
 - Ship `tfc install-app` (chromeless desktop window launcher + Dock/application-switcher integration), `tfc doctor`, single-command `uv` / `pip` wheel packaging with bundled vendor assets, and keyboard-shortcut parity across macOS and Linux.
-- **Exit Gate**: Installable in `<10s` on a clean Mac or Linux workstation; passes full security audit (`127.0.0.1` bind, `SameSite=Strict` cookie, Host/Origin CSRF defense, `safe_path` confinement, SHA-256 `capabilities.jsonl` verification, and 100% secret redaction).
+- **Exit Gate**: Installable in `<10s` on a clean Mac or Linux workstation; passes full security audit (`127.0.0.1` bind, `SameSite=Strict` session token, Host/Origin CSRF defense, `safe_path` confinement, SHA-256 `capabilities.jsonl` verification, and 100% secret redaction).
 
 ---
 

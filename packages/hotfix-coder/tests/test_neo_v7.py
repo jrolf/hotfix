@@ -35,6 +35,7 @@ class FakeEngine:
         self.capabilities = set()
         self.shown_steps = []
         self.languages = []
+        self.set_model_calls = []
         self.session = SimpleNamespace(
             provider="openrouter",
             model="deepseek/deepseek-v4.1-flash-1017",
@@ -86,7 +87,7 @@ class FakeEngine:
 
     def handle_slash(self, text):
         self.slash_calls.append(text)
-        return {"message": "Slash handled: " + text}
+        return {"output": "Slash handled: " + text, "quit": False}
 
     def set_mode(self, mode):
         self.session.mode = mode
@@ -96,7 +97,20 @@ class FakeEngine:
     def set_model(self, provider, model):
         self.session.provider = provider
         self.session.model = model
-        self.emit({"type": "model_changed", "provider": provider, "model": model})
+        self.set_model_calls.append((provider, model))
+        self.emit({"type": "model_changed", "provider": provider, "model": model, "current": self.current_model()})
+
+    def current_model(self):
+        """Same shape as ``SessionEngine.current_model()``; local when the provider is."""
+        is_local = self.session.provider in ("ai-server-01", "mlx", "ollama", "vllm", "local-8000")
+        return {
+            "provider": self.session.provider,
+            "model": self.session.model,
+            "name": self.session.model,
+            "provider_name": self.session.provider,
+            "base_url": "http://localhost:8741/v1" if is_local else "https://openrouter.ai/api/v1",
+            "is_local": is_local,
+        }
 
     def set_thinking_level(self, level):
         self.session.config["default_thinking_level"] = level
@@ -111,8 +125,9 @@ class FakeEngine:
 
     def list_models(self):
         return [
-            {"id": "deepseek/deepseek-v4.1-flash-1017", "provider": "openrouter", "cost": {"input": 0.14, "output": 0.28}, "contextWindow": 131072},
-            {"id": "anthropic/claude-sonnet-5.5", "provider": "openrouter", "cost": {"input": 3.0, "output": 15.0}, "contextWindow": 200000},
+            {"id": "deepseek/deepseek-v4.1-flash-1017", "provider": "openrouter", "provider_name": "OpenRouter", "cost": {"input": 0.14, "output": 0.28}, "contextWindow": 131072},
+            {"id": "anthropic/claude-sonnet-5.5", "provider": "openrouter", "provider_name": "OpenRouter", "cost": {"input": 3.0, "output": 15.0}, "contextWindow": 200000},
+            {"id": "claude-sonnet-5-5", "provider": "anthropic", "provider_name": "Anthropic", "name": "Claude Sonnet 5.5", "cost": {"input": 2.0, "output": 10.0}, "contextWindow": 1000000},
         ]
 
     def list_sessions(self):
@@ -366,7 +381,8 @@ def test_engine_bridge_streaming_tools_delegation_question_and_retract():
             await pilot.press("enter")
             await pilot.pause(0.05)
             assert eng.slash_calls == ["/status"]
-            assert len(list(app.query(NoticeLine))) >= 1
+            notices = [str(n.render()) for n in app.query(NoticeLine)]
+            assert any("Slash handled: /status" in text for text in notices)
 
     asyncio.run(_run())
 
@@ -533,17 +549,26 @@ def _isolate_home(monkeypatch, tmp_path):
     return tmp_path / "secrets.json"
 
 
+class _VerifyCalls(list):
+    """The api keys each stubbed check received, plus ``providers``: the provider ids, in order."""
+
+    def __init__(self):
+        super().__init__()
+        self.providers = []
+
+
 def _stub_verify(monkeypatch, answer=None, delay=0.0):
     """Replace the OpenRouter handshake with ``answer`` (default: verified); return the call log."""
     import time
 
     import hotfix_harness.onboarding as harness_onboarding
 
-    calls = []
+    calls = _VerifyCalls()
     reply = dict(answer or {"ok": True, "message": "OpenRouter key verified."})
 
     def fake_verify(provider_id, base_url="", api_key="", timeout=3.0):
         calls.append(api_key)
+        calls.providers.append(provider_id)
         if delay:
             time.sleep(delay)
         return dict(reply)
@@ -572,12 +597,22 @@ async def _wait_for(pilot, predicate, timeout=3.0):
 
 
 async def _click_to_connect_step(pilot):
-    """From the splash, click Get Started, Continue, and Connect Cloud API."""
+    """From the splash, click Get Started, Continue, Connect Cloud API, and Continue (OpenRouter)."""
     await pilot.click("#onb-get-started")
     await pilot.pause(0.05)
     await pilot.click("#onb-lang-continue")
     await pilot.pause(0.05)
     await pilot.click("#onb-choose-api")
+    await pilot.pause(0.05)
+    await pilot.click("#onb-provider-continue")
+    await pilot.pause(0.05)
+
+
+async def _use_model(pilot, screen, timeout=3.0):
+    """Wait for the model step and click Use This Model (the highlighted row)."""
+    await _wait_for(pilot, lambda: screen._step == "models", timeout=timeout)
+    await pilot.pause(0.05)
+    await pilot.click("#onb-use-model")
     await pilot.pause(0.05)
 
 
@@ -617,12 +652,15 @@ def test_first_run_by_mouse_splash_to_first_chat(monkeypatch, tmp_path):
             await _click_to_connect_step(pilot)
             assert screen._step == "config"
             assert str(screen.query_one("#onb-connect").label) == "Connect"
-            assert "DeepSeek V4.1 (recommended)" in str(screen.query_one("#onb-model-line").render())
 
             screen.query_one("#onb-api-key").value = GOOD_KEY
             await pilot.click("#onb-connect")
+            await _wait_for(pilot, lambda: screen._step == "models")
+            assert not secrets_path.exists()
+            await _use_model(pilot, screen)
             await _wait_for(pilot, lambda: screen._step == "theme")
             assert calls == [GOOD_KEY]
+            assert calls.providers == ["openrouter"]
             assert "You're connected" in str(screen.query_one("#onb-title").render())
             assert "Connected. DeepSeek V4.1 is ready." in str(screen.query_one("#onb-connected").render())
             assert eng.session.provider == "openrouter"
@@ -663,12 +701,19 @@ def test_first_run_by_keyboard_paste_and_enter(monkeypatch, tmp_path):
             assert screen._step == "route"
             await pilot.press("enter")
             await pilot.pause(0.05)
+            assert screen._step == "provider"
+            await pilot.press("enter")
+            await pilot.pause(0.05)
             assert screen._step == "config"
 
             key_input = screen.query_one("#onb-api-key")
             assert app.focused is key_input
             key_input.post_message(events.Paste(GOOD_KEY + "\n"))
             await pilot.pause(0.05)
+            await pilot.press("enter")
+            await _wait_for(pilot, lambda: screen._step == "models")
+            await pilot.pause(0.05)
+            assert app.focused is screen.query_one("#onb-model-filter")
             await pilot.press("enter")
             await _wait_for(pilot, lambda: screen._step == "theme")
             assert calls == [GOOD_KEY]
@@ -763,7 +808,7 @@ def test_slow_check_shows_checking_and_ignores_repeat_clicks(monkeypatch, tmp_pa
             screen._start_connect()
             await pilot.press("enter")
 
-            await _wait_for(pilot, lambda: screen._step == "theme")
+            await _wait_for(pilot, lambda: screen._step == "models")
             assert calls == [GOOD_KEY]
 
     asyncio.run(_run())
@@ -786,13 +831,13 @@ def test_back_during_a_check_drops_the_late_answer_and_connect_still_works(monke
             back = [b for b in screen.query(".onb-foot-btn") if b.name == "onb-back"][0]
             await pilot.click(back)
             await pilot.pause(0.8)
-            assert screen._step == "route"
+            assert screen._step == "provider"
 
-            await pilot.click("#onb-choose-api")
+            await pilot.click("#onb-provider-continue")
             await pilot.pause(0.05)
             screen.query_one("#onb-api-key").value = GOOD_KEY
             await pilot.click("#onb-connect")
-            await _wait_for(pilot, lambda: screen._step == "theme")
+            await _wait_for(pilot, lambda: screen._step == "models")
             assert calls == [GOOD_KEY, GOOD_KEY]
 
     asyncio.run(_run())
@@ -818,16 +863,20 @@ def test_unreachable_openrouter_offers_one_retry_then_saves_the_key(monkeypatch,
             # Textual drops a second click on the same button within 0.2 s; a person reads first.
             await pilot.pause(0.25)
             await pilot.click("#onb-connect")
+            await _use_model(pilot, screen)
             await _wait_for(pilot, lambda: screen._step == "theme")
             assert GOOD_KEY in secrets_path.read_text()
 
     asyncio.run(_run())
 
 
-def test_change_model_then_connect_uses_the_picked_model(monkeypatch, tmp_path):
-    """Change model opens the list; a click picks a model and Connect then uses it."""
+def test_model_step_lists_live_models_filters_and_takes_a_typed_id(monkeypatch, tmp_path):
+    """After the key checks out, the live list is offered; the filter narrows it and any typed id works."""
     _isolate_home(monkeypatch, tmp_path)
-    _stub_verify(monkeypatch)
+    _stub_verify(
+        monkeypatch,
+        {"ok": True, "message": "OpenRouter key verified.", "models": [RECOMMENDED, "anthropic/claude-sonnet-5.5", "x-ai/grok-5"]},
+    )
     app, eng = _first_run_app()
 
     async def _run():
@@ -835,39 +884,45 @@ def test_change_model_then_connect_uses_the_picked_model(monkeypatch, tmp_path):
             await pilot.pause(0.1)
             screen = app.screen
             await _click_to_connect_step(pilot)
-            panel = screen.query_one("#onb-alt-panel")
-            assert panel.has_class("hidden")
-            await pilot.click("#onb-alt-toggle")
-            await pilot.pause(0.05)
-            assert not panel.has_class("hidden")
-
-            screen.query_one("#onb-or-custom").value = "anthropic/claude-sonnet-5.5"
-            screen.query_one("#onb-or-custom").focus()
-            await pilot.press("enter")
-            await pilot.pause(0.05)
-            assert panel.has_class("hidden")
-            assert "claude-sonnet-5.5" in str(screen.query_one("#onb-model-line").render())
-
             screen.query_one("#onb-api-key").value = GOOD_KEY
             await pilot.click("#onb-connect")
+            await _wait_for(pilot, lambda: screen._step == "models")
+            await pilot.pause(0.05)
+            mlist = screen.query_one("#onb-model-list")
+            ids = [str(mlist.get_option_at_index(i).id) for i in range(mlist.option_count)]
+            assert ids == ["m:" + RECOMMENDED, "m:anthropic/claude-sonnet-5.5", "m:x-ai/grok-5"]
+            assert mlist.highlighted == 0
+
+            screen.query_one("#onb-model-filter").value = "grok"
+            await pilot.pause(0.05)
+            assert mlist.option_count == 2
+            assert str(mlist.get_option_at_index(0).id) == "__typed__"
+            assert str(mlist.get_option_at_index(1).id) == "m:x-ai/grok-5"
+
+            screen.query_one("#onb-model-filter").value = "moonshotai/kimi-k3"
+            await pilot.pause(0.05)
+            assert "Use: moonshotai/kimi-k3" in str(mlist.get_option_at_index(0).prompt)
+            screen.query_one("#onb-model-filter").focus()
+            await pilot.press("enter")
             await _wait_for(pilot, lambda: screen._step == "theme")
-            assert eng.session.model == "anthropic/claude-sonnet-5.5"
+            assert eng.session.provider == "openrouter"
+            assert eng.session.model == "moonshotai/kimi-k3"
 
     asyncio.run(_run())
 
 
 def test_local_server_route_by_clicking_the_card(monkeypatch, tmp_path):
-    """Clicking anywhere on the Local Server card opens it; Verify & Connect reaches the last step."""
+    """Clicking the Local Server card opens the local form; Check & Continue lists the served models.
+
+    The local path never asks OpenRouter (or any cloud provider) anything: the only check
+    is against the local server's own address.
+    """
     import hotfix_harness.config as harness_config
     import hotfix_harness.onboarding as harness_onboarding
 
     _isolate_home(monkeypatch, tmp_path)
-    _stub_verify(monkeypatch, {"ok": True, "message": "Connected."})
-    monkeypatch.setattr(
-        harness_onboarding,
-        "list_local_provider_options",
-        lambda **kwargs: [{"provider": "mlx", "label": "MLX", "base_url": "http://localhost:8741/v1", "models": ["qwen4"], "running": True}],
-    )
+    calls = _stub_verify(monkeypatch, {"ok": True, "message": "Connected to http://localhost:8741/v1.", "models": ["qwen4"]})
+    monkeypatch.setattr(harness_onboarding, "list_local_provider_options", lambda **kwargs: [_LOCAL_MLX_OPTION])
     monkeypatch.setattr(harness_config, "assert_policy_safe_provider", lambda *args, **kwargs: None)
     app, eng = _first_run_app()
 
@@ -884,11 +939,69 @@ def test_local_server_route_by_clicking_the_card(monkeypatch, tmp_path):
             await pilot.pause(0.05)
             assert screen._step == "config"
             assert screen._route == "local"
+            assert "Connect Local Server" in str(screen.query_one("#onb-title").render())
+            first_row = str(screen.query_one("#onb-local-list").get_option_at_index(0).prompt)
+            assert "MLX" in first_row and "ready" in first_row
+            assert screen.query_one("#onb-local-anyway").has_class("hidden")
 
             await pilot.click("#onb-save-local")
+            await _use_model(pilot, screen)
             await _wait_for(pilot, lambda: screen._step == "theme")
             assert "Connected. qwen4 is ready." in str(screen.query_one("#onb-connected").render())
             assert eng.session.provider == "mlx"
+            assert calls.providers == ["mlx"]
+
+    asyncio.run(_run())
+
+
+_LOCAL_MLX_OPTION = {
+    "provider": "mlx",
+    "name": "MLX",
+    "base_url": "http://localhost:8741/v1",
+    "default_model": "qwen4",
+    "catalog_models": [],
+    "detected_models": ["qwen4"],
+    "secret_slot": "",
+    "key_configured": False,
+    "key_source": "",
+    "reachable": True,
+    "auth_required": False,
+    "ready": True,
+    "detail": "Connected to http://localhost:8741/v1.",
+}
+
+
+def test_unreachable_local_server_offers_connect_anyway_only_then(monkeypatch, tmp_path):
+    """No server answering: the warning plus "Connect anyway", which goes on to the model step."""
+    import hotfix_harness.config as harness_config
+    import hotfix_harness.onboarding as harness_onboarding
+
+    _isolate_home(monkeypatch, tmp_path)
+    _stub_verify(monkeypatch, {"ok": False, "message": "No response from http://localhost:8741/v1.", "network_error": True})
+    monkeypatch.setattr(harness_onboarding, "list_local_provider_options", lambda **kwargs: [_LOCAL_MLX_OPTION])
+    monkeypatch.setattr(harness_config, "assert_policy_safe_provider", lambda *args, **kwargs: None)
+    eng = FakeEngine()
+
+    async def _run():
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.05)
+            app.open_add_connection()
+            await pilot.pause(0.1)
+            screen = app.screen
+            assert screen._step == "route"
+            await pilot.click("#onb-choose-local")
+            await pilot.pause(0.05)
+            anyway = screen.query_one("#onb-local-anyway")
+            assert anyway.has_class("hidden")
+            await pilot.click("#onb-save-local")
+            await _wait_for(pilot, lambda: not anyway.has_class("hidden"))
+            assert "No response" in _status_text(app)
+            assert screen._step == "config"
+            await pilot.click("#onb-local-anyway")
+            await _wait_for(pilot, lambda: screen._step == "models")
+            mlist = screen.query_one("#onb-model-list")
+            assert str(mlist.get_option_at_index(0).id) == "m:qwen4"
 
     asyncio.run(_run())
 
@@ -944,10 +1057,104 @@ def test_stray_click_outside_the_box_keeps_setup_open(monkeypatch, tmp_path):
     asyncio.run(_run())
 
 
-def test_add_connection_from_settings_connects_and_closes(monkeypatch, tmp_path):
-    """Reopened from Settings, Connect saves the key and closes straight back to the workspace."""
+async def _add_anthropic_model(pilot, app, model_id):
+    """Drive the add flow: route, Anthropic, paste key, Connect, then pick ``model_id``."""
+    app.open_add_connection()
+    await pilot.pause(0.1)
+    screen = app.screen
+    assert isinstance(screen, OnboardingScreen)
+    assert screen._step == "route"
+    await pilot.click("#onb-choose-api")
+    await pilot.pause(0.05)
+    assert screen._step == "provider"
+    plist = screen.query_one("#onb-provider-list")
+    ids = [str(plist.get_option_at_index(i).id) for i in range(plist.option_count)]
+    assert ids == ["openrouter", "anthropic", "google", "openai", "deepseek", "custom_api"]
+    plist.highlighted = ids.index("anthropic")
+    await pilot.pause(0.05)
+    await pilot.click("#onb-provider-continue")
+    await pilot.pause(0.05)
+    assert screen._step == "config"
+    assert "Connect Anthropic Claude" in str(screen.query_one("#onb-title").render())
+    screen.query_one("#onb-api-key").value = "sk-ant-test-key"
+    await pilot.click("#onb-connect")
+    await _wait_for(pilot, lambda: screen._step == "models")
+    await pilot.pause(0.05)
+    mlist = screen.query_one("#onb-model-list")
+    option_ids = [str(mlist.get_option_at_index(i).id) for i in range(mlist.option_count)]
+    mlist.highlighted = option_ids.index("m:" + model_id)
+    await pilot.click("#onb-use-model")
+    await pilot.pause(0.05)
+    return screen
+
+
+def test_add_model_from_workspace_keep_current_saves_and_reopens_picker(monkeypatch, tmp_path):
+    """Add flow from the workspace: a new Anthropic model is saved, Keep leaves the session alone."""
+    import json
+
+    from hotfix_coder.neo_v7.kit import TablePickerModal
+
     secrets_path = _isolate_home(monkeypatch, tmp_path)
-    _stub_verify(monkeypatch)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    calls = _stub_verify(monkeypatch, {"ok": True, "message": "Anthropic key verified.", "models": ["claude-sonnet-5-5", "claude-next-6"]})
+    eng = FakeEngine()
+
+    async def _run():
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(140, 42)) as pilot:
+            await pilot.pause(0.05)
+            screen = await _add_anthropic_model(pilot, app, "claude-next-6")
+            assert screen._step == "switch"
+            assert "Switch to claude-next-6 now" in str(screen.query_one("#onb-switch-now").label)
+            assert "Keep deepseek" in str(screen.query_one("#onb-keep").label)
+            assert calls.providers == ["anthropic"]
+            saved = json.loads((tmp_path / "models.json").read_text())
+            assert [m["id"] for m in saved["providers"]["anthropic"]["models"]] == ["claude-next-6"]
+            assert "sk-ant-test-key" in secrets_path.read_text()
+
+            await pilot.click("#onb-keep")
+            await _wait_for(pilot, lambda: isinstance(app.screen, TablePickerModal))
+            assert eng.set_model_calls == []
+            assert eng.session.model == "deepseek/deepseek-v4.1-flash-1017"
+
+    asyncio.run(_run())
+
+
+def test_add_model_switch_now_moves_the_session_and_chip(monkeypatch, tmp_path):
+    """Switch now: the session moves to the new model, the chip follows, the picker lands on its row."""
+    from textual.widgets import DataTable
+
+    from hotfix_coder.neo_v7.kit import TablePickerModal
+
+    _isolate_home(monkeypatch, tmp_path)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    _stub_verify(monkeypatch, {"ok": True, "message": "Anthropic key verified.", "models": ["claude-sonnet-5-5"]})
+    eng = FakeEngine()
+
+    async def _run():
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(140, 42)) as pilot:
+            await pilot.pause(0.05)
+            screen = await _add_anthropic_model(pilot, app, "claude-sonnet-5-5")
+            assert screen._step == "switch"
+            assert not (tmp_path / "models.json").exists()
+            await pilot.click("#onb-switch-now")
+            # The screen becomes the picker before its table mounts, so wait for both.
+            await _wait_for(pilot, lambda: isinstance(app.screen, TablePickerModal) and bool(app.screen.query(DataTable)))
+            assert eng.set_model_calls == [("anthropic", "claude-sonnet-5-5")]
+            assert "claude-sonnet-5-5" in str(app.query_one("#neo-model-btn").label)
+            table = app.screen.query_one(DataTable)
+            keys = [str(key.value) for key in table.rows]
+            assert keys[table.cursor_row] == "anthropic::claude-sonnet-5-5"
+
+    asyncio.run(_run())
+
+
+def test_failed_check_in_the_add_flow_saves_nothing(monkeypatch, tmp_path):
+    """A rejected key keeps the person on the key step and writes neither models.json nor secrets."""
+    secrets_path = _isolate_home(monkeypatch, tmp_path)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    _stub_verify(monkeypatch, {"ok": False, "message": "DeepSeek rejected that key (HTTP 401).", "auth_required": True})
     eng = FakeEngine()
 
     async def _run():
@@ -957,13 +1164,16 @@ def test_add_connection_from_settings_connects_and_closes(monkeypatch, tmp_path)
             app.open_add_connection()
             await pilot.pause(0.1)
             screen = app.screen
-            assert isinstance(screen, OnboardingScreen)
-            assert screen._step == "config"
-            screen.query_one("#onb-api-key").value = GOOD_KEY
+            await pilot.click("#onb-choose-api")
+            await pilot.pause(0.05)
+            screen._choose_provider("deepseek")
+            await pilot.pause(0.05)
+            screen.query_one("#onb-api-key").value = "sk-bad"
             await pilot.click("#onb-connect")
-            await _wait_for(pilot, lambda: not isinstance(app.screen, OnboardingScreen))
-            assert GOOD_KEY in secrets_path.read_text()
-            assert eng.session.model == RECOMMENDED
+            await _wait_for(pilot, lambda: "rejected" in _status_text(app))
+            assert screen._step == "config"
+            assert not secrets_path.exists()
+            assert not (tmp_path / "models.json").exists()
 
     asyncio.run(_run())
 
@@ -1014,6 +1224,7 @@ def test_live_first_run_with_a_real_openrouter_key(monkeypatch, tmp_path):
             screen.query_one("#onb-api-key").post_message(events.Paste(key + "\n"))
             await pilot.pause(0.1)
             await pilot.click("#onb-connect")
+            await _use_model(pilot, screen, timeout=20.0)
             await _wait_for(pilot, lambda: screen._step == "theme", timeout=20.0)
             saved = key in secrets_path.read_text()
             assert saved
@@ -1065,9 +1276,16 @@ def test_setup_box_is_centered_and_fits_at_common_terminal_sizes(monkeypatch, tm
                 await pilot.pause(0.05)
                 await pilot.click("#onb-choose-api")
                 await pilot.pause(0.05)
+                assert_centered_and_visible(app, size, "#onb-provider-continue")
+                await pilot.click("#onb-provider-continue")
+                await pilot.pause(0.05)
                 assert_centered_and_visible(app, size, "#onb-connect")
                 app.screen.query_one("#onb-api-key").value = GOOD_KEY
                 await pilot.click("#onb-connect")
+                await _wait_for(pilot, lambda: app.screen._step == "models")
+                await pilot.pause(0.05)
+                assert_centered_and_visible(app, size, "#onb-use-model")
+                await pilot.click("#onb-use-model")
                 await _wait_for(pilot, lambda: app.screen._step == "theme")
                 await pilot.pause(0.05)
                 assert_centered_and_visible(app, size, "#onb-done")
@@ -1629,6 +1847,115 @@ def test_welcome_wordmark_and_mode_chips_fit_every_width():
 
     for width in (50, 80, 120, 160):
         asyncio.run(_check(width))
+
+
+def test_model_picker_rows_current_row_typed_commit_and_noop():
+    """The picker lists route and price, focuses the filter with the current row under the cursor,
+    commits a typed id through ``parse_model_target``, and writes nothing for the unchanged row."""
+    from textual.widgets import DataTable
+
+    from hotfix_coder.neo_v7.kit import TablePickerModal
+
+    async def _run():
+        eng = FakeEngine()
+        eng.session.model = "z-ai/glm-5.3"
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(160, 42)) as pilot:
+            await pilot.pause(0.05)
+            app.open_model_modal()
+            await pilot.pause(0.2)
+            picker = app.screen
+            assert isinstance(picker, TablePickerModal)
+            table = picker.query_one(DataTable)
+            assert [str(c.label) for c in table.columns.values()] == ["Model", "Route", "ID", "$ in / out per M", "Context"]
+            keys = [str(key.value) for key in table.rows]
+            # The model in use is not in the catalog, so it is added (first) and the cursor sits on it.
+            assert keys[0] == "openrouter::z-ai/glm-5.3"
+            assert table.cursor_row == 0
+            assert "anthropic::claude-sonnet-5-5" in keys
+            anthropic_row = table.get_row("anthropic::claude-sonnet-5-5")
+            assert anthropic_row[1] == "Anthropic"
+            assert anthropic_row[3] == "$2.00 / $10.00"
+            assert anthropic_row[4] == "1000k"
+            assert picker.focused is picker.query_one("#tbl-filter")
+
+            # Enter on the unchanged current row closes without a write.
+            await pilot.press("enter")
+            await pilot.pause(0.1)
+            assert not isinstance(app.screen, TablePickerModal)
+            assert eng.set_model_calls == []
+
+            # A typed id the catalog lacks becomes a "Use:" row; Enter commits it.
+            app.open_model_modal()
+            await pilot.pause(0.2)
+            filter_input = app.screen.query_one("#tbl-filter")
+            filter_input.value = "x-ai/grok-5"
+            await pilot.pause(0.05)
+            table = app.screen.query_one(DataTable)
+            first = table.get_row_at(0)
+            assert "Use: OpenRouter - x-ai/grok-5" in str(first[0])
+            await pilot.press("enter")
+            await pilot.pause(0.1)
+            assert eng.set_model_calls == [("openrouter", "x-ai/grok-5")]
+            assert "grok-5" in str(app.query_one("#neo-model-btn").label)
+
+    asyncio.run(_run())
+
+
+def test_picker_route_names_local_ports_and_openrouter_pins():
+    """The Route column says where a turn is served: local port, provider, or the OpenRouter pin."""
+    from hotfix_coder.neo_v7.app import _picker_route_label
+
+    assert _picker_route_label({"is_local": True, "base_url": "http://localhost:8741/v1"}) == "Local :8741"
+    assert _picker_route_label({"provider": "anthropic", "provider_name": "Anthropic"}) == "Anthropic"
+    pinned = {"provider": "openrouter", "provider_name": "OpenRouter", "pinned_providers": ["z-ai/fp8"]}
+    assert _picker_route_label(pinned) == "OpenRouter (z-ai/fp8)"
+
+
+def test_model_chip_says_local_for_local_routes():
+    """A ``model_changed`` event carrying a local ``current`` relabels the chip ``local - <name>``."""
+
+    async def _run():
+        eng = FakeEngine()
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(144, 42)) as pilot:
+            await pilot.pause(0.05)
+            eng.set_model("ai-server-01", "qwen4-35b-a3b")
+            await pilot.pause(0.1)
+            label = str(app.query_one("#neo-model-btn").label)
+            assert "local - qwen4-35b-a3b" in label
+            assert app._state["is_local"] is True
+
+    asyncio.run(_run())
+
+
+def test_settings_left_right_switch_tabs():
+    """Left/Right in Settings move between the four tabs and wrap around."""
+    from textual.widgets import TabbedContent
+
+    async def _run():
+        app = NeoV7App(engine=FakeEngine(), settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(144, 42)) as pilot:
+            await pilot.pause(0.05)
+            app.open_settings_modal()
+            await pilot.pause(0.1)
+            tabs = app.screen.query_one(TabbedContent)
+            assert tabs.active == "tab-appearance"
+            await pilot.press("right")
+            await pilot.pause(0.05)
+            assert tabs.active == "tab-model"
+            await pilot.press("right")
+            await pilot.press("right")
+            await pilot.pause(0.05)
+            assert tabs.active == "tab-env"
+            await pilot.press("right")
+            await pilot.pause(0.05)
+            assert tabs.active == "tab-appearance"
+            await pilot.press("left")
+            await pilot.pause(0.05)
+            assert tabs.active == "tab-env"
+
+    asyncio.run(_run())
 
 
 def test_mode_picker_is_navigable_table():

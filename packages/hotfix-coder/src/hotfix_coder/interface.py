@@ -205,7 +205,7 @@ class TerminalInputGuard:
     terminals this interface actually runs in:
 
     1. **XON/XOFF flow control must be off.** On a tty with ``IXON`` set, Ctrl+S is
-       swallowed by the line discipline and freezes output until Ctrl+Q; the byte never
+       swallowed by the line discipline and stalls output until Ctrl+Q; the byte never
        reaches the application. Textual's driver already clears it on the file it opens,
        but the guard clears it on the app's own stdin as well, because ``hotfix`` may be
        started under a wrapper that re-enables it.
@@ -3181,7 +3181,7 @@ class InterfaceApp(App):
 
         A directory that cannot hold state (the filesystem root, a read-only mount) gets a
         different hint, because the session does work there but its traces and plans live
-        under the Hotfix home. Saying so is the honest alternative to a silent surprise when
+        under the Hotfix home. Saying so is the direct alternative to a silent surprise when
         someone goes looking for a ``.hotfix`` folder that was never created.
         """
         from hotfix_harness.config import is_unscoped_home_cwd, is_writable_workspace

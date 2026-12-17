@@ -7,7 +7,7 @@ from textual.widgets import Button, Static
 
 from hotfix_coder.neo_v7.i18n import localized, t
 from hotfix_coder.neo_v7.kit import CountingNumber, NeoGauge
-from hotfix_coder.neo_v7.tokens import GLYPHS, get_palette, role_color, short_model_name, status_glyph
+from hotfix_coder.neo_v7.tokens import GLYPHS, get_palette, model_chip_label, role_color, status_glyph
 
 
 def _fmt_dollars(val):
@@ -109,7 +109,7 @@ class NeoRail(VerticalScroll):
         """Update every rail widget from the shared demo state dict."""
         pal = get_palette(palette_name)
         self.query_one("#rail-model-link", _RailLink).update(
-            short_model_name(state["model"]) + "  " + GLYPHS["caret"]
+            model_chip_label(state) + "  " + GLYPHS["caret"]
         )
         self.query_one("#rail-think-link", _RailLink).update(
             t("Think: %(level)s", level=state["thinking"]) + "  " + GLYPHS["caret"]

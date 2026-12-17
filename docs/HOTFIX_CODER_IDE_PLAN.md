@@ -11,7 +11,7 @@ Three layers, built together:
 | Layer | What it is for | Where it came from |
 | --- | --- | --- |
 | A better session | What would have felt better while the person was trying to get something done | Section 3, eight ideas, each tied to sessions |
-| An honest screen | What has to be true before those better moments can happen | Section 5, slices 1 through 6, from the same ten sessions |
+| A faithful screen | What has to be true before those better moments can happen | Section 5, slices 1 through 6, from the same ten sessions |
 | Work the person can open, and an app that can see itself | Compressed tool and thought traces, plus a true account of where this process's source lives and how a change is forged and reverted | Section 5, slices 7 and 8 |
 
 The better-session list stays at eight. Slices 7 and 8 are the two housekeeping guidances: keep background activity visible in a form a person can expand and collapse, and make self-knowledge something the running app can answer, change, and undo.
@@ -29,7 +29,7 @@ The playtest measured a person who did not already know the app. Several things 
 - Tool and delegation rows are a flat list. `AgentTurn.add_trace` appends every row into the turn. Nothing groups a run of calls, and nothing collapses it. `unseen-picture-02` recorded fourteen tool errors in one turn, `sticky-service-04` ten, `email-not-code-10` eight path escapes. The person never got a single line that said what that run was.
 - Self-knowledge exists for the engine and stops there. `introspect_self` and the `<harness_identity>` block report `self_source_root`, which is `harness_package_root()` (the directory of the running `hotfix_harness` package) under the alias `@self/`. That tree is read-only. `manage_harness_version` can list, fork, test, and activate a copy under the Hotfix home `versions/` directory, and activation asks the person before `switch_harness`. The forge copies the harness package. It does not copy `hotfix_coder`. The identity block does not name the interface package. In `unseen-picture-02` the model tried `/self/prompt/skills_builtin/...`, which is not `@self/`, and the tool rejected it as a path outside the workspace.
 
-So the gap is not "there is no status line" and not "the engine has never heard of its own source". The honest information sits in a faint strip and in an ever-growing trace, while the thing the person is looking at does not carry it. The engine can name its own tree and cannot name the interface beside it. The better moments in section 3 need those same surfaces to carry the work itself. Slices 7 and 8 are how the background work and the app's own code stay available without taking over the transcript.
+So the gap is not "there is no status line" and not "the engine has never heard of its own source". The real information sits in a faint strip and in an ever-growing trace, while the thing the person is looking at does not carry it. The engine can name its own tree and cannot name the interface beside it. The better moments in section 3 need those same surfaces to carry the work itself. Slices 7 and 8 are how the background work and the app's own code stay available without taking over the transcript.
 
 ## 3. Eight ways the session could be better
 
@@ -109,7 +109,7 @@ The order is the dependency order. Slice 1 is first because two of the ten sessi
 
 ### Slice 1. Sending is visible
 
-Serves the honest screen, and it is what makes 3.4, 3.5, and 3.7 reachable.
+Serves the faithful screen, and it is what makes 3.4, 3.5, and 3.7 reachable.
 
 Today, typing changes the `TextArea` and nothing else. The transcript, the surface, and the affordance list stay the same, which is why the playtest recorded "the screen unchanged" for every `type`. Enter sends, and the hint that says so is faint.
 
@@ -131,7 +131,7 @@ Done when the message "the slide said 4, Finance has 1, write CALL.txt" yields c
 
 ### Slice 3. The open turn says what it is doing
 
-Serves the honest screen. It is also what keeps 3.4 from feeling like a freeze between questions.
+Serves the faithful screen. It is also what keeps 3.4 from feeling like a stall between questions.
 
 `_refresh_status` already shows activity and elapsed seconds under the composer. The person in the playtest was looking at the turn. Several settles sat near 200 seconds with the first text still absent: 214 seconds in `disagreeing-files-01`, 200 in `unseen-picture-02`, 211 in `sticky-service-04`, 208 in `demo-hour-05`, 213 in `email-not-code-08`.
 
@@ -161,7 +161,7 @@ Done when a fake `write` of `EMAIL.txt` with a one-paragraph body produces a car
 
 ### Slice 5. A tool error stays next to the reply
 
-Serves the honest screen, and it keeps 3.3 from becoming a confident paragraph with the proof missing.
+Serves the faithful screen, and it keeps 3.3 from becoming a confident paragraph with the proof missing.
 
 `demo-hour-05` fact F11: `run_checks` and `find` ended in error while the reply described success. The trace row for that error already exists. The reply was a separate text segment, and the person had to ask for the failure again.
 

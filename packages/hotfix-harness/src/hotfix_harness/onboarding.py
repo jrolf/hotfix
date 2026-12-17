@@ -24,22 +24,23 @@ import urllib.request
 import webbrowser
 
 from hotfix_harness.config import (
+    KNOWN_LOCAL_PROVIDERS,
     assert_policy_safe_provider,
     hotfix_home,
     is_local_host,
+    is_local_provider,
     load_config,
     save_user_settings,
 )
 from hotfix_harness.llm_factory import (
     _resolve_ai_server_key,
     load_models_catalog,
+    provider_base_url,
     resolve_model_spec,
+    save_model_connection,
 )
 from hotfix_harness.sovereignty.credentials import save_credential, secrets_file_path
 from hotfix_harness.sovereignty.secrets import resolve_secret_with_source
-
-
-KNOWN_LOCAL_PROVIDERS = ("ai-server-01", "vllm", "sglang", "llamacpp", "ollama")
 
 
 NO_REPLY_PREFIX = "(No reply: the model call to "
@@ -101,22 +102,6 @@ def provider_secret_slot(provider_id, provider_entry=None):
     if prov == "ai-server-mbp":
         return "AI_SERVER_MBP_API_KEY"
     return ""
-
-
-def is_local_provider(provider_id, base_url=""):
-    """Return True when ``provider_id`` or ``base_url`` targets a local or LAN OpenAI-compatible server."""
-    prov = str(provider_id or "").strip().lower()
-    if prov in KNOWN_LOCAL_PROVIDERS:
-        return True
-    if not base_url:
-        return False
-    parsed = urllib.parse.urlparse(str(base_url))
-    if is_local_host(parsed.hostname):
-        return True
-    host = str(parsed.hostname or "").lower()
-    if host.endswith(".ts.net") or host.startswith("192.168.") or host.startswith("10."):
-        return True
-    return False
 
 
 def _resolve_slot(slot_name, env=None, home_dir=None):
@@ -198,12 +183,30 @@ def probe_local_endpoint(base_url, api_key="", timeout=0.4):
 
     detected_models = []
     if status in (401, 403):
+        # ``/models`` wants a key, but ``/health`` is usually open (AI-SERVER-01 serves it
+        # without auth). Reading it lets the message say whether a model is even mounted,
+        # so a person does not paste a key only to discover the server is empty.
+        detail = "Server at %s needs an API key (HTTP %d)." % (clean_base, status)
+        health_models = []
+        origin = _origin_base(clean_base)
+        if origin:
+            h_status, h_payload, _ = _http_get_json(origin + "/health", headers=headers, timeout=timeout)
+            if 200 <= h_status < 300 and isinstance(h_payload, dict):
+                serving = h_payload.get("serving") or {}
+                display = serving.get("display_name") or serving.get("model") or ""
+                if display:
+                    health_models.append(str(display))
+                if h_payload.get("inference_ready") is False:
+                    detail = (
+                        "Server at %s needs an API key (HTTP %d), and no model is mounted yet."
+                        % (clean_base, status)
+                    )
         return {
             "reachable": True,
             "auth_required": True,
             "ready": False,
-            "models": [],
-            "detail": "Server responded with HTTP %d (API key required)." % status,
+            "models": health_models,
+            "detail": detail,
         }
 
     if 200 <= status < 300:
@@ -530,14 +533,133 @@ def check_model_readiness(engine, probe_local=True, timeout=0.4, home_dir=None, 
     }
 
 
+def custom_provider_id(base_url, local=False):
+    """Derive a stable catalog provider id from a custom endpoint's address.
+
+    Saving the same address twice lands on the same provider, and two different endpoints
+    never overwrite each other. Cloud endpoints are named for their host (``api.z.ai`` is
+    ``z-ai``); local ones for host and port (``http://localhost:8000/v1`` is ``local-8000``).
+
+    Example::
+
+        >>> custom_provider_id("https://api.z.ai/api/paas/v4")
+        'z-ai'
+        >>> custom_provider_id("http://localhost:8000/v1", local=True)
+        'local-8000'
+    """
+    parsed = urllib.parse.urlparse(str(base_url or "").strip())
+    host = (parsed.hostname or "custom").lower()
+    if local:
+        if host in ("localhost", "127.0.0.1", "::1"):
+            raw = "local-%s" % (parsed.port or "custom")
+        else:
+            raw = "local-%s-%s" % (host, parsed.port or "")
+    else:
+        if host.startswith("api."):
+            host = host[4:]
+        raw = host
+    return re.sub(r"[^a-z0-9]+", "-", raw).strip("-") or "custom"
+
+
+def custom_secret_slot(provider_id):
+    """The secret name a custom endpoint's key is saved under.
+
+    Example::
+
+        >>> custom_secret_slot("z-ai")
+        'Z_AI_API_KEY'
+    """
+    return re.sub(r"[^A-Z0-9]+", "_", str(provider_id).upper()).strip("_") + "_API_KEY"
+
+
+CLOUD_PROVIDER_HELP = {
+    "anthropic": ("Anthropic", "https://console.anthropic.com/settings/keys"),
+    "google": ("Google Gemini", "https://aistudio.google.com/apikey"),
+    "openai": ("OpenAI", "https://platform.openai.com/api-keys"),
+    "deepseek": ("DeepSeek", "https://platform.deepseek.com/api_keys"),
+}
+
+
+def _verify_result(ok, message, models=None, network_error=False, auth_required=False):
+    """Build the plain result dict every ``verify_provider_connection`` branch returns."""
+    return {
+        "ok": bool(ok),
+        "message": message,
+        "models": list(models or []),
+        "network_error": bool(network_error),
+        "auth_required": bool(auth_required),
+    }
+
+
+def _verify_native_cloud(prov, clean_url, clean_key, timeout):
+    """Verify an Anthropic or Gemini key by listing models (free, no tokens spent).
+
+    Returns the same dict as ``verify_provider_connection``; ``models`` holds the ids the key
+    can use, newest first as the provider lists them, so the add flow can offer them.
+    """
+    label, keys_url = CLOUD_PROVIDER_HELP[prov]
+    if not clean_key:
+        return _verify_result(False, "Enter your %s API key (from %s)." % (label, keys_url), auth_required=True)
+    if prov == "anthropic":
+        url = (clean_url or "https://api.anthropic.com") + "/v1/models?limit=100"
+        headers = {"x-api-key": clean_key, "anthropic-version": "2023-06-01"}
+    else:
+        url = (clean_url or "https://generativelanguage.googleapis.com/v1beta") + "/models?pageSize=200"
+        headers = {"x-goog-api-key": clean_key}
+    status, payload, err_text = _http_get_json(url, headers=headers, timeout=timeout)
+    if 200 <= status < 300 and isinstance(payload, dict):
+        found = []
+        if prov == "anthropic":
+            for row in payload.get("data") or []:
+                if isinstance(row, dict) and row.get("id"):
+                    found.append(str(row["id"]))
+        else:
+            for row in payload.get("models") or []:
+                if not isinstance(row, dict):
+                    continue
+                if "generateContent" not in (row.get("supportedGenerationMethods") or []):
+                    continue
+                name = str(row.get("name") or "")
+                if name.startswith("models/gemini"):
+                    found.append(name.split("/", 1)[1])
+        return _verify_result(True, "%s key verified. %d models available." % (label, len(found)), models=found)
+    if status in (400, 401, 403):
+        detail = _extract_clean_error_message(payload, err_text)
+        return _verify_result(
+            False,
+            "%s rejected that key (HTTP %d%s). Check it at %s." % (label, status, ": %s" % detail if detail else "", keys_url),
+            auth_required=True,
+        )
+    if status == 0:
+        return _verify_result(
+            False,
+            "Could not reach %s (%s). Check your internet connection." % (label, err_text),
+            network_error=True,
+        )
+    return _verify_result(False, "%s returned HTTP %d while checking the key." % (label, status))
+
+
 def verify_provider_connection(provider_id, base_url="", api_key="", timeout=3.0):
     """Run a fast live handshake against ``provider_id`` before persisting setup changes.
+
+    Every branch lists models where the provider allows it, so a successful check doubles
+    as the model list the add flow shows. ``base_url`` may be empty for catalog providers;
+    the catalog's URL is used. Messages are plain sentences a person can act on.
 
     Returns ``{"ok": bool, "message": str, "models": list, "network_error": bool, "auth_required": bool}``.
     """
     prov = str(provider_id or "").strip()
     clean_key = str(api_key or "").strip()
     clean_url = str(base_url or "").strip().rstrip("/")
+
+    if prov in ("anthropic", "google"):
+        return _verify_native_cloud(prov, clean_url, clean_key, timeout)
+    if not clean_url and prov:
+        catalog_entry = load_models_catalog().get(prov) or {}
+        clean_url = str(provider_base_url(prov, catalog_entry) or "").rstrip("/")
+    if prov in CLOUD_PROVIDER_HELP and not clean_key:
+        label, keys_url = CLOUD_PROVIDER_HELP[prov]
+        return _verify_result(False, "Enter your %s API key (from %s)." % (label, keys_url), auth_required=True)
 
     if prov == "openrouter" or "openrouter.ai" in clean_url:
         if not clean_key:
@@ -552,10 +674,18 @@ def verify_provider_connection(provider_id, base_url="", api_key="", timeout=3.0
         headers = {"Authorization": "Bearer %s" % clean_key}
         status, payload, err_text = _http_get_json(target_base + "/key", headers=headers, timeout=timeout)
         if 200 <= status < 300:
+            # The key is good; the model list is a separate public call. If it fails the
+            # add flow still works from the packaged catalog and a typed id.
+            m_status, m_payload, _ = _http_get_json(target_base + "/models", headers=headers, timeout=timeout)
+            found = []
+            if 200 <= m_status < 300 and isinstance(m_payload, dict):
+                for item in m_payload.get("data") or []:
+                    if isinstance(item, dict) and item.get("id"):
+                        found.append(str(item["id"]))
             return {
                 "ok": True,
                 "message": "OpenRouter key verified.",
-                "models": [],
+                "models": found,
                 "network_error": False,
                 "auth_required": False,
             }
@@ -670,65 +800,31 @@ def save_custom_local_provider(provider_id, base_url, model_id, name="", api_key
         raise ValueError("Base URL must start with http:// or https:// (for example http://localhost:8000/v1).")
 
     mod = str(model_id or "default").strip() or "default"
-    assert_policy_safe_provider(prov, base_url=clean_url, model_id=mod, config=config)
-
-    target_home = home_dir or hotfix_home()
-    os.makedirs(target_home, exist_ok=True)
-    models_path = os.path.join(target_home, "models.json")
-    doc = {}
-    if os.path.exists(models_path):
-        try:
-            with open(models_path, "r", encoding="utf-8") as handle:
-                loaded = json.load(handle)
-            if isinstance(loaded, dict):
-                doc = loaded
-        except (OSError, ValueError):
-            doc = {}
-
-    providers = doc.get("providers")
-    if not isinstance(providers, dict):
-        providers = {}
-        doc["providers"] = providers
-
-    existing = providers.get(prov) if isinstance(providers.get(prov), dict) else {}
-    existing_models = list(existing.get("models") or [])
-    if not any(isinstance(m, dict) and m.get("id") == mod for m in existing_models):
-        existing_models.insert(
-            0,
-            {
-                "id": mod,
-                "name": mod,
-                "reasoning": True,
-                "contextWindow": 32768,
-                "maxTokens": 8192,
-            },
-        )
-
-    api_key_field = ("$%s" % api_key_slot.lstrip("$")) if api_key_slot else "local"
-    providers[prov] = {
-        "name": str(name or existing.get("name") or ("Local (%s)" % clean_url)),
-        "baseUrl": clean_url,
+    # Local servers get the OpenAI-compatible defaults that suit MLX, vLLM, and SGLang
+    # serving Qwen; an existing provider keeps whatever compat block it already has.
+    provider_fields = {
+        "name": str(name or ("Local (%s)" % clean_url)),
         "api": "openai-completions",
-        "apiKey": api_key_field,
-        "compat": dict(
-            existing.get("compat")
-            or {
-                "supportsStore": False,
-                "supportsDeveloperRole": False,
-                "supportsStrictMode": False,
-                "supportsUsageInStreaming": True,
-                "maxTokensField": "max_tokens",
-                "thinkingFormat": "qwen-chat-template",
-            }
-        ),
-        "models": existing_models,
+        "apiKey": ("$%s" % api_key_slot.lstrip("$")) if api_key_slot else "local",
+        "compat": {
+            "supportsStore": False,
+            "supportsDeveloperRole": False,
+            "supportsStrictMode": False,
+            "supportsUsageInStreaming": True,
+            "maxTokensField": "max_tokens",
+            "thinkingFormat": "qwen-chat-template",
+        },
     }
-
-    tmp_path = models_path + ".tmp.%d" % os.getpid()
-    with open(tmp_path, "w", encoding="utf-8") as handle:
-        json.dump(doc, handle, indent=2)
-        handle.write("\n")
-    os.replace(tmp_path, models_path)
+    models_path = save_model_connection(
+        prov,
+        mod,
+        base_url=clean_url,
+        config=config,
+        home_dir=home_dir,
+        extra={"reasoning": True, "contextWindow": 32768, "maxTokens": 8192},
+        provider_fields=provider_fields,
+        keep_existing_fields=("compat",) if name else ("compat", "name"),
+    )
     return {"provider": prov, "model": mod, "base_url": clean_url, "path": models_path}
 
 

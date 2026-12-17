@@ -864,7 +864,7 @@ class ThoughtBlock(Vertical):
         self._buffer = ""
         self._collapsed = True
         self._started = time.monotonic()
-        # Seconds are measured to the last received delta, so the count freezes when
+        # Seconds are measured to the last received delta, so the count stops when
         # the thought ends instead of growing every time the header is repainted.
         self._last_delta = self._started
         self._mounted = False

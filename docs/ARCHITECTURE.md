@@ -61,7 +61,7 @@ Before building the ceiling, a spike tested whether cancelling a streaming reque
 
 Decision: keep the non-streaming request and abandon it from a thread timeout. The agent gets its time back immediately; the orphaned request finishes upstream and is billed. We accept that cost as a known trade-off, because the alternative (letting the agent wait) is what produced the no-artifact trials.
 
-The spike also exposed a HARNESS telemetry hole: when a client disconnects mid-stream, the proxy records zero turns for that request, because usage only arrives in the final chunk. Any harness that disconnects streams is undercounted. V4a never streams, so its numbers are honest, but the hole is recorded here for the HARNESS owners and is not fixed in this work.
+The spike also exposed a HARNESS telemetry hole: when a client disconnects mid-stream, the proxy records zero turns for that request, because usage only arrives in the final chunk. Any harness that disconnects streams is undercounted. V4a never streams, so its numbers are accurate, but the hole is recorded here for the HARNESS owners and is not fixed in this work.
 
 ### Slice C: Contract-Literal Doctrine
 

@@ -5,7 +5,7 @@ is what actually returns usable material: Brave returns real organic results,
 and Jina returns a page as clean Markdown instead of a tag soup. Everything
 here is quarantined as untrusted external content before it reaches a model.
 
-Search key handling is honest rather than silent. With no search key the tool
+Search key handling is plain rather than silent. With no search key the tool
 does not fall back to an endpoint that returns nothing useful; it asks for the
 one key that unlocks search, through a masked prompt, and says what to do next.
 Fetch works without any key through the public Jina reader, and uses a key when
