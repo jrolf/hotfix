@@ -39,8 +39,8 @@ class TestV5Slice4SelfAwareness(unittest.TestCase):
             )
             block = format_harness_identity_block(session)
             self.assertIn("<harness_identity>", block)
-            self.assertIn("HFX-V7A", block)
-            self.assertIn("hfx-v7a", block)
+            self.assertIn("HFX-V7B", block)
+            self.assertIn("hfx-v7b", block)
             self.assertIn("@self/", block)
             self.assertIn(ext_cwd, block)
 
@@ -54,8 +54,8 @@ class TestV5Slice4SelfAwareness(unittest.TestCase):
             for sec in ("summary", "architecture", "roles", "tools", "config", "versions", "runtime", "extensions"):
                 raw = tools["introspect_self"].fn(section=sec)
                 parsed = json.loads(raw)
-                self.assertEqual(parsed["identity"]["harness_generation"], "HFX-V7A")
-                self.assertEqual(parsed["identity"]["harness_id"], "hfx-v7a")
+                self.assertEqual(parsed["identity"]["harness_generation"], "HFX-V7B")
+                self.assertEqual(parsed["identity"]["harness_id"], "hfx-v7b")
                 self.assertEqual(os.path.realpath(parsed["identity"]["workspace_cwd"]), os.path.realpath(ext_cwd))
             runtime = json.loads(tools["introspect_self"].fn(section="runtime"))
             self.assertTrue(runtime["python_executable"])

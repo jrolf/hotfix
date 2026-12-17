@@ -129,7 +129,7 @@ class LaunchTests(unittest.TestCase):
         state_dir = state_lines[0].rsplit(": ", 1)[-1]
         self.assertTrue(state_dir.endswith(os.path.join("workspaces", "_root")), state_dir)
         self.assertNotEqual(state_dir, os.path.join(os.sep, ".hotfix"))
-        self.assertIn("HFX-V7A", block)
+        self.assertIn("HFX-V7B", block)
 
     def test_source_location_does_not_depend_on_the_launch_directory(self):
         """A session started anywhere still reports the real harness source root."""
