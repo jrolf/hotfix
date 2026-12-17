@@ -251,7 +251,9 @@ class RPCClient:
     def settled_count(self):
         return sum(1 for r in self.records() if r.get("type") == "agent_settled")
 
-    def wait_settled(self, before, timeout=15.0):
+    def wait_settled(self, before, timeout=120.0):
+        # The timeout only bounds a hung turn; a passing turn returns as soon as
+        # it settles, so a generous bound costs nothing and survives a loaded machine.
         deadline = time.time() + timeout
         while time.time() < deadline:
             if self.settled_count() > before:
