@@ -97,7 +97,7 @@ DEFAULT_CONFIG = {
     # ``hfx-v7c`` harness by default, or a build id such as ``hotfix-0.11.1``.
     # ``latest``, ``default``, ``hotfix``, ``hfx``, and ``hfx-v7c`` all resolve
     # to the built-in harness. Switched live with /harness.
-    "default_harness": "hfx-v7c",
+    "default_harness": "hfx-v7a",
     "role_models": {},
     "role_reasoning_effort": {
         "strategist": "low",
