@@ -27,7 +27,10 @@ from test_v4b_conversation import ScriptedConversationLLM, _call, _final, _make_
 from hotfix_harness.conversation import SessionEngine
 from hotfix_harness.tools.bash_scoped import recursive_scan_refusal
 
-ABORT_BUDGET_S = 3.0
+# The shell command runs 60 seconds, so an abort that does not work takes 60.
+# A budget a third of that separates "aborted" from "ran to the end" with room
+# for a busy machine, where a tight 3 seconds failed for scheduling alone.
+ABORT_BUDGET_S = 20.0
 SLOW_COMMAND = "sleep 60"
 
 
@@ -97,7 +100,7 @@ class AbortReliabilityTests(unittest.TestCase):
         time.sleep(0.5)
         aborted_at = time.monotonic()
         engine.abort()
-        finished = turn_done.wait(ABORT_BUDGET_S + 5.0)
+        finished = turn_done.wait(ABORT_BUDGET_S + 10.0)
         elapsed = time.monotonic() - aborted_at
         engine.wait_idle(5.0)
         return finished, elapsed, results

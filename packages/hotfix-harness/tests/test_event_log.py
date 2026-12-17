@@ -409,7 +409,9 @@ class ExportBundleTests(unittest.TestCase):
         t0 = time.monotonic()
         with self.assertRaises(TurnCancelled):
             wrapped.chat([{"role": "user", "content": "hello"}])
-        self.assertLess(time.monotonic() - t0, 2.0)
+        # The stub sleeps 30 seconds, so missing the cancel takes 30; 15 keeps
+        # that distinction without failing on a busy machine.
+        self.assertLess(time.monotonic() - t0, 15.0)
 
     def test_interactive_soft_timebox_and_steering_are_eval_isolated(self):
         import time

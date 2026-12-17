@@ -120,7 +120,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                 extra = await apply_action(pilot, app, resolved)
                 keystroke_s = time.monotonic() - t_keys
                 t_settle = time.monotonic()
-                settle_state = await settle(pilot, app, engine, timeout)
+                settle_state = await settle(pilot, app, engine, timeout, seen=seen)
                 settle_s = time.monotonic() - t_settle
                 after = screen_signature(app)
                 dead = action_went_nowhere(seen, after, kind)
@@ -364,19 +364,27 @@ def action_went_nowhere(before, after, kind):
     return before == after
 
 
-async def settle(pilot, app, engine, timeout):
+async def settle(pilot, app, engine, timeout, seen=None):
     """Wait until the UI is ready for the next person action.
 
     Returns ``question``, ``modal``, ``idle``, or ``timeout``. An idle engine
     is given a short grace period so a question card posted at the end of the
     turn is not missed. The grace is why this does not call ``wait_idle``,
     which would block the Textual loop.
+
+    ``seen`` is the screen signature from before the action. A question card
+    whose screen is still exactly that is the card the person just answered,
+    not a new one, so it does not end the wait. Without this a slow machine
+    returns before the answer lands and the script moves on too early.
     """
     deadline = time.monotonic() + float(timeout)
     await pilot.pause(0.05)
     idle_since = None
     while time.monotonic() < deadline:
         surface, _modal = current_surface(app)
+        if surface == "question" and seen is not None and screen_signature(app) == seen:
+            await pilot.pause(0.05)
+            continue
         if surface == "question":
             await _wait_for_choices(pilot, app, deadline)
             return "question"

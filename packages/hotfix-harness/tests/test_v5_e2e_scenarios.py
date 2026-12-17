@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 
@@ -77,16 +78,33 @@ class TestV5EndToEndScenarios(unittest.TestCase):
             llm = _ScenarioLLM(_handler)
             ctx = {"cwd": ws, "run_id": "sc_a", "role": "scout", "hop": 1, "config": {}, "allowed_paths": ["**"]}
             tools = build_specialist_tools("scout", ctx)
-            # Add artificial 0.12s latency per read tool to verify parallel wall-clock speedup
+            # Prove the three reads run at the same time without timing them: each
+            # one waits at a three-party barrier, which only opens when all three
+            # are in flight together. Run one after another, the first call would
+            # wait alone, the barrier would break, and the peak would stay at 1.
+            # Wall-clock bounds failed here whenever the machine was busy.
+            barrier = threading.Barrier(3, timeout=30)
+            in_flight = {"now": 0, "peak": 0}
+            lock = threading.Lock()
             for t_obj in tools:
                 if t_obj.name in ("grep", "ast_search", "read_slice"):
                     orig = t_obj.fn
 
-                    def _delayed(fn=orig, **kw):
-                        time.sleep(0.12)
-                        return fn(**kw)
+                    def _gated(fn=orig, **kw):
+                        with lock:
+                            in_flight["now"] += 1
+                            in_flight["peak"] = max(in_flight["peak"], in_flight["now"])
+                        try:
+                            barrier.wait()
+                        except threading.BrokenBarrierError:
+                            pass
+                        try:
+                            return fn(**kw)
+                        finally:
+                            with lock:
+                                in_flight["now"] -= 1
 
-                    t_obj.fn = _delayed
+                    t_obj.fn = _gated
 
             agent = MMUAgent(
                 llm=llm,
@@ -97,13 +115,11 @@ class TestV5EndToEndScenarios(unittest.TestCase):
                 max_iterations=4,
                 name="scout",
             )
-            t0 = time.monotonic()
             mem = MEMORY()
             mem.add_msg("user", "Inspect compute_a and compute_b.")
             agent(mem)
-            elapsed = time.monotonic() - t0
-            # 3 x 0.12s = 0.36s sequential; parallel batch finishes well under 0.30s
-            self.assertLess(elapsed, 0.32)
+            self.assertEqual(in_flight["peak"], 3)
+            self.assertFalse(barrier.broken)
             self.assertEqual(llm.calls[0]["tools"], llm.calls[1]["tools"])
 
     def test_scenario_b_three_level_architect_parallel_worktree_build_and_critic(self):

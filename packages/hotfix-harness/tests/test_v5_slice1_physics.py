@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 
@@ -34,10 +35,18 @@ class V5Slice1PhysicsTests(unittest.TestCase):
     """Validate Slice 1 execution physics, intra-turn parallelism, and Completion Critic."""
 
     def test_intra_turn_parallel_read_tools_speedup_and_deterministic_order(self):
-        """4 concurrent read calls (0.25s each) finish in <0.48s and commit in exact call order."""
+        """4 read calls run at the same time and still commit in exact call order.
+
+        Concurrency is proven with a four-party barrier rather than a wall-clock
+        bound: it opens only when all four calls are in flight together, so a
+        sequential run breaks it. After the barrier, later calls finish first
+        (shorter sleeps), which is what makes the call-order check meaningful.
+        """
+        barrier = threading.Barrier(4, timeout=30)
+
         def _slow_read(idx):
-            # Stagger sleep slightly in reverse so out-of-order completion tests index ordering.
-            time.sleep(0.25 - (0.02 * int(idx)))
+            barrier.wait()
+            time.sleep(0.08 - (0.02 * int(idx)))
             return "slice_%s" % idx
 
         read_tool = TOOL(
@@ -88,12 +97,9 @@ class V5Slice1PhysicsTests(unittest.TestCase):
         mem = MEMORY()
         mem.add_msg("user", "Inspect 4 files in parallel.")
 
-        t0 = time.monotonic()
         agent(mem)
-        elapsed = time.monotonic() - t0
 
-        # Sequential execution would take ~0.94s; 4 threads complete in ~0.26s (<0.50s).
-        self.assertLess(elapsed, 0.50, "Expected parallel execution <0.50s, got %.3fs" % elapsed)
+        self.assertFalse(barrier.broken, "the four reads did not run concurrently")
         tool_msgs = [m for m in mem.get_msgs() if m.get("role") == "tool"]
         self.assertEqual([m.get("content") for m in tool_msgs], ["slice_0", "slice_1", "slice_2", "slice_3"])
         self.assertEqual([m.get("tool_call_id") for m in tool_msgs], ["c_0", "c_1", "c_2", "c_3"])
