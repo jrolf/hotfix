@@ -173,7 +173,7 @@ class ResilientTimeoutLLM:
     not cancelled upstream. The worker thread keeps the non-streaming request open, the
     provider finishes generating, and the HARNESS TelemetryProxy records the full tokens.
     A streaming cancel does not stop generation on the pinned route either, and it hides
-    the tokens from the proxy, so V4a keeps the thread-timeout abort for honest costing.
+    the tokens from the proxy, so V4a keeps the thread-timeout abort for accurate costing.
     """
 
     def __init__(self, inner_llm, wall_timeout_s=180, max_retries=2, deadline_monotonic=None, max_tokens_field="max_tokens"):
@@ -647,6 +647,8 @@ def list_catalog_models(home_dir=None, config=None, cwd=None):
     - ``base_url``: the endpoint the model is served from
     - ``is_local``: True for local or LAN servers
     - ``api``: the wire protocol (see ``provider_api``)
+    - ``pinned_providers``: on OpenRouter, the upstream providers the catalog pins this model
+      to (``compat.openRouterRouting.only``, for example ``["z-ai/fp8"]``), else ``[]``
     """
     catalog = load_models_catalog(home_dir=home_dir, cwd=cwd)
     preferred = ("openrouter", "ai-server-01", "ai-server-mbp")
@@ -670,6 +672,14 @@ def list_catalog_models(home_dir=None, config=None, cwd=None):
                 assert_policy_safe_provider(provider_id, base_url=base_url, model_id=model_id, config=config)
             except ValueError:
                 continue
+            # Same compat layering as ``resolve_model_spec``: model keys override provider keys.
+            compat = dict(entry.get("compat") or {})
+            if isinstance(model.get("compat"), dict):
+                compat.update(model["compat"])
+            routing = compat.get("openRouterRouting") or {}
+            pinned = []
+            if _is_openrouter_route({"provider": provider_id, "base_url": base_url}) and isinstance(routing, dict):
+                pinned = [str(name) for name in routing.get("only") or []]
             items.append({
                 "provider": provider_id,
                 "provider_name": provider_name,
@@ -681,6 +691,7 @@ def list_catalog_models(home_dir=None, config=None, cwd=None):
                 "base_url": base_url,
                 "is_local": is_local,
                 "api": api,
+                "pinned_providers": pinned,
             })
     return items
 
@@ -871,6 +882,11 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
 NATIVE_APIS = ("anthropic-messages", "google-generative-ai", "openai-responses")
 
 
+def _is_openrouter_route(spec):
+    """True when ``spec`` is served by OpenRouter (the provider id or an openrouter.ai base URL)."""
+    return spec.get("provider") == "openrouter" or "openrouter.ai" in str(spec.get("base_url") or "")
+
+
 def _takes_effort_param(spec):
     """True when ``spec``'s route takes thinking as a ``reasoning={"effort": ...}`` wire param.
 
@@ -878,7 +894,7 @@ def _takes_effort_param(spec):
     into their own thinking fields), and OpenAI-compatible providers whose compat block
     says ``thinkingFormat: "reasoning-effort"`` (ThoughtFlow sends ``reasoning_effort``).
     """
-    if spec.get("provider") == "openrouter" or "openrouter.ai" in str(spec.get("base_url") or ""):
+    if _is_openrouter_route(spec):
         return True
     if spec.get("api") in NATIVE_APIS:
         return True
@@ -891,11 +907,25 @@ def default_call_params(spec):
 
     The output-token cap goes under ``compat.maxTokensField`` when the provider names one
     (current OpenAI models reject ``max_tokens`` and require ``max_completion_tokens``).
+    On OpenRouter, a catalog ``compat.openRouterRouting`` pin (for example
+    ``{"only": ["z-ai/fp8"], "allow_fallbacks": false}``) is sent as OpenRouter's
+    ``provider`` field, so the request is served by the provider the catalog names instead
+    of whichever upstream OpenRouter would otherwise pick.
+
+    Example::
+
+        >>> spec = {"provider": "openrouter", "max_tokens": 4096,
+        ...         "compat": {"openRouterRouting": {"only": ["z-ai/fp8"], "allow_fallbacks": False}}}
+        >>> default_call_params(spec)
+        {'max_tokens': 4096, 'provider': {'only': ['z-ai/fp8'], 'allow_fallbacks': False}}
     """
     compat = spec.get("compat") or {}
     max_field = str(compat.get("maxTokensField") or "max_tokens")
     params = {max_field: spec["max_tokens"]}
     params.update(spec.get("sampling_params") or {})
+    routing = compat.get("openRouterRouting")
+    if _is_openrouter_route(spec) and isinstance(routing, dict) and routing:
+        params["provider"] = dict(routing)
 
     thinking = spec.get("thinking") or "off"
     level_map = spec.get("thinking_level_map") or {}
@@ -999,17 +1029,18 @@ def build_llm(config, role=None, provider=None, model=None, thinking=None, casse
             request_timeout=sock_timeout,
         )
     elif spec["provider"] == "openrouter" and "openrouter.ai" in str(spec.get("base_url") or "https://openrouter.ai"):
+        # ThoughtFlow stores constructor keyword arguments as wire defaults, so the params
+        # are spread here and below. Passing ``default_params=params`` would nest them under
+        # a literal "default_params" body field that servers reject (OpenAI, HTTP 400) or
+        # silently ignore (OpenRouter), and with it max_tokens, sampling, thinking, and the
+        # provider pin.
         raw_llm = OpenRouterLLM(
             model=spec["model"],
             key=spec["api_key"],
-            default_params=params,
             request_timeout=sock_timeout,
+            **params,
         )
     else:
-        # ThoughtFlow stores constructor keyword arguments as wire defaults, so the params
-        # are spread here. Passing ``default_params=params`` would nest them under a literal
-        # "default_params" body field: OpenAI rejects that with HTTP 400 and lenient servers
-        # silently ignore it (and with it max_tokens, sampling, and thinking settings).
         raw_llm = OpenAICompatibleLLM(
             model=spec["model"],
             base_url=spec["base_url"],

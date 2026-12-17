@@ -1079,7 +1079,7 @@ class SteerCard(Vertical):
         Received
         <the strategist's side reply, streamed into a ProseBlock>
 
-    The faint status line walks the delivery honestly:
+    The faint status line walks the delivery in order:
     - ``Waiting for the agent``, or ``Delivered when scout, builder report back`` when
       specialists are running, from the moment the engine queues the steer;
     - ``Received`` once the strategist has the steer (``steering_applied``);
@@ -1186,7 +1186,7 @@ class ThoughtBlock(Vertical):
         self._buffer = ""
         self._collapsed = True
         self._started = time.monotonic()
-        # Seconds are measured to the last received delta, so the count freezes when
+        # Seconds are measured to the last received delta, so the count stops when
         # the thought ends instead of growing every time the header is repainted.
         self._last_delta = self._started
         self._mounted = False

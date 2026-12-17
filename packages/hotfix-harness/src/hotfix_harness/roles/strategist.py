@@ -32,6 +32,7 @@ from hotfix_harness.roles.handoffs import (
     rewrite_scratchpad,
     verify_recipe_from_test_command,
 )
+from hotfix_harness.speech import scrub
 from hotfix_harness.conversation.modes import (
     get_mode_spec,
     render_mode_notice,
@@ -2755,7 +2756,13 @@ class StrategistSession:
 
             ``extra`` (a dict) is merged into both the suspension's pending schema and the
             event, which is how a plan approval carries ``kind`` and ``plan_path``.
+            The question and the choices are speech, so a banned spelling never reaches
+            the card. A derivative such as ``honestly`` is caught with the base spelling.
             """
+            if self.profile == "interactive":
+                question = scrub(question)
+                if choices:
+                    choices = [scrub(choice) for choice in choices]
             schema = {"choices": list(choices)} if choices else {"type": "string"}
             schema.update(extra or {})
             self.memory.suspend(reason=question, pending=schema)
@@ -2841,6 +2848,10 @@ class StrategistSession:
                     handle.write(markdown)
 
             plan_title = str(title or "").strip() or "Untitled plan"
+            # The plan file and the card are what the person reads.
+            if self.profile == "interactive":
+                markdown = scrub(markdown)
+                plan_title = scrub(plan_title)
             if callable(self.emit_event):
                 plan_ev = {
                     "type": "hotfix_plan",
@@ -4099,6 +4110,9 @@ class StrategistSession:
             clean = []
             for step in list(steps or []):
                 label = " ".join(str(step or "").split())
+                # Chip labels are the whole sentence the person reads.
+                if self.profile == "interactive":
+                    label = scrub(label)
                 if label and label not in clean:
                     clean.append(label[:80])
             clean = clean[:3]

@@ -412,7 +412,7 @@ def _forge_row_for_version(hfx_home, version):
 
     The agent may type either the bare slug or the ``hotfix-<slug>`` id, so both spellings
     are matched. ``None`` means no such build exists yet; callers must not treat that as
-    "zero changes", because the honest error is a missing fork.
+    "zero changes", because the real error is a missing fork.
     """
     wanted = str(version or "").strip()
     if not wanted:

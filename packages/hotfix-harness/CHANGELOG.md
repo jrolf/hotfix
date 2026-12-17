@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Speech blacklist (`speech.py`)**: interactive Hop 0 text, steer replies, question cards, next-step chips, and saved plans are scanned before they are shown or stored. A banned spelling inside a longer token is still a hit. Fenced and inline code are copied through. Eval, thinking, and specialist lanes are not scanned.
 - **Native provider adapters (`native_chat.py`)**: `AnthropicChatLLM` (Messages API), `GeminiChatLLM` (`generateContent`), and `OpenAIResponsesLLM` (Responses API) implement ThoughtFlow's `chat()` contract, including streaming, tool calls, Stop, retryable errors, and usage pricing. Each keeps the provider's signed reasoning (thinking blocks, thought signatures, encrypted reasoning items) per tool-call id and replays it inside a tool loop. Claude 5.x uses adaptive thinking with a readable summary and falls back to budget thinking on a 400; Gemini uses `thinkingLevel` (3+) or `thinkingBudget` (2.x); OpenAI uses `reasoning.effort` with `store: false`.
 - **Direct cloud providers in the catalog**: `anthropic`, `google`, `openai`, and `deepseek`, with credential slots (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY` with a `GOOGLE_API_KEY` alias, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`). `build_llm` dispatches on the provider's `api` field.
 - **`SessionEngine.current_model()`**: one plain dict (provider, model, display name, provider name, base URL, `is_local`) that every client renders; `model_changed` events now carry it under `current`.
@@ -17,7 +18,9 @@
 - **`set_model` checks the resolved base URL**, so `allowed_local_ports` applies to a switch exactly as it does to the listing.
 - **Local probe reads `/health` after a 401**, so setup can say "needs an API key" or "running, no model loaded".
 - **`MMUAgent` requests ThoughtFlow's native tool-call protocol** for adapters that declare `speaks_native_chat`; the `auto` protocol only trusts the OpenAI-dialect services.
-- **`OpenAICompatibleLLM` receives wire defaults as keyword arguments** (`build_llm`), so `max_tokens`, sampling, and thinking settings reach custom and DeepSeek endpoints instead of being nested under a literal `default_params` field.
+- **OpenRouter and OpenAI-compatible clients receive wire defaults as keyword arguments** (`build_llm`). Before this, `default_params=params` nested them under a literal `default_params` body field: OpenAI rejected it, and OpenRouter silently ignored it, so on the OpenRouter route the output-token cap, sampling settings, and thinking effort never reached the model. They now apply on every route.
+- **OpenRouter provider pins are enforced**: a catalog model's `compat.openRouterRouting` (for example `{"only": ["primeintellect/fp8"], "allow_fallbacks": false}`) is sent as OpenRouter's `provider` field, so the request is served by the provider and quantization the catalog names. Before this, interactive Hotfix sessions never sent the pin and OpenRouter routed freely. `list_catalog_models` rows carry the pin as `pinned_providers`.
+- **Two stale pins re-pointed**: OpenRouter no longer serves `nvidia/nemotron-3-ultra-550b-a55b` on `coreweave/bf16` or `google/gemma-4-31b-it` on `venice/fp4`. They are now pinned to `deepinfra/fp4` and `coreweave/fp4`, with names and prices updated to match. The other twelve pins were checked live.
 
 ## [0.14.6] - 2026-12-15
 
@@ -41,7 +44,7 @@
 
 ### Changed
 
-- **Live steering and honest next-step chips**: interactive strategist sessions poll the steering queue while specialists or tools run and stream a side reply on the `steer` channel (`hotfix_steer_reply`), optionally recalling running specialists so the strategist can replan. `SessionEngine.declare_client_capabilities` gates `suggest_next_steps` so only chip-capable clients receive it, calling it alongside a reply ends the turn without a filler call, and `note_next_steps_shown` logs `hotfix_next_steps_shown`. `eval` profile and `HFX-V7A` generation are unchanged.
+- **Live steering and true next-step chips**: interactive strategist sessions poll the steering queue while specialists or tools run and stream a side reply on the `steer` channel (`hotfix_steer_reply`), optionally recalling running specialists so the strategist can replan. `SessionEngine.declare_client_capabilities` gates `suggest_next_steps` so only chip-capable clients receive it, calling it alongside a reply ends the turn without a filler call, and `note_next_steps_shown` logs `hotfix_next_steps_shown`. `eval` profile and `HFX-V7A` generation are unchanged.
 
 ## [0.14.2] - 2026-12-11
 

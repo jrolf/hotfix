@@ -456,7 +456,7 @@ def _resolve_workspace_path_unchecked(
         if allow_forge_write and forge_build_is_active(build_root):
             # Checked before the containment test because a build whose package is the running
             # one resolves through to the live tree, and "this is the running tree" is the
-            # honest answer there rather than a path error.
+            # direct answer there rather than a path error.
             raise ToolError(
                 "Write denied: forged build %r is the tree this process is running, so it is "
                 "read-only. A change to the running tree is a forge: fork a new version and edit "

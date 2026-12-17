@@ -1182,7 +1182,7 @@ class AcpDriver:
 class TaskDriver:
     """One one-shot harness invocation per message, with no memory between messages.
 
-    Deliberately honest: it forwards only the text typed for this message, and the
+    Deliberately plain: it forwards only the text typed for this message, and the
     UI labels the session "Task only".
     """
 

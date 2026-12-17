@@ -466,7 +466,7 @@ def build_demo_hour(rng, minutes, index):
         "demo-hour",
         index,
         ["coding"],
-        "Make demo.py show yesterday's slide without breaking the comment that freezes the function",
+        "Make demo.py show yesterday's slide without breaking the comment that stalls the function",
         minutes,
         "broken_kit",
         _persona(_stretch(brief), minutes),

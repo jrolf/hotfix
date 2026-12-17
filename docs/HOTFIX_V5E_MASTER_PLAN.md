@@ -37,7 +37,7 @@ F6. `verify_recipe_from_test_command` embedded the literal ladder token `verifie
 
 F7. A green critic accepted an over-edit. Witness: `sage_swev_004`, target tests 2/2 on both V5c and V5d, regressions 18/18 on V5c and 5/18 on V5d after a second hunk rewrote `named_estimators_`.
 
-F8 and F9 are keepers. Honest partial-then-repair (`sage_bcb_004`) stays. The V5c Docker scout and lease spine stays.
+F8 and F9 are keepers. True partial-then-repair (`sage_bcb_004`) stays. The V5c Docker scout and lease spine stays.
 
 ## 4. Design stance
 
@@ -45,7 +45,7 @@ Untrusted scout text is a hint until a path exists on disk and the command famil
 
 A Tier-1 defect whose text matches toolchain markers (`ImportError`, `ModuleNotFoundError`, `pluggy`, `docutils`, `pytest-xdist`, `command not found`) sets `verification_level` to `verifier_blocked` and emits `hotfix_verifier_blocked`. The repair loop already stops on that ladder value, so no debugger is dispatched.
 
-On Lane A, a first-round critic pass of `deterministic_only` with no behavioral probe and no passing executable check is downgraded to one repair hop. A later round may accept. This preserves the V5d win on honest `partial` verdicts and closes the false-green exit.
+On Lane A, a first-round critic pass of `deterministic_only` with no behavioral probe and no passing executable check is downgraded to one repair hop. A later round may accept. This preserves the V5d win on true `partial` verdicts and closes the false-green exit.
 
 Cosmetic spec notes do not set `has_behavioral_gap`. Behavioral notes still do.
 

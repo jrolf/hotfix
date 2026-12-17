@@ -180,7 +180,7 @@
         },
         {
           "id": "nvidia/nemotron-3-ultra-550b-a55b",
-          "name": "Nemotron 3 Ultra 550B (CoreWeave BF16)",
+          "name": "Nemotron 3 Ultra 550B (DeepInfra FP4)",
           "reasoning": true,
           "thinkingLevelMap": {
             "off": null
@@ -192,14 +192,14 @@
             "thinkingFormat": "openrouter",
             "openRouterRouting": {
               "only": [
-                "coreweave/bf16"
+                "deepinfra/fp4"
               ],
               "allow_fallbacks": false
             }
           },
           "cost": {
             "input": 0.5,
-            "output": 2.15,
+            "output": 2.2,
             "cacheRead": 0.1,
             "cacheWrite": 0
           },
@@ -348,7 +348,7 @@
         },
         {
           "id": "google/gemma-4-31b-it",
-          "name": "Gemma 4 31B Instruct (Venice FP4)",
+          "name": "Gemma 4 31B Instruct (CoreWeave FP4)",
           "reasoning": true,
           "thinkingLevelMap": {
             "off": null
@@ -360,14 +360,14 @@
             "thinkingFormat": "openrouter",
             "openRouterRouting": {
               "only": [
-                "venice/fp4"
+                "coreweave/fp4"
               ],
               "allow_fallbacks": false
             }
           },
           "cost": {
-            "input": 0.12,
-            "output": 0.36,
+            "input": 0.1,
+            "output": 0.34,
             "cacheRead": 0.05,
             "cacheWrite": 0
           },

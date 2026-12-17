@@ -17,6 +17,8 @@ Every model Hotfix runs is a `(provider, model id)` pair. The provider decides t
 
 The three native adapters live in `hotfix_harness/native_chat.py`. They translate the harness's OpenAI-shape messages and tools into each provider's own API and back, so the agent loop, Stop, retries, streaming, and usage pricing behave the same on every route. OpenAI uses the Responses API rather than chat completions because GPT-6 models refuse function tools on chat completions whenever reasoning is in play. Each adapter keeps the provider's signed reasoning (Anthropic thinking blocks, Gemini thought signatures, OpenAI encrypted reasoning items) and sends it back inside a tool loop, which those providers require for reasoning to continue across tool calls.
 
+OpenRouter catalog models carry a provider pin (`compat.openRouterRouting`, for example `{"only": ["primeintellect/fp8"], "allow_fallbacks": false}`). Hotfix sends it as OpenRouter's `provider` field, so the turn is served by exactly that provider and quantization or fails with OpenRouter's list of providers that do serve the model. The picker's Route column shows the pin, for example `OpenRouter (primeintellect/fp8)`. A model you add yourself on OpenRouter has no pin, and OpenRouter routes it freely.
+
 Any other OpenAI-compatible cloud (Z.ai, Groq, Together, a company gateway) is added as a custom endpoint: its provider id comes from the host (`api.z.ai` becomes `z-ai`) and its key slot from the id (`Z_AI_API_KEY`).
 
 ## Adding a model

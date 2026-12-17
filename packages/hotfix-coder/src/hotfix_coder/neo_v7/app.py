@@ -114,9 +114,11 @@ def _picker_route_label(item):
     """Short route name for a picker row: ``Local :8741`` for local servers, else the provider name.
 
     ``item`` is a ``list_catalog_models`` row (``provider``, ``provider_name``, ``base_url``,
-    ``is_local``). Example: ``{"provider": "anthropic", "provider_name": "Anthropic"}`` is
-    ``"Anthropic"``; ``{"is_local": True, "base_url": "http://localhost:8741/v1"}`` is
-    ``"Local :8741"``.
+    ``is_local``, ``pinned_providers``). Example: ``{"provider": "anthropic", "provider_name":
+    "Anthropic"}`` is ``"Anthropic"``; ``{"is_local": True, "base_url":
+    "http://localhost:8741/v1"}`` is ``"Local :8741"``. An OpenRouter row the catalog pins to
+    an upstream provider names it, ``"OpenRouter (z-ai/fp8)"``, because that pin decides who
+    actually serves the request.
     """
     if item.get("is_local"):
         base_url = str(item.get("base_url") or "")
@@ -124,7 +126,11 @@ def _picker_route_label(item):
         if ":" in base_url.split("//", 1)[-1]:
             port = base_url.split("//", 1)[-1].split("/", 1)[0].rsplit(":", 1)[-1]
         return "Local :%s" % port if port.isdigit() else "Local"
-    return str(item.get("provider_name") or item.get("provider") or "openrouter")
+    label = str(item.get("provider_name") or item.get("provider") or "openrouter")
+    pinned = item.get("pinned_providers") or []
+    if pinned:
+        label = "%s (%s)" % (label, ", ".join(pinned))
+    return label
 
 
 def _model_picker_row(item, live=False):
@@ -2604,7 +2610,7 @@ class NeoV7App(App):
         the live row's Stop link reads "Stopping..." at once, late turn content is dropped
         (``LATE_EVENT_KINDS``), and if the engine's own turn end has not arrived after
         ``STOP_WATCHDOG_S`` seconds the turn is closed locally as Stopped and the
-        composer is freed. The engine's late turn end is then ignored.
+        composer is cleared. The engine's late turn end is then ignored.
         """
         if self._engine is not None and self._engine.is_running():
             if self._stopping_tid is not None:
