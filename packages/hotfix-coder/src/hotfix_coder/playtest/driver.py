@@ -367,10 +367,15 @@ def action_went_nowhere(before, after, kind):
 async def settle(pilot, app, engine, timeout, seen=None):
     """Wait until the UI is ready for the next person action.
 
-    Returns ``question``, ``modal``, ``idle``, or ``timeout``. An idle engine
-    is given a short grace period so a question card posted at the end of the
-    turn is not missed. The grace is why this does not call ``wait_idle``,
-    which would block the Textual loop.
+    Returns ``question``, ``modal``, ``idle``, or ``timeout``. A turn that
+    ended on ``ask_user`` keeps the wait open until its card is on screen, so
+    a slow mount is never mistaken for an idle composer. Any other idle engine
+    gets a short grace for late repaints. This polls instead of calling
+    ``wait_idle``, which would block the Textual loop.
+
+    An action that leaves an answered card unchanged on screen waits out the
+    full timeout and returns ``timeout``; that only happens when the scenario
+    is already broken, and the dead-action check still records it.
 
     ``seen`` is the screen signature from before the action. A question card
     whose screen is still exactly that is the card the person just answered,
@@ -392,6 +397,11 @@ async def settle(pilot, app, engine, timeout, seen=None):
             return surface
         if engine.is_running():
             idle_since = None
+        elif _question_pending(engine):
+            # The turn ended on ask_user, so a card is on its way to the
+            # screen. Wait for it however long mounting takes instead of
+            # letting the idle grace below call the turn finished early.
+            idle_since = None
         else:
             if idle_since is None:
                 idle_since = time.monotonic()
@@ -405,6 +415,20 @@ async def settle(pilot, app, engine, timeout, seen=None):
                 return "idle"
         await pilot.pause(0.05)
     return "timeout"
+
+
+def _question_pending(engine):
+    """Return True when the last turn ended on an unanswered ``ask_user``.
+
+    The turn suspends the session memory and goes idle before the TUI mounts
+    the question card, so for that gap the engine looks finished while a card
+    is still coming. Engines without a suspendable memory never report one.
+    """
+    memory = getattr(getattr(engine, "session", None), "memory", None)
+    is_suspended = getattr(memory, "is_suspended", None)
+    if is_suspended is None:
+        return False
+    return bool(is_suspended())
 
 
 async def _wait_for_choices(pilot, app, deadline):
