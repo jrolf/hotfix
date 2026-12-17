@@ -2,6 +2,16 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Frozen generation folders (`generations/`, `ext/version_forge.py`, `scripts/snapshot_generation.py`)**: each scored generation keeps a full copy of its source and a `GENERATION.json` with the recorded `source_hash`. `read_generation_folder` verifies a folder and `forge_from_generation_folder` builds a side-by-side build from it, so old generations run without a rollback. `tests/test_generation_snapshots.py` holds every committed folder to its hash and to the no-private-paths rule.
+
+### Fixed
+
+- **`hotfix generation test` passes in a forged folder**: `ResolveLaunchBuildTests` used the forged folder as the installed package, and the Markdown scan walked the whole Hotfix home. Both now behave the same in a checkout and in a forged build.
+
 ## [0.15.0] - 2026-12-17
 
 ### Added

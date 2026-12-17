@@ -41,6 +41,10 @@ The rules that keep generations separate:
 - **The installed Hotfix decides what runs.** A process inside a folder never re-execs into another folder. Switching from inside one execs that folder's `bin/hotfix-home`, which drops the folder from `PYTHONPATH` and runs the installed Hotfix, which then launches the new pin. One folder never runs another folder's code.
 - **The pin governs `hotfix`, the interactive client.** The headless `hotfix-harness` entry point always runs the installed harness; eval runners pick a build explicitly through the forge.
 
+### Frozen folders for evals
+
+A branch moves, so a scored cell cannot be pinned to one. Every generation that is scored also has a frozen copy under [`generations/<id>`](../generations/README.md): the full `packages/` tree plus a `GENERATION.json` that records the version, identity, source commit, and `source_hash`. `forge_from_generation_folder` verifies a folder and builds the same side-by-side build from it on any machine, and `scripts/snapshot_generation.py` writes one from a branch or from an older build folder. The eval harness builds from these folders and never from the working tree, so a refresh rebuilds identical bytes and cannot swap in another generation's code.
+
 ### Keeping a generation branch current
 
 A generation branch absorbs `develop`; `develop` never absorbs a generation branch. Each branch has been brought onto the 0.14.x platform once, with the V7A restore (`a226864`) recorded as already applied so the merge keeps the branch's own harness changes:
