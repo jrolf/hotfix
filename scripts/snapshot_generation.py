@@ -54,7 +54,11 @@ PACKAGES = ("hotfix-harness", "hotfix-coder", "hotfix-studio")
 JUNK_NAMES = ("__pycache__", ".pytest_cache", ".DS_Store", "playtest-cache")
 
 # Spelled in pieces so this file does not trip its own check or the repo hygiene scan.
-FORBIDDEN_TEXT = ("/Users/" + "jar", "AI-" + "EMPIRE", "sk-or-" + "v1-")
+FORBIDDEN_TEXT = ("/Users/" + "jar", "AI-" + "EMPIRE")
+
+# A real OpenRouter key is "sk-or-v1-" plus a long hex run. Short placeholders such as
+# "sk-or-v1-test" are test fixtures (redaction tests use them) and are allowed.
+SECRET_KEY_PATTERN = re.compile(r"sk-or-" + r"v1-[0-9a-f]{32,}")
 SECRET_FILE_NAMES = (".env", "secrets.json")
 
 
@@ -136,6 +140,8 @@ def _scan_for_private_material(root):
             for token in FORBIDDEN_TEXT:
                 if token in text:
                     problems.append("%s contains %r" % (full.relative_to(root), token))
+            if SECRET_KEY_PATTERN.search(text):
+                problems.append("%s contains an API key" % full.relative_to(root))
     return problems
 
 

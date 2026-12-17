@@ -1,0 +1,58 @@
+/* Hotfix Studio - Slate and Warm Paper (dark default) */
+
+:root {
+  --canvas: #0f1117;
+  --chrome: #161b26;
+  --card: #131824;
+  --edge: #303a52;
+  --hairline: #242b3d;
+  --text: #e8e4dc;
+  --muted: #9aa3b8;
+  --accent: #c4a574;
+  --accent-soft: rgba(196, 165, 116, 0.18);
+  --user-blue: #5b8def;
+  --ok: #3ecf8e;
+  --warn: #e6b84d;
+  --bad: #f07178;
+  --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--canvas); color: var(--text); font-family: var(--sans); }
+.shell { display: flex; flex-direction: column; height: 100vh; }
+.topbar { display: flex; gap: 12px; align-items: center; padding: 8px 12px; background: var(--chrome); border-bottom: 1px solid var(--hairline); }
+.mono { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.grid {
+  display: grid;
+  grid-template-columns: 240px 1fr 380px;
+  grid-template-rows: 1fr 180px;
+  grid-template-areas:
+    "files editor dock"
+    "files terminal terminal";
+  flex: 1;
+  min-height: 0;
+}
+.panel { border-right: 1px solid var(--hairline); min-height: 0; overflow: auto; background: var(--card); }
+.files-panel { grid-area: files; padding: 8px; }
+.editor-panel { grid-area: editor; display: flex; flex-direction: column; padding: 8px; }
+.dock-panel { grid-area: dock; padding: 8px; border-right: none; }
+.terminal-panel { grid-area: terminal; padding: 8px; border-top: 1px solid var(--hairline); border-right: none; }
+h2 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+#file-tree { list-style: none; padding: 0; margin: 0; font-size: 12px; font-family: var(--mono); }
+#file-tree li { padding: 2px 0; cursor: pointer; }
+#file-tree li:hover { color: var(--accent); }
+#editor, #diff-view { flex: 1; width: 100%; background: #0c1018; color: var(--text); border: 1px solid var(--edge); font-family: var(--mono); font-size: 13px; padding: 8px; resize: none; }
+#diff-view { white-space: pre-wrap; overflow: auto; }
+.dock-tabs, .mode-row, .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.dock-tabs button, .mode-row button, .tabs button, .checkpoint-row button, .editor-actions button, #btn-send, #btn-arena-spawn {
+  background: var(--chrome); color: var(--text); border: 1px solid var(--edge); border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer;
+}
+.dock-tabs button.active, .mode-row button.active, .tabs button.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+select { width: 100%; margin-bottom: 6px; background: var(--chrome); color: var(--text); border: 1px solid var(--edge); padding: 4px; }
+.chat-log { height: 220px; overflow: auto; border: 1px solid var(--edge); padding: 8px; margin-bottom: 8px; font-size: 13px; background: #0c1018; }
+.question-card { border: 1px solid var(--warn); padding: 8px; margin-bottom: 8px; background: rgba(230, 184, 77, 0.08); }
+#terminal-log { height: 100px; overflow: auto; background: #0c1018; border: 1px solid var(--edge); font-family: var(--mono); font-size: 12px; padding: 6px; }
+#terminal-input { width: 100%; margin-top: 6px; background: var(--chrome); color: var(--text); border: 1px solid var(--edge); padding: 6px; font-family: var(--mono); }
+.dock-view pre { white-space: pre-wrap; font-family: var(--mono); font-size: 11px; }

@@ -1,0 +1,528 @@
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "ai-server-01": {
+      "name": "AI-SERVER-01 (MLX, this machine)",
+      "baseUrl": "http://localhost:8741/v1",
+      "api": "openai-completions",
+      "apiKey": "$AI_SERVER_API_KEY",
+      "compat": {
+        "supportsStore": false,
+        "supportsDeveloperRole": false,
+        "supportsStrictMode": false,
+        "supportsUsageInStreaming": true,
+        "maxTokensField": "max_tokens",
+        "thinkingFormat": "qwen-chat-template"
+      },
+      "models": [
+        {
+          "id": "default",
+          "name": "AI-SERVER-01 default (whatever MLX model is mounted)",
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "contextWindow": 32768,
+          "maxTokens": 4096,
+          "samplingParams": {
+            "temperature": 0.1,
+            "top_k": 50,
+            "repetition_penalty": 1.05
+          }
+        }
+      ]
+    },
+    "openrouter": {
+      "name": "OpenRouter (remote API)",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "api": "openai-completions",
+      "apiKey": "$OPENROUTER_API_KEY",
+      "models": [
+        {
+          "id": "z-ai/glm-5.3",
+          "name": "GLM-5.3 (Z.AI FP8)",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null
+          },
+          "input": [
+            "text"
+          ],
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "openRouterRouting": {
+              "only": [
+                "z-ai/fp8"
+              ],
+              "allow_fallbacks": false
+            }
+          },
+          "cost": {
+            "input": 1.4,
+            "output": 4.4,
+            "cacheRead": 0.26,
+            "cacheWrite": 0
+          },
+          "contextWindow": 1048576,
+          "maxTokens": 131072
+        },
+        {
+          "id": "qwen/qwen3.8-flash",
+          "name": "Qwen 3.8 Flash (Alibaba US-East-1)",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null
+          },
+          "input": [
+            "text"
+          ],
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "openRouterRouting": {
+              "only": [
+                "alibaba/us-east-1"
+              ],
+              "allow_fallbacks": false
+            }
+          },
+          "cost": {
+            "input": 0.15,
+            "output": 0.47,
+            "cacheRead": 0.016,
+            "cacheWrite": 0
+          },
+          "contextWindow": 1000000,
+          "maxTokens": 131072
+        },
+        {
+          "id": "deepseek/deepseek-v4.1-flash-1017",
+          "name": "DeepSeek V4.1 Flash 1017 (DeepInfra FP8)",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null
+          },
+          "input": [
+            "text"
+          ],
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "openRouterRouting": {
+              "only": [
+                "deepinfra/fp8"
+              ],
+              "allow_fallbacks": false
+            }
+          },
+          "cost": {
+            "input": 0.098,
+            "output": 0.294,
+            "cacheRead": 0.003,
+            "cacheWrite": 0
+          },
+          "contextWindow": 1048576,
+          "maxTokens": 393216
+        },
+        {
+          "id": "minimax/minimax-m3.1-flash",
+          "name": "MiniMax M3.1 Flash (Parasail FP8)",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null
+          },
+          "input": [
+            "text"
+          ],
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "openRouterRouting": {
+              "only": [
+                "parasail/fp8"
+              ],
+              "allow_fallbacks": false
+            }
+          },
+          "cost": {
+            "input": 0.15,
+            "output": 0.6,
+            "cacheRead": 0.015,
+            "cacheWrite": 0
+          },
+          "contextWindow": 1048576,
+          "maxTokens": 524288
+        },
+        {
+          "id": "xiaomi/mimo-v2.6-pro",
+          "name": "MiMo V2.6 Pro (Xiaomi FP8)",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null
+          },
+          "input": [
+            "text"
+          ],
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "openRouterRouting": {
+              "only": [
+                "xiaomi/fp8"
+              ],
+              "allow_fallbacks": false
+            }
+          },
+          "cost": {
+            "input": 0.435,
+            "output": 0.87,
+            "cacheRead": 0.004,
+            "cacheWrite": 0
+          },
+          "contextWindow": 1048576,
+          "maxTokens": 131072
+        },
+        {
+          "id": "nvidia/nemotron-3-ultra-550b-a55b",
+          "name": "Nemotron 3 Ultra 550B (CoreWeave BF16)",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null
+          },
+          "input": [
+            "text"
+          ],
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "openRouterRouting": {
+              "only": [
+                "coreweave/bf16"
+              ],
+              "allow_fallbacks": false
+            }
+          },
+          "cost": {
+            "input": 0.5,
+            "output": 2.15,
+            "cacheRead": 0.1,
+            "cacheWrite": 0
+          },
+          "contextWindow": 262144,
+          "maxTokens": 235929
+        },
+        {
+          "id": "amazon/ergo-1.0",
+          "name": "Amazon Ergo 1.0 (Amazon Bedrock Global)",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null
+          },
+          "input": [
+            "text"
+          ],
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "openRouterRouting": {
+              "only": [
+                "amazon-bedrock/global"
+              ],
+              "allow_fallbacks": false
+            }
+          },
+          "cost": {
+            "input": 1.0,
+            "output": 3.0,
+            "cacheRead": 0.03,
+            "cacheWrite": 0
+          },
+          "contextWindow": 1048568,
+          "maxTokens": 131072
+        },
+        {
+          "id": "openai/gpt-6.1-terra",
+          "name": "GPT-6.1 Terra (OpenAI)",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null
+          },
+          "input": [
+            "text"
+          ],
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "openRouterRouting": {
+              "only": [
+                "openai"
+              ],
+              "allow_fallbacks": false
+            }
+          },
+          "cost": {
+            "input": 1.0,
+            "output": 5.0,
+            "cacheRead": 0.05,
+            "cacheWrite": 1.25
+          },
+          "contextWindow": 1050000,
+          "maxTokens": 128000
+        },
+        {
+          "id": "anthropic/claude-sonnet-5.5",
+          "name": "Claude Sonnet 5.5 (Anthropic)",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null
+          },
+          "input": [
+            "text"
+          ],
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "openRouterRouting": {
+              "only": [
+                "anthropic"
+              ],
+              "allow_fallbacks": false
+            }
+          },
+          "cost": {
+            "input": 2.0,
+            "output": 10.0,
+            "cacheRead": 0.1,
+            "cacheWrite": 2.5
+          },
+          "contextWindow": 1000000,
+          "maxTokens": 128000
+        },
+        {
+          "id": "google/gemini-4-neon",
+          "name": "Gemini 4 Neon (Google Vertex Global)",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null
+          },
+          "input": [
+            "text"
+          ],
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "openRouterRouting": {
+              "only": [
+                "google-vertex/global"
+              ],
+              "allow_fallbacks": false
+            }
+          },
+          "cost": {
+            "input": 3.0,
+            "output": 15.0,
+            "cacheRead": 0.15,
+            "cacheWrite": 0.08
+          },
+          "contextWindow": 1048576,
+          "maxTokens": 943718
+        },
+        {
+          "id": "thinkingmachines/inkling-2-mini",
+          "name": "Inkling 2 Mini (Prime Intellect FP4)",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null
+          },
+          "input": [
+            "text"
+          ],
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "openRouterRouting": {
+              "only": [
+                "primeintellect/fp4"
+              ],
+              "allow_fallbacks": false
+            }
+          },
+          "cost": {
+            "input": 0.06,
+            "output": 0.24,
+            "cacheRead": 0.012,
+            "cacheWrite": 0
+          },
+          "contextWindow": 200000,
+          "maxTokens": 8192
+        },
+        {
+          "id": "google/gemma-4-31b-it",
+          "name": "Gemma 4 31B Instruct (Venice FP4)",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null
+          },
+          "input": [
+            "text"
+          ],
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "openRouterRouting": {
+              "only": [
+                "venice/fp4"
+              ],
+              "allow_fallbacks": false
+            }
+          },
+          "cost": {
+            "input": 0.12,
+            "output": 0.36,
+            "cacheRead": 0.05,
+            "cacheWrite": 0
+          },
+          "contextWindow": 200000,
+          "maxTokens": 8192
+        },
+        {
+          "id": "qwen/qwen3.8-27b",
+          "name": "Qwen 3.8 27B (Modal)",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null
+          },
+          "input": [
+            "text"
+          ],
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "openRouterRouting": {
+              "only": [
+                "modal"
+              ],
+              "allow_fallbacks": false
+            }
+          },
+          "cost": {
+            "input": 0.04,
+            "output": 2.3,
+            "cacheRead": 0.02,
+            "cacheWrite": 0
+          },
+          "contextWindow": 200000,
+          "maxTokens": 8192
+        },
+        {
+          "id": "qwen/qwen4-35b-a3b",
+          "name": "Qwen4 35B A3B (Prime Intellect FP8)",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": "none"
+          },
+          "input": [
+            "text"
+          ],
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "openRouterRouting": {
+              "only": [
+                "primeintellect/fp8"
+              ],
+              "allow_fallbacks": false
+            }
+          },
+          "cost": {
+            "input": 0.06,
+            "output": 0.36,
+            "cacheRead": 0.003,
+            "cacheWrite": 0
+          },
+          "contextWindow": 1048576,
+          "maxTokens": 65536
+        }
+      ]
+    },
+    "vllm": {
+      "name": "vLLM (localhost)",
+      "baseUrl": "http://localhost:8000/v1",
+      "api": "openai-completions",
+      "apiKey": "local",
+      "compat": {
+        "supportsStore": false,
+        "supportsDeveloperRole": false,
+        "supportsStrictMode": false,
+        "supportsUsageInStreaming": true,
+        "maxTokensField": "max_tokens",
+        "thinkingFormat": "qwen-chat-template"
+      },
+      "models": [
+        {
+          "id": "qwen4",
+          "name": "Qwen 4",
+          "reasoning": true,
+          "contextWindow": 32768,
+          "maxTokens": 8192
+        }
+      ]
+    },
+    "sglang": {
+      "name": "SGLang (localhost)",
+      "baseUrl": "http://localhost:30000/v1",
+      "api": "openai-completions",
+      "apiKey": "local",
+      "compat": {
+        "supportsStore": false,
+        "supportsDeveloperRole": false,
+        "supportsStrictMode": false,
+        "supportsUsageInStreaming": true,
+        "maxTokensField": "max_tokens",
+        "thinkingFormat": "qwen-chat-template"
+      },
+      "models": [
+        {
+          "id": "qwen3.8",
+          "name": "Qwen 3.8",
+          "reasoning": true,
+          "contextWindow": 32768,
+          "maxTokens": 8192
+        }
+      ]
+    },
+    "llamacpp": {
+      "name": "llama.cpp server",
+      "baseUrl": "http://localhost:8080/v1",
+      "api": "openai-completions",
+      "apiKey": "local",
+      "compat": {
+        "supportsStore": false,
+        "supportsDeveloperRole": false,
+        "supportsStrictMode": false,
+        "supportsUsageInStreaming": true,
+        "maxTokensField": "max_tokens",
+        "thinkingFormat": "qwen-chat-template"
+      },
+      "models": [
+        {
+          "id": "local",
+          "name": "Local model",
+          "reasoning": true,
+          "contextWindow": 32768,
+          "maxTokens": 4096
+        }
+      ]
+    },
+    "ollama": {
+      "name": "Ollama",
+      "baseUrl": "http://localhost:11434/v1",
+      "api": "openai-completions",
+      "apiKey": "local",
+      "compat": {
+        "supportsStore": false,
+        "supportsDeveloperRole": false,
+        "supportsStrictMode": false,
+        "supportsUsageInStreaming": true,
+        "maxTokensField": "max_tokens",
+        "thinkingFormat": "qwen-chat-template"
+      },
+      "models": [
+        {
+          "id": "qwen2.5-coder",
+          "name": "Qwen coder",
+          "reasoning": false,
+          "contextWindow": 32768,
+          "maxTokens": 4096
+        }
+      ]
+    }
+  }
+}
