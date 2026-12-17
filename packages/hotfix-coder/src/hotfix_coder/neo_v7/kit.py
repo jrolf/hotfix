@@ -1099,6 +1099,25 @@ class OptionPickerModal(CenteredModal):
             self.dismiss(None)
 
 
+def _harness_summary():
+    """Return the Settings line for the harness: running generation, plus the pin when it differs.
+
+    Example: ``HFX-V7A`` or ``HFX-V7A (pinned: hfx-v7b)``. The pin is what the
+    next plain ``hotfix`` launch runs, so the two differ right after a pick that
+    only takes effect on restart, or when another window changed the pin.
+    """
+    try:
+        from hotfix_harness import HARNESS_GENERATION, HARNESS_ID
+        from hotfix_harness.generations import current_pin
+
+        pinned = current_pin()
+    except Exception:
+        return "-"
+    if pinned == HARNESS_ID:
+        return HARNESS_GENERATION
+    return "%s (%s: %s)" % (HARNESS_GENERATION, t("pinned"), pinned)
+
+
 class TablePickerModal(CenteredModal):
     """Keyboard-first multi-column picker with filter ``Input`` and ``DataTable``.
 
@@ -1385,12 +1404,14 @@ class SettingsModal(CenteredModal):
         tbl.add_row(t("Model route"), route)
         tbl.add_row(t("Mode"), get_mode_spec(self._state["mode"])["label"])
         tbl.add_row(t("Thinking depth"), self._state["thinking"])
+        tbl.add_row(t("Harness"), _harness_summary())
         acts = self.query_one("#set-model-actions", OptionList)
         acts.clear_options()
         acts.add_option(Option(t("Switch model..."), id="open_model"))
         acts.add_option(Option(t("Add a model..."), id="add_model"))
         acts.add_option(Option(t("Switch mode..."), id="open_mode"))
         acts.add_option(Option(t("Switch thinking depth..."), id="open_think"))
+        acts.add_option(Option(t("Switch harness..."), id="open_harness"))
 
     def _populate_keys(self):
         """Fill Keys table from real ``describe_credentials`` status."""

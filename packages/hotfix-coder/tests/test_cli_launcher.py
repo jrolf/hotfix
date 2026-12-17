@@ -62,11 +62,11 @@ class LaunchBuildRedirectTests(unittest.TestCase):
     """``exec_launch_build`` execs a side-by-side generation, warns on a stale pin, fails a bad flag."""
 
     def _resolve(self, build=None, error=""):
-        """Patch the forge's launch decision to return ``build`` / ``error``."""
-        from hotfix_harness.ext import version_forge
+        """Patch the launch decision to return ``build`` / ``error``."""
+        from hotfix_harness import generations
 
-        choice = {"build": build, "id": "hotfix-v7b", "error": error}
-        return mock.patch.object(version_forge, "resolve_launch_build", return_value=choice)
+        choice = {"build": build, "id": "hfx-v7b", "error": error}
+        return mock.patch.object(generations, "resolve_launch_build", return_value=choice)
 
     def test_target_build_receives_the_original_args_without_the_flag(self):
         build = {"id": "hotfix-v7b", "bin": "/forge/hotfix-v7b/bin/hotfix"}

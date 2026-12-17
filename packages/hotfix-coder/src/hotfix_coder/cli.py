@@ -129,21 +129,21 @@ def exec_launch_build(requested, launch_args):
     ``requested`` is the ``--harness`` value (empty when absent, so the
     ``default_harness`` pin decides) and ``launch_args`` is this launch's
     original argv, forwarded unchanged apart from ``--harness``. The rules
-    live in ``version_forge.resolve_launch_build``; this function only acts.
+    live in ``generations.resolve_launch_build``; this function only acts.
 
     Returns ``None`` to keep running the built-in harness, or an exit code when
     an explicit ``--harness`` cannot be honored. A pin that cannot be honored
     only warns: a stale or broken pin must never lock a person out of Hotfix.
     On success it never returns, because ``os.execv`` replaces this process.
     """
-    from hotfix_harness.ext.version_forge import resolve_launch_build
+    from hotfix_harness.generations import resolve_launch_build
 
     choice = resolve_launch_build(requested or "")
     if choice["error"]:
         if requested:
             sys.stderr.write("hotfix: %s\n" % choice["error"])
             return 2
-        sys.stderr.write("hotfix: %s Starting the built-in harness.\n" % choice["error"])
+        sys.stderr.write("hotfix: %s Starting the default harness.\n" % choice["error"])
         return None
     build = choice["build"]
     if build is None:

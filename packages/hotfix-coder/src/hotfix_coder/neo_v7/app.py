@@ -1401,6 +1401,11 @@ class NeoV7App(App):
         if text.lower() == "/new":
             self._new_session()
             return
+        # Bare ``/harness`` opens the picker; ``/harness <id>`` still goes to the
+        # engine, which pins and switches the same way the picker does.
+        if text.lower() == "/harness" and self._engine is not None and hasattr(self._engine, "switch_harness"):
+            self.open_harness_modal()
+            return
 
         if text.startswith("/") and self._engine is not None and hasattr(self._engine, "handle_slash"):
             try:
@@ -2390,6 +2395,73 @@ class NeoV7App(App):
             self._on_onboarding_done,
         )
 
+    def open_harness_modal(self):
+        """Open the Harness picker: every generation and local build, pinned and running marked.
+
+        Rows come from ``list_tfc_harnesses`` (the registry's generations, default
+        first, then locally forged builds), the same list ``/harness`` prints and the
+        classic picker shows. Enter pins the choice through ``engine.switch_harness``,
+        so it is also what the next plain ``hotfix`` launch runs. When the choice is
+        not the harness running now, the engine saves the session and emits
+        ``harness_switch``; this app exits and the launcher resumes the conversation
+        in the chosen harness. Choosing the running harness only moves the pin.
+        """
+        from hotfix_harness.config import list_tfc_harnesses
+        from hotfix_harness.generations import current_pin
+
+        home_dir = getattr(getattr(self._engine, "session", None), "home_dir", None)
+        try:
+            builds = list_tfc_harnesses(home_dir=home_dir)
+            pinned = current_pin(home_dir=home_dir)
+        except Exception as exc:
+            self.notify(str(exc), severity="error")
+            return
+        rows = []
+        running_id = None
+        for build in builds:
+            if build.get("active"):
+                running_id = build["id"]
+            marks = []
+            if build.get("active"):
+                marks.append(t("running"))
+            if build["id"] == pinned:
+                marks.append(t("pinned"))
+            if build.get("status"):
+                status = build["status"]
+            else:
+                status = "verified" if build.get("verified") else "untested"
+            rows.append({
+                "id": build["id"],
+                "cells": [
+                    build.get("generation") or build["id"],
+                    status,
+                    build.get("version") or "-",
+                    ", ".join(marks),
+                ],
+            })
+
+        def _on_pick(row):
+            try:
+                result = self._engine.switch_harness(row["id"])
+            except (ValueError, RuntimeError) as exc:
+                self.notify(str(exc), severity="error")
+                return
+            # A real switch arrives as ``harness_switch`` and exits the app.
+            if not result.get("switched"):
+                self.notify(t("Next launch: %(id)s", id=result["id"]))
+
+        self.push_screen(
+            TablePickerModal(
+                t("Select Harness"),
+                [t("Harness"), t("Status"), t("Version"), t("Current")],
+                rows,
+                active_id=running_id,
+                on_select=_on_pick,
+                motion=self._settings["motion"],
+                cursor_id=pinned if pinned in set(row["id"] for row in rows) else None,
+            )
+        )
+
     def open_think_modal(self):
         """Open the keyboard-navigable Thinking depth picker."""
         items = [
@@ -2426,6 +2498,8 @@ class NeoV7App(App):
                 self.open_mode_modal()
             elif action == "open_think":
                 self.open_think_modal()
+            elif action == "open_harness":
+                self.open_harness_modal()
             elif action in ("replay_onboarding", "add_model"):
                 self.open_add_connection()
             elif action == "edit_credential":

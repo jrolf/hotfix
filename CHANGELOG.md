@@ -2,11 +2,17 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
-## [Unreleased]
+## [0.15.0] - 2026-12-17
 
 ### Added
 
-- **Harness generations run side by side**: `hotfix generation forge hfx-v7b` builds a parked generation from its branch into its own folder under `~/.hotfix/versions`, `hotfix generation test` verifies it, and `hotfix --harness hfx-v7b` (one launch) or `hotfix generation use hfx-v7b` (the pin) runs it. The built-in `HFX-V7A` install is never modified and stays the default. See [Harness generations](docs/README.md#harness-generations).
+- **Every release ships every harness generation, with one pinned**: PyPI installs now carry V7A (the default), V7B, and V7C. `default_harness` holds a generation id, and a plain `hotfix` runs it. New installs and upgrades run `HFX-V7A` unless someone chose another, and an explicit choice survives upgrades. V7B and V7C run from their own folders, unpacked from bundles that the release built and tested from their branches, so they can be evaluated against V7A on equal terms. See [Harness generations](docs/README.md#harness-generations).
+- **Harness picker in Neo V7 (`hotfix-coder`)**: bare `/harness` or Settings > Model > Switch harness... lists every generation with the running one and the pin marked. Choosing one pins it for the next launch and, when it differs, resumes the conversation in it right away.
+- **`hotfix generation [list | use | forge | test]` and `hotfix --harness <hfx-id>`**: list and pin generations from the shell, launch one once without changing the pin, or build and test a generation from a git branch (how a new V7D starts).
+
+### Fixed
+
+- **Trace lookup no longer guesses (`hotfix-harness`)**: `lookup_trace` with a short prefix that matched more than one event id returned whichever came first. It now prefers an exact match, then a case-sensitive prefix, and reports every candidate when the prefix is ambiguous. The flaky test behind it is deterministic.
 
 ## [0.14.7] - 2026-12-16
 

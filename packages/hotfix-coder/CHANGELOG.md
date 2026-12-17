@@ -1,10 +1,12 @@
 # Changelog (`hotfix-coder`)
 
-## [Unreleased]
+## [0.15.0] - 2026-12-17
 
 ### Added
 
-- **`hotfix --harness <hfx-id>` and pinned generations at startup (`cli.py`)**: a session launch execs a verified side-by-side harness generation when `--harness` names one or the `default_harness` pin does, forwarding the original arguments. An explicit `--harness` that cannot run exits with an error; a stale pin warns and starts the built-in harness. Setup, doctor, update, and management commands (including `hotfix generation`) always run in the built-in install, and `--version` reports the generation that would run.
+- **Harness picker (`neo_v7`)**: bare `/harness` and Settings > Model > Switch harness... open a table of every generation and local build (Harness, Status, Version, Current) with the running harness and the pin marked. Enter pins the row through `switch_harness`; a different harness resumes the conversation in it at once. Settings shows the running generation and the pin when they differ. New strings are translated in all six catalogs.
+- **Generation bundles ship in the wheel (`hotfix_coder/generations/`)**: `scripts/release.py` writes one tested bundle per non-default generation, included through hatch `artifacts`.
+- **`hotfix --harness <hfx-id>` and pinned generations at startup (`cli.py`)**: a session launch execs the pinned generation (or the one `--harness` names) from its folder, forwarding the original arguments. An explicit `--harness` that cannot run exits with an error; a stale pin warns and starts the default. Setup, doctor, update, and management commands (including `hotfix generation`) always run in the installed Hotfix.
 
 ## [0.14.7] - 2026-12-16
 

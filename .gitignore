@@ -13,3 +13,5 @@ packages/hotfix-coder/playtests/generated/
 *.pyc
 .notes/
 packages/hotfix-coder/playtest-cache/
+# Harness generation bundles, built by scripts/release.py for each release.
+packages/hotfix-coder/src/hotfix_coder/generations/*.tar.gz

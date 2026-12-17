@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hotfix-coder"
-version = "0.14.7"
+version = "0.15.0"
 description = "Terminal coding agent, Slate & Warm Paper Textual TUI, and Rich REPL powered by hotfix-harness."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -39,15 +39,15 @@ classifiers = [
     "Topic :: Terminals",
 ]
 dependencies = [
-    "hotfix-harness>=0.14.7",
-    "hotfix-studio>=0.14.7",
+    "hotfix-harness>=0.15.0",
+    "hotfix-studio>=0.15.0",
     "textual>=0.85",
     "rich>=13.7",
     "tzdata>=2024.1",
 ]
 
 [project.optional-dependencies]
-studio = ["hotfix-studio>=0.14.7"]
+studio = ["hotfix-studio>=0.15.0"]
 
 [project.urls]
 Homepage = "https://hotfixcoder.com"
@@ -63,6 +63,9 @@ hfx = "hotfix_coder.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/hotfix_coder"]
+# Generation bundles are built by scripts/release.py and gitignored, so they
+# must be named as artifacts or hatch would leave them out.
+artifacts = ["src/hotfix_coder/generations/*.tar.gz"]
 
 [tool.hatch.build.targets.sdist]
 include = [
@@ -78,3 +81,4 @@ include = [
 exclude = [
     "/playtests/generated",
 ]
+artifacts = ["src/hotfix_coder/generations/*.tar.gz"]
