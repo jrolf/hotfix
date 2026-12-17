@@ -39,3 +39,7 @@ python3 scripts/snapshot_generation.py hfx-v7a --from-folder ~/.hotfix/versions/
 ```
 
 The eval resolver in `sage-bench` builds a runnable side-by-side folder from here with `forge_from_generation_folder(generations/<id>)`. The same call works by hand from a Python shell to run an old generation.
+
+## ThoughtFlow Coder generations
+
+`generations/tfc-v4c/` is the frozen ThoughtFlow Coder V4c (`0.4.2a0`, commit `19785c0`). It is not a Hotfix tree: the package is `tfc/` (plus `tests/` and `pyproject.toml`), it needs only `thoughtflow` and `numpy`, and evals run it directly with `PYTHONPATH=generations/tfc-v4c`. `source_hash` is the hash of `tfc/` under the same rule Hotfix trees use. Write one with `python3 scripts/snapshot_generation.py tfc-v4c --tfc-from <project tree>`; absolute home paths in docstrings are rewritten to `/home/user` and the change is noted in `GENERATION.json`.
