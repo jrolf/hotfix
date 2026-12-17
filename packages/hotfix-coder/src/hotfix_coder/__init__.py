@@ -1,3 +1,3 @@
 """Hotfix terminal client (`hotfix-coder`)."""
 
-__version__ = "0.14.7"
+__version__ = "0.15.0"

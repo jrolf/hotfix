@@ -1,20 +1,22 @@
 # Changelog (`hotfix-harness`)
 
-## [Unreleased]
+## [0.15.0] - 2026-12-17
 
 ### Added
 
-- **Side-by-side harness generations (`ext/version_forge.py`)**: `forge_generation(generation_id, ref)` builds a generation's whole `packages/` tree at a git ref into `~/.hotfix/versions/hotfix-<gen>` and refuses a tree whose `HARNESS_ID` does not match the name. `resolve_launch_build` decides whether a fresh launch execs a verified forged build or stays on the built-in harness; a forged process never redirects. `fork_harness_version(checkout_root=...)` takes harness, coder, studio, and tests from one tree, and every manifest and `list_forged_versions` row records the tree's own `generation`.
-- **`hotfix generation [list | forge | test | use]`** (`session_factory.py`): the CLI over the forge for harness generations. `MANAGEMENT_SUBCOMMANDS` is now one tuple shared by `hotfix` and `hotfix-harness`.
+- **`hotfix_harness/generations.py` and `data/generations.json`**: the generation registry (V7A default, V7B and V7C experimental) and everything that decides which generation runs. `save_harness_pin` is the only writer of `default_harness`; `current_pin`, `list_generations`, `format_harness_listing`, `ensure_generation_folder` (unpack this release's bundle on first use or after an upgrade, keep a folder forged from git), `materialize_generation`, `home_launcher`, and `resolve_launch_build` (moved here from the forge).
+- **Side-by-side harness generations (`ext/version_forge.py`)**: `forge_generation(generation_id, ref)` builds a generation's whole `packages/` tree at a git ref into `~/.hotfix/versions/hotfix-<gen>` and refuses a tree whose `HARNESS_ID` does not match. `fork_harness_version(checkout_root=..., manifest_extra=...)` takes harness, coder, studio, and tests from one tree. Every folder gets a `bin/hotfix-home` launcher that returns to the installed Hotfix, and `list_forged_versions` rows report `parent_version` and `release`.
+- **`hotfix generation [list | use | forge | test]`** (`session_factory.py`). `MANAGEMENT_SUBCOMMANDS` is one tuple shared by `hotfix` and `hotfix-harness`.
 
 ### Changed
 
-- **`normalize_harness_id`**: any `hfx-<gen>` other than the built-in `HARNESS_ID` resolves to the forged folder `hotfix-<gen>` (it used to become a legacy `tfc-` id). The built-in name is read from `HARNESS_ID` instead of a literal.
-- **`/harness` lists each build's generation** beside its version.
+- **Generation ids are absolute (`config.normalize_harness_id`)**: `hfx-v7b` means V7B in every tree, and `latest`, `hotfix`, `default`, `hfx`, and an empty value all mean the default generation (`hfx-v7a`). A registered generation's folder id (`hotfix-v7b`) names that generation. This is what lets a session inside V7B switch back to V7A.
+- **`SessionEngine.switch_harness` pins first, then switches**: from the installed Hotfix it execs the generation's folder; from inside a folder it execs that folder's `bin/hotfix-home`, so the installed Hotfix launches the new pin. `list_tfc_harnesses` lists generations first, then local forged builds, then legacy builds, and `/harness` prints the shared table with the pin and the running harness marked.
+- **The identity block lists only builds on disk**: a generation the release ships but has not unpacked is not reported as "on disk".
 
 ### Fixed
 
-- **`test_harness_version` no longer passes `HOTFIX_HOME` or `TFC_HOME` to the forged unit tests**, which build their own throwaway homes and failed when an override was inherited.
+- **`find_trace` refuses an ambiguous prefix**: exact match first, then case-insensitive, then a unique case-sensitive prefix, then a unique case-insensitive prefix. More than one hit on a rung returns `ambiguous` with every candidate instead of the first event.
 
 ## [0.14.7] - 2026-12-16
 
