@@ -748,6 +748,7 @@ class SessionEngine:
         """
         from hotfix_harness import HARNESS_ID
         from hotfix_harness.generations import (
+            default_generation_id,
             ensure_generation_folder,
             home_launcher,
             list_generations,
@@ -766,6 +767,11 @@ class SessionEngine:
                 target = {"id": wanted, "bin": "", "pythonpath": "", "active": True}
             elif home_launcher():
                 target = {"id": wanted, "bin": home_launcher(), "pythonpath": "", "active": False}
+            elif wanted == default_generation_id():
+                # A generation branch checkout run directly (not from a folder) is
+                # itself the install, so there is no separate default to exec;
+                # the pin moves and the installed Hotfix honors it next launch.
+                target = {"id": wanted, "bin": "", "pythonpath": "", "active": True}
             else:
                 folder = ensure_generation_folder(wanted, home_dir=home_dir)
                 if not folder.get("ok"):

@@ -15,7 +15,20 @@ from unittest import mock
 from tests.test_v4b_conversation import CONVERSATION_SCRIPT, PLAN_SCRIPT, ScriptedConversationLLM, _make_repo, _make_session
 from hotfix_harness.session_factory import switch_argv
 from hotfix_harness.config import list_tfc_harnesses, normalize_harness_id
-from hotfix_harness.generations import default_generation_id
+from hotfix_harness import HARNESS_ID
+from hotfix_harness.generations import default_generation_id, load_registry
+
+
+def _other_generation():
+    """Return a registered generation that is neither running nor the default.
+
+    The suite also runs inside each generation's own tree (the release gate
+    tests every branch), so the target cannot be a fixed id like ``hfx-v7b``.
+    """
+    for row in load_registry()["generations"]:
+        if row["id"] not in (HARNESS_ID, default_generation_id()):
+            return row["id"]
+    return "hfx-v7z"
 from hotfix_harness.conversation import SessionEngine
 from hotfix_harness.sovereignty.credentials import (
     clear_credential,
@@ -116,23 +129,27 @@ class EngineSwitchTests(unittest.TestCase):
         events = []
         engine.add_listener(events.append)
 
-        result = self._switch_with(engine, "HFX-V7B")
+        target = _other_generation()
+
+        result = self._switch_with(engine, target.upper())
 
         self.assertTrue(result["switched"])
-        self.assertEqual(engine.pending_switch["id"], "hfx-v7b")
+        self.assertEqual(engine.pending_switch["id"], target)
         self.assertEqual(engine.pending_switch["bin"], "/gen/bin/hotfix")
         self.assertEqual(engine.pending_switch["session_id"], engine.session.session_id)
-        self.assertEqual(self._settings()["default_harness"], "hfx-v7b")
+        self.assertEqual(self._settings()["default_harness"], target)
         self.assertEqual([e["type"] for e in events if e["type"] == "harness_switch"], ["harness_switch"])
         self.assertTrue(engine.list_sessions(), "the conversation must be saved so the target can resume it")
 
     def test_switch_from_inside_a_folder_goes_through_the_installed_hotfix(self):
         engine = self._engine()
 
-        self._switch_with(engine, "hfx-v7b", home_bin="/v7c/bin/hotfix-home")
+        target = _other_generation()
 
-        self.assertEqual(engine.pending_switch["bin"], "/v7c/bin/hotfix-home")
-        self.assertEqual(self._settings()["default_harness"], "hfx-v7b")
+        self._switch_with(engine, target, home_bin="/folder/bin/hotfix-home")
+
+        self.assertEqual(engine.pending_switch["bin"], "/folder/bin/hotfix-home")
+        self.assertEqual(self._settings()["default_harness"], target)
 
     def test_slash_command_lists_switches_and_rejects_unknown_builds(self):
         engine = self._engine()
