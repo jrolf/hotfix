@@ -210,9 +210,10 @@ def build_generation_bundles(root, version_str, python_bin, run_tests=True):
             tree = Path(tmp) / "tree"
             tree.mkdir()
             archive = Path(tmp) / "tree.tar"
-            # The whole ``packages`` tree, so all three suites can run; the
-            # bundle itself packs only ``BUNDLE_MEMBERS``.
-            _git(root, "archive", "--format=tar", "-o", str(archive), commit, "packages")
+            # The whole commit, because the suites read files outside
+            # ``packages`` (``site/install.sh``, playtest images); the bundle
+            # itself packs only ``BUNDLE_MEMBERS``.
+            _git(root, "archive", "--format=tar", "-o", str(archive), commit)
             with tarfile.open(archive) as tar:
                 tar.extractall(tree, filter="data")
 
