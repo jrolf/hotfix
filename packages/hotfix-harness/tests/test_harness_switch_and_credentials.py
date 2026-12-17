@@ -10,10 +10,12 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from tests.test_v4b_conversation import CONVERSATION_SCRIPT, PLAN_SCRIPT, ScriptedConversationLLM, _make_repo, _make_session
 from hotfix_harness.session_factory import switch_argv
 from hotfix_harness.config import list_tfc_harnesses, normalize_harness_id
+from hotfix_harness.generations import default_generation_id
 from hotfix_harness.conversation import SessionEngine
 from hotfix_harness.sovereignty.credentials import (
     clear_credential,
@@ -57,8 +59,8 @@ class HarnessDiscoveryTests(unittest.TestCase):
         self.assertEqual(normalize_harness_id("V4c"), "tfc-v4c")
         self.assertEqual(normalize_harness_id("tf-coder-v4b"), "tfc-v4b")
         self.assertEqual(normalize_harness_id("tfc-v4b"), "tfc-v4b")
-        self.assertEqual(normalize_harness_id(""), "latest")
-        self.assertEqual(normalize_harness_id("LATEST"), "latest")
+        self.assertEqual(normalize_harness_id(""), default_generation_id())
+        self.assertEqual(normalize_harness_id("LATEST"), default_generation_id())
 
     def test_switch_argv_resumes_only_a_saved_session(self):
         pending = {"bin": "/x/bin/hotfix", "session_id": "s1", "mode": "plan"}
@@ -97,29 +99,47 @@ class EngineSwitchTests(unittest.TestCase):
         with open(os.path.join(self._home.name, "settings.json"), "r", encoding="utf-8") as handle:
             return json.load(handle)
 
-    def test_switch_saves_session_pins_build_and_emits_event(self):
-        others = [row for row in list_tfc_harnesses() if not row["active"]]
-        if not others:
-            self.skipTest("only one conversational build is installed")
+    def _switch_with(self, engine, name, folder_bin="/gen/bin/hotfix", home_bin=""):
+        """Switch ``engine`` to ``name`` with the generation folder and home launcher stubbed.
+
+        ``home_bin`` non-empty stands in for a session running inside a
+        generation folder, whose way out is that folder's ``bin/hotfix-home``.
+        """
+        row = {"id": "hotfix-v7b", "bin": folder_bin, "pythonpath": "/gen/src"}
+        with mock.patch("hotfix_harness.generations.ensure_generation_folder", return_value={"ok": True, "row": row}), \
+                mock.patch("hotfix_harness.generations.home_launcher", return_value=home_bin):
+            return engine.switch_harness(name)
+
+    def test_switch_saves_session_pins_generation_and_emits_event(self):
         engine = self._engine()
         engine.run_turn_sync("What does calc.py do?")
         events = []
         engine.add_listener(events.append)
 
-        result = engine.switch_harness(others[0]["version"])
+        result = self._switch_with(engine, "HFX-V7B")
 
         self.assertTrue(result["switched"])
-        self.assertEqual(engine.pending_switch["id"], others[0]["id"])
+        self.assertEqual(engine.pending_switch["id"], "hfx-v7b")
+        self.assertEqual(engine.pending_switch["bin"], "/gen/bin/hotfix")
         self.assertEqual(engine.pending_switch["session_id"], engine.session.session_id)
-        self.assertEqual(self._settings()["default_harness"], others[0]["id"])
+        self.assertEqual(self._settings()["default_harness"], "hfx-v7b")
         self.assertEqual([e["type"] for e in events if e["type"] == "harness_switch"], ["harness_switch"])
         self.assertTrue(engine.list_sessions(), "the conversation must be saved so the target can resume it")
+
+    def test_switch_from_inside_a_folder_goes_through_the_installed_hotfix(self):
+        engine = self._engine()
+
+        self._switch_with(engine, "hfx-v7b", home_bin="/v7c/bin/hotfix-home")
+
+        self.assertEqual(engine.pending_switch["bin"], "/v7c/bin/hotfix-home")
+        self.assertEqual(self._settings()["default_harness"], "hfx-v7b")
 
     def test_slash_command_lists_switches_and_rejects_unknown_builds(self):
         engine = self._engine()
         listing = engine.handle_slash("/harness")["output"]
         self.assertIn("*", listing)
         self.assertIn("Unknown", engine.handle_slash("/harness v99z")["output"].replace("Could not switch: ", ""))
+        self.assertIn("Unknown", engine.handle_slash("/harness hfx-v99")["output"])
         self.assertIsNone(engine.pending_switch)
 
     def test_switching_to_the_running_build_is_a_noop_that_still_pins_it(self):
@@ -132,10 +152,10 @@ class EngineSwitchTests(unittest.TestCase):
         self.assertIsNone(engine.pending_switch)
         self.assertEqual(self._settings()["default_harness"], active[0]["id"])
 
-    def test_latest_clears_the_pin(self):
+    def test_latest_pins_the_default_generation(self):
         engine = self._engine()
         engine.switch_harness("latest")
-        self.assertEqual(self._settings()["default_harness"], "latest")
+        self.assertEqual(self._settings()["default_harness"], default_generation_id())
 
 
 class CredentialTests(unittest.TestCase):

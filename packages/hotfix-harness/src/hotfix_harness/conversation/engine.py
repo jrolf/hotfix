@@ -723,40 +723,67 @@ class SessionEngine:
         return target
 
     def switch_harness(self, name):
-        """Choose another conversational TFC build to continue this conversation in.
+        """Pin another harness and continue this conversation in it.
 
-        Saves the session, persists ``default_harness`` so the global ``tfc`` launcher keeps
-        the choice, records ``pending_switch`` (``{id, bin, session_id, mode}``), and emits
-        ``harness_switch``. The client then exits and ``tfc.__main__`` execs the target's
-        launcher with ``--resume``; the conversation, mode, model, theme, and credentials all
-        live in shared ``~/.tfc`` files, so nothing is lost. Raises ``ValueError`` for an
-        unknown or non-conversational build and ``RuntimeError`` while a turn runs.
+        ``name`` is a generation (``hfx-v7b``, or ``default`` for the default
+        generation), a locally forged build (``hotfix-0.6.1-exp``), or a legacy
+        ``tfc-`` build. The choice is saved as the pin first, through the one pin
+        writer, so it is also what the next plain ``hotfix`` launch runs.
 
-        ``latest`` clears the pin (the launcher then starts the highest runnable build).
+        When the target is not the running harness, the session is saved,
+        ``pending_switch`` is recorded (``{id, bin, pythonpath, session_id, mode}``),
+        and ``harness_switch`` is emitted. The client exits and execs ``bin`` with
+        ``--resume``; conversation, mode, model, theme, and credentials live in
+        shared ``~/.hotfix`` files, so nothing is lost. Which ``bin`` that is:
+
+        - from the installed Hotfix to a generation: that generation's folder,
+          unpacked from this release's bundle on first use;
+        - from inside a generation folder to any generation: the folder's
+          ``bin/hotfix-home``, so the installed Hotfix reads the new pin and
+          launches it (one folder never runs another folder's code);
+        - a forged or legacy build: its own launcher, as listed.
+
+        Raises ``ValueError`` for a target that cannot run here and
+        ``RuntimeError`` while a turn runs.
         """
+        from hotfix_harness import HARNESS_ID
+        from hotfix_harness.generations import (
+            ensure_generation_folder,
+            home_launcher,
+            list_generations,
+            save_harness_pin,
+        )
+
         self._require_idle()
         wanted = normalize_harness_id(name)
-        if wanted == "latest":
-            if self.sessions_dir:
-                save_user_settings({"default_harness": "latest"})
-            self.pending_switch = None
-            return {"id": "latest", "switched": False}
-        builds = list_tfc_harnesses(home_dir=getattr(self.session, "home_dir", None))
+        home_dir = getattr(self.session, "home_dir", None)
         target = None
-        if wanted != "latest":
+        if wanted.startswith("hfx-"):
+            known = [row["id"] for row in list_generations(home_dir=home_dir)]
+            if wanted not in known:
+                raise ValueError("Unknown harness generation %r. Available: %s." % (name, ", ".join(known)))
+            if wanted == HARNESS_ID:
+                target = {"id": wanted, "bin": "", "pythonpath": "", "active": True}
+            elif home_launcher():
+                target = {"id": wanted, "bin": home_launcher(), "pythonpath": "", "active": False}
+            else:
+                folder = ensure_generation_folder(wanted, home_dir=home_dir)
+                if not folder.get("ok"):
+                    raise ValueError(folder.get("error") or "%s cannot run here." % wanted)
+                row = folder["row"]
+                target = {"id": wanted, "bin": row["bin"], "pythonpath": row["pythonpath"], "active": False}
+        else:
+            builds = list_tfc_harnesses(home_dir=home_dir)
             for build in builds:
                 if build["id"] == wanted:
                     target = build
             if target is None:
-                known = ", ".join(build["version"] for build in builds) or "none found"
-                raise ValueError("Unknown ThoughtFlow Coder build %r. Available: %s." % (name, known))
-        elif builds:
-            target = builds[-1]
-        if target is None:
-            raise ValueError("No runnable ThoughtFlow Coder builds found.")
+                known = ", ".join(build["id"] for build in builds) or "none found"
+                raise ValueError("Unknown harness build %r. Available: %s." % (name, known))
         if self.sessions_dir:
-            save_user_settings({"default_harness": wanted})
+            save_harness_pin(wanted, home_dir=home_dir)
         if target["active"]:
+            self.pending_switch = None
             return {"id": target["id"], "switched": False}
         saved = self.save()
         self.pending_switch = {
@@ -1350,23 +1377,18 @@ class SessionEngine:
         return "Model: %s/%s" % (res["provider"], res["model"])
 
     def _harness_command(self, arg):
-        """Handle ``/harness``: list builds when bare, or switch to ``arg`` (``v4c``, ``tfc-v4b``, ``latest``)."""
+        """Handle ``/harness``: list harnesses when bare, or pin and switch to ``arg`` (``hfx-v7b``)."""
+        from hotfix_harness.generations import format_harness_listing
+
         if not arg:
-            lines = ["Conversational ThoughtFlow Coder builds:"]
-            for build in list_tfc_harnesses():
-                marker = "*" if build["active"] else " "
-                generation = build.get("generation") or ""
-                suffix = "  (%s)" % generation if generation else ""
-                lines.append("  %s %s%s" % (marker, build["version"], suffix))
-            lines.append("Switch with: /harness <version> (or /harness latest)")
-            return "\n".join(lines)
+            return format_harness_listing(list_tfc_harnesses(home_dir=getattr(self.session, "home_dir", None)))
         try:
             result = self.switch_harness(arg)
         except (ValueError, RuntimeError) as exc:
             return "Could not switch: %s" % exc
         if not result["switched"]:
-            return "Already running %s." % result["id"]
-        return "Switching to %s ..." % result["id"]
+            return "Already running %s; it is pinned for the next launch." % result["id"]
+        return "Switching to %s; it is pinned for the next launch ..." % result["id"]
 
     def _keys_command(self):
         """Handle ``/keys`` outside the full-screen interface: a redacted status table and where to edit."""

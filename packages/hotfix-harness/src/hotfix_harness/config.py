@@ -22,8 +22,6 @@ import copy
 import json
 import os
 import re
-import shutil
-import sys
 from urllib.parse import urlparse
 
 
@@ -409,33 +407,32 @@ def project_root():
 
 
 def normalize_harness_id(name):
-    """Return the canonical build id (``tfc-v4b``, ``hotfix-0.6.1``, or ``hotfix``); ``latest`` stays.
+    """Return the canonical id a harness name refers to.
+
+    Generations come back as absolute generation ids (``hfx-v7a``), so the
+    answer is the same whichever generation is asking. The words that mean
+    "the default" (``""``, ``latest``, ``default``, ``hotfix``, ``hfx``), which
+    earlier releases wrote into ``settings.json``, all come back as the default
+    generation. Locally forged builds keep their folder id and legacy builds
+    get the ``tfc-`` prefix.
 
     Example::
 
-        >>> normalize_harness_id("V4c")
-        'tfc-v4c'
+        >>> normalize_harness_id("HFX-V7B")
+        'hfx-v7b'
+        >>> normalize_harness_id("latest")
+        'hfx-v7a'
         >>> normalize_harness_id("hotfix-0.6.1-exp")
         'hotfix-0.6.1-exp'
-        >>> normalize_harness_id("HFX-V7B")
-        'hotfix-v7b'
+        >>> normalize_harness_id("V4c")
+        'tfc-v4c'
     """
-    from hotfix_harness import HARNESS_ID
+    from hotfix_harness.generations import normalize_generation_id
 
     text = str(name or "").strip().lower()
-    if text in ("", "latest"):
-        return "latest"
-    # ``hotfix`` is the built-in install's row id. The generation slug and the
-    # word ``default`` both name that same build, so a person or a config file
-    # can say "hfx-v7a", "HFX-V7A", or "default" and land on the live harness
-    # instead of an unknown-build error. The built-in generation is read from
-    # ``HARNESS_ID`` so promoting a new generation does not strand this rule.
-    if text in ("hotfix", "hfx", "default", HARNESS_ID):
-        return "hotfix"
-    # Any other generation lives in its own forged folder: ``hfx-v7b`` is the
-    # side-by-side build ``hotfix-v7b`` that ``forge_generation`` creates.
-    if text.startswith("hfx-"):
-        return "hotfix-" + text[len("hfx-"):]
+    generation_id = normalize_generation_id(text)
+    if generation_id:
+        return generation_id
     if text.startswith("hotfix-"):
         return text
     for prefix in ("tf-coder-", "tfc-"):
@@ -445,7 +442,7 @@ def normalize_harness_id(name):
 
 
 def list_tfc_harnesses(projects_dir=None, active_root=None, home_dir=None):
-    """List conversational Hotfix / TFC builds AND forged ``~/.hotfix/versions/`` builds."""
+    """List every harness a session can switch to: generations, forged experiments, and legacy builds."""
     projects = projects_dir or os.path.join(workspace_root(), "projects")
     active = os.path.realpath(active_root or project_root())
     rows = []
@@ -485,50 +482,18 @@ def list_tfc_harnesses(projects_dir=None, active_root=None, home_dir=None):
     if projects_dir is not None:
         return discovered
 
-    merged = _merge_standalone_hotfix_build(discovered, active)
-    try:
-        from hotfix_harness.ext.version_forge import list_forged_versions
+    # Generations first (the default leads), then locally forged experiments
+    # that are not a generation's folder, then legacy builds. A generation's
+    # folder is reached through its generation row, so it is not listed twice.
+    from hotfix_harness.ext.version_forge import list_forged_versions
+    from hotfix_harness.generations import generation_folder_id, list_generations
 
-        existing_ids = {r.get("id") for r in merged}
-        for forged in list_forged_versions(home_dir=home_dir, active_root=active_root):
-            if forged["id"] not in existing_ids:
-                merged.append(forged)
-    except Exception:
-        pass
-    return merged
-
-
-def _merge_standalone_hotfix_build(rows, active_realpath):
-    """Ensure the running Hotfix install appears in harness listings for standalone installs.
-
-    The row carries the generation badge so the picker shows ``HFX-V7A``
-    rather than a bare package number, and ``label`` is what any list surface
-    prints. ``id`` stays ``hotfix`` because that is the pin a settings file
-    stores.
-    """
-    from hotfix_harness import HARNESS_GENERATION, __version__
-
-    root = os.path.realpath(project_root())
-    for row in rows:
-        if os.path.realpath(row.get("path") or "") == root:
-            row.setdefault("generation", HARNESS_GENERATION)
-            row.setdefault("label", "%s (%s)" % (HARNESS_GENERATION, __version__))
-            return rows
-    standalone = {
-        "id": "hotfix",
-        "version": __version__,
-        "generation": HARNESS_GENERATION,
-        "label": "%s (%s)" % (HARNESS_GENERATION, __version__),
-        "path": root,
-        "bin": shutil.which("hotfix") or sys.executable,
-        "active": root == active_realpath,
-    }
-    if not rows:
-        return [standalone]
-    merged = list(rows)
-    merged.append(standalone)
-    merged.sort(key=lambda row: (not row.get("active"), str(row.get("version") or "")))
-    return merged
+    merged = list_generations(home_dir=home_dir)
+    taken = {generation_folder_id(row["id"]) for row in merged}
+    for forged in list_forged_versions(home_dir=home_dir, active_root=active_root):
+        if forged["id"] not in taken:
+            merged.append(forged)
+    return merged + discovered
 
 
 def is_local_host(hostname):
