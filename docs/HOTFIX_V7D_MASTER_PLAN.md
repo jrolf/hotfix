@@ -1,0 +1,83 @@
+# HFX-V7D Master Plan: Strategist-Led Eval, Fixed and Measured Fairly
+
+HFX-V7D is a parked harness generation on branch `v7d`, cut from `v7c` (V7C rebased onto the 0.14.x line, identity commit `8ed3b96`). It fixes the defects the V7C SAGE-50 run exposed, routes every eval trial through the Strategist model with guardrails and a safety net, adds timing and delegation telemetry, and is measured in a paired three-arm run against V7A so host load cannot distort the result. Like V7B and V7C, it ships side by side only after it beats V7A on SAGE-50-V1; it never edits the shared built-in harness.
+
+## How V7D is built and run (generation folders)
+
+V7D follows the side-by-side generation model described under "Harness generations" in [README.md](README.md). The source of truth is branch `v7d`; nothing is merged into `develop`.
+
+- The branch declares its own identity: `HARNESS_GENERATION = "HFX-V7D"` and `HARNESS_ID = "hfx-v7d"` in `hotfix_harness/__init__.py`, plus the identity references in `config.py`, `tools/introspect.py`, and the identity tests. Package version stays at the V7C base (`0.14.6`).
+- Interactive use: `hotfix generation forge hfx-v7d --ref v7d`, then `hotfix generation test hfx-v7d`, then `hotfix --harness hfx-v7d`. The build lands in `<HOTFIX_HOME>/versions/hotfix-v7d`.
+- Eval use: the same `forge_generation("hfx-v7d", "v7d", ...)` call with `home_dir` pointed at the eval forge home that sage-bench reads (`HOTFIX/cache/forged_harnesses`), run under the same interpreter that forged the frozen V7A build, so both arms launch from the same Python. sage-bench reuses an existing folder, so the `hfx-v7d` and `hfx-v7d-staged` adapters only name `forged_version="v7d"`.
+- `test_modes.test_eval_profile_frame_is_byte_identical` is re-pinned on this branch after the Part B prompt change, so `generation test hfx-v7d` passes cleanly (the V7C branch still carries the unpinned hash).
+
+## 1. What the V7C run actually showed
+
+All numbers are from `evals/runs/sage50_v2_hfx-v7c_r1_qwen4_35b_a3b` against `evals/runs/sage50_v2_hfx-v7a_r1_qwen4_35b_a3b` in sage-bench (Qwen4, 50 tasks each).
+
+- **The Strategist model never ran.** `run_turn` in `roles/strategist.py` sends every eval task down `_try_single_specialist_fast_path`, where `select_workspace_lane` picks the lane from file counts. Result: 0 wave plans, 0 `exclude_paths`, 1 `delegate_task` call (refused).
+- **Agent time went up 31%** (221 s to 289 s per task). Model time fell 5%; tool and gate time rose from 60 s to 136 s.
+- **Lane C deadlock, 2 trials scored zero** (`sage_swep_002`, `sage_swev_016`). The builder got `LEASE_DENIED` on the file it had to edit while `DRAFT_GATE_LOCKED` blocked everything else. `run_verified_multi_contract_workflow` returns silently when nothing was edited, and Lane C has no lease widening.
+- **Split scouts hid caller files.** `_merge_area_outcomes` in `roles/gateway.py` keeps the first 8 spans in area order, so later areas are cut. Lane C fired 3 times in V7C and 0 times in V7A; `sage_swep_012` edited 4 of the 6 needed files.
+- **Tier-1 timeouts counted as failed builds.** `run_tier1_deterministic_checks` swaps `python` for `sys.executable` and treats exit 124 as a defect. V7C had 4 such timeouts (V7A had 0, because its forge interpreter lacked `docutils` and failed fast). Repair time rose from 1,328 s to 3,033 s.
+- **Unbounded shell calls.** `sage_scicode_006` lost 480 s to two calls that ran to their 180 s and 300 s timeouts; the model then tried `timeout 30 ...`, which does not exist on macOS.
+- **Unfair timing comparison.** V7C ran at 13.1 concurrent trials on the host; V7A ran at 5.5. Eight V7C trials hit the 600 s cap against one for V7A.
+- **Little surface for parallel builders.** 37 of 50 trials edit one file; about 10 edit two or more.
+- **V6A is not the risk here.** V6A did not fail because the Strategist delegated freely. Its eval still used the fast path; it failed because its decision spine declined every delegation (F1 in [HOTFIX_V7A_MASTER_PLAN.md](HOTFIX_V7A_MASTER_PLAN.md)). The risk V7D must guard against is different: orchestration overhead and trials that end with no edit.
+
+## 2. Design in one view
+
+Three arms, one paired run:
+
+- `hfx-v7a`: frozen baseline, unchanged.
+- `hfx-v7d-staged`: V7D code with the fixed pipeline (isolates the effect of the Part A fixes).
+- `hfx-v7d`: V7D code with `eval_strategist_led` on (the real test).
+
+```python
+# STRATEGIST-LED EVAL TURN (HFX-V7D)
+Define "run_turn", given [user_prompt]:
+    Where user_prompt is the SAGE task text, verbatim.
+    # The Strategist decides the shape of the work; the harness keeps the safety physics.
+    Probe the workspace shape and write it into the Strategist's context.
+    Skip the single-specialist fast path, because strategist-led eval is on.
+    Run the Strategist loop with a cap of eight iterations:
+        For each delegation the Strategist sends:
+            If any assignment names a mutating role:
+                Run the batch through the verified workflow, with its wave plan.
+            Otherwise:
+                Dispatch the read-only batch in parallel.
+    # A weak model may talk instead of delegating. The trial must still produce a patch.
+    If no file changed and at least 120 seconds of wall budget remain:
+        Record a strategist-fallback event with its reason.
+        Run the fixed pipeline once on the same task.
+    Emit the time ledger for the turn.
+    Stop with a settled terminal reason.
+```
+
+## 3. Part 0 - Create V7D
+
+Status: landed. Branch `v7d` cut from `v7c` at `8ed3b96`; identity set to `HFX-V7D` / `hfx-v7d`; identity tests updated.
+
+## 4. Part A - Defect fixes (both V7D arms)
+
+Status: pending. A1 repeated lease denial ends the specialist; A2 multi-contract recovery builder; A3 split-scout span interleave and Lane C block; A4 Tier-1 timeout is inconclusive; A5 Tier-1 uses the workspace interpreter; A6 bounded eval shell calls with a `timeout` shim.
+
+## 5. Part B - Strategist-led eval (`hfx-v7d` arm)
+
+Status: pending. Route, workspace shape in Zone 2, forced verified delegation with waves, iteration cap, zero-edit safety net, completion gate check, dispatch card in the eval Strategist prompt.
+
+## 6. Part C - Telemetry
+
+Status: pending. Per-specialist and per-tool timing, one `hotfix_time_ledger` event per turn, adapter passthrough of the new events.
+
+## 7. Part D - Forge and sage-bench wiring
+
+Status: pending. Forge into the eval forge home with V7A's interpreter, `hfx-v7d` and `hfx-v7d-staged` adapters, paired docket, `paired_cell_readout.py`.
+
+## 8. Part E - Pilot gate
+
+Status: pending. 8 tasks, 3 arms, 24 trials, with explicit go or no-go criteria.
+
+## 9. Part F - Paired SAGE-50 run and readout
+
+Status: pending. Paired three-arm SAGE-50 run on Qwen4, lane merge, certification, `V7D_CERTIFICATION_READOUT.md`.

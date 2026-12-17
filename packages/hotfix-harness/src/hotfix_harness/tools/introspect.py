@@ -1,7 +1,7 @@
 """First-class harness self-awareness (`<harness_identity>`), `introspect_self`, and `manage_harness_version`.
 
-One identity, stated once. The generation badge (``HFX-V7C``), the slug
-(``hfx-v7c``), and both package versions all come from
+One identity, stated once. The generation badge (``HFX-V7D``), the slug
+(``hfx-v7d``), and both package versions all come from
 ``hotfix_harness.__init__`` and the installed ``hotfix_coder`` package, never
 from a constant restated here. That is what stops the Zone 2 greeting from
 claiming a version the running process is not.
