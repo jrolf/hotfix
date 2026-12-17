@@ -1355,7 +1355,9 @@ class SessionEngine:
             lines = ["Conversational ThoughtFlow Coder builds:"]
             for build in list_tfc_harnesses():
                 marker = "*" if build["active"] else " "
-                lines.append("  %s %s" % (marker, build["version"]))
+                generation = build.get("generation") or ""
+                suffix = "  (%s)" % generation if generation else ""
+                lines.append("  %s %s%s" % (marker, build["version"], suffix))
             lines.append("Switch with: /harness <version> (or /harness latest)")
             return "\n".join(lines)
         try:

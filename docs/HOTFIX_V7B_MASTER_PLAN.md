@@ -1,6 +1,6 @@
 # Hotfix V7b (`HFX-V7B` / `hfx-v7b`) Master Plan: Unblock Completion Critic, Raise Output Ceilings, and Cut Counterproductive Friction
 
-Status: active engineering master plan (2026-12-11). Base: `HFX-V7A` (`hfx-v7a`, `0.14.0`). Target: **`HFX-V7B`** (slug `hfx-v7b`, `hotfix-harness` `0.15.0`, bumped only after S6 certification passes). V5 execution physics still bind: [HOTFIX_V5C_MASTER_PLAN.md](HOTFIX_V5C_MASTER_PLAN.md), [HOTFIX_V5D_MASTER_PLAN.md](HOTFIX_V5D_MASTER_PLAN.md), [HOTFIX_V5E_MASTER_PLAN.md](HOTFIX_V5E_MASTER_PLAN.md), and [SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md](SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md).
+Status: **parked on branch `v7b`, not in production** (2026-12-16). V7B never passed S6 certification, so its harness changes were reverted from `develop` and the built-in harness runs certified `HFX-V7A`. V7B returns only as a separate, side-by-side generation once it beats V7A on `SAGE-50-V1` (see [Harness generations](README.md#harness-generations)). Original status: active engineering master plan (2026-12-11). Base: `HFX-V7A` (`hfx-v7a`, `0.14.0`). Target: **`HFX-V7B`** (slug `hfx-v7b`, `hotfix-harness` `0.15.0`, bumped only after S6 certification passes). V5 execution physics still bind: [HOTFIX_V5C_MASTER_PLAN.md](HOTFIX_V5C_MASTER_PLAN.md), [HOTFIX_V5D_MASTER_PLAN.md](HOTFIX_V5D_MASTER_PLAN.md), [HOTFIX_V5E_MASTER_PLAN.md](HOTFIX_V5E_MASTER_PLAN.md), and [SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md](SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md).
 
 ## 1. Mandate
 

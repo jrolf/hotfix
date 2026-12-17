@@ -12,6 +12,7 @@ from hotfix_harness.conversation import INTERACTIVE_CONFIG, SessionEngine
 from hotfix_harness.conversation.store import default_sessions_dir
 from hotfix_harness.schedule import InboxStore
 from hotfix_harness.session_factory import (
+    MANAGEMENT_SUBCOMMANDS,
     build_session,
     handle_management_subcommand,
     resolve_resume_target,
@@ -108,8 +109,7 @@ def main(argv=None):
     raw_args = list(sys.argv[1:] if argv is None else argv)
     cwd = os.path.abspath(os.getcwd())
 
-    mgmt = ("secrets", "trust", "inbox", "chron", "ledger", "migrate-tfc", "import", "evolve", "team")
-    if raw_args and raw_args[0] in mgmt:
+    if raw_args and raw_args[0] in MANAGEMENT_SUBCOMMANDS:
         cfg = load_config(cwd=cwd)
         rc = handle_management_subcommand(raw_args, cwd=cwd, config=cfg)
         if rc is not None:

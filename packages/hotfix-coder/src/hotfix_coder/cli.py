@@ -25,6 +25,7 @@ from hotfix_harness.conversation import INTERACTIVE_CONFIG, SessionEngine
 from hotfix_harness.conversation.store import default_sessions_dir
 from hotfix_harness.schedule import InboxStore
 from hotfix_harness.session_factory import (
+    MANAGEMENT_SUBCOMMANDS,
     build_session,
     handle_management_subcommand,
     resolve_resume_target,
@@ -101,6 +102,59 @@ def exec_pending_switch(engine, cwd):
     os.execv(argv[0], argv)
 
 
+def _without_option(args, flag):
+    """Return ``args`` with ``flag VALUE`` and ``flag=VALUE`` removed.
+
+    The target build may predate ``--harness`` and would reject it, and the
+    choice has already been made by the time its argv is built.
+    """
+    kept = []
+    skip_next = False
+    for arg in args:
+        if skip_next:
+            skip_next = False
+            continue
+        if arg == flag:
+            skip_next = True
+            continue
+        if arg.startswith(flag + "="):
+            continue
+        kept.append(arg)
+    return kept
+
+
+def exec_launch_build(requested, launch_args):
+    """Exec a side-by-side harness build when one is requested or pinned.
+
+    ``requested`` is the ``--harness`` value (empty when absent, so the
+    ``default_harness`` pin decides) and ``launch_args`` is this launch's
+    original argv, forwarded unchanged apart from ``--harness``. The rules
+    live in ``version_forge.resolve_launch_build``; this function only acts.
+
+    Returns ``None`` to keep running the built-in harness, or an exit code when
+    an explicit ``--harness`` cannot be honored. A pin that cannot be honored
+    only warns: a stale or broken pin must never lock a person out of Hotfix.
+    On success it never returns, because ``os.execv`` replaces this process.
+    """
+    from hotfix_harness.ext.version_forge import resolve_launch_build
+
+    choice = resolve_launch_build(requested or "")
+    if choice["error"]:
+        if requested:
+            sys.stderr.write("hotfix: %s\n" % choice["error"])
+            return 2
+        sys.stderr.write("hotfix: %s Starting the built-in harness.\n" % choice["error"])
+        return None
+    build = choice["build"]
+    if build is None:
+        return None
+    argv = [build["bin"]] + _without_option(launch_args, "--harness")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execv(argv[0], argv)
+    return None
+
+
 def build_arg_parser():
     """Build the argparse parser for ``hotfix``."""
     parser = argparse.ArgumentParser(prog="hotfix", description="Hotfix coding agent (TUI, REPL, RPC)")
@@ -134,6 +188,11 @@ def build_arg_parser():
     parser.add_argument("--repl", action="store_true", help="Use the scrolling terminal REPL.")
     parser.add_argument("--plain", action="store_true", help="Plain output (alias for --repl on a TTY).")
     parser.add_argument("--version", action="store_true")
+    parser.add_argument(
+        "--harness",
+        default="",
+        help="Run one launch on a side-by-side harness generation (hfx-v7b) without changing the pin.",
+    )
     return parser
 
 
@@ -169,6 +228,8 @@ def _dispatch_removal(mode, rest):
 def main(argv=None):
     """Main CLI entrypoint."""
     raw_args = list(sys.argv[1:] if argv is None else argv)
+    # Kept intact (Neo prefix included) so a pinned build receives exactly what was typed.
+    launch_args = list(raw_args)
     cwd = os.path.abspath(os.getcwd())
 
     if raw_args and raw_args[0] == "studio":
@@ -224,8 +285,7 @@ def main(argv=None):
     if raw_args and raw_args[0] in ("uninstall", "nuke"):
         return _dispatch_removal(raw_args[0], raw_args[1:])
 
-    mgmt = ("secrets", "trust", "inbox", "chron", "ledger", "migrate-tfc", "import", "evolve", "team")
-    if raw_args and raw_args[0] in mgmt:
+    if raw_args and raw_args[0] in MANAGEMENT_SUBCOMMANDS:
         cfg = load_config(cwd=cwd)
         rc = handle_management_subcommand(raw_args, cwd=cwd, config=cfg)
         if rc is not None:
@@ -233,6 +293,15 @@ def main(argv=None):
 
     parser = build_arg_parser()
     args = parser.parse_args(raw_args)
+
+    # Session launches only: setup, doctor, update, and management commands above
+    # always run in the built-in install, so `hotfix generation use hfx-v7a` can
+    # undo a pin even when the pinned build is broken. ``--version`` comes after
+    # this on purpose, so it names the generation that would actually run.
+    rc = exec_launch_build(args.harness, launch_args)
+    if rc is not None:
+        return rc
+
     if args.version:
         print(_version_line())
         return 0

@@ -30,6 +30,8 @@ class DefaultLauncherTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(cli, "build_session", return_value=engine.session))
             stack.enter_context(mock.patch.object(cli, "SessionEngine", return_value=engine))
             stack.enter_context(mock.patch.object(cli, "exec_pending_switch"))
+            # A pin in the developer's own settings must not redirect these launches.
+            stack.enter_context(mock.patch.object(cli, "exec_launch_build", return_value=None))
             stack.enter_context(mock.patch.object(cli, "check_model_readiness", return_value={"ready": True}))
             stack.enter_context(mock.patch.object(cli, "classify_turn_failure", return_value=None))
             stack.enter_context(mock.patch.object(cli.sys.stdin, "isatty", return_value=tty))
@@ -54,3 +56,40 @@ class DefaultLauncherTests(unittest.TestCase):
 
         rc_p, neo_v7_p, classic_p, repl_p, headless_p = self._run_cli(["-p", "hi"])
         self.assertEqual((rc_p, neo_v7_p, classic_p, repl_p, headless_p), (0, 0, 0, 0, 1))
+
+
+class LaunchBuildRedirectTests(unittest.TestCase):
+    """``exec_launch_build`` execs a side-by-side generation, warns on a stale pin, fails a bad flag."""
+
+    def _resolve(self, build=None, error=""):
+        """Patch the forge's launch decision to return ``build`` / ``error``."""
+        from hotfix_harness.ext import version_forge
+
+        choice = {"build": build, "id": "hotfix-v7b", "error": error}
+        return mock.patch.object(version_forge, "resolve_launch_build", return_value=choice)
+
+    def test_target_build_receives_the_original_args_without_the_flag(self):
+        build = {"id": "hotfix-v7b", "bin": "/forge/hotfix-v7b/bin/hotfix"}
+        with self._resolve(build=build), mock.patch.object(cli.os, "execv") as execv:
+            cli.exec_launch_build("hfx-v7b", ["neo-v7", "--harness", "hfx-v7b", "--repl", "--harness=x"])
+        execv.assert_called_once_with(
+            "/forge/hotfix-v7b/bin/hotfix",
+            ["/forge/hotfix-v7b/bin/hotfix", "neo-v7", "--repl"],
+        )
+
+    def test_explicit_flag_that_cannot_run_is_an_error(self):
+        with self._resolve(error="Harness build 'hotfix-v7b' is not installed."), \
+                mock.patch.object(cli.os, "execv") as execv:
+            rc = cli.exec_launch_build("hfx-v7b", ["--harness", "hfx-v7b"])
+        self.assertEqual(rc, 2)
+        execv.assert_not_called()
+
+    def test_stale_pin_falls_back_to_the_builtin_harness(self):
+        with self._resolve(error="Harness build 'hotfix-v7b' is not installed."), \
+                mock.patch.object(cli.os, "execv") as execv:
+            rc = cli.exec_launch_build("", [])
+        self.assertIsNone(rc)
+        execv.assert_not_called()
+
+    def test_generation_is_a_management_subcommand(self):
+        self.assertIn("generation", cli.MANAGEMENT_SUBCOMMANDS)
