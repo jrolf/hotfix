@@ -207,46 +207,57 @@ def build_generation_bundles(root, version_str, python_bin, run_tests=True):
             )
 
         with tempfile.TemporaryDirectory(prefix="hotfix-bundle-") as tmp:
+            # A detached worktree, not an archive: the suites read files outside
+            # ``packages`` and some resolve git tags and the build commit.
             tree = Path(tmp) / "tree"
-            tree.mkdir()
-            archive = Path(tmp) / "tree.tar"
-            # The whole commit, because the suites read files outside
-            # ``packages`` (``site/install.sh``, playtest images); the bundle
-            # itself packs only ``BUNDLE_MEMBERS``.
-            _git(root, "archive", "--format=tar", "-o", str(archive), commit)
-            with tarfile.open(archive) as tar:
-                tar.extractall(tree, filter="data")
-
-            init_text = (tree / "packages" / "hotfix-harness" / "src" / "hotfix_harness" / "__init__.py").read_text(encoding="utf-8")
-            declared_version = re.search(r'(?m)^__version__\s*=\s*"([^"]*)"', init_text)
-            declared_id = re.search(r'(?m)^HARNESS_ID\s*=\s*"([^"]*)"', init_text)
-            if not declared_version or declared_version.group(1) != version_str:
-                raise RuntimeError("Branch %s declares version %r, not %s." % (
-                    branch, declared_version.group(1) if declared_version else None, version_str))
-            if not declared_id or declared_id.group(1) != gen_id:
-                raise RuntimeError("Branch %s declares HARNESS_ID %r, not %s." % (
-                    branch, declared_id.group(1) if declared_id else None, gen_id))
-
-            for dirpath, _dirnames, filenames in os.walk(tree):
-                for fn in filenames:
-                    if not fn.endswith((".py", ".md", ".json", ".toml", ".js", ".html", ".css", ".txt")):
-                        continue
-                    text = Path(dirpath, fn).read_text(encoding="utf-8", errors="ignore")
-                    for tok in FORBIDDEN_TOKENS:
-                        if tok in text:
-                            raise RuntimeError("Forbidden token %r in %s on %s." % (tok, fn, branch))
-
-            test_counts = run_all_unit_tests(tree, python_bin) if run_tests else {}
-
-            metadata = {"id": gen_id, "release": version_str, "git_ref": branch, "git_commit": commit}
-            (tree / "generation.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-            bundle_path = out_dir / ("%s.tar.gz" % gen_id)
-            with tarfile.open(bundle_path, "w:gz") as tar:
-                tar.add(tree / "generation.json", arcname="generation.json")
-                for member in BUNDLE_MEMBERS:
-                    tar.add(tree / member, arcname=member)
-        rows.append({"id": gen_id, "branch": branch, "commit": commit, "tests": test_counts, "path": str(bundle_path)})
+            _git(root, "worktree", "add", "--detach", "-q", str(tree), commit)
+            try:
+                rows.append(_test_and_pack_generation(tree, gen_id, branch, commit, version_str, python_bin, run_tests, out_dir))
+            finally:
+                _git(root, "worktree", "remove", "--force", str(tree))
     return rows
+
+
+def _skip_caches(info):
+    """Leave bytecode and test caches the suite run wrote out of a bundle."""
+    parts = info.name.split("/")
+    if "__pycache__" in parts or ".pytest_cache" in parts or info.name.endswith(".pyc"):
+        return None
+    return info
+
+
+def _test_and_pack_generation(tree, gen_id, branch, commit, version_str, python_bin, run_tests, out_dir):
+    """Check one generation tree's identity and tokens, run its suites, and write its bundle row."""
+    init_text = (tree / "packages" / "hotfix-harness" / "src" / "hotfix_harness" / "__init__.py").read_text(encoding="utf-8")
+    declared_version = re.search(r'(?m)^__version__\s*=\s*"([^"]*)"', init_text)
+    declared_id = re.search(r'(?m)^HARNESS_ID\s*=\s*"([^"]*)"', init_text)
+    if not declared_version or declared_version.group(1) != version_str:
+        raise RuntimeError("Branch %s declares version %r, not %s." % (
+            branch, declared_version.group(1) if declared_version else None, version_str))
+    if not declared_id or declared_id.group(1) != gen_id:
+        raise RuntimeError("Branch %s declares HARNESS_ID %r, not %s." % (
+            branch, declared_id.group(1) if declared_id else None, gen_id))
+
+    for dirpath, _dirnames, filenames in os.walk(tree):
+        for fn in filenames:
+            if not fn.endswith((".py", ".md", ".json", ".toml", ".js", ".html", ".css", ".txt")):
+                continue
+            text = Path(dirpath, fn).read_text(encoding="utf-8", errors="ignore")
+            for tok in FORBIDDEN_TOKENS:
+                if tok in text:
+                    raise RuntimeError("Forbidden token %r in %s on %s." % (tok, fn, branch))
+
+    test_counts = run_all_unit_tests(tree, python_bin) if run_tests else {}
+
+    metadata = {"id": gen_id, "release": version_str, "git_ref": branch, "git_commit": commit}
+    (tree / "generation.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    bundle_path = out_dir / ("%s.tar.gz" % gen_id)
+    with tarfile.open(bundle_path, "w:gz") as tar:
+        tar.add(tree / "generation.json", arcname="generation.json")
+        for member in BUNDLE_MEMBERS:
+            tar.add(tree / member, arcname=member, filter=_skip_caches)
+    (tree / "generation.json").unlink()
+    return {"id": gen_id, "branch": branch, "commit": commit, "tests": test_counts, "path": str(bundle_path)}
 
 
 def _tag_generation_commits(root, version_str, bundles):
