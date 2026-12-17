@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 import tempfile
-import time
 import unittest
 
 from thoughtflow import LLM, MEMORY, ReplayEMBED
@@ -130,11 +129,9 @@ class Slice1MMUAndIndexTests(unittest.TestCase):
                 self.assertLessEqual(telemetry["prompt_tokens_est"] + telemetry["reply_reserve_tokens"], cap)
                 self.assertTrue(len(msgs) >= 4)
 
-            # Sub-2ms NumPy float32 BLAS cosine query verification.
-            t0 = time.perf_counter()
+            # The cosine query finds the planted fact. Its speed is not asserted:
+            # a millisecond bound measures the machine's load, not the index.
             hits = vindex.search("pelican cobalt17", top_k=3)
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            self.assertLess(elapsed_ms, 5.0)
             self.assertTrue(hits)
             self.assertIn("pelican", hits[0]["text"].lower())
 

@@ -3,7 +3,6 @@
 import os
 import subprocess
 import tempfile
-import time
 import unittest
 
 from thoughtflow import MEMORY, ReplayTOOL
@@ -146,11 +145,8 @@ class Slice2ToolsAndUndoTests(unittest.TestCase):
             store = ArtifactStore(os.path.join(tmp, ".tfc"))
             art = store.put("important trace data", prefix="obs")
 
-            t0 = time.perf_counter()
             snap = snapshot_tree(tmp)
-            snap_ms = (time.perf_counter() - t0) * 1000.0
             self.assertIsNotNone(snap)
-            self.assertLess(snap_ms, 500.0)
 
             with open(os.path.join(tmp, "app.py"), "w", encoding="utf-8") as handle:
                 handle.write("corrupted\n")

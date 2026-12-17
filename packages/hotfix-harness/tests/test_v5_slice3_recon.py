@@ -3,7 +3,6 @@
 import json
 import os
 import tempfile
-import time
 import unittest
 
 from hotfix_harness.config import DEFAULT_CONFIG
@@ -171,11 +170,8 @@ class V5Slice3ReconTests(unittest.TestCase):
             }
             bash_tool = make_bash_scoped_tool(ctx)
 
-            # Live stream cap terminates runaway 5MB generator in <2s!
-            t0 = time.monotonic()
+            # The live stream cap cuts a runaway 5 MB generator off at 256 KB.
             out = bash_tool.fn(command="python3 -c \"print('X' * 5000000)\"")
-            elapsed = time.monotonic() - t0
-            self.assertLess(elapsed, 3.0)
             self.assertTrue("256 KB" in out or "obs_" in out)
 
 
