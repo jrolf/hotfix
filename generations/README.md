@@ -1,0 +1,41 @@
+# Frozen harness generations (`generations/`)
+
+One folder per harness generation that has ever been scored, each holding the complete source of that generation as it ran. An eval cell, a bug hunt, or a comparison against an old design runs from this folder. Nobody has to check out an old commit or roll a branch back.
+
+## Layout
+
+```text
+generations/<id>/
+    GENERATION.json
+    packages/
+        hotfix-harness/{src,tests,pyproject.toml}
+        hotfix-coder/{src,tests,pyproject.toml}      when the generation had a coder
+        hotfix-studio/{src,tests,pyproject.toml}     when the generation had a studio
+```
+
+The `packages/` shape is the same shape `git archive packages` gives, so `fork_harness_version(checkout_root=...)` builds it unchanged.
+
+`GENERATION.json` fields:
+
+- `id`, `label`, `version`: the generation id (`hfx-v7b`), its badge, and the `__version__` the tree declares.
+- `harness_id`: the `HARNESS_ID` the tree declares. Empty for a tree that predates the constant (V5C).
+- `source`: where the bytes came from. `kind` is `git` or `folder`; `ref` and `commit` for git sources; `dirty` when the source tree had uncommitted changes; `note` in words.
+- `source_hash`: the digest `compute_source_tree_hash` gives `packages/hotfix-harness/src/hotfix_harness`. It is the number recorded in every eval trial's `build_identity`, so a result can be matched to a folder.
+- `signature_events`: event-type prefixes that prove this generation's own mechanism ran in a trial. An eval smoke check fails a generation whose events never appear, which is how a quiet fallback to V7A gets caught.
+- `eval_settings`: settings an eval adapter layers on top of the build.
+
+## Rules
+
+- **A folder is never edited in place.** `read_generation_folder` refuses a tree whose bytes no longer hash to `source_hash`, and `tests/test_generation_snapshots.py` checks every committed folder. A change is a new snapshot with a new hash.
+- **Folders hold only what ran.** No `.env`, no home-directory paths, no caches. `scripts/snapshot_generation.py` refuses a tree that has any.
+- **The speech word list scan skips this folder.** Old trees keep the wording they shipped with.
+- **Branches stay the development line.** A folder is a frozen copy of a branch tip (or of a build no single commit describes). Do not merge a folder back into the shared harness.
+
+## Making and using a folder
+
+```bash
+python3 scripts/snapshot_generation.py hfx-v7b --ref v7b
+python3 scripts/snapshot_generation.py hfx-v7a --from-folder ~/.hotfix/versions/hotfix-v7a --note "..."
+```
+
+The eval resolver in `sage-bench` builds a runnable side-by-side folder from here with `forge_from_generation_folder(generations/<id>)`. The same call works by hand from a Python shell to run an old generation.

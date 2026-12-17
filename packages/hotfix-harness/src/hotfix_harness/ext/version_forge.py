@@ -969,3 +969,91 @@ def forge_generation(generation_id, ref, repo_dir=None, home_dir=None, overwrite
             },
         )
 
+
+
+# The file every frozen folder under ``generations/`` carries beside ``packages/``.
+GENERATION_FILE_NAME = "GENERATION.json"
+
+
+def read_generation_folder(folder):
+    """Read and check one frozen ``generations/<id>`` folder; return its ``GENERATION.json`` doc.
+
+    A frozen folder is a full copy of one harness generation's ``packages/`` tree plus a
+    ``GENERATION.json`` that says what the copy is: ``id``, ``label``, ``version``,
+    ``harness_id`` (``""`` for a tree that predates the identity constant),
+    ``source`` (where the bytes came from), ``source_hash`` (the digest
+    ``compute_source_tree_hash`` gives the harness package), ``signature_events``
+    (event-type prefixes that prove the generation's own mechanism ran), and
+    ``eval_settings`` (settings an eval adapter layers on).
+
+    Raises ``ValueError`` when the folder is missing, the document is malformed, the
+    tree declares another identity or version than the document, or the bytes no
+    longer hash to ``source_hash``. Callers never need to re-check any of those.
+
+    Example::
+
+        >>> read_generation_folder("generations/hfx-v7b")["source_hash"][:12]
+        '6d651084d0fb'
+    """
+    folder = os.path.abspath(folder)
+    doc_path = os.path.join(folder, GENERATION_FILE_NAME)
+    try:
+        with open(doc_path, "r", encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError) as exc:
+        raise ValueError("Unreadable %s in %s: %s" % (GENERATION_FILE_NAME, folder, exc))
+    gen = str(doc.get("id") or "")
+    if os.path.basename(folder) != gen:
+        raise ValueError("Folder %s holds generation %r; the folder name must equal the id." % (folder, gen))
+
+    pkg = os.path.join(folder, "packages", "hotfix-harness", "src", "hotfix_harness")
+    identity = read_tree_identity(pkg)
+    declared_id = str(doc.get("harness_id") or "")
+    if identity["harness_id"].lower() != declared_id.lower():
+        raise ValueError(
+            "%s declares harness_id %r but its tree says %r." % (gen, declared_id, identity["harness_id"])
+        )
+    if identity["version"] != str(doc.get("version") or ""):
+        raise ValueError("%s declares version %r but its tree says %r." % (gen, doc.get("version"), identity["version"]))
+    actual_hash = compute_source_tree_hash(pkg)
+    if actual_hash != str(doc.get("source_hash") or ""):
+        raise ValueError(
+            "%s source hash is %s but %s records %s. The frozen copy was edited."
+            % (gen, actual_hash[:12], GENERATION_FILE_NAME, str(doc.get("source_hash") or "")[:12])
+        )
+    return doc
+
+
+def forge_from_generation_folder(folder, home_dir=None, overwrite=False, version_slug=None):
+    """Build a runnable side-by-side folder from a frozen ``generations/<id>`` folder.
+
+    This is the checked-in counterpart of ``forge_generation``: the bytes come from the
+    committed folder, never from a branch or the working tree, so the same ``source_hash``
+    comes out on every machine and no old commit has to be checked out. The folder is
+    verified first (see ``read_generation_folder``), then handed to
+    ``fork_harness_version`` as a ``checkout_root``.
+
+    ``version_slug`` names the build folder (``hotfix-<slug>``); it defaults to the id
+    without its ``hfx-`` prefix, so ``hfx-v7b`` becomes ``hotfix-v7b``. Returns the
+    ``fork_harness_version`` result, whose manifest adds ``generation_folder`` and
+    ``generation_source``. The build is unverified until ``test_harness_version`` passes.
+    """
+    doc = read_generation_folder(folder)
+    gen = str(doc["id"])
+    slug = version_slug or (gen[len("hfx-"):] if gen.startswith("hfx-") else gen)
+    source = doc.get("source") or {}
+    return fork_harness_version(
+        new_version=slug,
+        summary="%s frozen from %s" % (doc.get("label") or gen, os.path.join("generations", gen)),
+        home_dir=home_dir,
+        overwrite=overwrite,
+        checkout_root=os.path.abspath(folder),
+        manifest_extra={
+            "generation_folder": os.path.abspath(folder),
+            "generation_source": source,
+            "git_commit": str(source.get("commit") or ""),
+            "parent_version": str(doc.get("version") or ""),
+            "parent_git_commit": str(source.get("commit") or ""),
+            "parent_dirty": bool(source.get("dirty")),
+        },
+    )
