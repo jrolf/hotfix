@@ -1,30 +1,40 @@
-"""Side-by-side harness generations: forge from a git ref, identity guard, launch resolution.
+"""Side-by-side harness generations: ids, the pin, folders, bundles, and launch resolution.
 
-A generation that is not the built-in harness runs from its own folder under
-``<HOTFIX_HOME>/versions/hotfix-<gen>``. These tests pin the four rules that
-keep that separation intact:
+A generation that is not the default runs from its own folder under
+``<HOTFIX_HOME>/versions/hotfix-<gen>``. These tests pin the rules that keep
+that separation intact:
 
-- ``hfx-<gen>`` names resolve to the forged folder, and the built-in
-  generation resolves to the built-in install.
+- Generation ids are absolute (``hfx-v7b`` means V7B whichever tree asks), and
+  every "default" alias an older settings file may hold means the default.
 - ``forge_generation`` builds the folder from one git commit, coder included,
   and refuses a tree whose ``HARNESS_ID`` does not match the requested name.
+- A release bundle fills the folder on first use and again after an upgrade,
+  and a folder forged from git is left alone.
 - Only a verified build is ever a launch target, and a stale pin falls back
-  to the built-in harness instead of failing.
-- A process running from a forged folder never redirects into another build.
+  to the default harness instead of failing.
+- A process running from a forged folder never redirects into another build;
+  its ``bin/hotfix-home`` is the way back to the installed Hotfix.
 """
 
+import io
 import json
 import os
 import subprocess
+import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
-from hotfix_harness import HARNESS_ID
+from hotfix_harness import HARNESS_ID, __version__, generations
 from hotfix_harness.config import normalize_harness_id
-from hotfix_harness.ext.version_forge import (
-    forge_generation,
-    list_forged_versions,
+from hotfix_harness.ext.version_forge import _write_launcher_script, forge_generation, list_forged_versions
+from hotfix_harness.generations import (
+    current_pin,
+    default_generation_id,
+    ensure_generation_folder,
+    list_generations,
     resolve_launch_build,
+    save_harness_pin,
 )
 from hotfix_harness.tools.common import harness_package_root
 
@@ -72,19 +82,158 @@ def _mark_verified(home, build_id):
         json.dump(manifest, handle)
 
 
+def _make_bundle(path, harness_id, generation, release):
+    """Write a release bundle the way ``scripts/release.py`` lays one out.
+
+    The tree holds only the identity file the materializer checks, plus the
+    ``generation.json`` metadata that records which release built it.
+    """
+    init_text = (
+        '__version__ = "%s"\n'
+        'HARNESS_GENERATION = "%s"\n'
+        'HARNESS_ID = "%s"\n' % (release, generation, harness_id)
+    )
+    members = {
+        "packages/hotfix-harness/src/hotfix_harness/__init__.py": init_text,
+        generations.BUNDLE_METADATA_NAME: json.dumps({"release": release, "git_commit": "abc123"}),
+    }
+    with tarfile.open(path, "w:gz") as tar:
+        for name, text in members.items():
+            data = text.encode("utf-8")
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+
+
 class GenerationIdTests(unittest.TestCase):
-    """Generation names map to folders; the built-in generation maps to the built-in install."""
+    """Generation ids are absolute; every default alias means the default generation."""
 
-    def test_other_generations_resolve_to_their_folder(self):
-        self.assertEqual(normalize_harness_id("HFX-V7B"), "hotfix-v7b")
-        self.assertEqual(normalize_harness_id("hfx-v7c"), "hotfix-v7c")
+    def test_generation_ids_are_absolute(self):
+        self.assertEqual(normalize_harness_id("HFX-V7B"), "hfx-v7b")
+        self.assertEqual(normalize_harness_id("hfx-v7c"), "hfx-v7c")
+        self.assertEqual(normalize_harness_id(HARNESS_ID.upper()), HARNESS_ID)
 
-    def test_builtin_generation_and_aliases_resolve_to_builtin(self):
-        for name in (HARNESS_ID, HARNESS_ID.upper(), "hotfix", "default"):
-            self.assertEqual(normalize_harness_id(name), "hotfix", name)
+    def test_a_registered_generation_folder_id_names_the_generation(self):
+        # ``hotfix-v7b`` is what 0.14.x wrote into settings.json for V7B.
+        self.assertEqual(normalize_harness_id("hotfix-v7b"), "hfx-v7b")
 
-    def test_legacy_tfc_names_are_unchanged(self):
+    def test_default_aliases_name_the_default_generation(self):
+        for name in ("", "latest", "LATEST", "default", "hotfix", "hfx"):
+            self.assertEqual(normalize_harness_id(name), default_generation_id(), name)
+
+    def test_local_and_legacy_names_are_unchanged(self):
+        self.assertEqual(normalize_harness_id("hotfix-0.6.1-exp"), "hotfix-0.6.1-exp")
         self.assertEqual(normalize_harness_id("v4c"), "tfc-v4c")
+
+
+class PinTests(unittest.TestCase):
+    """One writer stores the canonical id, and an empty settings file means the default."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.home = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_nothing_pinned_means_the_default_generation(self):
+        self.assertEqual(current_pin(home_dir=self.home), default_generation_id())
+
+    def test_save_writes_the_canonical_id_and_listings_mark_it(self):
+        written = save_harness_pin("HFX-V7B", home_dir=self.home)
+
+        self.assertEqual(written, "hfx-v7b")
+        with open(os.path.join(self.home, "settings.json"), "r", encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["default_harness"], "hfx-v7b")
+        pinned = [row["id"] for row in list_generations(home_dir=self.home) if row["pinned"]]
+        self.assertEqual(pinned, ["hfx-v7b"])
+
+    def test_listing_leads_with_the_default_and_covers_the_registry(self):
+        rows = list_generations(home_dir=self.home)
+        self.assertEqual(rows[0]["id"], default_generation_id())
+        self.assertEqual(rows[0]["source"], "installed")
+        registered = [row["id"] for row in generations.load_registry()["generations"]]
+        self.assertEqual(sorted(row["id"] for row in rows), sorted(registered))
+
+
+class BundleTests(unittest.TestCase):
+    """A shipped bundle fills a generation folder on first use and after an upgrade."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.home = os.path.join(self._tmp.name, "home")
+        self.bundle = os.path.join(self._tmp.name, "hfx-v7b.tar.gz")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _ensure(self):
+        """Run ``ensure_generation_folder`` with this test's bundle as the shipped one."""
+        with mock.patch.object(generations, "bundle_path", return_value=self.bundle):
+            return ensure_generation_folder("hfx-v7b", home_dir=self.home)
+
+    def _marker(self, result):
+        """Return the path of a file planted in the folder to detect a later re-unpack."""
+        return os.path.join(result["row"]["path"], "planted-marker")
+
+    def test_first_use_unpacks_a_verified_folder(self):
+        _make_bundle(self.bundle, "hfx-v7b", "HFX-V7B", __version__)
+
+        result = self._ensure()
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["row"]["id"], "hotfix-v7b")
+        self.assertTrue(result["row"]["verified"])
+        self.assertEqual(result["row"]["release"], __version__)
+
+    def test_a_current_folder_is_reused(self):
+        _make_bundle(self.bundle, "hfx-v7b", "HFX-V7B", __version__)
+        first = self._ensure()
+        open(self._marker(first), "w").close()
+
+        second = self._ensure()
+
+        self.assertTrue(os.path.exists(self._marker(second)))
+
+    def test_a_folder_from_an_earlier_release_is_replaced(self):
+        _make_bundle(self.bundle, "hfx-v7b", "HFX-V7B", "0.0.1")
+        first = self._ensure()
+        open(self._marker(first), "w").close()
+
+        second = self._ensure()
+
+        self.assertTrue(second["ok"], second)
+        self.assertFalse(os.path.exists(self._marker(second)))
+
+    def test_a_bundle_that_claims_another_generation_is_refused(self):
+        _make_bundle(self.bundle, "hfx-v7a", "HFX-V7A", __version__)
+
+        result = self._ensure()
+
+        self.assertFalse(result["ok"])
+        self.assertIn("HARNESS_ID", result["error"])
+
+
+class HomeLauncherTests(unittest.TestCase):
+    """``bin/hotfix-home`` drops the folder from PYTHONPATH and runs the installed Hotfix."""
+
+    def test_home_launcher_strips_only_the_folder_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_python = os.path.join(tmp, "python")
+            with open(fake_python, "w", encoding="utf-8") as handle:
+                handle.write('#!/bin/sh\necho "PYTHONPATH=${PYTHONPATH-unset} ARGS=$*"\n')
+            os.chmod(fake_python, 0o755)
+            folder_src = os.path.join(tmp, "build", "src")
+            _write_launcher_script(os.path.join(tmp, "build", "bin", "hotfix"), fake_python, folder_src)
+            home_bin = os.path.join(tmp, "build", "bin", "hotfix-home")
+
+            alone = subprocess.run([home_bin, "--resume", "s1"], capture_output=True, text=True,
+                                   env={"PYTHONPATH": folder_src, "PATH": os.environ.get("PATH", "")})
+            mixed = subprocess.run([home_bin], capture_output=True, text=True,
+                                   env={"PYTHONPATH": folder_src + ":/other", "PATH": os.environ.get("PATH", "")})
+
+        self.assertEqual(alone.stdout.strip(), "PYTHONPATH=unset ARGS=-m hotfix_coder --resume s1")
+        self.assertEqual(mixed.stdout.strip(), "PYTHONPATH=/other ARGS=-m hotfix_coder")
 
 
 class ForgeGenerationTests(unittest.TestCase):
@@ -135,7 +284,11 @@ class ForgeGenerationTests(unittest.TestCase):
 
 
 class ResolveLaunchBuildTests(unittest.TestCase):
-    """Only verified forged builds are launch targets, and forged processes never redirect."""
+    """Only verified builds are launch targets, and forged processes never redirect.
+
+    ``hfx-v7z`` is not in the registry, standing in for a new generation (V7D)
+    that a developer forged from its branch before any release ships it.
+    """
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -171,13 +324,22 @@ class ResolveLaunchBuildTests(unittest.TestCase):
         self.assertEqual(by_flag["build"]["id"], "hotfix-v7z")
         self.assertEqual(by_pin["build"]["id"], "hotfix-v7z")
 
-    def test_builtin_request_overrides_the_pin(self):
+    def test_an_unreleased_generation_pin_launches_its_forged_folder(self):
+        _mark_verified(self.home, "hotfix-v7z")
+        self._pin("hfx-v7z")
+
+        choice = resolve_launch_build("", home_dir=self.home, running_root=self.builtin_root)
+
+        self.assertEqual(choice["id"], "hfx-v7z")
+        self.assertEqual(choice["build"]["id"], "hotfix-v7z")
+
+    def test_default_request_overrides_the_pin(self):
         _mark_verified(self.home, "hotfix-v7z")
         self._pin("hotfix-v7z")
 
         choice = resolve_launch_build(HARNESS_ID, home_dir=self.home, running_root=self.builtin_root)
 
-        self.assertEqual(choice, {"build": None, "id": "hotfix", "error": ""})
+        self.assertEqual(choice, {"build": None, "id": default_generation_id(), "error": ""})
 
     def test_missing_pinned_build_reports_instead_of_running(self):
         self._pin("hotfix-gone")
@@ -199,7 +361,7 @@ class ResolveLaunchBuildTests(unittest.TestCase):
         choice = resolve_launch_build("hfx-v7z", home_dir=self.home, running_root=self.forged_pkg)
 
         self.assertIsNone(choice["build"])
-        self.assertIn("built-in hotfix", choice["error"])
+        self.assertIn("installed hotfix", choice["error"])
 
 
 if __name__ == "__main__":

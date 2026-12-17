@@ -17,9 +17,9 @@ cloning, isolated verification, and atomic session handoff:
      coder, studio, and tests all from that one commit, refused unless the tree declares the
      same ``HARNESS_ID``. Generations live side by side this way instead of as edits to the
      shared built-in harness.
-  5. ``resolve_launch_build(requested, ...)`` decides whether a fresh ``hotfix`` launch should
-     exec a verified forged build (an explicit ``--harness`` or the ``default_harness`` pin)
-     or stay on the built-in harness.
+
+Which generation runs at launch, the pin, and release bundles live in
+``hotfix_harness.generations``; this module only builds, tests, and lists folders.
 """
 
 import datetime
@@ -35,7 +35,7 @@ import tarfile
 import tempfile
 
 from hotfix_harness import __version__
-from hotfix_harness.config import hotfix_home, normalize_harness_id, project_root, save_user_settings
+from hotfix_harness.config import hotfix_home, project_root
 from hotfix_harness.ext.evolution import CONSTITUTIONAL_FROZEN_PATHS, check_constitutional_guard
 from hotfix_harness.tools.common import coder_package_root, harness_package_root, studio_package_root
 
@@ -231,7 +231,7 @@ def _append_forge_ledger(home_dir, record):
 
 
 def _write_launcher_script(bin_path, python_exe, pythonpath_dir):
-    """Write an executable ``bin/hotfix`` and ``bin/hotfix-harness`` wrapper targeting ``pythonpath_dir``."""
+    """Write the ``bin/hotfix``, ``bin/hotfix-harness``, and ``bin/hotfix-home`` launchers of one build folder."""
     bin_dir = os.path.dirname(bin_path)
     os.makedirs(bin_dir, exist_ok=True)
     script = (
@@ -262,6 +262,26 @@ def _write_launcher_script(bin_path, python_exe, pythonpath_dir):
         os.stat(harness_bin_path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH,
     )
 
+    # ``hotfix-home`` is the way back out: it removes this folder from PYTHONPATH
+    # and runs the installed Hotfix on the same Python, which then launches
+    # whatever the pin names. A switch from inside a folder execs this, so the
+    # installed release (never another folder's code) decides what runs next.
+    home_bin_path = os.path.join(bin_dir, "hotfix-home")
+    home_script = (
+        "#!/bin/sh\n"
+        "PYTHONPATH=\"${PYTHONPATH#%s}\"\n"
+        "PYTHONPATH=\"${PYTHONPATH#:}\"\n"
+        "if [ -n \"$PYTHONPATH\" ]; then export PYTHONPATH; else unset PYTHONPATH; fi\n"
+        "exec \"%s\" -m hotfix_coder \"$@\"\n"
+        % (pythonpath_dir, python_exe)
+    )
+    with open(home_bin_path, "w", encoding="utf-8") as handle:
+        handle.write(home_script)
+    os.chmod(
+        home_bin_path,
+        os.stat(home_bin_path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH,
+    )
+
 
 def _ignore_copy_junk(_dir, names):
     """Ignore transient caches, virtualenvs, and runtime artifacts when cloning source."""
@@ -270,6 +290,10 @@ def _ignore_copy_junk(_dir, names):
         if n in ("__pycache__", ".git", ".hotfix", ".tfc", ".venv", "venv", "build", "dist", ".pytest_cache"):
             ignored.append(n)
         elif n.endswith((".pyc", ".pyo", ".egg-info")):
+            ignored.append(n)
+        elif n.endswith(".tar.gz") and os.path.basename(_dir) == "generations":
+            # Release bundles of other generations ride in the installed coder;
+            # a folder never launches another generation, so it never needs them.
             ignored.append(n)
     return ignored
 
@@ -625,6 +649,10 @@ def list_forged_versions(home_dir=None, active_root=None):
             # Older manifests predate the field; the folder's own source is the fallback.
             "generation": m.get("generation") or read_tree_identity(src_pkg)["generation"],
             "git_commit": m.get("git_commit") or "",
+            # The package version inside the folder (``0.15.0``), distinct from
+            # ``version``, which is the folder slug (``v7b``).
+            "parent_version": m.get("parent_version") or "",
+            "release": m.get("release") or "",
             "label": m.get("summary") or (m.get("id") or entry),
             "source_hash": m.get("source_hash") or compute_source_tree_hash(src_pkg),
             "path": folder,
@@ -735,21 +763,14 @@ def ensure_forged_harness(version, forge_home=None, source_root=None, refresh=Fa
 
 
 def current_harness_pin(home_dir=None):
-    """Return the ``default_harness`` pin, or ``latest`` when nothing is pinned.
+    """Return the canonical ``default_harness`` pin (``hfx-v7a`` when nothing is pinned).
 
-    Read this before ``switch_harness`` or ``save_user_settings`` overwrites it.
+    Read this before ``switch_harness`` or ``save_harness_pin`` overwrites it.
     That value is what a later revert returns to.
     """
-    from hotfix_harness.config import hotfix_home
+    from hotfix_harness.generations import current_pin
 
-    path = os.path.join(home_dir or hotfix_home(), "settings.json")
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
-        return "latest"
-    pin = str((data or {}).get("default_harness") or "latest").strip()
-    return pin or "latest"
+    return current_pin(home_dir=home_dir)
 
 
 def last_activation_previous(home_dir=None):
@@ -803,7 +824,9 @@ def activate_harness_version(version, engine=None, home_dir=None, require_verifi
         })
         return {"ok": True, "id": harness_id, "previous_id": previous, "switch": sw, "bin": target["bin"], "pythonpath": target["pythonpath"]}
 
-    save_user_settings({"default_harness": harness_id})
+    from hotfix_harness.generations import save_harness_pin
+
+    harness_id = save_harness_pin(harness_id, home_dir=home_dir)
     _append_forge_ledger(home_dir, {"action": "activate_pin", "id": harness_id, "previous_id": previous})
     return {
         "ok": True,
@@ -828,9 +851,15 @@ def revert_to_previous(home_dir=None, engine=None):
     if not previous:
         return {"ok": False, "error": "No previous version is recorded."}
     leaving = current_harness_pin(home_dir)
-    forged = str(previous).startswith("hotfix-") and previous != "hotfix"
+    from hotfix_harness.config import normalize_harness_id
+    from hotfix_harness.generations import save_harness_pin
+
+    # A generation (``hfx-v7b``, or an old ledger's ``hotfix-v7b``) and the
+    # default go straight to ``switch_harness``; only a locally forged
+    # experiment still has to prove it is verified.
+    target = normalize_harness_id(previous)
+    forged = target.startswith("hotfix-")
     if not forged:
-        target = "latest" if previous in ("latest", "hotfix") else previous
         if engine is not None and hasattr(engine, "switch_harness"):
             sw = engine.switch_harness(target)
             _append_forge_ledger(home_dir, {
@@ -840,10 +869,10 @@ def revert_to_previous(home_dir=None, engine=None):
                 "switched": sw.get("switched"),
             })
             return {"ok": True, "id": target, "previous_id": leaving, "switch": sw}
-        save_user_settings({"default_harness": target}, home_dir=home_dir)
+        target = save_harness_pin(target, home_dir=home_dir)
         _append_forge_ledger(home_dir, {"action": "revert", "id": target, "previous_id": leaving})
         return {"ok": True, "id": target, "previous_id": leaving, "pinned": True, "switched": False}
-    slug = str(previous)[len("hotfix-"):]
+    slug = target[len("hotfix-"):]
     return activate_harness_version(slug, engine=engine, home_dir=home_dir, require_verified=True)
 
 
@@ -940,49 +969,3 @@ def forge_generation(generation_id, ref, repo_dir=None, home_dir=None, overwrite
             },
         )
 
-
-def resolve_launch_build(requested="", home_dir=None, running_root=None):
-    """Decide which build a fresh ``hotfix`` launch should run.
-
-    ``requested`` is an explicit ``--harness`` value; when empty the
-    ``default_harness`` pin in ``settings.json`` decides. Only a forged
-    ``hotfix-<slug>`` build is ever a target: the built-in names
-    (``hfx-v7a``, ``hotfix``, ``default``, ``latest``) and legacy ``tfc-``
-    builds mean "stay on the built-in harness".
-
-    Returns ``{"build": row_or_None, "id": canonical_id, "error": text}``.
-    ``build`` is the ``list_forged_versions`` row to exec. ``error`` explains
-    why a named target cannot run (missing, unverified, launcher gone); the
-    caller fails an explicit request and only warns about a stale pin, so a
-    broken pin can never lock a person out of the built-in harness.
-
-    A process that is itself running from a forged folder never redirects.
-    Launching a build's own ``bin/hotfix`` therefore always runs that build,
-    and a pinned build cannot bounce into another one in a loop. An explicit
-    ``--harness`` there is reported as an error rather than silently ignored.
-    """
-    running_manifest = forged_manifest_for(running_root)
-    if running_manifest is not None:
-        error = ""
-        if requested:
-            error = "This is the side-by-side build %s; run --harness from the built-in hotfix." % (
-                running_manifest.get("id") or "",
-            )
-        return {"build": None, "id": "", "error": error}
-    wanted = normalize_harness_id(requested or current_harness_pin(home_dir))
-    if not wanted.startswith("hotfix-"):
-        return {"build": None, "id": wanted, "error": ""}
-
-    rows = {row["id"]: row for row in list_forged_versions(home_dir=home_dir, active_root=running_root)}
-    row = rows.get(wanted)
-    if row is None:
-        return {"build": None, "id": wanted, "error": "Harness build %r is not installed." % wanted}
-    if not row.get("verified"):
-        return {
-            "build": None,
-            "id": wanted,
-            "error": "Harness build %r has not passed its test yet (hotfix generation test)." % wanted,
-        }
-    if not os.access(row.get("bin") or "", os.X_OK):
-        return {"build": None, "id": wanted, "error": "Harness build %r has no runnable launcher." % wanted}
-    return {"build": row, "id": wanted, "error": ""}

@@ -2985,3 +2985,54 @@ def test_welcome_modes_show_one_line_or_four_plus_three_never_free_wrap():
 
     assert chip_counts((144, 42)) == [7]
     assert chip_counts((80, 28)) == [4, 3]
+
+
+def test_harness_picker_pins_through_the_engine(monkeypatch):
+    """Bare ``/harness`` opens a Harness table; Enter pins the row through ``engine.switch_harness``.
+
+    The listing and the pin are stubbed so the test does not depend on which
+    generation folders exist on this machine. Picking the running harness only
+    moves the pin, so the app stays open and says what the next launch runs.
+    """
+    from textual.widgets import DataTable
+
+    import hotfix_harness.config as harness_config
+    import hotfix_harness.generations as harness_generations
+    from hotfix_coder.neo_v7.kit import TablePickerModal
+
+    builds = [
+        {"id": "hfx-v7a", "generation": "HFX-V7A", "status": "default", "version": "0.15.0", "active": True},
+        {"id": "hfx-v7b", "generation": "HFX-V7B", "status": "experimental", "version": "0.15.0", "active": False},
+    ]
+    monkeypatch.setattr(harness_config, "list_tfc_harnesses", lambda home_dir=None: builds)
+    monkeypatch.setattr(harness_generations, "current_pin", lambda home_dir=None: "hfx-v7b")
+
+    engine = FakeEngine()
+    picks = []
+
+    def _switch_harness(name):
+        picks.append(name)
+        return {"id": name, "switched": False}
+
+    engine.switch_harness = _switch_harness
+
+    async def _run():
+        app = NeoV7App(engine=engine, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(140, 42)) as pilot:
+            await pilot.pause(0.05)
+            app._submit_prompt("/harness")
+            await pilot.pause(0.2)
+            assert isinstance(app.screen, TablePickerModal)
+            table = app.screen.query_one(DataTable)
+            assert [str(c.label) for c in table.columns.values()] == ["Harness", "Status", "Version", "Current"]
+            assert table.row_count == 2
+            # The cursor starts on the pin, which is what Enter would keep.
+            assert table.cursor_row == 1
+            await pilot.press("up")
+            await pilot.press("enter")
+            await pilot.pause(0.2)
+            assert not isinstance(app.screen, TablePickerModal)
+        assert engine.slash_calls == []
+
+    asyncio.run(_run())
+    assert picks == ["hfx-v7a"]

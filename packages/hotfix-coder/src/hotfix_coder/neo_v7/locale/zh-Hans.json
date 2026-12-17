@@ -323,5 +323,11 @@
   "pinned": "固定",
   "ready": "就绪",
   "ready, serving %(model)s": "就绪，正在提供 %(model)s",
-  "running, no model loaded": "运行中，未加载模型"
+  "running, no model loaded": "运行中，未加载模型",
+  "Harness": "框架",
+  "Version": "版本",
+  "running": "运行中",
+  "Select Harness": "选择框架",
+  "Switch harness...": "切换框架...",
+  "Next launch: %(id)s": "下次启动：%(id)s"
 }

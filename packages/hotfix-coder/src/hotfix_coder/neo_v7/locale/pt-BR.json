@@ -323,5 +323,11 @@
   "pinned": "fixado",
   "ready": "pronto",
   "ready, serving %(model)s": "pronto, servindo %(model)s",
-  "running, no model loaded": "em execução, sem modelo carregado"
+  "running, no model loaded": "em execução, sem modelo carregado",
+  "Harness": "Harness",
+  "Version": "Versão",
+  "running": "em execução",
+  "Select Harness": "Selecionar harness",
+  "Switch harness...": "Trocar harness...",
+  "Next launch: %(id)s": "Próxima inicialização: %(id)s"
 }

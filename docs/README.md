@@ -4,37 +4,67 @@ Engineering design specifications, empirical `SAGE` benchmark forensics, and the
 
 ## Harness generations
 
-The built-in harness that every new install runs is **`HFX-V7A`** (`hfx-v7a`), the generation with the clearest certified results on `SAGE-50-V1` and in interactive use. `tests/test_v7a_pinned_defaults.py` in `hotfix-harness` fails if its identity, output ceilings, or circuit breakers drift.
+A generation is a complete Hotfix harness developed on its own branch. The registry, [`hotfix_harness/data/generations.json`](../packages/hotfix-harness/src/hotfix_harness/data/generations.json), lists every generation a release ships and names the default:
 
-Later generations do not land on `develop` as edits to the shared harness. Each one lives on its own branch until it is certified against V7A:
+- `hfx-v7a` - **V7A**, the default. Certified on `SAGE-50-V1`; every new install and every upgrade runs it unless someone pins another. `tests/test_v7a_pinned_defaults.py` in `hotfix-harness` fails if its identity, output ceilings, or circuit breakers drift. Developed on `develop`.
+- `hfx-v7b` - **V7B** (critic and ceiling unblock). Experimental, never certified. Branch `v7b`.
+- `hfx-v7c` - **V7C** (scope and acceleration discipline, built on V7B). Experimental, not yet certified. Branch `v7c`.
 
-- `v7b` - V7B (critic and ceiling unblock). Never passed certification. Parked.
-- `v7c` - V7C (scope and acceleration discipline), including its merge onto the 0.14.x line. Parked, not yet certified.
+Later generations never land on `develop` as edits to the shared harness. They ship beside V7A so they can be evaluated against it on equal terms, and one replaces V7A as the default only after it beats V7A on `SAGE-50-V1`.
 
-### Running generations side by side
+### The pin
 
-A generation other than the built-in one runs from its own folder, never as an edit to the shared harness. The version forge (`hotfix_harness/ext/version_forge.py`) builds it from its branch into `~/.hotfix/versions/hotfix-<gen>`: harness, coder, studio, and harness tests all come from that one commit, so the folder is a complete, internally consistent build with its own launcher. The built-in install is never touched, and two terminals can run two generations at the same time.
+Exactly one generation is pinned at a time: `default_harness` in `~/.hotfix/settings.json` holds its id, and a plain `hotfix` launch runs it. Ids are absolute (`hfx-v7b` means V7B whichever generation is asking), and every spelling of the default that older releases wrote (`latest`, `hotfix`, `default`, an empty value) reads as `hfx-v7a`. So an upgrade keeps an explicit choice, and everyone who never chose lands on V7A. All writers go through one function, `generations.save_harness_pin`, so the CLI, both TUIs, `/harness`, and RPC store the same spelling.
 
 ```text
-hotfix generation forge hfx-v7b          build branch v7b into ~/.hotfix/versions/hotfix-v7b (--ref, --repo, --force)
-hotfix generation test hfx-v7b           self-check, package imports, and the folder's own unit tests
-hotfix --harness hfx-v7b                 one launch on that generation; the pin is unchanged
-hotfix generation use hfx-v7b            pin it, so a plain `hotfix` launch runs it
-hotfix generation use hfx-v7a            pin the built-in generation again
-hotfix generation list                   built-in and forged generations, with what a plain launch runs
+hotfix generation list                   every generation and local build; * is the pin, > is running now
+hotfix generation use hfx-v7b            pin V7B, so a plain `hotfix` runs it from now on
+hotfix generation use default            pin the default (V7A) again
+hotfix --harness hfx-v7c                 one launch on V7C; the pin is unchanged
 ```
+
+Inside the TUI, bare `/harness` (or Settings > Model > Switch harness...) opens a picker of the same rows. Choosing a row pins it, so it is also what the next launch runs. If it is not the harness running now, the session is saved and resumes in the chosen one at once. `/harness hfx-v7b` does the same from the prompt, and the classic interface's picker (`Ctrl+O`) and RPC `switch_harness` use the same engine call.
+
+### How a generation runs
+
+V7A is the installed package. Every other generation runs from its own folder, `~/.hotfix/versions/hotfix-<gen>` (for example `hotfix-v7b`), never as an edit to the installed harness. Harness, coder, studio, and harness tests all come from one commit of that generation's branch, so the folder is a complete, internally consistent build with its own `bin/hotfix`. Two terminals can run two generations at once.
+
+The folder comes from one of two places:
+
+- **A release bundle.** Every PyPI release carries every registered generation. For each non-default generation, `scripts/release.py` checks that its branch contains the release commit, runs that branch's harness, coder, and studio suites, packs the tree into `hotfix_coder/generations/<id>.tar.gz` inside the `hotfix-coder` wheel (see [its README](../packages/hotfix-coder/src/hotfix_coder/generations/README.md)), and with `--tag` tags the commit `gen/<id>/v<version>`. The first time someone pins or switches to that generation, Hotfix unpacks the bundle into the folder; after an upgrade it replaces a folder left by an earlier release. The folder is a cache, and deleting it is safe.
+- **A git checkout.** `hotfix generation forge hfx-v7b` builds the folder from branch `v7b` (`--ref`, `--repo`, `--force`), and `hotfix generation test hfx-v7b` runs its self-check and unit tests. This is how a developer runs an exact commit, or a generation no release ships yet. A folder forged from git is left alone by the bundle refresh.
 
 The rules that keep generations separate:
 
-- **A folder is what it says it is.** `forge_generation` refuses a tree whose `HARNESS_ID` is not the requested name, so each branch sets its own identity (`v7b` declares `HFX-V7B`, `v7c` declares `HFX-V7C`). The banner, the Zone 2 identity block, `introspect_self`, and turn telemetry all report the generation that actually ran.
-- **Only a verified build runs.** `hotfix --harness` and the `default_harness` pin both require a passing `generation test`. An explicit `--harness` that cannot run is an error; a stale or broken pin prints a warning and starts the built-in harness, so a pin can never lock anyone out. `generation` commands always run in the built-in install for the same reason.
-- **No redirect chains.** A process already running from a forged folder never re-execs into another one, so launching a folder's own `bin/hotfix` always runs that folder (an explicit `--harness` there is an error).
+- **A folder is what it says it is.** The forge and the bundle unpacker both refuse a tree whose `HARNESS_ID` is not the requested id, so each branch sets its own identity (`v7b` declares `HFX-V7B`). The banner, the Zone 2 identity block, `introspect_self`, and turn telemetry all report the generation that actually ran.
+- **Only a verified build runs.** A bundle was tested by the release gate; a forged folder must pass `generation test`. An explicit `--harness` that cannot run is an error; a stale or broken pin prints a warning and starts V7A, so a pin can never lock anyone out. `generation` commands always run in the installed Hotfix for the same reason.
+- **The installed Hotfix decides what runs.** A process inside a folder never re-execs into another folder. Switching from inside one execs that folder's `bin/hotfix-home`, which drops the folder from `PYTHONPATH` and runs the installed Hotfix, which then launches the new pin. One folder never runs another folder's code.
 - **The pin governs `hotfix`, the interactive client.** The headless `hotfix-harness` entry point always runs the installed harness; eval runners pick a build explicitly through the forge.
-- **The built-in name means the built-in install.** `hfx-v7a` (whatever `HARNESS_ID` is), `hotfix`, and `default` resolve to the installed harness; any other `hfx-<gen>` resolves to the folder `hotfix-<gen>`.
 
-Forging needs a Hotfix git checkout, because a generation's source lives on its branch. A parked generation is a development and evaluation build, not something a PyPI install receives. Promotion is a separate, deliberate step once a generation beats V7A on `SAGE-50-V1`: its changes land on `develop`, its identity becomes `HARNESS_ID`, and V7A in turn becomes a forgeable folder from its release tag.
+### Keeping a generation branch current
 
-Known gap: `v7c` fails one harness test of its own, `test_modes.test_eval_profile_frame_is_byte_identical`, because V7C changes the Strategist frame and never re-pinned the hash. So `generation test hfx-v7c` does not pass until that is resolved on the branch. Eval runners that build a snapshot through `ensure_forged_harness` do not require verification.
+A generation branch absorbs `develop`; `develop` never absorbs a generation branch. Each branch has been brought onto the 0.14.x platform once, with the V7A restore (`a226864`) recorded as already applied so the merge keeps the branch's own harness changes:
+
+```text
+git checkout v7c
+git merge a226864^                       the platform up to the V7A restore
+git merge -s ours a226864                record the restore without applying it
+git merge develop                        everything after it
+```
+
+From then on a plain `git merge develop` keeps a branch current. A release requires it: the bundle step refuses a branch that does not contain the release commit, which is what keeps every generation on the same platform, version, and switching code as V7A. Each branch keeps its own `HARNESS_GENERATION` and `HARNESS_ID` in `hotfix_harness/__init__.py` when resolving that merge, and re-pins `PINNED_EVAL_FRAME_SHA256` in `tests/test_modes.py` whenever its own prompt changes move the eval frame (V7C carries its own pin for that reason).
+
+### Adding a generation (the V7D recipe)
+
+```text
+git checkout -b v7d v7c                  or from whichever generation it builds on
+edit hotfix_harness/__init__.py          HARNESS_GENERATION = "HFX-V7D", HARNESS_ID = "hfx-v7d"
+hotfix generation forge hfx-v7d          build the folder from the branch
+hotfix generation test hfx-v7d           must pass before it can run
+hotfix --harness hfx-v7d                 try it; an unregistered generation shows as "local" in the picker
+```
+
+To ship it, add a row to `data/generations.json` on `develop` (`"status": "experimental"`, `"branch": "v7d"`), merge `develop` into `v7d`, and release: the bundle step tests and packs it like the others. It becomes the default only by beating V7A on `SAGE-50-V1`; then its changes land on `develop`, its identity becomes the installed `HARNESS_ID`, the registry's `default` moves to it, and V7A becomes a bundled generation from its release tag.
 
 ## Active Roadmap and Empirical Forensics
 

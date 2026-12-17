@@ -323,5 +323,11 @@
   "pinned": "épinglé",
   "ready": "prêt",
   "ready, serving %(model)s": "prêt, sert %(model)s",
-  "running, no model loaded": "en marche, aucun modèle chargé"
+  "running, no model loaded": "en marche, aucun modèle chargé",
+  "Harness": "Harness",
+  "Version": "Version",
+  "running": "en cours",
+  "Select Harness": "Choisir le harness",
+  "Switch harness...": "Changer de harness...",
+  "Next launch: %(id)s": "Prochain lancement : %(id)s"
 }

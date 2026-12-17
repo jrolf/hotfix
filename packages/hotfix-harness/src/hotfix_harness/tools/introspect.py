@@ -132,7 +132,7 @@ def _distribution_facts(name):
 def _inactive_builds(builds, self_root):
     """Return one label per build on disk that is not the running one.
 
-    ``list_tfc_harnesses`` merges the built-in install with every forged
+    ``list_tfc_harnesses`` merges the generations with every forged
     directory, so a stale fork can appear beside the live build with no
     marker. Labeling each inactive row ``inactive`` is what keeps the agent
     from telling a person it is "running on top of" a fork it is not using.
@@ -144,6 +144,10 @@ def _inactive_builds(builds, self_root):
         if build_path and build_path == active_real:
             continue
         if build.get("active"):
+            continue
+        # A generation this release ships but has not unpacked yet is
+        # choosable, not on disk; naming it here would overstate what exists.
+        if build.get("on_disk") is False:
             continue
         labels.append(
             "%s (inactive, verified=%s, changed_files=%s)"

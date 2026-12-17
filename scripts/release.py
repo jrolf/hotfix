@@ -4,6 +4,15 @@ Coordinates synchronized version updates, changelog checks, public-repo sanitiza
 unit tests across `hotfix-harness`, `hotfix-coder`, and `hotfix-studio`, sdist + wheel
 verification (`build_and_verify_pypi.py`), PyPI / TestPyPI publishing (`uv publish`),
 and annotated GitHub releases (`gh release create`).
+
+Every release also ships each registered harness generation that is not the default
+(`packages/hotfix-harness/src/hotfix_harness/data/generations.json`). For each one,
+`build_generation_bundles` checks that its branch already contains the release commit,
+runs that branch's three test suites, and packs its tree into
+`packages/hotfix-coder/src/hotfix_coder/generations/<id>.tar.gz` (gitignored, shipped as
+a hatch artifact). Installed Hotfix unpacks a bundle into its own folder the first time
+someone pins that generation. With `--tag`, each bundled branch commit is also tagged
+`gen/<id>/v<version>`, so every shipped generation can be checked out exactly.
 """
 
 import argparse
@@ -14,6 +23,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 
 import build_and_verify_pypi as builder
 
@@ -141,6 +152,113 @@ def run_all_unit_tests(root, python_bin):
     return results
 
 
+def _git(root, *args):
+    """Run one git command in ``root`` and return stripped stdout (raises on failure)."""
+    proc = subprocess.run(["git", "-C", str(root)] + list(args), capture_output=True, text=True, check=True)
+    return proc.stdout.strip()
+
+
+def generation_bundles_dir(root):
+    """Return the folder the release writes generation bundles into (inside ``hotfix_coder``)."""
+    return root / "packages" / "hotfix-coder" / "src" / "hotfix_coder" / "generations"
+
+
+# The parts of a generation's tree a bundle carries: the three packages and the
+# harness tests, which is exactly what a forged folder holds.
+BUNDLE_MEMBERS = (
+    "packages/hotfix-harness/src",
+    "packages/hotfix-harness/tests",
+    "packages/hotfix-coder/src",
+    "packages/hotfix-studio/src",
+)
+
+
+def build_generation_bundles(root, version_str, python_bin, run_tests=True):
+    """Test and pack every non-default generation for this release; return one row per bundle.
+
+    Refuses (raises ``RuntimeError``) when a generation's branch does not contain
+    the release commit (merge ``develop`` into it first), when its tree declares a
+    different version or ``HARNESS_ID``, when its suites fail, or when its tree
+    holds a forbidden personal token. Old bundles are removed first so a
+    generation dropped from the registry never ships by accident.
+
+    Each row: ``{"id", "branch", "commit", "tests", "path"}``.
+    """
+    registry_path = root / "packages" / "hotfix-harness" / "src" / "hotfix_harness" / "data" / "generations.json"
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    out_dir = generation_bundles_dir(root)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for stale in out_dir.glob("*.tar.gz"):
+        stale.unlink()
+
+    release_commit = _git(root, "rev-parse", "HEAD")
+    rows = []
+    for entry in registry.get("generations") or []:
+        gen_id = entry["id"]
+        if gen_id == registry.get("default"):
+            continue
+        branch = entry.get("branch") or ""
+        commit = _git(root, "rev-parse", "--verify", "%s^{commit}" % branch)
+        contains = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", release_commit, commit])
+        if contains.returncode != 0:
+            raise RuntimeError(
+                "Branch %s (%s) does not contain the release commit %s; merge develop into it first."
+                % (branch, gen_id, release_commit[:12])
+            )
+
+        with tempfile.TemporaryDirectory(prefix="hotfix-bundle-") as tmp:
+            tree = Path(tmp) / "tree"
+            tree.mkdir()
+            archive = Path(tmp) / "tree.tar"
+            # The whole ``packages`` tree, so all three suites can run; the
+            # bundle itself packs only ``BUNDLE_MEMBERS``.
+            _git(root, "archive", "--format=tar", "-o", str(archive), commit, "packages")
+            with tarfile.open(archive) as tar:
+                tar.extractall(tree, filter="data")
+
+            init_text = (tree / "packages" / "hotfix-harness" / "src" / "hotfix_harness" / "__init__.py").read_text(encoding="utf-8")
+            declared_version = re.search(r'(?m)^__version__\s*=\s*"([^"]*)"', init_text)
+            declared_id = re.search(r'(?m)^HARNESS_ID\s*=\s*"([^"]*)"', init_text)
+            if not declared_version or declared_version.group(1) != version_str:
+                raise RuntimeError("Branch %s declares version %r, not %s." % (
+                    branch, declared_version.group(1) if declared_version else None, version_str))
+            if not declared_id or declared_id.group(1) != gen_id:
+                raise RuntimeError("Branch %s declares HARNESS_ID %r, not %s." % (
+                    branch, declared_id.group(1) if declared_id else None, gen_id))
+
+            for dirpath, _dirnames, filenames in os.walk(tree):
+                for fn in filenames:
+                    if not fn.endswith((".py", ".md", ".json", ".toml", ".js", ".html", ".css", ".txt")):
+                        continue
+                    text = Path(dirpath, fn).read_text(encoding="utf-8", errors="ignore")
+                    for tok in FORBIDDEN_TOKENS:
+                        if tok in text:
+                            raise RuntimeError("Forbidden token %r in %s on %s." % (tok, fn, branch))
+
+            test_counts = run_all_unit_tests(tree, python_bin) if run_tests else {}
+
+            metadata = {"id": gen_id, "release": version_str, "git_ref": branch, "git_commit": commit}
+            (tree / "generation.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+            bundle_path = out_dir / ("%s.tar.gz" % gen_id)
+            with tarfile.open(bundle_path, "w:gz") as tar:
+                tar.add(tree / "generation.json", arcname="generation.json")
+                for member in BUNDLE_MEMBERS:
+                    tar.add(tree / member, arcname=member)
+        rows.append({"id": gen_id, "branch": branch, "commit": commit, "tests": test_counts, "path": str(bundle_path)})
+    return rows
+
+
+def _tag_generation_commits(root, version_str, bundles):
+    """Create ``gen/<id>/v<version>`` on each bundled branch commit; return the tag names."""
+    tags = []
+    for row in bundles:
+        tag_name = "gen/%s/v%s" % (row["id"], version_str)
+        if not _git(root, "tag", "-l", tag_name):
+            _git(root, "tag", "-a", tag_name, row["commit"], "-m", "%s as shipped in Hotfix v%s" % (row["id"], version_str))
+        tags.append(tag_name)
+    return tags
+
+
 def _resolve_publish_token(dotenv_path=None):
     """Resolve PyPI publish token from env (`UV_PUBLISH_TOKEN` or `PYPI_API_TOKEN`) or optional `.env`."""
     for key in ("UV_PUBLISH_TOKEN", "PYPI_API_TOKEN", "TWINE_PASSWORD"):
@@ -241,7 +359,8 @@ def main(argv=None):
     parser.add_argument("--reserve-pypi", action="store_true", help="Build and publish 0.0.1a0 namespace reservations to PyPI.")
     parser.add_argument("--testpypi", action="store_true", help="Publish built distributions to TestPyPI.")
     parser.add_argument("--publish", action="store_true", help="Publish current workspace version distributions to PyPI.")
-    parser.add_argument("--tag", action="store_true", help="Create annotated git tag v<version>.")
+    parser.add_argument("--tag", action="store_true", help="Create annotated git tag v<version> plus gen/<id>/v<version> per bundled generation.")
+    parser.add_argument("--skip-generations", action="store_true", help="Build without generation bundles (local packaging checks only; never publish this).")
     parser.add_argument("--github-release", action="store_true", help="Create GitHub Release with wheel and sdist assets.")
     parser.add_argument(
         "--homebrew-tap-dir",
@@ -269,6 +388,14 @@ def main(argv=None):
     test_counts = {}
     if not args.skip_tests:
         test_counts = run_all_unit_tests(root, python_bin)
+
+    bundles = []
+    if args.skip_generations:
+        if args.publish or args.testpypi:
+            sys.stderr.write("Refusing to publish without generation bundles (--skip-generations).\n")
+            return 1
+    elif not args.reserve_pypi:
+        bundles = build_generation_bundles(root, active_version, python_bin, run_tests=not args.skip_tests)
 
     default_subdir = "reservation-0.0.1a0" if args.reserve_pypi else ("release-%s" % active_version)
     out_dir = (
@@ -309,6 +436,9 @@ def main(argv=None):
             out_dir,
             create_gh_release=bool(args.github_release),
         )
+        generation_tags = _tag_generation_commits(root, active_version, bundles)
+    else:
+        generation_tags = []
 
     report = {
         "ok": True,
@@ -317,6 +447,8 @@ def main(argv=None):
         "out_dir": str(out_dir),
         "published_files": published,
         "git_tag": created_tag,
+        "generation_bundles": bundles,
+        "generation_tags": generation_tags,
     }
     print(json.dumps(report, indent=2))
     return 0

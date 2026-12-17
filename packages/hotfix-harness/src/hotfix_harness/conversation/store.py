@@ -350,12 +350,56 @@ def _read_events_file(path):
     return found
 
 
+def _match_trace_id(events, needle):
+    """Return ``(event, ambiguous_ids)`` for ``needle`` within one log's ``events``.
+
+    Event ids are case-sensitive stamps whose first eight characters encode the clock,
+    so events raised close together share a long prefix and can differ only in letter
+    case (``56SLfAbA...`` and ``56SLfAba...``). Matching therefore climbs a ladder and
+    stops at the first rung that names exactly one id:
+
+    1. the exact id;
+    2. the exact id ignoring case;
+    3. ids that start with ``needle`` (at least four characters);
+    4. the same, ignoring case.
+
+    A rung that names two or more distinct ids returns them as ``ambiguous_ids`` so the
+    caller can ask for more characters; it never returns whichever came first. A log can
+    repeat one id (the legacy ``tfc_*`` mirror reuses the stamp), so ids are compared
+    distinct and the first event carrying the winning id is returned.
+    """
+    first_event_by_id = {}
+    for ev in events:
+        eid = str(ev.get("event_id") or "")
+        if eid and eid not in first_event_by_id:
+            first_event_by_id[eid] = ev
+
+    needle_lower = needle.lower()
+    rungs = [
+        lambda eid: eid == needle,
+        lambda eid: eid.lower() == needle_lower,
+    ]
+    if len(needle) >= 4:
+        rungs.append(lambda eid: eid.startswith(needle))
+        rungs.append(lambda eid: eid.lower().startswith(needle_lower))
+
+    for rung in rungs:
+        hits = [eid for eid in first_event_by_id if rung(eid)]
+        if len(hits) == 1:
+            return first_event_by_id[hits[0]], []
+        if len(hits) > 1:
+            return None, hits
+    return None, []
+
+
 def find_trace(sessions_dir, trace_id, current_session_id=None, cwd=None, max_files=50):
     """Locate ``trace_id`` across bounded session ``.events.jsonl`` logs and return turn context.
 
     Searches the active session's event log first (when ``current_session_id`` and ``cwd``
     are supplied), then scans up to ``max_files`` most-recent ``.events.jsonl`` files under
-    ``sessions_dir``. Matches exact ``event_id`` first, then unique prefix (case-insensitive).
+    ``sessions_dir``. Matching is described in ``_match_trace_id``: a quoted prefix
+    resolves only when it names exactly one event, and an ambiguous one comes back as
+    ``{"found": False, "ambiguous": True, "candidates": [...]}`` rather than a guess.
     All returned payloads are passed through ``redact_secrets``.
     """
     needle = str(trace_id or "").strip()
@@ -389,21 +433,18 @@ def find_trace(sessions_dir, trace_id, current_session_id=None, cwd=None, max_fi
     for _mtime, full in discovered[: max(1, int(max_files))]:
         candidates.append(full)
 
-    needle_lower = needle.lower()
     for path in candidates:
         events = _read_events_file(path)
-        matched = None
-        for ev in events:
-            eid = str(ev.get("event_id") or "")
-            if eid == needle or eid.lower() == needle_lower:
-                matched = ev
-                break
-        if matched is None and len(needle) >= 4:
-            for ev in events:
-                eid = str(ev.get("event_id") or "").lower()
-                if eid.startswith(needle_lower):
-                    matched = ev
-                    break
+        matched, ambiguous_ids = _match_trace_id(events, needle)
+        if ambiguous_ids:
+            return {
+                "found": False,
+                "ambiguous": True,
+                "trace_id": needle,
+                "candidates": ambiguous_ids,
+                "log_path": path,
+                "error": "Trace ID %r matches %d events; quote more characters." % (needle, len(ambiguous_ids)),
+            }
         if matched is not None:
             turn_idx = matched.get("turn_index")
             turn_events = [

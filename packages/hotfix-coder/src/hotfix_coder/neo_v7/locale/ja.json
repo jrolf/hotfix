@@ -323,5 +323,11 @@
   "pinned": "固定",
   "ready": "準備完了",
   "ready, serving %(model)s": "準備完了、%(model)s を提供中",
-  "running, no model loaded": "起動中、モデル未読み込み"
+  "running, no model loaded": "起動中、モデル未読み込み",
+  "Harness": "ハーネス",
+  "Version": "バージョン",
+  "running": "実行中",
+  "Select Harness": "ハーネスを選択",
+  "Switch harness...": "ハーネスを切り替え...",
+  "Next launch: %(id)s": "次回起動: %(id)s"
 }

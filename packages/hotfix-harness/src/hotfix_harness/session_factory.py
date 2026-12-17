@@ -325,13 +325,12 @@ def handle_management_subcommand(argv, cwd, config):
 
 
 _GENERATION_USAGE = (
-    "Usage: hotfix generation [list | forge <hfx-id> [--ref REF] [--repo DIR] [--force] "
-    "| test <hfx-id> | use <hfx-id>]\n"
-    "Harness generations run side by side, each from its own folder under ~/.hotfix/versions.\n"
-    "  list    show the built-in generation, every forged one, and which one a new launch runs\n"
-    "  forge   build a generation from a git ref (default ref: the branch named after it, v7b)\n"
-    "  test    run the folder's self-check and unit tests; only a passing build can be used\n"
-    "  use     pin what a plain `hotfix` launch runs (use the built-in id to go back)\n"
+    "Usage: hotfix generation [list | forge <hfx-id> [--ref REF] [--repo DIR] [--force] | test <hfx-id> | use <hfx-id>]\n"
+    "Every release ships all registered generations; exactly one is pinned and a plain `hotfix` runs it.\n"
+    "  list    show every generation and local build, the pin (*), and what is running (>)\n"
+    "  use     pin what a plain `hotfix` launch runs (`use default` goes back to the default)\n"
+    "  forge   build a generation from a git ref into its folder (default ref: the branch named after it)\n"
+    "  test    run a folder's self-check and unit tests; a forged build must pass before it can run\n"
     "One launch without changing the pin: hotfix --harness <hfx-id>\n"
 )
 
@@ -346,43 +345,28 @@ def _option_value(args, flag):
 
 
 def _generation_subcommand(rest):
-    """Run ``hotfix generation ...``: list, forge, test, and pin side-by-side harness builds.
+    """Run ``hotfix generation ...``: list, pin, forge, and test harness generations.
 
-    This always runs in the built-in install, before any pinned-build
-    redirect, so a person can inspect or undo a pin even when the pinned
-    build is broken. The heavy lifting lives in ``ext.version_forge``; this is
-    only argument handling and printing.
+    This always runs in the installed Hotfix, before any pinned-build redirect,
+    so a person can inspect or undo a pin even when the pinned build is broken.
+    The rules live in ``hotfix_harness.generations`` (pin, listing, folders) and
+    ``ext.version_forge`` (building and testing); this is only argument handling
+    and printing.
     """
-    from hotfix_harness import HARNESS_GENERATION, HARNESS_ID, __version__
-    from hotfix_harness.config import normalize_harness_id, save_user_settings
-    from hotfix_harness.ext.version_forge import (
-        activate_harness_version,
-        current_harness_pin,
-        forge_generation,
-        list_forged_versions,
-        test_harness_version,
+    from hotfix_harness.config import list_tfc_harnesses, normalize_harness_id
+    from hotfix_harness.ext.version_forge import activate_harness_version, forge_generation, test_harness_version
+    from hotfix_harness.generations import (
+        ensure_generation_folder,
+        format_harness_listing,
+        generation_folder_id,
+        save_harness_pin,
     )
 
     action = rest[0] if rest else "list"
     target = rest[1] if len(rest) >= 2 else ""
 
     if action == "list":
-        pinned = normalize_harness_id(current_harness_pin())
-        builtin_marker = "*" if pinned in ("hotfix", "latest") else " "
-        print("%s %-12s %-9s built-in %s" % (builtin_marker, HARNESS_ID, HARNESS_GENERATION, __version__))
-        for row in list_forged_versions():
-            marker = "*" if row["id"] == pinned else " "
-            state = "verified" if row.get("verified") else "untested"
-            commit = (row.get("git_commit") or "")[:12]
-            print("%s %-12s %-9s %-8s %s %s" % (
-                marker,
-                row["id"],
-                row.get("generation") or "?",
-                state,
-                commit,
-                row["path"],
-            ))
-        print("* = what a plain `hotfix` launch runs")
+        print(format_harness_listing(list_tfc_harnesses(), hint="Pin with: hotfix generation use <id>"))
         return 0
 
     if action in ("-h", "--help", "help") or not target:
@@ -401,19 +385,27 @@ def _generation_subcommand(rest):
         return 0 if result.get("ok") else 1
 
     build_id = normalize_harness_id(target)
+    folder_id = generation_folder_id(build_id) if build_id.startswith("hfx-") else build_id
 
     if action == "test":
-        if not build_id.startswith("hotfix-"):
-            sys.stderr.write("%s is the built-in harness; test it with the package test suite.\n" % target)
+        if not folder_id.startswith("hotfix-"):
+            sys.stderr.write("%s is not a side-by-side build.\n" % target)
             return 2
-        report = test_harness_version(build_id, timeout_s=1800)
+        report = test_harness_version(folder_id, timeout_s=1800)
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0 if report.get("ok") else 1
 
     if action == "use":
-        if build_id == "hotfix":
-            save_user_settings({"default_harness": HARNESS_ID})
-            print("A plain `hotfix` launch now runs the built-in %s." % HARNESS_GENERATION)
+        if build_id.startswith("hfx-"):
+            from hotfix_harness.generations import default_generation_id
+
+            if build_id != default_generation_id():
+                folder = ensure_generation_folder(build_id)
+                if not folder.get("ok"):
+                    sys.stderr.write(folder.get("error", "Could not pin %s." % build_id) + "\n")
+                    return 1
+            save_harness_pin(build_id)
+            print("A plain `hotfix` launch now runs %s." % build_id)
             return 0
         if not build_id.startswith("hotfix-"):
             sys.stderr.write("Unknown generation %r.\n" % target)
