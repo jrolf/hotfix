@@ -12,3 +12,4 @@ __pycache__/
 packages/hotfix-coder/playtests/generated/
 *.pyc
 .notes/
+packages/hotfix-coder/playtest-cache/

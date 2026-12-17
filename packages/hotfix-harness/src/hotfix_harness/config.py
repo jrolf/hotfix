@@ -416,16 +416,25 @@ def normalize_harness_id(name):
         'tfc-v4c'
         >>> normalize_harness_id("hotfix-0.6.1-exp")
         'hotfix-0.6.1-exp'
+        >>> normalize_harness_id("HFX-V7B")
+        'hotfix-v7b'
     """
+    from hotfix_harness import HARNESS_ID
+
     text = str(name or "").strip().lower()
     if text in ("", "latest"):
         return "latest"
     # ``hotfix`` is the built-in install's row id. The generation slug and the
     # word ``default`` both name that same build, so a person or a config file
     # can say "hfx-v7a", "HFX-V7A", or "default" and land on the live harness
-    # instead of an unknown-build error.
-    if text in ("hotfix", "hfx", "default", "hfx-v7a"):
+    # instead of an unknown-build error. The built-in generation is read from
+    # ``HARNESS_ID`` so promoting a new generation does not strand this rule.
+    if text in ("hotfix", "hfx", "default", HARNESS_ID):
         return "hotfix"
+    # Any other generation lives in its own forged folder: ``hfx-v7b`` is the
+    # side-by-side build ``hotfix-v7b`` that ``forge_generation`` creates.
+    if text.startswith("hfx-"):
+        return "hotfix-" + text[len("hfx-"):]
     if text.startswith("hotfix-"):
         return text
     for prefix in ("tf-coder-", "tfc-"):

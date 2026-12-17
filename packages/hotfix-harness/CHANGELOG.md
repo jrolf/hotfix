@@ -4,6 +4,22 @@
 
 ### Added
 
+- **Side-by-side harness generations (`ext/version_forge.py`)**: `forge_generation(generation_id, ref)` builds a generation's whole `packages/` tree at a git ref into `~/.hotfix/versions/hotfix-<gen>` and refuses a tree whose `HARNESS_ID` does not match the name. `resolve_launch_build` decides whether a fresh launch execs a verified forged build or stays on the built-in harness; a forged process never redirects. `fork_harness_version(checkout_root=...)` takes harness, coder, studio, and tests from one tree, and every manifest and `list_forged_versions` row records the tree's own `generation`.
+- **`hotfix generation [list | forge | test | use]`** (`session_factory.py`): the CLI over the forge for harness generations. `MANAGEMENT_SUBCOMMANDS` is now one tuple shared by `hotfix` and `hotfix-harness`.
+
+### Changed
+
+- **`normalize_harness_id`**: any `hfx-<gen>` other than the built-in `HARNESS_ID` resolves to the forged folder `hotfix-<gen>` (it used to become a legacy `tfc-` id). The built-in name is read from `HARNESS_ID` instead of a literal.
+- **`/harness` lists each build's generation** beside its version.
+
+### Fixed
+
+- **`test_harness_version` no longer passes `HOTFIX_HOME` or `TFC_HOME` to the forged unit tests**, which build their own throwaway homes and failed when an override was inherited.
+
+## [0.14.7] - 2026-12-16
+
+### Added
+
 - **Speech blacklist (`speech.py`)**: interactive Hop 0 text, steer replies, question cards, next-step chips, and saved plans are scanned before they are shown or stored. A banned spelling inside a longer token is still a hit. Fenced and inline code are copied through. Eval, thinking, and specialist lanes are not scanned.
 - **Native provider adapters (`native_chat.py`)**: `AnthropicChatLLM` (Messages API), `GeminiChatLLM` (`generateContent`), and `OpenAIResponsesLLM` (Responses API) implement ThoughtFlow's `chat()` contract, including streaming, tool calls, Stop, retryable errors, and usage pricing. Each keeps the provider's signed reasoning (thinking blocks, thought signatures, encrypted reasoning items) per tool-call id and replays it inside a tool loop. Claude 5.x uses adaptive thinking with a readable summary and falls back to budget thinking on a 400; Gemini uses `thinkingLevel` (3+) or `thinkingBudget` (2.x); OpenAI uses `reasoning.effort` with `store: false`.
 - **Direct cloud providers in the catalog**: `anthropic`, `google`, `openai`, and `deepseek`, with credential slots (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY` with a `GOOGLE_API_KEY` alias, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`). `build_llm` dispatches on the provider's `api` field.
@@ -13,13 +29,14 @@
 
 ### Changed
 
+- **Certified V7A behavior restored**: V7B S1 (`completion_critic` ceiling and turns, failing probes routed to repair), S2 (`role_max_output_tokens` for `builder` and `debugger` at 32768, clamped to the model's `maxTokens`), and S5 (`_mask_own_paths` before the host-scan guard, per-trial `MPLCONFIGDIR`) are reverted. `role_max_output_tokens` is back to `builder` 10240, `debugger` 10240, `verifier` 4096. `tests/test_v7a_pinned_defaults.py` pins the identity, these ceilings, and the draft gate and recon redirect defaults. V7B lives on branch `v7b`.
 - **Catalog layers merge per model**: a user or project `models.json` adds or overrides individual models instead of replacing a provider's whole list. `list_catalog_models` returns rich, policy-filtered rows (name, cost, context window, base URL, `is_local`, `api`).
 - **`parse_model_target` precedence**: a known provider prefix wins, then an exact id on the current provider, then a bare id stays on a local server, then a single catalog owner, then a vendor slug from a local server goes to OpenRouter. `qwen4` no longer jumps to vLLM and `default` no longer leaves the cloud.
 - **`set_model` checks the resolved base URL**, so `allowed_local_ports` applies to a switch exactly as it does to the listing.
 - **Local probe reads `/health` after a 401**, so setup can say "needs an API key" or "running, no model loaded".
 - **`MMUAgent` requests ThoughtFlow's native tool-call protocol** for adapters that declare `speaks_native_chat`; the `auto` protocol only trusts the OpenAI-dialect services.
 - **OpenRouter and OpenAI-compatible clients receive wire defaults as keyword arguments** (`build_llm`). Before this, `default_params=params` nested them under a literal `default_params` body field: OpenAI rejected it, and OpenRouter silently ignored it, so on the OpenRouter route the output-token cap, sampling settings, and thinking effort never reached the model. They now apply on every route.
-- **OpenRouter provider pins are enforced**: a catalog model's `compat.openRouterRouting` (for example `{"only": ["primeintellect/fp8"], "allow_fallbacks": false}`) is sent as OpenRouter's `provider` field, so the request is served by the provider and quantization the catalog names. Before this, interactive Hotfix sessions never sent the pin and OpenRouter routed freely. `list_catalog_models` rows carry the pin as `pinned_providers`.
+- **OpenRouter provider pins are enforced**: a catalog model's `compat.openRouterRouting` (for example `{"only": ["primeintellect/fp8"], "allow_fallbacks": false}`) is sent as OpenRouter's `provider` field, so the request is served by the provider and quantization the catalog names. Before this, interactive Hotfix sessions never sent the pin and OpenRouter picked any provider. `list_catalog_models` rows carry the pin as `pinned_providers`.
 - **Two stale pins re-pointed**: OpenRouter no longer serves `nvidia/nemotron-3-ultra-550b-a55b` on `coreweave/bf16` or `google/gemma-4-31b-it` on `venice/fp4`. They are now pinned to `deepinfra/fp4` and `coreweave/fp4`, with names and prices updated to match. The other twelve pins were checked live.
 
 ## [0.14.6] - 2026-12-15

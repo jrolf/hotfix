@@ -123,13 +123,20 @@ class ScriptedConversationLLM:
 
 
 def _latest_user_index(messages):
-    """Return the index of the latest person message, skipping harness control text."""
+    """Return the index of the latest person message, skipping harness control text.
+
+    The Zone 4 runtime tail (``<live_tail>``, which carries the session mode
+    notice on interactive turns) arrives as a user-role message after the
+    person's words, so it is skipped like the epoch and control records.
+    """
     for index in range(len(messages) - 1, -1, -1):
         msg = messages[index]
         if msg.get("role") != "user":
             continue
         text = str(msg.get("content") or "")
-        if text.startswith("<epoch_context>") or text.startswith("[Harness control"):
+        if text.startswith("<epoch_context>") or text.startswith("<live_tail>"):
+            continue
+        if text.startswith("[Harness control"):
             continue
         if text.startswith("Decision beat "):
             continue

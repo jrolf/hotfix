@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`hotfix --harness <hfx-id>` and pinned generations at startup (`cli.py`)**: a session launch execs a verified side-by-side harness generation when `--harness` names one or the `default_harness` pin does, forwarding the original arguments. An explicit `--harness` that cannot run exits with an error; a stale pin warns and starts the built-in harness. Setup, doctor, update, and management commands (including `hotfix generation`) always run in the built-in install, and `--version` reports the generation that would run.
+
+## [0.14.7] - 2026-12-16
+
+### Fixed
+
+- **Playtest scripted agent reads past the live tail (`playtest/scripted.py`)**: since 0.14.3 an interactive turn ends with a `<live_tail>` mode notice sent as a user-role message, so scripted playtests answered "No script for" and the debrief lost claimed-but-missing files. The scripted agent now skips the live tail like the other harness control records.
+
 ### Changed
 
 - **Adding a model starts at Cloud API or Local (`neo_v7/onboarding.py`)**: the add flow never assumes OpenRouter. Cloud offers OpenRouter, Anthropic, Google Gemini, OpenAI, DeepSeek, or a custom OpenAI-compatible URL; Local lists detected servers with their real status. A passing check lists the models the key or server can use (or type any id), and only then is anything saved, connection first and key second. Added from inside a session, it asks "Switch to <new> now" or "Keep <current>" and reopens the picker on the new row. Settings -> Model -> Add a model and `+ Add Model` in the picker both open it.

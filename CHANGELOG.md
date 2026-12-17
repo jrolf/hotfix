@@ -6,11 +6,18 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 ### Added
 
+- **Harness generations run side by side**: `hotfix generation forge hfx-v7b` builds a parked generation from its branch into its own folder under `~/.hotfix/versions`, `hotfix generation test` verifies it, and `hotfix --harness hfx-v7b` (one launch) or `hotfix generation use hfx-v7b` (the pin) runs it. The built-in `HFX-V7A` install is never modified and stays the default. See [Harness generations](docs/README.md#harness-generations).
+
+## [0.14.7] - 2026-12-16
+
+### Added
+
 - **Speech blacklist (`hotfix-harness`)**: interactive replies, steer replies, question cards, next-step chips, and saved plans drop a fixed list of 30 spellings, including a longer word that still contains one (so a form built by adding letters is out). Code fences stay as written. Eval sessions are unchanged.
 - **Direct Anthropic, Gemini, OpenAI, and DeepSeek keys (`hotfix-harness`)**: native adapters for the Anthropic Messages API, Gemini `generateContent`, and the OpenAI Responses API give a direct key full tool use, thinking, and Stop. See [Models, Providers, and Local Servers](docs/LOCAL_MODELS_AND_QWEN.md).
 
 ### Changed
 
+- **The built-in harness runs certified V7A again (`hotfix-harness`)**: three V7B changes had shipped since 0.14.1 without passing certification. They are reverted: the larger completion critic ceilings and failing-probe repair route, the builder and debugger output ceilings of 32768 tokens (back to 10240), and the shell-guard path masking with a per-trial `MPLCONFIGDIR`. New installs run `HFX-V7A` until another generation beats it on `SAGE-50-V1`. The V7B work is parked on branch `v7b`, and V7C on branch `v7c`.
 - **Model switching overhaul (`hotfix-coder`, `hotfix-harness`)**: adding a model starts at Cloud API or Local, checks the connection live, lists the models it can use, saves only a working connection, then asks whether to switch now or keep the current model. The picker shows route, id, price, and context, keeps the running model under the cursor, takes typed ids, and only lists what the serving policy allows. The chip and rail follow every switch immediately.
 - **OpenRouter settings and provider pins now apply (`hotfix-harness`)**: on the OpenRouter route, the output-token cap, sampling, and thinking effort were silently dropped, and the catalog's provider pin was never sent. Both now reach OpenRouter, so each catalog model is served by the provider and quantization it names, and the picker shows that pin in the Route column.
 

@@ -12,7 +12,7 @@ members = [
 
 [[package]]
 name = "hotfix-coder"
-version = "0.14.6"
+version = "0.14.7"
 source = { editable = "packages/hotfix-coder" }
 dependencies = [
     { name = "hotfix-harness" },
@@ -40,7 +40,7 @@ provides-extras = ["studio"]
 
 [[package]]
 name = "hotfix-harness"
-version = "0.14.6"
+version = "0.14.7"
 source = { editable = "packages/hotfix-harness" }
 dependencies = [
     { name = "numpy" },
@@ -55,7 +55,7 @@ requires-dist = [
 
 [[package]]
 name = "hotfix-studio"
-version = "0.14.6"
+version = "0.14.7"
 source = { editable = "packages/hotfix-studio" }
 dependencies = [
     { name = "hotfix-harness" },
