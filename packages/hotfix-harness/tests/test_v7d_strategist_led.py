@@ -9,6 +9,7 @@ from unittest import mock
 
 from hotfix_harness.config import DEFAULT_CONFIG, merge_config
 from hotfix_harness.roles.strategist import StrategistSession
+from hotfix_harness.roles.time_ledger import LEDGER_FIELD_NAMES, build_time_ledger
 
 _EVAL_LED = merge_config(
     DEFAULT_CONFIG,
@@ -338,6 +339,73 @@ class StrategistLedEvalTests(unittest.TestCase):
             ]
             self.assertTrue(tier1_runs)
             self.assertEqual(out.get("unverified_tasks"), [])
+
+    def test_time_ledger_emitted_with_required_fields_on_fast_path(self):
+        """Each eval turn emits one hotfix_time_ledger immediately before agent_settled."""
+        with tempfile.TemporaryDirectory() as tmp:
+            _init_git_repo(tmp, {"a.py": "X = 1\n"})
+            events = []
+            sess = StrategistSession(
+                cwd=tmp,
+                config=dict(_EVAL_BASE),
+                llm_builder=lambda role=None: (None, {"model": "stub", "cost": {}}),
+                emit_event=events.append,
+            )
+            with mock.patch(
+                "hotfix_harness.roles.strategist.classify_turn_routing",
+                return_value="single_specialist",
+            ), mock.patch.object(
+                sess,
+                "_try_single_specialist_fast_path",
+                return_value={"handled": True, "reply": "done", "verifier_tier": "tier1"},
+            ):
+                sess.run_turn("Fix a.py")
+            ledger_events = [e for e in events if e.get("type") == "hotfix_time_ledger"]
+            self.assertEqual(len(ledger_events), 1)
+            settled_idx = next(i for i, e in enumerate(events) if e.get("type") == "agent_settled")
+            ledger_idx = next(i for i, e in enumerate(events) if e.get("type") == "hotfix_time_ledger")
+            self.assertLess(ledger_idx, settled_idx)
+            ledger = ledger_events[0]
+            for key in LEDGER_FIELD_NAMES:
+                self.assertIn(key, ledger)
+
+    def test_build_time_ledger_overlap_sweep(self):
+        """Overlapping specialist intervals yield positive overlap and max concurrency 2."""
+        overlapping = build_time_ledger(
+            runs=[
+                {"role": "scout", "start_monotonic": 100.0, "end_monotonic": 110.0, "duration_s": 10.0},
+                {"role": "builder", "start_monotonic": 105.0, "end_monotonic": 115.0, "duration_s": 10.0},
+            ],
+            execution_route="hop0_eval_led",
+            wall_s=20.0,
+            strategist_llm_s=1.0,
+            tier1_gate_s=0.5,
+            dispatch_batches=1,
+            wave_count=0,
+            recon_splits=0,
+            parallel_builder_batches=0,
+            fallback_used=False,
+        )
+        self.assertGreater(overlapping["overlapped_specialist_seconds"], 0.0)
+        self.assertEqual(overlapping["max_concurrent_specialists"], 2)
+
+        separate = build_time_ledger(
+            runs=[
+                {"role": "scout", "start_monotonic": 100.0, "end_monotonic": 105.0, "duration_s": 5.0},
+                {"role": "builder", "start_monotonic": 106.0, "end_monotonic": 111.0, "duration_s": 5.0},
+            ],
+            execution_route="fast_path",
+            wall_s=12.0,
+            strategist_llm_s=0.0,
+            tier1_gate_s=0.0,
+            dispatch_batches=1,
+            wave_count=0,
+            recon_splits=0,
+            parallel_builder_batches=0,
+            fallback_used=False,
+        )
+        self.assertEqual(separate["overlapped_specialist_seconds"], 0.0)
+        self.assertEqual(separate["max_concurrent_specialists"], 1)
 
 
 if __name__ == "__main__":

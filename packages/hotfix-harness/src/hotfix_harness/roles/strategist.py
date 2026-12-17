@@ -83,6 +83,7 @@ from hotfix_harness.roles.contracts import (
 from hotfix_harness.roles.eval_guidance import with_contract_checkpoint, with_verifier_probes
 from hotfix_harness.index.symbols import SKIP_DIRS, SOURCE_EXTENSIONS
 from hotfix_harness.roles.gateway import WAVES_SCHEMA, AdmissionGateway, list_source_areas, merge_wave_plans
+from hotfix_harness.roles.time_ledger import build_time_ledger, wall_seconds_since
 from hotfix_harness.roles.mmu_agent import MMUAgent, _MMUChatProxy
 from hotfix_harness.roles.registry import AgentRegistry, _parse_budget_share
 from hotfix_harness.roles.specialists import (
@@ -1031,6 +1032,7 @@ def run_completion_critic(
     })
 
     stage_t0 = gateway._stage_start("verify", "completion_critic", critic_agent.agent_id, deadline_monotonic) if hasattr(gateway, "_stage_start") else time.monotonic()
+    critic_run_start = time.monotonic()
     raw_reply = ""
     inconclusive = False
     probe_evidence = []
@@ -1192,6 +1194,10 @@ def run_completion_critic(
     except OSError:
         pass
 
+    critic_run_end = time.monotonic()
+    tool_seconds = {}
+    if isinstance(getattr(critic_agent, "tool_seconds", None), dict):
+        tool_seconds = dict(critic_agent.tool_seconds)
     run_record = {
         "ok": outcome["passed"],
         "run_id": critic_agent.agent_id,
@@ -1207,6 +1213,10 @@ def run_completion_critic(
         "contracts_written": [],
         "stats": dict(critic_agent.stats),
         "tool_names": [t.name for t in critic_tools],
+        "start_monotonic": critic_run_start,
+        "end_monotonic": critic_run_end,
+        "duration_s": round(critic_run_end - critic_run_start, 4),
+        "tool_seconds": tool_seconds,
     }
     if isinstance(getattr(gateway, "completed_runs", None), list):
         gateway.completed_runs.append(run_record)
@@ -1413,15 +1423,20 @@ def run_verify_repair_rounds(
         return remaining_tokens_after(plan, trial_tokens_used(cfg))
 
     def _tier1():
-        return run_tier1_deterministic_checks(
-            cwd=gateway.cwd,
-            contract=build_contract,
-            mutated_paths=mutated,
-            user_prompt=task_text,
-            max_files=max_t1_files,
-            base_tree=base_tree,
-            config=cfg,
-        )
+        t1_t0 = time.monotonic()
+        try:
+            return run_tier1_deterministic_checks(
+                cwd=gateway.cwd,
+                contract=build_contract,
+                mutated_paths=mutated,
+                user_prompt=task_text,
+                max_files=max_t1_files,
+                base_tree=base_tree,
+                config=cfg,
+            )
+        finally:
+            if hasattr(gateway, "add_tier1_gate_seconds"):
+                gateway.add_tier1_gate_seconds(time.monotonic() - t1_t0)
 
     def _merge(run_out):
         nonlocal mutated, latest_prose
@@ -1803,6 +1818,10 @@ def _batch_includes_mutating_role(gateway, contracts):
             continue
         role = str(raw.get("role") or "").strip().lower()
         if role and registry.is_mutating(role):
+            return True
+        # Architect-style parents are not mutating themselves but verified waves must still run
+        # Tier-1 and the Completion Critic when their leaf builders edit the tree.
+        if role and registry.delegation_authority(role) == "tactical_mutating":
             return True
     return False
 
@@ -2588,6 +2607,7 @@ class StrategistSession:
             "cached_tokens": 0,
             "peak_tokens": 0,
             "cost_usd": 0.0,
+            "llm_wall_s": 0.0,
         }
         self._last_tools = []
         self._last_execution_route = "hop0"
@@ -4382,10 +4402,76 @@ class StrategistSession:
 
     def _fold_strategist_stats(self, agent):
         """Add one Strategist agent's token and cost stats into the session totals."""
-        for k in ("calls", "prompt_tokens", "completion_tokens", "cached_tokens", "cost_usd"):
-            self.strategist_stats[k] = round(self.strategist_stats[k] + agent.stats[k], 6)
+        for k in ("calls", "prompt_tokens", "completion_tokens", "cached_tokens", "cost_usd", "llm_wall_s"):
+            self.strategist_stats[k] = round(self.strategist_stats[k] + float(agent.stats.get(k) or 0), 6)
         if agent.stats["peak_tokens"] > self.strategist_stats["peak_tokens"]:
             self.strategist_stats["peak_tokens"] = agent.stats["peak_tokens"]
+
+    def _begin_eval_turn_telemetry(self):
+        """Reset per-turn counters before an eval ``run_turn`` records specialist work."""
+        self._turn_start_monotonic = time.monotonic()
+        self._turn_runs_index = len(self.gateway.completed_runs)
+        self._turn_routing_wall_s = 0.0
+        self._turn_fallback_used = False
+        self.strategist_stats = {
+            "calls": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "cached_tokens": 0,
+            "peak_tokens": 0,
+            "cost_usd": 0.0,
+            "llm_wall_s": 0.0,
+        }
+        if hasattr(self.gateway, "reset_turn_telemetry"):
+            self.gateway.reset_turn_telemetry()
+
+    def _turn_specialist_runs(self):
+        """Return specialist run records that belong to the current eval turn only."""
+        start = int(getattr(self, "_turn_runs_index", 0) or 0)
+        runs = list(self.gateway.completed_runs or [])
+        if start < 0:
+            start = 0
+        if start > len(runs):
+            start = len(runs)
+        return runs[start:]
+
+    def _emit_time_ledger(self):
+        """Emit ``hotfix_time_ledger`` for this turn; never raise into the caller."""
+        if not callable(self.emit_event):
+            return
+        try:
+            runs = self._turn_specialist_runs()
+            wall_s = wall_seconds_since(getattr(self, "_turn_start_monotonic", None))
+            hop_llm = float(self.strategist_stats.get("llm_wall_s") or 0)
+            routing_wall = float(getattr(self, "_turn_routing_wall_s", 0) or 0)
+            # classify_turn_routing may call DECIDE without MMUAgent wrapping; we add its full
+            # wall time here as an upper-bound approximation on strategist_llm_s.
+            strategist_llm_s = round(hop_llm + routing_wall, 4)
+            gateway = self.gateway
+            payload = build_time_ledger(
+                runs=runs,
+                execution_route=self._last_execution_route,
+                wall_s=wall_s,
+                strategist_llm_s=strategist_llm_s,
+                tier1_gate_s=float(getattr(gateway, "turn_tier1_gate_s", 0) or 0),
+                dispatch_batches=int(getattr(gateway, "turn_dispatch_batches", 0) or 0),
+                wave_count=int(getattr(gateway, "turn_wave_count", 0) or 0),
+                recon_splits=int(getattr(gateway, "turn_recon_splits", 0) or 0),
+                parallel_builder_batches=int(getattr(gateway, "turn_parallel_builder_batches", 0) or 0),
+                fallback_used=bool(getattr(self, "_turn_fallback_used", False)),
+            )
+            self.emit_event(redact_object(payload))
+        except Exception:
+            minimal = {
+                "type": "hotfix_time_ledger",
+                "execution_route": str(self._last_execution_route or ""),
+                "wall_s": wall_seconds_since(getattr(self, "_turn_start_monotonic", None)),
+                "fallback_used": bool(getattr(self, "_turn_fallback_used", False)),
+            }
+            try:
+                self.emit_event(redact_object(minimal))
+            except Exception:
+                pass
 
     def _cancelled(self):
         return self.cancel_event is not None and self.cancel_event.is_set()
@@ -4649,6 +4735,8 @@ class StrategistSession:
         if callable(self.emit_event):
             self.emit_event({"type": "agent_start", "session_id": self.session_id})
 
+        self._begin_eval_turn_telemetry()
+
         self._last_raw_user_prompt = str(user_prompt or "")
         # Mint a fresh one-turn human approval token ONLY from direct human input.
         self.capability_manager.mint_human_turn_token(self._last_raw_user_prompt)
@@ -4688,6 +4776,7 @@ class StrategistSession:
                 self._last_verifier_tier = "none"
                 self.artifact_store.flush()
                 summary = self.aggregate_metrics()
+                self._emit_time_ledger()
                 if callable(self.emit_event):
                     self.emit_event(redact_object({
                         "type": "agent_settled",
@@ -4708,7 +4797,6 @@ class StrategistSession:
                 }
             user_prompt = slash_inv["expanded_prompt"]
 
-        self._turn_start_monotonic = time.monotonic()
         self.config["turn_search_memo"].clear()
         self._turn_user_task = str(user_prompt)
         self.gateway.record_exclusions(exclusions_from_text(user_prompt, self.cwd))
@@ -4718,6 +4806,7 @@ class StrategistSession:
         if callable(getattr(type(llm), "bind_stage", None)):
             llm.bind_stage(deadline_monotonic=None, has_draft_fn=None, ceiling_policy=ceiling_policy_from_config(self.config))
         env_for_route = probe_workspace_environment(self.cwd) if self.cwd else None
+        route_t0 = time.monotonic()
         route_hint = classify_turn_routing(
             user_prompt,
             dm=self.dm,
@@ -4725,6 +4814,7 @@ class StrategistSession:
             config=self.config,
             env_info=env_for_route,
         )
+        self._turn_routing_wall_s = round(time.monotonic() - route_t0, 4)
         turn_start_tree = snapshot_tree(self.cwd)
         tools = self.build_strategist_tools()
 
@@ -4753,6 +4843,7 @@ class StrategistSession:
                 self._last_verifier_tier = str(fp_res.get("verifier_tier") or "tier1")
                 self.artifact_store.flush()
                 summary = self.aggregate_metrics()
+                self._emit_time_ledger()
                 if callable(self.emit_event):
                     self.emit_event(redact_object({
                         "type": "agent_settled",
@@ -4927,6 +5018,7 @@ class StrategistSession:
         self.artifact_store.flush()
         suspended_flag = _is_mem_suspended(self.memory)
         summary = self.aggregate_metrics()
+        self._emit_time_ledger()
         if callable(self.emit_event):
             self.emit_event(redact_object({
                 "type": "agent_settled",

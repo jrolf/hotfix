@@ -824,7 +824,10 @@ class MMUAgent(AGENT):
             "cached_tokens": 0,
             "peak_tokens": 0,
             "cost_usd": 0.0,
+            "llm_wall_s": 0.0,
         }
+        # V7D Part C: accumulated tool wall seconds by tool name for the time ledger.
+        self.tool_seconds = {}
 
         wrapped_llm = _MMUChatProxy(llm, self) if llm is not None else None
         self._chat_proxy = wrapped_llm
@@ -882,12 +885,33 @@ class MMUAgent(AGENT):
         used = trial_tokens_used(self.config, own_total)
         return self.stage_token_limit - used
 
+    def _accumulate_llm_wall_seconds(self, elapsed_s):
+        """Add one model-call wall interval into ``stats['llm_wall_s']`` for the time ledger."""
+        if elapsed_s is None:
+            return
+        seconds = float(elapsed_s)
+        if seconds <= 0:
+            return
+        self.stats["llm_wall_s"] = round(float(self.stats.get("llm_wall_s") or 0) + seconds, 4)
+
+    def _accumulate_tool_seconds(self, tool_name, elapsed_s):
+        """Add tool execution wall time unless this is the Strategist's own hop-0 tools (Part C)."""
+        if elapsed_s is None or float(elapsed_s) <= 0:
+            return
+        if self.role_name == "strategist" and int(self.hop or 0) == 0:
+            return
+        key = str(tool_name or "")
+        if not key:
+            return
+        self.tool_seconds[key] = round(float(self.tool_seconds.get(key) or 0) + float(elapsed_s), 4)
+
     def note_call_abort(self, kind, elapsed_s):
         """Record an abandoned model call and emit a ``hotfix_ceiling_abort`` event."""
         self.last_abort = kind
         if kind == "ceiling":
             self.ceiling_aborts += 1
             self.consecutive_ceiling_aborts += 1
+        self._accumulate_llm_wall_seconds(elapsed_s)
         ceiling_s = getattr(self._raw_llm, "last_call_ceiling_s", None) if self._raw_llm is not None else None
         if callable(self.emit_event):
             self.emit_event({
@@ -1620,6 +1644,7 @@ class MMUAgent(AGENT):
             if mutated_this_call and self.calls_before_first_edit is None:
                 self.calls_before_first_edit = self.finalized_calls - 1
         elapsed_s = (time.monotonic() - started) if started is not None else 0.0
+        self._accumulate_tool_seconds(tool_name, elapsed_s)
         text = str(result or "")
         args = active_args if isinstance(active_args, dict) else {}
 
@@ -1863,6 +1888,7 @@ class MMUAgent(AGENT):
             self.calibrator.observe(self.model_id, prompt_chars, prompt_toks)
 
         step_total = prompt_toks + comp_toks
+        self._accumulate_llm_wall_seconds(self.last_call_elapsed_s)
         self.stats["calls"] += 1
         self.stats["prompt_tokens"] += prompt_toks
         self.stats["completion_tokens"] += comp_toks

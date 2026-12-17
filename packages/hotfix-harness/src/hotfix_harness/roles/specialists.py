@@ -1160,6 +1160,10 @@ def continue_warm_specialist_loop(
         "cached_tokens": max(0, int(after_stats.get("cached_tokens", 0)) - int(before_stats.get("cached_tokens", 0))),
         "peak_tokens": int(after_stats.get("peak_tokens", 0)),
         "cost_usd": round(max(0.0, float(after_stats.get("cost_usd", 0.0)) - float(before_stats.get("cost_usd", 0.0))), 6),
+        "llm_wall_s": round(
+            max(0.0, float(after_stats.get("llm_wall_s", 0.0)) - float(before_stats.get("llm_wall_s", 0.0))),
+            4,
+        ),
     }
     if isinstance(thought_usage, dict):
         p_tok = int(thought_usage.get("prompt_tokens") or thought_usage.get("input_tokens") or 0)

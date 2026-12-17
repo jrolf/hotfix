@@ -420,6 +420,12 @@ class AdmissionGateway:
         self._lock = threading.Lock()
         self._run_seq = 0
         self.completed_runs = []
+        # V7D Part C: per-turn telemetry counters (reset at eval turn start via reset_turn_telemetry).
+        self.turn_tier1_gate_s = 0.0
+        self.turn_dispatch_batches = 0
+        self.turn_wave_count = 0
+        self.turn_recon_splits = 0
+        self.turn_parallel_builder_batches = 0
         self._parent_child_counts = {}
         # Specialists at work right now: run id -> {"role", "objective", "started"}.
         # Read by the interactive strategist's live-steering side reply (see
@@ -429,6 +435,22 @@ class AdmissionGateway:
         # roots. The list object is shared (never replaced) so the Strategist's Depth 0 tool
         # context can hold the same reference and see exclusions as they arrive.
         self.session_exclude_roots = []
+
+    def reset_turn_telemetry(self):
+        """Clear per-turn dispatch and gate counters used by ``hotfix_time_ledger``."""
+        with self._lock:
+            self.turn_tier1_gate_s = 0.0
+            self.turn_dispatch_batches = 0
+            self.turn_wave_count = 0
+            self.turn_recon_splits = 0
+            self.turn_parallel_builder_batches = 0
+
+    def add_tier1_gate_seconds(self, seconds):
+        """Accumulate wall time spent inside deterministic Tier-1 checks this turn."""
+        if seconds is None:
+            return
+        with self._lock:
+            self.turn_tier1_gate_s = round(float(self.turn_tier1_gate_s or 0) + float(seconds), 4)
 
     def running_summary(self):
         """Return one plain line per running specialist, oldest first.
@@ -719,11 +741,12 @@ class AdmissionGateway:
                 resolved_mcp = self.mcp_servers
 
         stage_t0 = self._stage_start(stage, role, run_id, deadline_monotonic)
+        run_start_monotonic = time.monotonic()
         with self._lock:
             self.running_runs[run_id] = {
                 "role": role,
                 "objective": contract["objective"],
-                "started": time.monotonic(),
+                "started": run_start_monotonic,
             }
         try:
             exec_out = execute_specialist_loop(
@@ -804,6 +827,13 @@ class AdmissionGateway:
         post_tree_hash = snapshot_tree(target_cwd) if child_mutating else pre_tree_hash
         verdict = exec_out["verdict"]
         quarantined = wrap_quarantined_verdict(role, contract["task_id"], run_id, verdict)
+        run_end_monotonic = time.monotonic()
+        tool_seconds = {}
+        agent_obj = exec_out.get("agent")
+        if agent_obj is not None:
+            raw_tool_seconds = getattr(agent_obj, "tool_seconds", None)
+            if isinstance(raw_tool_seconds, dict):
+                tool_seconds = dict(raw_tool_seconds)
 
         run_record = {
             "ok": verdict["status"] in ("completed", "passed"),
@@ -825,6 +855,10 @@ class AdmissionGateway:
             "stats": exec_out["stats"],
             "tool_names": exec_out["tool_names"],
             "lease_denied_paths": exec_out.get("lease_denied_paths") or [],
+            "start_monotonic": run_start_monotonic,
+            "end_monotonic": run_end_monotonic,
+            "duration_s": round(run_end_monotonic - run_start_monotonic, 4),
+            "tool_seconds": tool_seconds,
         }
         if warm_handle is not None:
             run_record["_warm_handle"] = warm_handle
@@ -960,6 +994,7 @@ class AdmissionGateway:
         pre_tree_hash = snapshot_tree(target_cwd)
 
         stage_t0 = self._stage_start(stage, role, run_id, deadline_monotonic)
+        run_start_monotonic = time.monotonic()
         exec_out = continue_warm_specialist_loop(
             agent=agent,
             memory=memory,
@@ -987,6 +1022,13 @@ class AdmissionGateway:
         post_tree_hash = snapshot_tree(target_cwd)
         verdict = exec_out["verdict"]
         quarantined = wrap_quarantined_verdict(role, contract["task_id"], run_id, verdict)
+        run_end_monotonic = time.monotonic()
+        tool_seconds = {}
+        agent_obj = exec_out.get("agent")
+        if agent_obj is not None:
+            raw_tool_seconds = getattr(agent_obj, "tool_seconds", None)
+            if isinstance(raw_tool_seconds, dict):
+                tool_seconds = dict(raw_tool_seconds)
 
         run_record = {
             "ok": verdict["status"] in ("completed", "passed"),
@@ -1008,6 +1050,10 @@ class AdmissionGateway:
             "stats": exec_out["stats"],
             "tool_names": warm_handle.get("tool_names") or [],
             "warm_continuation": True,
+            "start_monotonic": run_start_monotonic,
+            "end_monotonic": run_end_monotonic,
+            "duration_s": round(run_end_monotonic - run_start_monotonic, 4),
+            "tool_seconds": tool_seconds,
         }
         with self._lock:
             self.completed_runs.append(run_record)
@@ -1038,6 +1084,9 @@ class AdmissionGateway:
         if not contracts:
             return []
 
+        with self._lock:
+            self.turn_dispatch_batches = int(self.turn_dispatch_batches or 0) + 1
+
         groups = plan_waves(contracts, waves)
         if len(groups) > 1:
             outcomes = [None] * len(contracts)
@@ -1050,6 +1099,8 @@ class AdmissionGateway:
                     "waves": len(groups),
                     "task_ids": [str((item or {}).get("task_id") or "") for item in wave_items],
                 })
+                with self._lock:
+                    self.turn_wave_count = int(self.turn_wave_count or 0) + 1
                 wave_outcomes = self.dispatch_contracts(
                     wave_items,
                     parent_hop=parent_hop,
@@ -1100,6 +1151,9 @@ class AdmissionGateway:
                 and paths_are_strictly_disjoint([(item or {}).get("allowed_paths") for _, item in deduped])[0]
             )
             if explicit_wt or auto_wt:
+                if len(deduped) >= 2:
+                    with self._lock:
+                        self.turn_parallel_builder_batches = int(self.turn_parallel_builder_batches or 0) + 1
                 group_id = self._emit_parallel_open(deduped, parent_run_id)
                 try:
                     wt_outcomes = self.worktree_manager.run_parallel_builders(
@@ -1276,6 +1330,8 @@ class AdmissionGateway:
             "task_id": base_id,
             "areas": list(areas),
         })
+        with self._lock:
+            self.turn_recon_splits = int(self.turn_recon_splits or 0) + 1
         results = self._run_parallel_readonly(area_items, run_kwargs)
         ordered = [results[pos] for pos, _ in area_items]
         return _merge_area_outcomes(raw, ordered, areas)
