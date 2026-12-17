@@ -88,9 +88,18 @@ class DocumentationBlacklistTests(unittest.TestCase):
 
     def test_markdown_has_no_banned_token(self):
         root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+        # Three levels up is the repo root in a checkout. In a forged folder it is the
+        # whole Hotfix home (plans, sessions, other builds), which is not this repo's
+        # documentation, so the scan only runs where ``packages`` really is the parent.
+        if not os.path.isdir(os.path.join(root, "packages", "hotfix-harness")):
+            self.skipTest("not a monorepo checkout")
         failures = []
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = [name for name in dirnames if name not in (".git", ".venv", "node_modules")]
+            # The top-level ``generations`` folder holds frozen copies of older
+            # trees, which keep the wording they shipped with.
+            if dirpath == root:
+                dirnames[:] = [name for name in dirnames if name != "generations"]
             for name in filenames:
                 if not name.endswith(".md"):
                     continue

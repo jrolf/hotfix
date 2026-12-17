@@ -36,7 +36,6 @@ from hotfix_harness.generations import (
     resolve_launch_build,
     save_harness_pin,
 )
-from hotfix_harness.tools.common import harness_package_root
 
 
 def _write(path, text):
@@ -299,7 +298,10 @@ class ResolveLaunchBuildTests(unittest.TestCase):
         result = forge_generation("hfx-v7z", "v7z", repo_dir=repo, home_dir=self.home)
         self.assertTrue(result["ok"], result)
         self.forged_pkg = os.path.join(result["manifest"]["pythonpath"], "hotfix_harness")
-        self.builtin_root = harness_package_root()
+        # A stand-in for the installed (not forged) package. The real package root
+        # is the forged folder itself whenever these tests run from a forged build,
+        # and a forged process never redirects, which would fail every case here.
+        self.builtin_root = os.path.join(self._tmp.name, "installed", "hotfix_harness")
 
     def tearDown(self):
         self._tmp.cleanup()
