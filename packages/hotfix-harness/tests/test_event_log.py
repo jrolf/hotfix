@@ -16,6 +16,7 @@ network or a real model.
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -345,12 +346,50 @@ class ExportBundleTests(unittest.TestCase):
         self.assertEqual(res["event"]["event_id"], eid)
         self.assertGreaterEqual(len(res["turn_events"]), 2)
 
+        # Quote the shortest prefix that names this event alone in the log. A fixed
+        # eight-character slice is only the stamp's clock digits, which events raised in
+        # the same instant share, so it would test the clock instead of the lookup.
+        other_ids = {
+            str(ev.get("event_id") or "")
+            for ev in self.engine.log_events()
+            if ev.get("event_id") != eid
+        }
+        prefix_len = 4
+        while any(other.lower().startswith(eid[:prefix_len].lower()) for other in other_ids):
+            prefix_len += 1
+
         from hotfix_harness.tools.introspect import make_lookup_trace_tool
         self.engine.session.config["sessions_dir"] = self.engine.sessions_dir
         tool = make_lookup_trace_tool(self.engine.session)
-        payload = json.loads(tool.fn(trace_id=eid[:8], include_turn=True))
+        payload = json.loads(tool.fn(trace_id=eid[:prefix_len], include_turn=True))
         self.assertTrue(payload["found"])
         self.assertEqual(payload["trace_id"], eid)
+
+    def test_find_trace_reports_an_ambiguous_prefix_instead_of_guessing(self):
+        """Two stamps that differ only in letter case past a shared prefix are never confused."""
+        sessions_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, sessions_dir, True)
+        cwd = os.path.join(sessions_dir, "work")
+        log_path = store.events_log_path(sessions_dir, cwd, "s1")
+        os.makedirs(os.path.dirname(log_path), exist_ok=True)
+        rows = [
+            {"event_id": "56SLfAbAZ6FCdzio", "type": "hotfix_user_message", "turn_index": 1},
+            {"event_id": "56SLfAbapRrJ7Oat", "type": "hotfix_turn_result", "turn_index": 1},
+        ]
+        with open(log_path, "w", encoding="utf-8") as handle:
+            for row in rows:
+                handle.write(json.dumps(row) + "\n")
+
+        case_folded = store.find_trace(sessions_dir, "56slfaba", current_session_id="s1", cwd=cwd)
+        exact_case = store.find_trace(sessions_dir, "56SLfAba", current_session_id="s1", cwd=cwd)
+        shared = store.find_trace(sessions_dir, "56SLfAb", current_session_id="s1", cwd=cwd)
+
+        self.assertFalse(case_folded["found"])
+        self.assertTrue(case_folded["ambiguous"])
+        self.assertEqual(sorted(case_folded["candidates"]), sorted(row["event_id"] for row in rows))
+        self.assertTrue(exact_case["found"])
+        self.assertEqual(exact_case["trace_id"], "56SLfAbapRrJ7Oat")
+        self.assertTrue(shared["ambiguous"])
 
     def test_resilient_timeout_llm_cancels_under_two_seconds(self):
         import threading
