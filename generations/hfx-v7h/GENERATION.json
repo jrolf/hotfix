@@ -1,0 +1,21 @@
+{
+  "eval_settings": {},
+  "fallback_events": [
+    "hotfix_bounded_exec_fallback"
+  ],
+  "harness_id": "hfx-v7h",
+  "id": "hfx-v7h",
+  "label": "HFX-V7H",
+  "signature_events": [
+    "hotfix_bounded_exec_summary"
+  ],
+  "source": {
+    "commit": "5dad614c2b385d0f0af46aaa35be0ac7acf138d6",
+    "dirty": false,
+    "kind": "git",
+    "note": "Branch v7h tip: Bounded Execution Physics with signature events",
+    "ref": "v7h"
+  },
+  "source_hash": "039e7a08203be036c2304946579bb9f96f19a343d79251da3a4c07dad1f1bb78",
+  "version": "0.15.0"
+}

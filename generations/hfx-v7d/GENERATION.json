@@ -1,0 +1,21 @@
+{
+  "eval_settings": {},
+  "fallback_events": [
+    "hotfix_strategist_fallback"
+  ],
+  "harness_id": "hfx-v7d",
+  "id": "hfx-v7d",
+  "label": "HFX-V7D",
+  "signature_events": [
+    "hotfix_time_ledger"
+  ],
+  "source": {
+    "commit": "86fe447a916f8e075391c187d7c90c35cc98542a",
+    "dirty": false,
+    "kind": "git",
+    "note": "Branch v7d tip after merging develop; also backs the hfx-v7d-staged arm",
+    "ref": "v7d"
+  },
+  "source_hash": "2d8eb2eda4991e988c3f04bfd682917724688809d6f6b03722d57304fa7577a9",
+  "version": "0.15.0"
+}

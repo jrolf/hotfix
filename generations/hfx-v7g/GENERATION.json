@@ -1,0 +1,22 @@
+{
+  "eval_settings": {},
+  "fallback_events": [
+    "hotfix_craft_fallback"
+  ],
+  "harness_id": "hfx-v7g",
+  "id": "hfx-v7g",
+  "label": "HFX-V7G",
+  "signature_events": [
+    "hotfix_craft_review",
+    "hotfix_craft_close"
+  ],
+  "source": {
+    "commit": "1f9f210f598db85bf3ce1aab97e33c4e0a8e7b39",
+    "dirty": false,
+    "kind": "git",
+    "note": "Branch v7g tip: Craft Finish with signature events",
+    "ref": "v7g"
+  },
+  "source_hash": "4d337c5a0281f6847722160de24d122f1d378d2a810b0f34bc33213aab53beb6",
+  "version": "0.15.0"
+}

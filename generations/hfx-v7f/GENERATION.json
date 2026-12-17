@@ -1,0 +1,22 @@
+{
+  "eval_settings": {},
+  "fallback_events": [
+    "hotfix_behavior_contract_fallback"
+  ],
+  "harness_id": "hfx-v7f",
+  "id": "hfx-v7f",
+  "label": "HFX-V7F",
+  "signature_events": [
+    "hotfix_behavior_contract",
+    "hotfix_behavior_contract_close"
+  ],
+  "source": {
+    "commit": "de886f59b8a425c672e7aca11eb87bdf9f8089fb",
+    "dirty": false,
+    "kind": "git",
+    "note": "Branch v7f tip: Executable Acceptance Close, contract file name fix and fallback events",
+    "ref": "v7f"
+  },
+  "source_hash": "dfc1f21fad11c48bd42628d6611a9164ffe14812ebb2829673164eb461750d58",
+  "version": "0.15.0"
+}
