@@ -147,12 +147,27 @@ def _load_previous(dest):
         return {}
 
 
-def snapshot(generation_id, ref=None, from_folder=None, note="", dirty=False, force=False, out_root=None):
+def snapshot(
+    generation_id,
+    ref=None,
+    from_folder=None,
+    note="",
+    dirty=False,
+    force=False,
+    out_root=None,
+    label=None,
+    signature_events=None,
+    fallback_events=None,
+    eval_settings=None,
+):
     """Write ``generations/<generation_id>`` from a git ref or a forged folder; return its doc.
 
     Exactly one of ``ref`` and ``from_folder`` must be given. Curated fields (``label``,
-    ``signature_events``, ``eval_settings``) survive a re-snapshot; everything computed
-    (version, identity, hash, source) is rewritten from the new bytes.
+    ``signature_events``, ``fallback_events``, ``eval_settings``) come from the arguments when
+    given, otherwise survive from the old document; everything computed (version, identity,
+    hash, source) is rewritten from the new bytes. ``signature_events`` are event-type names
+    a healthy trial of this generation must contain; ``fallback_events`` are names that must
+    be absent from a healthy trial (the generation fell back to an older behavior).
     """
     if bool(ref) == bool(from_folder):
         raise SystemExit("Give exactly one of --ref and --from-folder.")
@@ -182,7 +197,7 @@ def snapshot(generation_id, ref=None, from_folder=None, note="", dirty=False, fo
 
         doc = {
             "id": generation_id,
-            "label": previous.get("label") or generation_id.upper(),
+            "label": label or previous.get("label") or generation_id.upper(),
             "version": identity["version"],
             "harness_id": identity["harness_id"],
             "source": {
@@ -193,8 +208,9 @@ def snapshot(generation_id, ref=None, from_folder=None, note="", dirty=False, fo
                 "note": note or (previous.get("source") or {}).get("note", ""),
             },
             "source_hash": compute_source_tree_hash(str(pkg)),
-            "signature_events": previous.get("signature_events") or [],
-            "eval_settings": previous.get("eval_settings") or {},
+            "signature_events": signature_events if signature_events is not None else previous.get("signature_events") or [],
+            "fallback_events": fallback_events if fallback_events is not None else previous.get("fallback_events") or [],
+            "eval_settings": eval_settings if eval_settings is not None else previous.get("eval_settings") or {},
         }
 
         if dest.exists():
@@ -203,6 +219,13 @@ def snapshot(generation_id, ref=None, from_folder=None, note="", dirty=False, fo
         shutil.copytree(staging / "packages", dest / "packages")
         (dest / GENERATION_FILE_NAME).write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return doc
+
+
+def _split_csv(text):
+    """Return a list from a comma separated string, or ``None`` when the flag was not given."""
+    if text is None:
+        return None
+    return [part.strip() for part in text.split(",") if part.strip()]
 
 
 def main(argv=None):
@@ -214,6 +237,10 @@ def main(argv=None):
     parser.add_argument("--note", default="", help="provenance sentence recorded in GENERATION.json")
     parser.add_argument("--dirty", action="store_true", help="the source tree had uncommitted changes")
     parser.add_argument("--force", action="store_true", help="replace an existing folder")
+    parser.add_argument("--label", help="badge, for example HFX-V7B")
+    parser.add_argument("--signature-events", help="comma separated event types a healthy trial contains")
+    parser.add_argument("--fallback-events", help="comma separated event types a healthy trial never contains")
+    parser.add_argument("--eval-settings", help="JSON object of settings an eval adapter layers on")
     args = parser.parse_args(argv)
     if not re.match(r"^(hfx|tfc)-[a-z0-9][a-z0-9._-]{0,40}$", args.generation_id):
         raise SystemExit("Generation ids look like hfx-v7b.")
@@ -224,6 +251,10 @@ def main(argv=None):
         note=args.note,
         dirty=args.dirty,
         force=args.force,
+        label=args.label,
+        signature_events=_split_csv(args.signature_events),
+        fallback_events=_split_csv(args.fallback_events),
+        eval_settings=json.loads(args.eval_settings) if args.eval_settings else None,
     )
     print(json.dumps(doc, indent=2, sort_keys=True))
 

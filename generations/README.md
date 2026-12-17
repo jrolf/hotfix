@@ -21,7 +21,7 @@ The `packages/` shape is the same shape `git archive packages` gives, so `fork_h
 - `harness_id`: the `HARNESS_ID` the tree declares. Empty for a tree that predates the constant (V5C).
 - `source`: where the bytes came from. `kind` is `git` or `folder`; `ref` and `commit` for git sources; `dirty` when the source tree had uncommitted changes; `note` in words.
 - `source_hash`: the digest `compute_source_tree_hash` gives `packages/hotfix-harness/src/hotfix_harness`. It is the number recorded in every eval trial's `build_identity`, so a result can be matched to a folder.
-- `signature_events`: event-type prefixes that prove this generation's own mechanism ran in a trial. An eval smoke check fails a generation whose events never appear, which is how a quiet fallback to V7A gets caught.
+- `signature_events`: event types a healthy trial of this generation contains. `fallback_events`: event types a healthy trial never contains, because they mean the generation fell back to older behavior. An eval smoke check fails a generation whose signature events never appear or whose fallback events do, which is how a quiet fallback to V7A gets caught.
 - `eval_settings`: settings an eval adapter layers on top of the build.
 
 ## Rules
