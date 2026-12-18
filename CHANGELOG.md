@@ -2,7 +2,7 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
-## [Unreleased]
+## [0.15.1] - 2026-12-17
 
 ### Added
 
@@ -10,6 +10,7 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 ### Fixed
 
+- **The selected provider is the one the next message calls (`hotfix-harness`, `hotfix-coder`)**: after connecting Anthropic, Ollama, or any other provider and choosing a model, the footer and the next turn were reading different copies of the session. The chip showed the chosen model while the call still went to the OpenRouter model captured at launch (`z-ai/glm-5.3`) and failed with a missing OpenRouter key. The call now follows the session, the picker lists providers that are set up, and the shipped OpenRouter default is DeepSeek V4.1 Flash.
 - **`hotfix generation test` passes in a forged folder**: `ResolveLaunchBuildTests` used the forged folder as the installed package, and the Markdown scan walked the whole Hotfix home. Both now behave the same in a checkout and in a forged build.
 
 ## [0.15.0] - 2026-12-17
