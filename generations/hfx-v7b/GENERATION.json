@@ -1,0 +1,17 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "hfx-v7b",
+  "id": "hfx-v7b",
+  "label": "HFX-V7B",
+  "signature_events": [],
+  "source": {
+    "commit": "1726307a3160069a814096c8e869ca0b2c5427d6",
+    "dirty": false,
+    "kind": "git",
+    "note": "Branch v7b tip after merging develop",
+    "ref": "v7b"
+  },
+  "source_hash": "4bbe40bd4ad45d9e5977af77fe7808bb930dc46221bad05504480357abbfc747",
+  "version": "0.15.0"
+}

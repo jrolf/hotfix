@@ -1,0 +1,17 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "tfc-v4c",
+  "id": "tfc-v4c",
+  "label": "TFC-V4C",
+  "signature_events": [],
+  "source": {
+    "commit": "19785c0",
+    "dirty": false,
+    "kind": "lineage_snapshot",
+    "note": "ThoughtFlow Coder 0.4.2a0, lineage snapshot of tf-coder-v4c (commit 19785c0); /Users paths in docstrings rewritten",
+    "ref": ""
+  },
+  "source_hash": "67d8bb738d23b82903dec1596e736cbec9e268bf3934d3cf0c7572295abc455e",
+  "version": "0.4.2a0"
+}

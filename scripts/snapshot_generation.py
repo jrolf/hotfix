@@ -13,6 +13,9 @@ Two sources::
     python3 scripts/snapshot_generation.py hfx-v7a --from-folder ~/.hotfix/versions/hotfix-v7a \
         --note "Certified 0.13.0 build behind the historical hfx-v7a cells"
 
+A ThoughtFlow Coder generation has its own mode (``--tfc-from <project tree>``, id ``tfc-*``)
+because the layout and hash target (``tfc/``) differ; see ``snapshot_tfc``.
+
 ``--ref`` runs ``git archive`` of ``packages`` at a branch, tag, or commit. ``--from-folder``
 takes a forged side-by-side build (``src/`` and ``tests/`` laid out as ``version_forge``
 writes them) and maps it back into the ``packages/`` layout; use it for a build that no
@@ -51,7 +54,11 @@ PACKAGES = ("hotfix-harness", "hotfix-coder", "hotfix-studio")
 JUNK_NAMES = ("__pycache__", ".pytest_cache", ".DS_Store", "playtest-cache")
 
 # Spelled in pieces so this file does not trip its own check or the repo hygiene scan.
-FORBIDDEN_TEXT = ("/Users/" + "jar", "AI-" + "EMPIRE", "sk-or-" + "v1-")
+FORBIDDEN_TEXT = ("/Users/" + "jar", "AI-" + "EMPIRE")
+
+# A real OpenRouter key is "sk-or-v1-" plus a long hex run. Short placeholders such as
+# "sk-or-v1-test" are test fixtures (redaction tests use them) and are allowed.
+SECRET_KEY_PATTERN = re.compile(r"sk-or-" + r"v1-[0-9a-f]{32,}")
 SECRET_FILE_NAMES = (".env", "secrets.json")
 
 
@@ -133,6 +140,8 @@ def _scan_for_private_material(root):
             for token in FORBIDDEN_TEXT:
                 if token in text:
                     problems.append("%s contains %r" % (full.relative_to(root), token))
+            if SECRET_KEY_PATTERN.search(text):
+                problems.append("%s contains an API key" % full.relative_to(root))
     return problems
 
 
@@ -147,12 +156,27 @@ def _load_previous(dest):
         return {}
 
 
-def snapshot(generation_id, ref=None, from_folder=None, note="", dirty=False, force=False, out_root=None):
+def snapshot(
+    generation_id,
+    ref=None,
+    from_folder=None,
+    note="",
+    dirty=False,
+    force=False,
+    out_root=None,
+    label=None,
+    signature_events=None,
+    fallback_events=None,
+    eval_settings=None,
+):
     """Write ``generations/<generation_id>`` from a git ref or a forged folder; return its doc.
 
     Exactly one of ``ref`` and ``from_folder`` must be given. Curated fields (``label``,
-    ``signature_events``, ``eval_settings``) survive a re-snapshot; everything computed
-    (version, identity, hash, source) is rewritten from the new bytes.
+    ``signature_events``, ``fallback_events``, ``eval_settings``) come from the arguments when
+    given, otherwise survive from the old document; everything computed (version, identity,
+    hash, source) is rewritten from the new bytes. ``signature_events`` are event-type names
+    a healthy trial of this generation must contain; ``fallback_events`` are names that must
+    be absent from a healthy trial (the generation fell back to an older behavior).
     """
     if bool(ref) == bool(from_folder):
         raise SystemExit("Give exactly one of --ref and --from-folder.")
@@ -182,7 +206,7 @@ def snapshot(generation_id, ref=None, from_folder=None, note="", dirty=False, fo
 
         doc = {
             "id": generation_id,
-            "label": previous.get("label") or generation_id.upper(),
+            "label": label or previous.get("label") or generation_id.upper(),
             "version": identity["version"],
             "harness_id": identity["harness_id"],
             "source": {
@@ -193,8 +217,9 @@ def snapshot(generation_id, ref=None, from_folder=None, note="", dirty=False, fo
                 "note": note or (previous.get("source") or {}).get("note", ""),
             },
             "source_hash": compute_source_tree_hash(str(pkg)),
-            "signature_events": previous.get("signature_events") or [],
-            "eval_settings": previous.get("eval_settings") or {},
+            "signature_events": signature_events if signature_events is not None else previous.get("signature_events") or [],
+            "fallback_events": fallback_events if fallback_events is not None else previous.get("fallback_events") or [],
+            "eval_settings": eval_settings if eval_settings is not None else previous.get("eval_settings") or {},
         }
 
         if dest.exists():
@@ -203,6 +228,85 @@ def snapshot(generation_id, ref=None, from_folder=None, note="", dirty=False, fo
         shutil.copytree(staging / "packages", dest / "packages")
         (dest / GENERATION_FILE_NAME).write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return doc
+
+
+def snapshot_tfc(generation_id, from_dir, note="", force=False, out_root=None, label=None):
+    """Write ``generations/<generation_id>`` from a ThoughtFlow Coder project tree; return its doc.
+
+    TFC generations are not Hotfix trees: the package is ``tfc/`` (no ``packages/`` layout), it
+    needs only ``thoughtflow`` and ``numpy``, and evals run it straight from the folder
+    through ``PYTHONPATH``. This copies ``tfc/``, ``tests/`` (when present) and
+    ``pyproject.toml``, rewrites any ``/Users/<name>`` path in a text file to
+    ``/home/user`` (they occur only in docstrings and comments), and records the hash of
+    ``tfc/`` with the same hashing rule Hotfix trees use. The commit comes from the
+    ``GIT_PROVENANCE.txt`` a lineage snapshot carries, when present.
+    """
+    source = Path(from_dir).expanduser().resolve()
+    if not (source / "tfc" / "__init__.py").is_file():
+        raise SystemExit("%s has no tfc/ package." % source)
+    out_root = Path(out_root) if out_root else REPO / "generations"
+    dest = out_root / generation_id
+    if dest.exists() and not force:
+        raise SystemExit("%s exists; pass --force to replace it." % dest)
+    previous = _load_previous(dest)
+
+    version_match = re.search(r'__version__\s*=\s*"([^"]+)"', (source / "tfc" / "__init__.py").read_text(encoding="utf-8"))
+    commit = ""
+    provenance = source / "GIT_PROVENANCE.txt"
+    if provenance.is_file():
+        first_log_line = re.search(r"## git log[^\n]*\n([0-9a-f]{7,40}) ", provenance.read_text(encoding="utf-8"))
+        commit = first_log_line.group(1) if first_log_line else ""
+
+    with tempfile.TemporaryDirectory(prefix="snapshot-tfc-") as tmp:
+        staging = Path(tmp) / generation_id
+        shutil.copytree(source / "tfc", staging / "tfc", ignore=_ignore_junk)
+        if (source / "tests").is_dir():
+            shutil.copytree(source / "tests", staging / "tests", ignore=_ignore_junk)
+        shutil.copy2(source / "pyproject.toml", staging / "pyproject.toml")
+        for path in staging.rglob("*"):
+            if not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            scrubbed = re.sub(r"/Users/[A-Za-z0-9_.-]+", "/home/user", text)
+            if scrubbed != text:
+                path.write_text(scrubbed, encoding="utf-8")
+        problems = _scan_for_private_material(staging)
+        if problems:
+            raise SystemExit("Refusing to snapshot private material:\n  " + "\n  ".join(problems[:20]))
+
+        doc = {
+            "id": generation_id,
+            "label": label or previous.get("label") or generation_id.upper(),
+            "version": version_match.group(1) if version_match else "",
+            "harness_id": generation_id,
+            "source": {
+                "kind": "lineage_snapshot",
+                "ref": "",
+                "commit": commit,
+                "dirty": False,
+                "note": note or (previous.get("source") or {}).get("note", ""),
+            },
+            "source_hash": compute_source_tree_hash(str(staging / "tfc")),
+            "signature_events": previous.get("signature_events") or [],
+            "fallback_events": previous.get("fallback_events") or [],
+            "eval_settings": previous.get("eval_settings") or {},
+        }
+        if dest.exists():
+            shutil.rmtree(dest)
+        out_root.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(staging, dest)
+        (dest / GENERATION_FILE_NAME).write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return doc
+
+
+def _split_csv(text):
+    """Return a list from a comma separated string, or ``None`` when the flag was not given."""
+    if text is None:
+        return None
+    return [part.strip() for part in text.split(",") if part.strip()]
 
 
 def main(argv=None):
@@ -214,9 +318,18 @@ def main(argv=None):
     parser.add_argument("--note", default="", help="provenance sentence recorded in GENERATION.json")
     parser.add_argument("--dirty", action="store_true", help="the source tree had uncommitted changes")
     parser.add_argument("--force", action="store_true", help="replace an existing folder")
+    parser.add_argument("--tfc-from", help="a ThoughtFlow Coder project tree (tfc/ package) to freeze as a tfc-* generation")
+    parser.add_argument("--label", help="badge, for example HFX-V7B")
+    parser.add_argument("--signature-events", help="comma separated event types a healthy trial contains")
+    parser.add_argument("--fallback-events", help="comma separated event types a healthy trial never contains")
+    parser.add_argument("--eval-settings", help="JSON object of settings an eval adapter layers on")
     args = parser.parse_args(argv)
     if not re.match(r"^(hfx|tfc)-[a-z0-9][a-z0-9._-]{0,40}$", args.generation_id):
         raise SystemExit("Generation ids look like hfx-v7b.")
+    if args.tfc_from:
+        doc = snapshot_tfc(args.generation_id, args.tfc_from, note=args.note, force=args.force, label=args.label)
+        print(json.dumps(doc, indent=2, sort_keys=True))
+        return
     doc = snapshot(
         args.generation_id,
         ref=args.ref,
@@ -224,6 +337,10 @@ def main(argv=None):
         note=args.note,
         dirty=args.dirty,
         force=args.force,
+        label=args.label,
+        signature_events=_split_csv(args.signature_events),
+        fallback_events=_split_csv(args.fallback_events),
+        eval_settings=json.loads(args.eval_settings) if args.eval_settings else None,
     )
     print(json.dumps(doc, indent=2, sort_keys=True))
 

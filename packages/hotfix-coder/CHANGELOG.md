@@ -1,5 +1,11 @@
 # Changelog (`hotfix-coder`)
 
+## [0.15.1] - 2026-12-17
+
+### Fixed
+
+- **The model you pick is the model the first message calls (`neo_v7`)**: connecting Anthropic, Ollama, or another provider and choosing a model left the footer on that model while the turn still called the OpenRouter model from session start. The picker now lists providers that are set up, and the chip and the next turn stay on the same route.
+
 ## [0.15.0] - 2026-12-17
 
 ### Added

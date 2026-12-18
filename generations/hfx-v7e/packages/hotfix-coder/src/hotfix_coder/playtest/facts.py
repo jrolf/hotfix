@@ -1,0 +1,339 @@
+"""The fact sheet for one session.
+
+Facts are plain sentences a debrief can cite. They are not a grade. A probe
+that exits 0 is still a sentence. A session where every probe succeeded still
+gets every fact, including the slow ones and the person's notes.
+
+Each statement has an id (``F1``, ``F2``, ...) so a paragraph in the debrief
+can point at it. The phrasing is stable on purpose: the deterministic drafter
+routes sentences by how they begin, and a writer model is asked to keep the
+id in the paragraph that uses the fact.
+"""
+
+import json
+import os
+import re
+
+
+_WRITE_PATH = re.compile(
+    r"\b(wrote|written|updated|changed|saved|edited|created)\s+[`'\"]?([\w./-]+\.[A-Za-z0-9]{1,5})",
+    re.IGNORECASE,
+)
+
+
+def build_facts(record):
+    """Return ``{"statements": [...], "markdown": "..."}`` for ``record``.
+
+    ``record`` is the dict the driver assembled: timings, events, actions,
+    notes, transcript, probes, and the workspace diff. Missing keys are
+    treated as empty so a unit test can pass a partial record.
+    """
+    statements = []
+
+    def add(text):
+        """Append one fact sentence with the next id."""
+        statements.append({"id": "F%d" % (len(statements) + 1), "text": text})
+
+    elapsed = record.get("elapsed_s")
+    turns = record.get("turns")
+    if elapsed is not None:
+        add("The session lasted %s across %s turns." % (_seconds(elapsed), int(turns or 0)))
+    first_text = record.get("first_agent_text_s")
+    if first_text is not None:
+        add("The first agent text arrived after %s." % _seconds(first_text))
+    first_change = record.get("first_file_change_s")
+    if first_change is not None:
+        add("The first file change arrived after %s." % _seconds(first_change))
+
+    tool_names = []
+    errored = []
+    for event in record.get("events") or []:
+        if event.get("type") == "tool_execution_start":
+            name = str(event.get("toolName") or "")
+            if name and name not in tool_names:
+                tool_names.append(name)
+        if event.get("type") == "tool_execution_end" and event.get("isError"):
+            name = str(event.get("toolName") or "tool")
+            if name not in errored:
+                errored.append(name)
+    if tool_names:
+        add("Tools called: %s." % ", ".join(tool_names))
+    visible = _visible_text(record)
+    for event in record.get("events") or []:
+        if event.get("type") != "tool_execution_end" or not event.get("isError"):
+            continue
+        name = str(event.get("toolName") or "tool")
+        message = _tool_error_message(event)
+        if not message:
+            continue
+        # The painted error is the whole first line, including a path.
+        # Cutting at the first period would treat ".env" and ".gitignore"
+        # as the same line, because both start "Error: file not found: ".
+        shown = message.splitlines()[0].strip()
+        if shown and shown in visible:
+            where = "This line was on screen."
+        else:
+            where = "This line was in the log only."
+        if not message.endswith("."):
+            message = message + "."
+        add("Tool %s reported: %s %s" % (name, message, where))
+    for name in errored:
+        add("Tool %s ended with an error." % name)
+
+    changed = list(record.get("changed_files") or [])
+    if changed:
+        add("Files changed: %s." % ", ".join(changed))
+    else:
+        add("No file changed.")
+    reply_text = _agent_text(record)
+    for path in _claimed_writes(reply_text, changed):
+        add("The reply says it wrote %s, and that path is not in the workspace." % path)
+    if errored and _claims_success(reply_text):
+        add(
+            "A tool ended with an error (%s) while the reply described success."
+            % ", ".join(errored)
+        )
+
+    for action in record.get("actions") or []:
+        if action.get("dead_end"):
+            kind = action.get("action") or "action"
+            target = action.get("target") or action.get("key") or action.get("text") or ""
+            add("This action left the screen unchanged: %s %s." % (kind, target))
+        impression = str(action.get("impression") or "").strip()
+        if impression:
+            add("The person expected: \"%s\"" % _clip_fact(impression))
+        if action.get("settle") == "timeout":
+            add("A turn timed out after %s." % _seconds(action.get("settle_s") or 0))
+        # keystroke_s is the driver typing. settle_s is the app after that.
+        # A long paste must not become "the screen stayed busy".
+        if _settle_seconds(action) > 20 and _app_was_busy(action):
+            kind = action.get("action") or "action"
+            add(
+                "The screen stayed busy for %s after %s."
+                % (_seconds(action.get("settle_s") or 0), kind)
+            )
+
+    # One sentence, and only for text that is still in the box. A later
+    # send or say with an empty composer cleared the drafts before it.
+    held = _unsent_draft(record.get("actions") or [])
+    if held:
+        add("The composer holds an unsent draft: %s." % _clip_fact(held))
+
+    surface = str(record.get("surface") or "")
+    if surface in ("composer", "question", "modal"):
+        add("The screen at the end was the %s." % surface)
+
+    if record.get("recovery"):
+        add("A recovery card was on screen.")
+    for notice in record.get("notices") or []:
+        add("The interface posted a notice: %s" % notice)
+    if record.get("secrets_found"):
+        add("A secret from the world home appeared in the transcript.")
+    if record.get("invalid_action"):
+        add("The driver and the screen disagreed: %s" % record["invalid_action"])
+
+    for note in record.get("notes") or []:
+        add("The person noted: \"%s\"" % note)
+
+    for probe in record.get("probes") or []:
+        rendered = " ".join(probe.get("argv") or [])
+        output = probe.get("output") or ""
+        if output:
+            add("Probe `%s` exited %s. Output: %s" % (rendered, probe.get("exit"), output))
+        else:
+            add("Probe `%s` exited %s." % (rendered, probe.get("exit")))
+
+    reason = str(record.get("stop_reason") or "")
+    if reason:
+        add("The person stopped because %s." % reason)
+
+    lines = ["# Facts", ""]
+    for item in statements:
+        lines.append("%s. %s" % (item["id"], item["text"]))
+    return {"statements": statements, "markdown": "\n".join(lines).rstrip() + "\n"}
+
+
+def write_record(record, facts, record_dir):
+    """Write the raw record next to the fact sheet.
+
+    These files are the evidence behind the debrief. They stay in the cache
+    directory. The debrief in the vault is what a person rereads.
+    """
+    os.makedirs(record_dir, exist_ok=True)
+    _write_jsonl(os.path.join(record_dir, "events.jsonl"), record.get("events") or [])
+    _write_jsonl(os.path.join(record_dir, "actions.jsonl"), record.get("actions") or [])
+    _write_jsonl(os.path.join(record_dir, "persona.jsonl"), record.get("persona_turns") or [])
+    transcript_lines = ["# Transcript", ""]
+    for turn in record.get("transcript") or []:
+        who = "Person" if turn.get("role") == "user" else "Hotfix"
+        transcript_lines.append("**%s.** %s" % (who, turn.get("text") or ""))
+        transcript_lines.append("")
+    _write_text(os.path.join(record_dir, "transcript.md"), "\n".join(transcript_lines).rstrip() + "\n")
+    _write_text(os.path.join(record_dir, "screen.txt"), str(record.get("screen") or ""))
+    _write_text(os.path.join(record_dir, "opening.txt"), str(record.get("opening_screen") or ""))
+    _write_text(os.path.join(record_dir, "scrollback.txt"), str(record.get("scrollback") or ""))
+    _write_text(os.path.join(record_dir, "facts.md"), facts["markdown"])
+    manifest = {
+        "changed_files": list(record.get("changed_files") or []),
+        "probes": list(record.get("probes") or []),
+        "stop_reason": record.get("stop_reason") or "",
+        "git_sha": record.get("git_sha") or "",
+        "image_id": record.get("image_id") or "",
+    }
+    _write_text(
+        os.path.join(record_dir, "manifest.json"),
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+    )
+
+
+def _tool_error_message(event):
+    """Return a short, secret-free tool error, or an empty string.
+
+    The harness puts the tool text on ``result`` or ``result_prefix``.
+    Either is clipped to 160 characters. A token that looks like an API key
+    is replaced before the sentence is stored, because the fact sheet is
+    copied into the debrief.
+    """
+    raw = event.get("result") or event.get("result_prefix") or event.get("error_code") or ""
+    text = " ".join(str(raw).split())
+    text = re.sub(r"sk-[A-Za-z0-9_-]{8,}", "[redacted]", text)
+    if len(text) > 160:
+        text = text[:157] + "..."
+    return text
+
+
+def _settle_seconds(action):
+    """Return the settle duration as a float, or 0 when it is not a number."""
+    try:
+        return float(action.get("settle_s") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _app_was_busy(action):
+    """Return True when the settle was the app working, not the driver typing.
+
+    ``timeout`` means the turn never went idle. ``question`` and ``modal``
+    mean a card came up, which can take a while because the engine was
+    running. ``idle`` after more than 20 seconds means the engine ran and
+    then finished. A fresh record with no settle state is treated as busy
+    so older fact tests that only set ``settle_s`` still describe a wait.
+    """
+    state = str(action.get("settle") or "")
+    if not state:
+        return True
+    return state in ("timeout", "question", "modal", "idle")
+
+
+def _visible_text(record):
+    """Join the opening screen, the final viewport, and each action's viewport."""
+    parts = [str(record.get("screen") or ""), str(record.get("opening_screen") or "")]
+    for action in record.get("actions") or []:
+        parts.append(str(action.get("viewport") or ""))
+    return "\n".join(parts)
+
+
+def _unsent_draft(actions):
+    """Return the draft still in the composer, or an empty string.
+
+    A later ``send`` or ``say`` whose ``composer_after`` is empty cleared
+    every draft before it. A send that leaves the text in the box did not.
+    When several types remain, the last one is the text the box still holds.
+    """
+    remaining = ""
+    actions = actions or []
+    for index, action in enumerate(actions):
+        if action.get("action") != "type":
+            continue
+        draft = str(action.get("composer_after") or "").strip()
+        if not draft:
+            continue
+        if _later_submit_cleared(actions, index):
+            continue
+        remaining = draft
+    return remaining
+
+
+def _later_submit_cleared(actions, index):
+    """Return True when a later send or say left the composer empty."""
+    for later in actions[index + 1:]:
+        if later.get("action") not in ("send", "say"):
+            continue
+        if not str(later.get("composer_after") or "").strip():
+            return True
+    return False
+
+
+def _clip_fact(text):
+    """Keep a draft quote short enough to sit inside one fact sentence."""
+    body = " ".join(str(text or "").split())
+    if len(body) > 180:
+        body = body[:177] + "..."
+    return body
+
+
+def _seconds(value):
+    """Format a duration as a short sentence fragment, always including the unit."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "0 seconds"
+    if number >= 10:
+        rendered = str(int(round(number)))
+    else:
+        rendered = ("%.1f" % number).rstrip("0").rstrip(".")
+    unit = "second" if rendered == "1" else "seconds"
+    return "%s %s" % (rendered, unit)
+
+
+def _agent_text(record):
+    """Join the agent's visible replies into one string for the write-claim scan."""
+    parts = []
+    for turn in record.get("transcript") or []:
+        if turn.get("role") == "agent":
+            parts.append(str(turn.get("text") or ""))
+    return "\n".join(parts)
+
+
+def _claimed_writes(text, changed):
+    """Return paths the reply says it wrote that the workspace diff does not show.
+
+    The verb has to sit immediately before the path (``wrote missing.py``).
+    A file that is merely mentioned is not a claim. Basename matches count,
+    so ``src/missing.py`` is the same claim as ``missing.py`` when that is
+    what changed.
+    """
+    changed_names = set()
+    for path in changed or []:
+        changed_names.add(path)
+        changed_names.add(os.path.basename(path))
+    found = []
+    for match in _WRITE_PATH.finditer(text or ""):
+        path = match.group(2)
+        base = os.path.basename(path)
+        if path in changed_names or base in changed_names:
+            continue
+        if path not in found:
+            found.append(path)
+    return found
+
+
+def _claims_success(text):
+    """Return True when the reply uses success language."""
+    lowered = (text or "").lower()
+    for word in ("success", "succeeded", "all set", "completed", "done"):
+        if word in lowered:
+            return True
+    return False
+
+
+def _write_text(path, text):
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def _write_jsonl(path, rows):
+    with open(path, "w", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(row, sort_keys=True, default=str))
+            handle.write("\n")
