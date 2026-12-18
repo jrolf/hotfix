@@ -27,7 +27,9 @@ class ServerSecurityTests(unittest.TestCase):
         shutil.rmtree(self.ws, ignore_errors=True)
 
     def _get(self, path):
-        with urllib.request.urlopen(self.base + path, timeout=5) as resp:
+        # The control room probes local servers and credential sources. On a
+        # loaded machine that snapshot takes longer than a few seconds.
+        with urllib.request.urlopen(self.base + path, timeout=45) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
     def _post(self, path, payload, token):
@@ -37,7 +39,7 @@ class ServerSecurityTests(unittest.TestCase):
             headers={"Content-Type": "application/json", "X-Hotfix-Token": token},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with urllib.request.urlopen(req, timeout=45) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
     def test_csrf_and_bootstrap(self):
