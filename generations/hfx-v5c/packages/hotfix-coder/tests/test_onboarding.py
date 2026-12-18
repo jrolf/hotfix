@@ -1,0 +1,559 @@
+"""Tests for Step-0 onboarding, local model discovery, and API failure recovery in ``hotfix_coder``.
+
+Covers:
+  1. Pre-flight readiness detection for OpenRouter and local OpenAI-compatible servers.
+  2. Policy-respecting passive local server discovery (``STRICT_AI_SERVER_POLICY`` vs open-source defaults)
+     against a real ephemeral loopback HTTP server.
+  3. Live handshake verification and custom local endpoint persistence in ``models.json``.
+  4. Raw error translation (``classify_turn_failure``) across HTTP 401 (missing vs invalid key),
+     HTTP 402 (credits), HTTP 429, HTTP 404, unreachable local servers, and missing tool secrets.
+  5. Interactive CLI setup wizard (``hotfix setup``) for both OpenRouter and Local Server paths.
+  6. Full-screen Textual ``InterfaceApp`` onboarding banner, ``SetupModal`` zero-lost-prompt auto-send,
+     cancel prompt restoration, ``RecoveryCard`` rendering, and ``Hotfix 0.6.0`` top-bar branding.
+  7. REPL / Rich REPL onboarding and ``hotfix -p`` headless readiness diagnostics.
+"""
+
+import asyncio
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
+
+from hotfix_coder import __version__, cli, onboarding
+from hotfix_coder.repl import make_renderer, run_repl
+from hotfix_harness.config import STRICT_AI_SERVER_POLICY, load_config
+from hotfix_harness.sovereignty.secrets import get_secret, set_secret
+
+
+class _FakeLocalModelHandler(BaseHTTPRequestHandler):
+    """Minimal loopback OpenAI-compatible server for testing passive discovery and verification."""
+
+    require_bearer = ""
+    served_models = ["qwen/qwen4-35b-a3b-mlx"]
+    inference_ready = True
+
+    def log_message(self, fmt, *args):
+        return
+
+    def do_GET(self):
+        auth = self.headers.get("Authorization") or ""
+        if self.require_bearer and auth != ("Bearer %s" % self.require_bearer):
+            body = json.dumps({"error": {"message": "Unauthorized local server", "code": 401}}).encode("utf-8")
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if self.path == "/health":
+            payload = {
+                "inference_ready": self.inference_ready,
+                "serving": {
+                    "backend": "mlx",
+                    "display_name": self.served_models[0] if self.served_models else "",
+                },
+            }
+        elif self.path.endswith("/models"):
+            payload = {
+                "object": "list",
+                "data": [{"id": mid, "object": "model"} for mid in self.served_models],
+            }
+        elif self.path.endswith("/key"):
+            payload = {"data": {"label": "test-openrouter-key"}}
+        else:
+            self.send_response(404)
+            self.end_headers()
+            return
+
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def _start_ephemeral_server(require_bearer="", models=None, inference_ready=True):
+    """Start an ephemeral 127.0.0.1 HTTP server on an OS-assigned port and return ``(server, base_url)``."""
+
+    class BoundHandler(_FakeLocalModelHandler):
+        pass
+
+    BoundHandler.require_bearer = require_bearer
+    BoundHandler.served_models = list(models if models is not None else ["qwen/qwen4-35b-a3b-mlx"])
+    BoundHandler.inference_ready = inference_ready
+
+    server = HTTPServer(("127.0.0.1", 0), BoundHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, "http://127.0.0.1:%d/v1" % port, port
+
+
+class _DummySession:
+    """Lightweight session double for pure ``onboarding.py`` readiness checks."""
+
+    def __init__(self, config, cwd):
+        self.config = config
+        self.cwd = cwd
+        self.llm_builder = None
+
+
+class _DummyEngine:
+    """Lightweight engine double wrapping ``_DummySession`` for pure readiness tests."""
+
+    def __init__(self, config, cwd):
+        self.session = _DummySession(config, cwd)
+        self.saved_models = []
+
+    def set_model(self, provider, model, persist=True):
+        self.session.config["default_provider"] = provider
+        self.session.config["default_model"] = model
+        self.saved_models.append((provider, model))
+        return {"provider": provider, "model": model}
+
+
+class OnboardingCoreTests(unittest.TestCase):
+    """Unit tests for readiness checks, local discovery, verification, and error translation."""
+
+    def setUp(self):
+        self._home = tempfile.TemporaryDirectory()
+        self._cwd = tempfile.TemporaryDirectory()
+        self._saved_home = os.environ.get("HOTFIX_HOME")
+        self._saved_tfc = os.environ.get("TFC_HOME")
+        self._saved_or = os.environ.pop("OPENROUTER_API_KEY", None)
+        os.environ["HOTFIX_HOME"] = self._home.name
+        os.environ.pop("TFC_HOME", None)
+        with open(os.path.join(self._home.name, "settings.json"), "w", encoding="utf-8") as handle:
+            json.dump({"disallowed_local_backends": ["ollama", "llama.cpp", "llamacpp", "llama-server"]}, handle)
+
+    def tearDown(self):
+        if self._saved_home is None:
+            os.environ.pop("HOTFIX_HOME", None)
+        else:
+            os.environ["HOTFIX_HOME"] = self._saved_home
+        if self._saved_tfc is not None:
+            os.environ["TFC_HOME"] = self._saved_tfc
+        if self._saved_or is not None:
+            os.environ["OPENROUTER_API_KEY"] = self._saved_or
+        self._home.cleanup()
+        self._cwd.cleanup()
+
+    def test_openrouter_readiness_detects_missing_and_configured_key(self):
+        cfg = load_config(cwd=self._cwd.name)
+        engine = _DummyEngine(cfg, self._cwd.name)
+
+        with mock.patch.object(onboarding, "_keychain_lookup_disabled", True, create=True):
+            with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+                unready = onboarding.check_model_readiness(engine, home_dir=self._home.name, env={})
+        self.assertFalse(unready["ready"])
+        self.assertEqual(unready["reason"], "missing_api_key")
+        self.assertEqual(unready["secret_slot"], "OPENROUTER_API_KEY")
+        self.assertIn("OPENROUTER_API_KEY", unready["headline"])
+
+        set_secret("OPENROUTER_API_KEY", "sk-or-v1-test-key-123456", home_dir=self._home.name)
+        ready = onboarding.check_model_readiness(engine, home_dir=self._home.name, env={})
+        self.assertTrue(ready["ready"])
+        self.assertEqual(ready["secret_source"], "secrets.json")
+
+    def test_local_endpoint_probe_verification_and_policy_filtering(self):
+        server, base_url, port = _start_ephemeral_server(models=["qwen4-local-mlx"])
+        try:
+            probe = onboarding.probe_local_endpoint(base_url, timeout=1.5)
+            self.assertTrue(probe["reachable"])
+            self.assertTrue(probe["ready"])
+            self.assertIn("qwen4-local-mlx", probe["models"])
+
+            # Save custom local provider and confirm readiness is green without any API key.
+            saved = onboarding.save_custom_local_provider(
+                "mlx-ephemeral",
+                base_url=base_url,
+                model_id="qwen4-local-mlx",
+                home_dir=self._home.name,
+            )
+            self.assertEqual(saved["provider"], "mlx-ephemeral")
+
+            cfg = load_config(
+                cwd=self._cwd.name,
+                overrides={"default_provider": "mlx-ephemeral", "default_model": "qwen4-local-mlx"},
+            )
+            engine = _DummyEngine(cfg, self._cwd.name)
+            readiness = onboarding.check_model_readiness(engine, home_dir=self._home.name, env={})
+            self.assertTrue(readiness["ready"])
+            self.assertTrue(readiness["is_local"])
+
+            # Under STRICT_AI_SERVER_POLICY, disallowed backends (ollama/llamacpp) and non-8741 ports are filtered out.
+            strict_opts = onboarding.list_local_provider_options(
+                config=STRICT_AI_SERVER_POLICY,
+                probe=False,
+                home_dir=self._home.name,
+                cwd=self._cwd.name,
+            )
+            strict_ids = [row["provider"] for row in strict_opts]
+            self.assertIn("ai-server-01", strict_ids)
+            self.assertNotIn("ollama", strict_ids)
+            self.assertNotIn("llamacpp", strict_ids)
+            self.assertNotIn("mlx-ephemeral", strict_ids)
+
+            # When allowed_local_ports permits our ephemeral port, live custom server sorts first
+            # (and we never probe host Ollama/8080 ports during unit tests).
+            open_opts = onboarding.list_local_provider_options(
+                config={"allowed_local_ports": [port, 8741]},
+                probe=True,
+                home_dir=self._home.name,
+                cwd=self._cwd.name,
+            )
+            self.assertEqual(open_opts[0]["provider"], "mlx-ephemeral")
+            self.assertTrue(open_opts[0]["ready"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_auth_gated_local_server_requests_key_and_verifies(self):
+        server, base_url, _ = _start_ephemeral_server(require_bearer="local-secret-xyz")
+        try:
+            rejected = onboarding.verify_provider_connection("ai-server-01", base_url=base_url, api_key="")
+            self.assertFalse(rejected["ok"])
+            self.assertTrue(rejected["auth_required"])
+
+            accepted = onboarding.verify_provider_connection(
+                "ai-server-01",
+                base_url=base_url,
+                api_key="local-secret-xyz",
+            )
+            self.assertTrue(accepted["ok"])
+            self.assertFalse(accepted["auth_required"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_classify_turn_failure_translates_raw_errors_into_guidance(self):
+        raw_401 = (
+            '(No reply: the model call to openrouter/deepseek/deepseek-v4.1-flash-1017 failed: '
+            'HTTP 401: {"error":{"message":"No API key in the Authorization header: expected '
+            '\\"Bearer sk-or-...\\". Check that your OpenRouter API key environment variable is set","code":401}})'
+        )
+        with mock.patch("hotfix_coder.onboarding._resolve_slot", return_value=("", "")):
+            missing = onboarding.classify_turn_failure(
+                reply=raw_401,
+                config={"default_provider": "openrouter"},
+                home_dir=self._home.name,
+                env={},
+            )
+        self.assertEqual(missing["kind"], "missing_api_key")
+        self.assertEqual(missing["secret_slot"], "OPENROUTER_API_KEY")
+        self.assertNotIn("{", missing["summary"])
+        self.assertNotIn("{", missing["technical"])
+        self.assertTrue(any("local model" in step.lower() for step in missing["steps"]))
+
+        # When a key IS set and OpenRouter still returns 401, classify as invalid_api_key.
+        set_secret("OPENROUTER_API_KEY", "sk-or-bad-token", home_dir=self._home.name)
+        invalid = onboarding.classify_turn_failure(
+            reply=raw_401,
+            config={"default_provider": "openrouter"},
+            home_dir=self._home.name,
+            env={},
+        )
+        self.assertEqual(invalid["kind"], "invalid_api_key")
+        self.assertIn("rejected", invalid["summary"])
+
+        # HTTP 402 credits exhausted.
+        raw_402 = (
+            '(No reply: the model call to openrouter/z-ai/glm-5.3 failed: '
+            'HTTP 402: {"error":{"message":"Insufficient credits","code":402}})'
+        )
+        credits = onboarding.classify_turn_failure(reply=raw_402, home_dir=self._home.name, env={})
+        self.assertEqual(credits["kind"], "insufficient_credits")
+
+        # Unreachable local server.
+        raw_local = (
+            "(No reply: the model call to ai-server-01/default failed: "
+            "<urlopen error [Errno 61] Connection refused>)"
+        )
+        local_err = onboarding.classify_turn_failure(reply=raw_local, home_dir=self._home.name, env={})
+        self.assertEqual(local_err["kind"], "local_unreachable")
+        self.assertIn("localhost:8741", local_err["summary"])
+
+        # Normal assistant replies and aborted turns return None.
+        self.assertIsNone(onboarding.classify_turn_failure(reply="Here is how calc.py works."))
+        self.assertIsNone(onboarding.classify_turn_failure(reply="(Turn aborted.)"))
+
+    def test_cli_setup_wizard_supports_openrouter_and_local_paths(self):
+        server, base_url, _ = _start_ephemeral_server(models=["qwen4-coder"])
+        try:
+            # Path 1: OpenRouter setup
+            cfg = load_config(cwd=self._cwd.name)
+            engine = _DummyEngine(cfg, self._cwd.name)
+            out = io.StringIO()
+            with mock.patch(
+                "hotfix_coder.onboarding.verify_provider_connection",
+                return_value={"ok": True, "message": "OpenRouter key verified.", "models": [], "network_error": False, "auth_required": False},
+            ):
+                res_or = onboarding.run_cli_setup_wizard(
+                    engine=engine,
+                    home_dir=self._home.name,
+                    input_fn=lambda prompt="": "1",
+                    getpass_fn=lambda prompt="": "sk-or-wizard-secret-9999",
+                    out=out,
+                )
+            self.assertTrue(res_or["configured"])
+            self.assertEqual(res_or["provider"], "openrouter")
+            self.assertEqual(get_secret("OPENROUTER_API_KEY", home_dir=self._home.name, check_keychain=False), "sk-or-wizard-secret-9999")
+            self.assertNotIn("sk-or-wizard-secret-9999", out.getvalue())
+
+            # Path 2: Custom local server setup
+            answers = iter(["2", "999"])
+            bad_out = io.StringIO()
+            res_bad = onboarding.run_cli_setup_wizard(
+                engine=engine,
+                home_dir=self._home.name,
+                input_fn=lambda prompt="": next(answers),
+                out=bad_out,
+            )
+            self.assertFalse(res_bad["configured"])
+
+            local_opts = onboarding.list_local_provider_options(config=cfg, probe=False, home_dir=self._home.name)
+            custom_idx = str(len(local_opts) + 1)
+            local_inputs = iter(["2", custom_idx, base_url, "qwen4-coder"])
+            local_out = io.StringIO()
+            res_local = onboarding.run_cli_setup_wizard(
+                engine=engine,
+                home_dir=self._home.name,
+                input_fn=lambda prompt="": next(local_inputs),
+                out=local_out,
+            )
+            self.assertTrue(res_local["configured"])
+            self.assertEqual(res_local["provider"], "local-custom")
+            self.assertEqual(res_local["model"], "qwen4-coder")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+class FullStackOnboardingTests(unittest.TestCase):
+    """End-to-end Textual TUI, REPL, and CLI tests once ``hotfix_harness`` imports cleanly."""
+
+    def setUp(self):
+        self._home = tempfile.TemporaryDirectory()
+        self._repo = tempfile.TemporaryDirectory()
+        self._saved_home = os.environ.get("HOTFIX_HOME")
+        self._saved_tfc = os.environ.get("TFC_HOME")
+        self._saved_or = os.environ.pop("OPENROUTER_API_KEY", None)
+        os.environ["HOTFIX_HOME"] = self._home.name
+        os.environ.pop("TFC_HOME", None)
+        with open(os.path.join(self._home.name, "settings.json"), "w", encoding="utf-8") as handle:
+            json.dump({"disallowed_local_backends": ["ollama", "llama.cpp", "llamacpp", "llama-server"]}, handle)
+
+    def tearDown(self):
+        if self._saved_home is None:
+            os.environ.pop("HOTFIX_HOME", None)
+        else:
+            os.environ["HOTFIX_HOME"] = self._saved_home
+        if self._saved_tfc is not None:
+            os.environ["TFC_HOME"] = self._saved_tfc
+        if self._saved_or is not None:
+            os.environ["OPENROUTER_API_KEY"] = self._saved_or
+        self._home.cleanup()
+        self._repo.cleanup()
+
+    def _build_scripted_engine(self):
+        harness_tests = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "hotfix-harness", "tests"))
+        if harness_tests not in sys.path:
+            sys.path.insert(0, harness_tests)
+        from test_v4b_conversation import CONVERSATION_SCRIPT, ScriptedConversationLLM, _make_repo, _make_session
+        from hotfix_harness.conversation import SessionEngine
+
+        _make_repo(self._repo.name)
+        llm = ScriptedConversationLLM(
+            CONVERSATION_SCRIPT
+            + [
+                ("hi there", [{"role": "assistant", "content": "Hello! Ready to help.", "tool_calls": [], "finish_reason": "stop", "usage": {"prompt_tokens": 50, "completion_tokens": 10}}]),
+                ("hello local", [{"role": "assistant", "content": "Connected to local model!", "tool_calls": [], "finish_reason": "stop", "usage": {"prompt_tokens": 40, "completion_tokens": 8}}]),
+            ]
+        )
+        sessions_dir = os.path.join(self._home.name, "sessions")
+        return SessionEngine(_make_session(self._repo.name, llm), sessions_dir=sessions_dir)
+
+    def test_cli_headless_print_fails_cleanly_with_onboarding_guidance(self):
+        stderr_buf = io.StringIO()
+        stdout_buf = io.StringIO()
+        with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+            with mock.patch.object(sys, "stderr", stderr_buf), mock.patch.object(sys, "stdout", stdout_buf):
+                rc = cli.main(["--cwd", self._repo.name, "-p", "hi there"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(stdout_buf.getvalue(), "")
+        err_text = stderr_buf.getvalue()
+        self.assertIn("hotfix setup", err_text)
+        self.assertIn("hotfix secrets set OPENROUTER_API_KEY", err_text)
+        self.assertNotIn('{"error"', err_text)
+
+    def test_tui_step_zero_intercepts_prompt_saves_key_and_sends_held_message(self):
+        from hotfix_coder.interface import Composer, InterfaceApp, RecoveryCard, SetupModal
+        from textual.widgets import Input
+
+        engine = self._build_scripted_engine()
+
+        async def scenario():
+            with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+                app = InterfaceApp(engine, enforce_readiness=True)
+            async with app.run_test(size=(130, 46)) as pilot:
+                await pilot.pause()
+                # 1. Brand shows real version (0.6.0), never "rness", and meta shows "setup needed".
+                brand_text = str(app.query_one("#brand").content)
+                self.assertIn(__version__, brand_text)
+                self.assertNotIn("rness", brand_text)
+                self.assertIn("setup needed", str(app.query_one("#meta").content))
+
+                # 2. Sending "hi there" while unconfigured opens SetupModal and holds "hi there".
+                with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+                    await pilot.press(*"hi there")
+                    await pilot.press("enter")
+                    await pilot.pause(0.2)
+                self.assertIsInstance(app.screen, SetupModal)
+
+                # 3. Esc defers setup and restores "hi there" back into the composer!
+                await pilot.press("escape")
+                await pilot.pause(0.2)
+                self.assertNotIsInstance(app.screen, SetupModal)
+                self.assertEqual(app.query_one("#composer", Composer).text, "hi there")
+
+                # 4. Press Enter again -> paste masked OpenRouter key -> Enter verifies, saves, and runs "hi there"!
+                with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+                    await pilot.press("enter")
+                    await pilot.pause(0.2)
+                self.assertIsInstance(app.screen, SetupModal)
+                key_input = app.screen.query_one("#setup-or-key", Input)
+                self.assertTrue(key_input.password)
+                with mock.patch(
+                    "hotfix_coder.interface.verify_provider_connection",
+                    return_value={"ok": True, "message": "Verified", "models": [], "network_error": False, "auth_required": False},
+                ):
+                    await pilot.press(*"sk-or-tui-test-123456")
+                    await pilot.press("enter")
+                    deadline = time.monotonic() + 10.0
+                    while engine.is_running() and time.monotonic() < deadline:
+                        await pilot.pause(0.05)
+                    await pilot.pause(0.3)
+
+                self.assertEqual(get_secret("OPENROUTER_API_KEY", home_dir=self._home.name, check_keychain=False), "sk-or-tui-test-123456")
+                replies = [str(m.source) if hasattr(m, "source") else "" for m in app.query("Markdown.reply")]
+                visible = engine.visible_messages()
+                self.assertTrue(any("Hello! Ready to help." in msg["content"] for msg in visible))
+
+                # 5. Simulate a runtime 401 failure event -> renders RecoveryCard + fail mark, never raw JSON.
+                raw_401 = (
+                    '(No reply: the model call to openrouter/deepseek/deepseek-v4.1-flash-1017 failed: '
+                    'HTTP 401: {"error":{"message":"Invalid key","code":401}})'
+                )
+                app._handle_event({"type": "hotfix_user_message", "text": "test fail"})
+                app._handle_event({"type": "hotfix_turn_result", "reply": raw_401, "error": "", "turn_cost_usd": 0.0})
+                await pilot.pause(0.2)
+                cards = list(app.query(RecoveryCard))
+                self.assertEqual(len(cards), 1)
+                footers = [str(f.content) for f in app.query(".turnfooter")]
+                self.assertIn("connection needed", footers[-1])
+
+        asyncio.run(scenario())
+
+    def test_tui_setup_modal_local_server_tab_connects_and_sends_prompt(self):
+        from hotfix_coder.interface import InterfaceApp, SetupModal
+        from textual.widgets import Button, Input
+
+        server, base_url, port = _start_ephemeral_server(models=["qwen4-35b-a3b-mlx"])
+        try:
+            # Restrict allowed_local_ports in test settings so only our ephemeral local server is probed.
+            with open(os.path.join(self._home.name, "settings.json"), "w", encoding="utf-8") as handle:
+                json.dump({"allowed_local_ports": [port]}, handle)
+            onboarding.save_custom_local_provider(
+                "mlx-local",
+                base_url=base_url,
+                model_id="qwen4-35b-a3b-mlx",
+                home_dir=self._home.name,
+            )
+            engine = self._build_scripted_engine()
+
+            async def scenario():
+                with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+                    app = InterfaceApp(engine, enforce_readiness=True)
+                async with app.run_test(size=(130, 46)) as pilot:
+                    await pilot.pause()
+                    with mock.patch("hotfix_coder.onboarding.resolve_secret_with_source", return_value=("", "")):
+                        await pilot.press(*"hello local")
+                        await pilot.press("enter")
+                        await pilot.pause(0.2)
+                    self.assertIsInstance(app.screen, SetupModal)
+                    # Live local server banner is rendered at the top of SetupModal.
+                    live_banner = str(app.screen.query_one("#setup-live-banner").content)
+                    self.assertIn("127.0.0.1:%d" % port, live_banner)
+
+                    # Switch to Path 2 (Local Model Server) and connect.
+                    app.screen.query_one("#setup-tab-local", Button).press()
+                    await pilot.pause(0.15)
+                    self.assertIn(str(port), app.screen.query_one("#setup-local-url", Input).value)
+                    app.screen.query_one("#setup-local-save", Button).press()
+                    await pilot.pause(0.15)
+
+                    deadline = time.monotonic() + 10.0
+                    while engine.is_running() and time.monotonic() < deadline:
+                        await pilot.pause(0.05)
+                    await pilot.pause(0.3)
+
+                    self.assertEqual(engine.session.config.get("default_provider"), "mlx-local")
+                    visible = engine.visible_messages()
+                    self.assertTrue(any("Connected to local model!" in msg["content"] for msg in visible))
+
+            asyncio.run(scenario())
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_repl_renders_clean_recovery_on_401_and_supports_setup_wizard(self):
+        engine = self._build_scripted_engine()
+        buf = io.StringIO()
+        listener, _ = make_renderer(buf, color=False, engine=engine)
+        raw_401 = (
+            '(No reply: the model call to openrouter/deepseek/deepseek-v4.1-flash-1017 failed: '
+            'HTTP 401: {"error":{"message":"No API key","code":401}})'
+        )
+        listener({"type": "tfc_turn_result", "reply": raw_401, "error": ""})
+        rendered = buf.getvalue()
+        self.assertIn("Model Connection Needed", rendered)
+        self.assertNotIn('{"error"', rendered)
+
+        # Unconfigured REPL intercepts first message, runs setup wizard, then executes the turn.
+        wizard_steps = iter(["hi there", "1", "/quit"])
+        repl_out = io.StringIO()
+        calls = {"checked": 0}
+
+        def fake_readiness(eng, probe_local=True):
+            calls["checked"] += 1
+            if get_secret("OPENROUTER_API_KEY", home_dir=self._home.name, check_keychain=False):
+                return {"ready": True}
+            return {"ready": False, "headline": "OPENROUTER_API_KEY is not set."}
+
+        with mock.patch("hotfix_coder.repl.check_model_readiness", side_effect=fake_readiness):
+            with mock.patch(
+                "hotfix_coder.onboarding.verify_provider_connection",
+                return_value={"ok": True, "message": "Verified", "models": [], "network_error": False, "auth_required": False},
+            ):
+                run_repl(
+                    engine,
+                    input_fn=lambda prompt="": next(wizard_steps),
+                    getpass_fn=lambda prompt="": "sk-or-repl-key-7777",
+                    out=repl_out,
+                    rich_ui=False,
+                    enforce_readiness=True,
+                )
+        self.assertIn("Hello! Ready to help.", repl_out.getvalue())
+        self.assertNotIn("sk-or-repl-key-7777", repl_out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,17 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "hfx-v7a",
+  "id": "hfx-v7a",
+  "label": "HFX-V7A",
+  "signature_events": [],
+  "source": {
+    "commit": "",
+    "dirty": true,
+    "kind": "folder",
+    "note": "Certified 0.13.0 build behind the historical hfx-v7a cells; forged from a dirty tree on top of parent 28c8cdd, so no single commit describes it",
+    "ref": ""
+  },
+  "source_hash": "eba82e265bfeb37e44738fb466445eea7e429a100355f728417517acb48589dd",
+  "version": "0.13.0"
+}

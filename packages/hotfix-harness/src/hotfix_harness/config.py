@@ -29,6 +29,12 @@ AI_SERVER_PORT = 8741
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]")
 BANNED_PROVIDER_WORDS = ("ollama", "llama.cpp", "llamacpp", "llama-server")
 
+# Interactive OpenRouter starting model, and the model used when a config names
+# OpenRouter and leaves the model id blank. DeepSeek V4.1 Flash is the row the
+# catalog pins to DeepInfra FP8. A session whose person connected a different
+# provider uses that provider's model; this id is only the OpenRouter default.
+DEFAULT_OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash-1017"
+
 
 DEFAULT_CONFIG = {
     # 1. Central Context Engineering and Token Ceilings (applies per-agent independently)
@@ -88,8 +94,11 @@ DEFAULT_CONFIG = {
     "embedding_model": None,
 
     # 5. Model Selection and Per-Role Reasoning / Output Ceilings
+    # OpenRouter is the shipped starting provider. The model id is
+    # DEFAULT_OPENROUTER_MODEL (DeepSeek V4.1 Flash). Setup replaces both
+    # fields with the provider and model the person actually connected.
     "default_provider": "openrouter",
-    "default_model": "z-ai/glm-5.3",
+    "default_model": DEFAULT_OPENROUTER_MODEL,
     "default_thinking_level": "off",
     # Full-screen interface color theme id (see hotfix_harness/conversation/themes.py); switched live with /theme.
     "theme": "slate-paper",

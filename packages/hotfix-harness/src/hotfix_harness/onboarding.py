@@ -24,6 +24,7 @@ import urllib.request
 import webbrowser
 
 from hotfix_harness.config import (
+    DEFAULT_OPENROUTER_MODEL,
     KNOWN_LOCAL_PROVIDERS,
     assert_policy_safe_provider,
     hotfix_home,
@@ -408,8 +409,16 @@ def check_model_readiness(engine, probe_local=True, timeout=0.4, home_dir=None, 
     """
     config = engine.session.config
     cwd = getattr(engine.session, "cwd", None)
-    catalog = load_models_catalog(home_dir=home_dir, cwd=cwd)
-    spec = resolve_model_spec(config, role="strategist")
+    # A caller-supplied home wins (tests, a workspace switch). Otherwise use the
+    # session's home so the readiness check and the model call see the same keys.
+    resolved_home = home_dir if home_dir is not None else getattr(engine.session, "home_dir", None)
+    catalog = load_models_catalog(home_dir=resolved_home, cwd=cwd)
+    spec = resolve_model_spec(
+        config,
+        role="strategist",
+        home_dir=resolved_home,
+        cwd=cwd,
+    )
 
     provider_id = str(spec.get("provider") or "openrouter")
     model_id = str(spec.get("model") or "")
@@ -419,7 +428,7 @@ def check_model_readiness(engine, probe_local=True, timeout=0.4, home_dir=None, 
     slot = provider_secret_slot(provider_id, entry)
     local_flag = is_local_provider(provider_id, base_url)
 
-    key_val, key_source = _resolve_slot(slot, env=env, home_dir=home_dir) if slot else ("", "")
+    key_val, key_source = _resolve_slot(slot, env=env, home_dir=resolved_home) if slot else ("", "")
     if not key_val and spec.get("api_key") and not str(entry.get("apiKey") or "").startswith("$"):
         if str(spec.get("api_key")) != "local":
             key_val = str(spec["api_key"])
@@ -1251,10 +1260,10 @@ def activate_openrouter_key(raw_key, engine=None, config=None, home_dir=None):
     save_credential("OPENROUTER_API_KEY", raw_key, home_dir=home_dir)
     cfg = engine.session.config if engine is not None else (config or {})
     current_prov = str(cfg.get("default_provider") or "openrouter")
-    current_mod = str(cfg.get("default_model") or "z-ai/glm-5.3")
+    current_mod = str(cfg.get("default_model") or DEFAULT_OPENROUTER_MODEL)
     if current_prov != "openrouter" or not current_mod or current_mod == "default":
         current_prov = "openrouter"
-        current_mod = "z-ai/glm-5.3"
+        current_mod = DEFAULT_OPENROUTER_MODEL
     if engine is not None:
         engine.set_model(current_prov, current_mod, persist=True)
     else:
@@ -1384,7 +1393,7 @@ def run_openrouter_oauth_flow(
 
 
 RECOMMENDED_OPENROUTER_MODELS = (
-    "deepseek/deepseek-v4.1-flash-1017",
+    DEFAULT_OPENROUTER_MODEL,
     "z-ai/glm-5.3",
     "qwen/qwen4-35b-a3b",
     "anthropic/claude-sonnet-5.5",

@@ -1,0 +1,19 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "hfx-v7c",
+  "id": "hfx-v7c",
+  "label": "HFX-V7C",
+  "signature_events": [
+    "hotfix_adoption_metrics"
+  ],
+  "source": {
+    "commit": "48987e6cd7d0b6d9dad5441c5fa9f36c0cd4c56e",
+    "dirty": false,
+    "kind": "git",
+    "note": "Branch v7c tip after merging develop",
+    "ref": "v7c"
+  },
+  "source_hash": "1485abd3b91b6232d32cec2ce8664c2d5fb3335fde513acde5187d50265cd267",
+  "version": "0.15.0"
+}

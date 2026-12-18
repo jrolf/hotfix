@@ -1,0 +1,22 @@
+{
+  "eval_settings": {},
+  "fallback_events": [
+    "hotfix_spine_fallback"
+  ],
+  "harness_id": "hfx-v7e",
+  "id": "hfx-v7e",
+  "label": "HFX-V7E",
+  "signature_events": [
+    "hotfix_spine_route",
+    "hotfix_spine_close"
+  ],
+  "source": {
+    "commit": "0501bdcc0c03f2e09cd0c3fc62eccd226419e246",
+    "dirty": false,
+    "kind": "git",
+    "note": "Branch v7e tip: Lean Warm Spine with route signature events",
+    "ref": "v7e"
+  },
+  "source_hash": "1f5acb6e7ea907b5c63679aecc34af19f04ddb79337bf3a886da934f726eeb88",
+  "version": "0.15.0"
+}

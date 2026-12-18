@@ -1,0 +1,84 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hotfix-coder"
+version = "0.15.0"
+description = "Terminal coding agent, Slate & Warm Paper Textual TUI, and Rich REPL powered by hotfix-harness."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12"
+authors = [
+    { name = "James A. Rolfsen", email = "james@think.dev" }
+]
+maintainers = [
+    { name = "James A. Rolfsen", email = "james@think.dev" }
+]
+keywords = [
+    "ai",
+    "agents",
+    "cli",
+    "coding-agent",
+    "developer-tools",
+    "textual",
+    "thoughtflow",
+    "tui",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development",
+    "Topic :: Terminals",
+]
+dependencies = [
+    "hotfix-harness>=0.15.0",
+    "hotfix-studio>=0.15.0",
+    "textual>=0.85",
+    "rich>=13.7",
+    "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+studio = ["hotfix-studio>=0.15.0"]
+
+[project.urls]
+Homepage = "https://hotfixcoder.com"
+Documentation = "https://github.com/jrolf/hotfix/tree/main/docs"
+Source = "https://github.com/jrolf/hotfix/tree/main/packages/hotfix-coder"
+Repository = "https://github.com/jrolf/hotfix"
+Issues = "https://github.com/jrolf/hotfix/issues"
+Changelog = "https://github.com/jrolf/hotfix/blob/main/packages/hotfix-coder/CHANGELOG.md"
+
+[project.scripts]
+hotfix = "hotfix_coder.cli:main"
+hfx = "hotfix_coder.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hotfix_coder"]
+# Generation bundles are built by scripts/release.py and gitignored, so they
+# must be named as artifacts or hatch would leave them out.
+artifacts = ["src/hotfix_coder/generations/*.tar.gz"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/README.md",
+    "/LICENSE",
+    "/CHANGELOG.md",
+    "/playtests",
+]
+# Random draws land in playtests/generated and are gitignored. A local
+# generate must not ride along in an sdist.
+exclude = [
+    "/playtests/generated",
+]
+artifacts = ["src/hotfix_coder/generations/*.tar.gz"]

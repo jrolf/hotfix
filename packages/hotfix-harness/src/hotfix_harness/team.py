@@ -65,8 +65,12 @@ RUNTIME_PORTABLE_KEYS = (
     "require_fresh_verifier_gate",
     "enable_fast_path",
     "tier1_max_mutated_files",
-    "default_provider",
-    "default_model",
+    # default_provider and default_model stay out of the builtin team on purpose.
+    # They are the person's choice (settings, onboarding, the model chip). Copying
+    # the shipped pair into every team runtime made apply_team_to_runtime_config
+    # put a session back on OpenRouter after the person had connected another
+    # provider. A team.json that sets either key still overrides, because apply
+    # copies whatever runtime keys the resolved team actually contains.
     "default_thinking_level",
     "mcp_direct_budget_tokens",
     "zone2_rules_cap_tokens",

@@ -1,0 +1,183 @@
+"""Secrets lookup chain (mode-600 file -> env -> workspace .env -> macOS Keychain) and subprocess env scrubber."""
+
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+
+from tfc.config import tfc_home, workspace_root
+from tfc.sovereignty.redact import is_secret_env_name, register_env_secrets, register_secret_value
+
+
+KEYCHAIN_SERVICE = "tf-coder-v2"
+
+
+def _secrets_file_path(home_dir=None):
+    """Return ``<TFC_HOME>/secrets.json``."""
+    return os.path.join(home_dir or tfc_home(), "secrets.json")
+
+
+def _read_mode600_secrets(home_dir=None):
+    """Read ``<TFC_HOME>/secrets.json``, enforcing mode ``0600`` when present on POSIX."""
+    path = _secrets_file_path(home_dir)
+    if not os.path.exists(path):
+        return {}
+    try:
+        current_mode = stat.S_IMODE(os.stat(path).st_mode)
+        if current_mode & 0o077:
+            os.chmod(path, 0o600)
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_mode600_secrets(data, home_dir=None):
+    """Write ``data`` atomically to ``<TFC_HOME>/secrets.json`` with strict ``0600`` permissions."""
+    path = _secrets_file_path(home_dir)
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".tmp_sec_", dir=folder)
+    try:
+        os.chmod(tmp_path, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2, sort_keys=True)
+        os.replace(tmp_path, path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
+
+
+def _keychain_get(name):
+    """Query macOS Keychain for ``name`` under ``KEYCHAIN_SERVICE``; return ``''`` on miss."""
+    if sys.platform != "darwin":
+        return ""
+    try:
+        completed = subprocess.run(
+            ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", str(name), "-w"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        if completed.returncode == 0:
+            return completed.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return ""
+
+
+def resolve_secret_with_source(name, env=None, home_dir=None, check_keychain=True):
+    """Resolve ``name`` and return ``(value, source_label)``; ``("", "")`` when nothing has it.
+
+    Precedence (first hit wins): ``<TFC_HOME>/secrets.json`` -> process environment ->
+    workspace ``.env`` -> macOS Keychain. The file that the TUI credentials screen writes is
+    first on purpose, so a key saved there takes effect even when an older value for the
+    same name is still sitting in ``.env`` (which ``bin/tfc`` exports into the environment).
+
+    Every resolved value is registered in ``redact.REDACTIONS`` so it can never leak into
+    transcripts, traces, artifacts, or SSE streams. ``source_label`` never contains the value.
+    """
+    clean = str(name or "").lstrip("$").strip()
+    if not clean:
+        return "", ""
+
+    source_env = env if env is not None else os.environ
+    register_env_secrets(source_env)
+
+    file_secrets = _read_mode600_secrets(home_dir=home_dir)
+    if file_secrets.get(clean):
+        val = str(file_secrets[clean])
+        register_secret_value(clean, val)
+        return val, "secrets.json"
+
+    if source_env.get(clean):
+        val = str(source_env[clean])
+        register_secret_value(clean, val)
+        return val, "environment"
+
+    ws_dotenv = os.path.join(workspace_root(), ".env")
+    if os.path.exists(ws_dotenv):
+        found = ""
+        try:
+            with open(ws_dotenv, "r", encoding="utf-8") as handle:
+                for raw in handle:
+                    line = raw.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, _, v = line.partition("=")
+                    val = v.strip().strip('"').strip("'")
+                    register_secret_value(k.strip(), val)
+                    if k.strip() == clean and val and not found:
+                        found = val
+        except OSError:
+            pass
+        if found:
+            return found, "workspace .env"
+
+    if check_keychain:
+        kc_val = _keychain_get(clean)
+        if kc_val:
+            register_secret_value(clean, kc_val)
+            return kc_val, "Keychain"
+    return "", ""
+
+
+def get_secret(name, env=None, home_dir=None, check_keychain=True):
+    """Return the secret value for ``name`` (see ``resolve_secret_with_source`` for precedence)."""
+    value, _ = resolve_secret_with_source(name, env=env, home_dir=home_dir, check_keychain=check_keychain)
+    return value
+
+
+def set_secret(name, value, home_dir=None):
+    """Store ``name=value`` in ``0600`` ``<TFC_HOME>/secrets.json`` and register for redaction."""
+    clean = str(name or "").strip()
+    if not clean:
+        raise ValueError("Secret name must be non-empty.")
+    val = str(value or "")
+    data = _read_mode600_secrets(home_dir=home_dir)
+    data[clean] = val
+    _write_mode600_secrets(data, home_dir=home_dir)
+    register_secret_value(clean, val)
+
+
+def delete_secret(name, home_dir=None):
+    """Delete ``name`` from ``<TFC_HOME>/secrets.json``; return True if removed."""
+    clean = str(name or "").strip()
+    data = _read_mode600_secrets(home_dir=home_dir)
+    if clean not in data:
+        return False
+    del data[clean]
+    _write_mode600_secrets(data, home_dir=home_dir)
+    return True
+
+
+def list_secret_names(home_dir=None):
+    """Return sorted secret names stored in ``<TFC_HOME>/secrets.json`` (never values)."""
+    return sorted(_read_mode600_secrets(home_dir=home_dir).keys())
+
+
+def scrubbed_subprocess_env(base_env=None, explicit_allow=None):
+    """Build a child process environment with credential variables stripped and registered.
+
+    Prevents ``bash_scoped``, ``run_checks``, or untrusted stdio MCP servers from exfiltrating
+    ``OPENROUTER_API_KEY``, ``AI_SERVER_API_KEY``, or other ambient tokens via ``env`` / ``printenv``.
+    """
+    source = base_env if base_env is not None else os.environ
+    register_env_secrets(source)
+    allowed = set(explicit_allow or ())
+    clean_env = {}
+    for key, val in source.items():
+        if key in allowed:
+            clean_env[key] = val
+        elif is_secret_env_name(key):
+            register_secret_value(key, val)
+        else:
+            clean_env[key] = val
+    return clean_env

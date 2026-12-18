@@ -19,6 +19,7 @@ from thoughtflow import DM, EMBED, LLM, OpenAICompatibleLLM, OpenRouterLLM
 from hotfix_harness.native_chat import AnthropicChatLLM, GeminiChatLLM, OpenAIResponsesLLM
 
 from hotfix_harness.config import (
+    DEFAULT_OPENROUTER_MODEL,
     assert_policy_safe_provider,
     hotfix_home,
     is_local_provider,
@@ -598,6 +599,57 @@ def resolve_secret(var_name, env=None, home_dir=None):
     return ""
 
 
+def attach_config_holder(builder, config):
+    """Store ``config`` on ``builder._config_holder`` so later calls can see mutations.
+
+    ``make_runtime_llm_builder`` calls this. ``bind_config_holder`` later points
+    the same holder at ``session.config``, which is a different dict: the session
+    copies its input, and ``set_model`` writes that copy. Without the holder, the
+    builder would keep calling the dict from launch (the shipped OpenRouter
+    default) while the model chip reads the copy the person just selected.
+
+    Returns the holder dict.
+    """
+    holder = {"config": config}
+    builder._config_holder = holder
+    return holder
+
+
+def bind_config_holder(builder, config, home_dir=None, cwd=None):
+    """Point a runtime builder's holder at the live ``config`` dict.
+
+    ``home_dir`` and ``cwd`` travel with the holder so key checks and the
+    catalog use the same Hotfix home the session was built with. Builders
+    injected by tests have no holder. This returns False and leaves them
+    alone, so a scripted client stays the client the test installed.
+
+    Example::
+
+        >>> class B(object):
+        ...     pass
+        >>> builder = B()
+        >>> attach_config_holder(builder, {"default_model": "old"})
+        {'config': {'default_model': 'old'}}
+        >>> bind_config_holder(builder, {"default_model": "new"}, home_dir="/tmp/hotfix")
+        True
+        >>> builder._config_holder["config"]["default_model"]
+        'new'
+    """
+    holder = getattr(builder, "_config_holder", None)
+    if not isinstance(holder, dict):
+        return False
+    holder["config"] = config
+    holder["home_dir"] = home_dir
+    holder["cwd"] = cwd
+    return True
+
+
+def config_from_holder(builder, fallback):
+    """Return the dict the builder should resolve, or ``fallback`` when unbound."""
+    holder = getattr(builder, "_config_holder", None)
+    if isinstance(holder, dict) and isinstance(holder.get("config"), dict):
+        return holder["config"]
+    return fallback
 
 
 def provider_base_url(provider_id, provider_entry=None):
@@ -628,6 +680,109 @@ def provider_api(provider_entry=None):
     """
     entry = provider_entry if isinstance(provider_entry, dict) else {}
     return str(entry.get("api") or "openai-completions")
+
+
+def _cloud_key_reference(provider_id, provider_entry):
+    """Return the catalog key reference for a cloud provider, or ``""`` when it has none.
+
+    A ``$SLOT`` reference is a secret name. A literal value other than ``local``
+    is a key stored on the entry itself. Local servers are not handled here.
+    """
+    raw_ref = str((provider_entry or {}).get("apiKey") or "").strip()
+    if raw_ref:
+        return raw_ref
+    prov = str(provider_id or "").strip()
+    if prov == "openrouter":
+        return "$OPENROUTER_API_KEY"
+    if prov == "ai-server-01":
+        return "$AI_SERVER_API_KEY"
+    if prov == "ai-server-mbp":
+        return "$AI_SERVER_MBP_API_KEY"
+    return ""
+
+
+def cloud_provider_has_key(provider_id, provider_entry=None, home_dir=None, env=None):
+    """Return True when a cloud provider has a key the session can send.
+
+    ``$SLOT`` is resolved through ``resolve_secret`` (secrets file, environment,
+    workspace ``.env``). A literal catalog key counts. The placeholder ``local``
+    does not. An empty result means the person has not set this provider up, and
+    neither the picker nor a role pin may call it.
+
+    Example: ``cloud_provider_has_key("anthropic", {"apiKey": "$ANTHROPIC_API_KEY"},
+    home_dir=home)`` is True only after ``ANTHROPIC_API_KEY`` is saved for that home.
+    """
+    raw_ref = _cloud_key_reference(provider_id, provider_entry)
+    if not raw_ref or raw_ref == "local":
+        return False
+    if not raw_ref.startswith("$"):
+        return True
+    return bool(resolve_secret(raw_ref, env=env, home_dir=home_dir))
+
+
+def user_saved_provider_ids(home_dir=None, cwd=None):
+    """Return provider ids the person saved into home or project ``models.json``.
+
+    The packaged catalog is not included. A local server counts as set up when
+    its id is in one of these files (the connect flow writes it there). A cloud
+    provider listed here still needs a key; saving a model id is not a key.
+    """
+    ids = set()
+    paths = [os.path.join(home_dir or hotfix_home(), "models.json")]
+    if cwd:
+        paths.append(os.path.join(project_hotfix_dir(cwd), "models.json"))
+    for path in paths:
+        if not path or not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                doc = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        providers = doc.get("providers") if isinstance(doc, dict) else None
+        if not isinstance(providers, dict):
+            continue
+        for key in providers:
+            cleaned = str(key or "").strip()
+            if cleaned:
+                ids.add(cleaned)
+    return ids
+
+
+def providers_available_to_session(config, home_dir=None, cwd=None, env=None, catalog=None):
+    """Return the provider ids the session may offer and call.
+
+    A provider is available when any of these is true:
+
+    - It is the session's current provider (the model chip always has a row,
+      and the next call is allowed to use the route the person selected).
+    - It is a cloud provider whose key is saved.
+    - It is a local server the person saved into ``models.json``.
+
+    Packaged providers with no key stay out. That is what keeps an Anthropic-only
+    setup from listing OpenRouter models, and from letting a role pin send the
+    turn to OpenRouter.
+
+    Example: with ``config["default_provider"] == "anthropic"`` and only
+    ``ANTHROPIC_API_KEY`` saved, the result contains ``"anthropic"`` and omits
+    ``"openrouter"``. The current provider is included even before its key check,
+    so the row in use never disappears.
+    """
+    loaded = catalog if isinstance(catalog, dict) else load_models_catalog(home_dir=home_dir, cwd=cwd)
+    current = str((config or {}).get("default_provider") or "").strip()
+    saved_local = user_saved_provider_ids(home_dir=home_dir, cwd=cwd)
+    allowed = set()
+    if current:
+        allowed.add(current)
+    for provider_id, entry in loaded.items():
+        base_url = provider_base_url(provider_id, entry if isinstance(entry, dict) else {})
+        if is_local_provider(provider_id, base_url):
+            if provider_id in saved_local:
+                allowed.add(provider_id)
+            continue
+        if cloud_provider_has_key(provider_id, entry, home_dir=home_dir, env=env):
+            allowed.add(provider_id)
+    return allowed
 
 
 def list_catalog_models(home_dir=None, config=None, cwd=None):
@@ -790,23 +945,50 @@ def save_model_connection(
     return path
 
 
-def resolve_model_spec(config, role=None, provider=None, model=None, thinking=None):
+def resolve_model_spec(config, role=None, provider=None, model=None, thinking=None, home_dir=None, cwd=None):
     """Resolve the concrete provider/model/compat/cost/cap dictionary for ``role`` or explicit args.
 
+    Provider and model precedence, first match wins:
+
+      1. Explicit ``provider`` / ``model`` arguments (CLI flags, a test, a direct call).
+      2. ``role_models[role]`` when that role's provider is one this session can call
+         (the selected provider, a cloud provider with a saved key, or a saved local
+         server). A pin to a provider that is not set up is dropped, so a stale
+         OpenRouter pin cannot fire after the person connected only Anthropic.
+      3. ``default_provider`` / ``default_model`` on ``config`` (what ``set_model`` writes
+         and what the model chip reads).
+      4. OpenRouter and ``DEFAULT_OPENROUTER_MODEL`` (DeepSeek V4.1 Flash) when the
+         config names neither.
+
     Precedence for reasoning effort:
+
       1. Explicit ``thinking`` caller override (such as CLI ``--thinking high``)
       2. Role-specific ``role_models[role]['thinking']``
       3. User-chosen ``default_thinking_level`` (including explicit ``'off'`` when
          ``config['thinking_explicit']`` is True, or any non-``'off'`` level)
-      4. Role-scoped ``role_reasoning_effort[role]`` (defaults to ``'low'`` in V2a so OpenRouter
-         reasoning models like ``z-ai/glm-5.3`` never fall back to unbounded default CoT)
+      4. Role-scoped ``role_reasoning_effort[role]`` (defaults to ``'low'`` in V2a so
+         reasoning models never fall back to unbounded default CoT)
     """
     role_override = {}
     if role and isinstance(config.get("role_models"), dict):
-        role_override = config["role_models"].get(role) or {}
+        candidate = config["role_models"].get(role) or {}
+        if isinstance(candidate, dict):
+            role_override = candidate
+
+    # Drop a role pin the session cannot call before it can override the model
+    # the person selected. An explicit provider argument is the caller's choice
+    # and is left as-is. Thinking and token fields on the pin still apply.
+    pinned_provider = str(role_override.get("provider") or "").strip()
+    if not provider and pinned_provider:
+        allowed = providers_available_to_session(config, home_dir=home_dir, cwd=cwd)
+        if pinned_provider not in allowed:
+            role_override = dict(role_override)
+            role_override.pop("provider", None)
+            role_override.pop("model", None)
+            role_override.pop("base_url", None)
 
     chosen_provider = provider or role_override.get("provider") or config.get("default_provider") or "openrouter"
-    chosen_model = model or role_override.get("model") or config.get("default_model") or "z-ai/glm-5.3"
+    chosen_model = model or role_override.get("model") or config.get("default_model") or DEFAULT_OPENROUTER_MODEL
 
     cfg_default_thinking = config.get("default_thinking_level") or "off"
     explicit_thinking = thinking or role_override.get("thinking")
@@ -817,7 +999,7 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
     role_effort = role_efforts.get(role) if role else None
     chosen_thinking = explicit_thinking or role_effort or cfg_default_thinking
 
-    catalog = load_models_catalog()
+    catalog = load_models_catalog(home_dir=home_dir, cwd=cwd)
     provider_entry = catalog.get(chosen_provider) or {}
     base_url = role_override.get("base_url") or provider_base_url(chosen_provider, provider_entry)
     if chosen_provider == "openrouter" and os.environ.get("OPENROUTER_BASE_URL", "").strip():
@@ -831,17 +1013,10 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
             model_entry = dict(candidate)
             break
 
-    api_key_ref = provider_entry.get("apiKey") or ""
-    if not api_key_ref:
-        if chosen_provider == "openrouter":
-            api_key_ref = "$OPENROUTER_API_KEY"
-        elif chosen_provider == "ai-server-01":
-            api_key_ref = "$AI_SERVER_API_KEY"
-        elif chosen_provider == "ai-server-mbp":
-            api_key_ref = "$AI_SERVER_MBP_API_KEY"
+    api_key_ref = _cloud_key_reference(chosen_provider, provider_entry)
     api_key = api_key_ref
     if str(api_key_ref).startswith("$"):
-        api_key = resolve_secret(api_key_ref)
+        api_key = resolve_secret(api_key_ref, home_dir=home_dir)
 
     budgets = scaled_budgets(config)
     role_max_map = config.get("role_max_output_tokens") or {}
@@ -977,13 +1152,25 @@ def reduced_thinking_params(spec, config, task_text=""):
     return overrides
 
 
-def build_llm(config, role=None, provider=None, model=None, thinking=None, cassette_path=None):
+def build_llm(config, role=None, provider=None, model=None, thinking=None, cassette_path=None, home_dir=None, cwd=None):
     """Instantiate a policy-checked ThoughtFlow ``LLM`` (or ``LLM.cassette``) and its spec dict.
+
+    ``home_dir`` and ``cwd`` select the Hotfix home and project catalog layer.
+    The runtime builder passes the session's values so a role pin and the
+    picker agree on which providers are set up.
 
     Returns:
         tuple: ``(llm, spec_dict)``.
     """
-    spec = resolve_model_spec(config, role=role, provider=provider, model=model, thinking=thinking)
+    spec = resolve_model_spec(
+        config,
+        role=role,
+        provider=provider,
+        model=model,
+        thinking=thinking,
+        home_dir=home_dir,
+        cwd=cwd,
+    )
     params = default_call_params(spec)
 
     if cassette_path:

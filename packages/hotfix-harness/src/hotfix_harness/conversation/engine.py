@@ -83,9 +83,11 @@ from hotfix_harness.conversation.turns import (
 )
 from hotfix_harness.llm_factory import (
     THINKING_LEVELS,
+    bind_config_holder,
     list_catalog_models,
     load_models_catalog,
     provider_base_url,
+    providers_available_to_session,
 )
 from hotfix_harness.conversation.themes import THEMES, next_theme, normalize_theme, theme_ids
 
@@ -102,7 +104,7 @@ HELP_TEXT = "\n".join([
     "  /mode [name]          list all modes or switch to a named mode",
     "  /cd [path]            show or switch the working directory; the conversation carries over",
     "  /pwd                  print the working directory",
-    "  /model [id]           pick or switch the active model (e.g. /model z-ai/glm-5.3)",
+    "  /model [id]           pick or switch the active model (e.g. /model claude-sonnet-5-5)",
     "  /thinking [level]     show or set thinking effort (off, minimal, low, medium, high, xhigh, max)",
     "  /theme [name|next]    pick or switch the color theme (12 built in)",
     "  /harness [version]    list or switch the ThoughtFlow Coder build (e.g. /harness v4c); the conversation carries over",
@@ -585,15 +587,32 @@ class SessionEngine:
         return code
 
     def list_models(self):
-        """Return every model the person's serving policy allows, as rich picker rows.
+        """Return picker rows for providers this session can actually call.
+
+        The serving policy still applies (``list_catalog_models`` drops banned local
+        backends and disallowed ports). On top of that, a provider is listed only
+        when it is set up: it is the current route, it is a cloud provider with a
+        saved key, or it is a local server the person saved. A setup that connected
+        only Anthropic therefore lists Anthropic models. OpenRouter stays out until
+        ``OPENROUTER_API_KEY`` is saved.
+
+        The connect flow (adding a provider that has no key yet) uses
+        ``list_catalog_models`` directly so it can still name that provider's models.
+        This method is the session picker.
 
         See ``list_catalog_models`` for the row keys (``cost``, ``contextWindow``,
         ``base_url``, ``is_local``, ``api`` and the identity fields).
         """
-        return list_catalog_models(
-            config=self.session.config,
-            cwd=getattr(self.session, "cwd", None),
-        )
+        config = self.session.config
+        cwd = getattr(self.session, "cwd", None)
+        home_dir = getattr(self.session, "home_dir", None)
+        rows = list_catalog_models(home_dir=home_dir, config=config, cwd=cwd)
+        allowed = providers_available_to_session(config, home_dir=home_dir, cwd=cwd)
+        visible = []
+        for row in rows:
+            if str(row.get("provider") or "") in allowed:
+                visible.append(row)
+        return visible
 
     def current_model(self):
         """Return the active model as one plain dict every client can render.
@@ -1013,6 +1032,15 @@ class SessionEngine:
         # for a live one). Carrying it keeps "same model, same provider" true by identity.
         fresh.llm_builder = previous.llm_builder
         fresh.gateway.llm_builder = previous.llm_builder
+        # The carried builder's holder still points at the previous session's
+        # config. Point it at the new session so a later model switch writes the
+        # dict the next call reads. A scripted builder has no holder.
+        bind_config_holder(
+            fresh.llm_builder,
+            fresh.config,
+            home_dir=getattr(fresh, "home_dir", None),
+            cwd=fresh.cwd,
+        )
         # The same interface is still attached, so what it declared it can show carries over.
         fresh.client_capabilities = set(getattr(previous, "client_capabilities", None) or ())
         fresh.language = getattr(previous, "language", None)

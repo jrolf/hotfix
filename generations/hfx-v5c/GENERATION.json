@@ -1,0 +1,17 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "",
+  "id": "hfx-v5c",
+  "label": "HFX-V5C",
+  "signature_events": [],
+  "source": {
+    "commit": "e082252bc47251d92abf5a6f200fbe7f851eb6bb",
+    "dirty": false,
+    "kind": "git",
+    "note": "Hotfix 0.8.0 at the tip of branch v5c, the build behind the historical hfx-v5c cells",
+    "ref": "v5c"
+  },
+  "source_hash": "df59f123177ba3e3752c1d27742eb1dbe6733dad829db09d2dd3ef9f1b94d7a1",
+  "version": "0.8.0"
+}

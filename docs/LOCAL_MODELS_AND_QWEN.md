@@ -27,7 +27,7 @@ Neo V7 and `hotfix setup` share one flow: choose Cloud API or Local first, then 
 
 ## Switching models
 
-In Neo V7, `Ctrl+P`, the model chip, the rail's model link, and Settings -> Model all open one picker listing every model your serving policy allows, with its route (`OpenRouter`, `Anthropic`, `Local :8741`), id, price, and context window. Typing filters the list; a typed id that is not listed becomes a "Use:" row. `/model <id>` switches directly. Both resolve a typed id with the same rules:
+In Neo V7, `Ctrl+P`, the model chip, the rail's model link, and Settings -> Model all open one picker listing the models your serving policy allows for providers that are set up (the route in use, a cloud provider with a saved key, or a local server saved during setup), with its route (`OpenRouter`, `Anthropic`, `Local :8741`), id, price, and context window. A setup that connected only Anthropic lists Anthropic models. The chip and the next model call read the same session config, so the provider on the chip is the provider the Strategist calls. Typing filters the list; a typed id that is not listed becomes a "Use:" row. `/model <id>` switches directly. Both resolve a typed id with the same rules:
 
 1. `provider/model` when the head names a known provider (`anthropic/claude-sonnet-5-5`, `ai-server-01/default`).
 2. An exact id on the current provider stays on the current provider.

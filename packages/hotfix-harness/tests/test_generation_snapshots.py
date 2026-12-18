@@ -120,6 +120,15 @@ class CommittedGenerationInventoryTests(unittest.TestCase):
             with self.subTest(generation=doc["id"]):
                 read_generation_folder(folder)
 
+    def test_every_tfc_generation_matches_its_hash(self):
+        for folder in self._folders():
+            with open(os.path.join(folder, GENERATION_FILE_NAME), "r", encoding="utf-8") as handle:
+                doc = json.load(handle)
+            if not str(doc.get("id", "")).startswith("tfc-"):
+                continue
+            with self.subTest(generation=doc["id"]):
+                self.assertEqual(compute_source_tree_hash(os.path.join(folder, "tfc")), doc["source_hash"])
+
     def test_no_generation_carries_a_private_path(self):
         for folder in self._folders():
             for dirpath, _dirs, files in os.walk(folder):

@@ -6,7 +6,13 @@ import os
 import sys
 
 from hotfix_harness.config import hotfix_home
-from hotfix_harness.llm_factory import build_dm, build_embed, build_llm
+from hotfix_harness.llm_factory import (
+    attach_config_holder,
+    build_dm,
+    build_embed,
+    build_llm,
+    config_from_holder,
+)
 from hotfix_harness.graph.worktree import WorktreeManager
 from hotfix_harness.roles.strategist import StrategistSession
 from hotfix_harness.schedule import ChronService, InboxStore
@@ -24,11 +30,34 @@ from hotfix_harness.sovereignty import (
 
 
 def make_runtime_llm_builder(config):
-    """Return a ``llm_builder(role=...) -> (llm, model_spec)`` closure from ``config``."""
+    """Return ``llm_builder(role=...) -> (llm, model_spec)`` reading the live config.
 
+    The dict starts as ``config`` and lives on ``builder._config_holder``.
+    ``StrategistSession`` copies that dict into ``session.config`` and then
+    points the holder at the copy. ``set_model`` and ``set_thinking_level``
+    write the copy. The next call, including a specialist call through the
+    same builder, resolves the provider and model from that copy.
+
+    A builder injected by a test has no holder. ``bind_config_holder`` leaves
+    it alone, so scripted conversations keep their fake client.
+
+    Example::
+
+        >>> builder = make_runtime_llm_builder({"default_provider": "anthropic",
+        ...                                      "default_model": "claude-sonnet-5-5"})  # doctest: +SKIP
+        >>> builder._config_holder["config"]["default_model"] = "claude-haiku-5-5"  # doctest: +SKIP
+    """
     def _builder(role=None):
-        return build_llm(config, role=role or "strategist")
+        live = config_from_holder(_builder, config)
+        holder = getattr(_builder, "_config_holder", None) or {}
+        return build_llm(
+            live,
+            role=role or "strategist",
+            home_dir=holder.get("home_dir"),
+            cwd=holder.get("cwd"),
+        )
 
+    attach_config_holder(_builder, config)
     return _builder
 
 

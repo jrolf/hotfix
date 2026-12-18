@@ -21,7 +21,7 @@ The `packages/` shape is the same shape `git archive packages` gives, so `fork_h
 - `harness_id`: the `HARNESS_ID` the tree declares. Empty for a tree that predates the constant (V5C).
 - `source`: where the bytes came from. `kind` is `git` or `folder`; `ref` and `commit` for git sources; `dirty` when the source tree had uncommitted changes; `note` in words.
 - `source_hash`: the digest `compute_source_tree_hash` gives `packages/hotfix-harness/src/hotfix_harness`. It is the number recorded in every eval trial's `build_identity`, so a result can be matched to a folder.
-- `signature_events`: event-type prefixes that prove this generation's own mechanism ran in a trial. An eval smoke check fails a generation whose events never appear, which is how a quiet fallback to V7A gets caught.
+- `signature_events`: event types a healthy trial of this generation contains. `fallback_events`: event types a healthy trial never contains, because they mean the generation fell back to older behavior. An eval smoke check fails a generation whose signature events never appear or whose fallback events do, which is how a quiet fallback to V7A gets caught.
 - `eval_settings`: settings an eval adapter layers on top of the build.
 
 ## Rules
@@ -39,3 +39,7 @@ python3 scripts/snapshot_generation.py hfx-v7a --from-folder ~/.hotfix/versions/
 ```
 
 The eval resolver in `sage-bench` builds a runnable side-by-side folder from here with `forge_from_generation_folder(generations/<id>)`. The same call works by hand from a Python shell to run an old generation.
+
+## ThoughtFlow Coder generations
+
+`generations/tfc-v4c/` is the frozen ThoughtFlow Coder V4c (`0.4.2a0`, commit `19785c0`). It is not a Hotfix tree: the package is `tfc/` (plus `tests/` and `pyproject.toml`), it needs only `thoughtflow` and `numpy`, and evals run it directly with `PYTHONPATH=generations/tfc-v4c`. `source_hash` is the hash of `tfc/` under the same rule Hotfix trees use. Write one with `python3 scripts/snapshot_generation.py tfc-v4c --tfc-from <project tree>`; absolute home paths in docstrings are rewritten to `/home/user` and the change is noted in `GENERATION.json`.

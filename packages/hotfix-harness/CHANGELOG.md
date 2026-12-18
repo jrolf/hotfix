@@ -1,6 +1,6 @@
 # Changelog (`hotfix-harness`)
 
-## [Unreleased]
+## [0.15.1] - 2026-12-17
 
 ### Added
 
@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **The next model call uses the provider the person selected**: `set_model` writes `session.config`, and the runtime builder now reads that same dict (including after a workspace switch and with the session home). A role pin for a provider that is not set up is dropped, so a stale OpenRouter pin cannot fire after connecting only Anthropic or only Ollama. The shipped OpenRouter default is DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash-1017`). The built-in team no longer copies a provider or model onto the session.
 - **`hotfix generation test` passes in a forged folder**: `ResolveLaunchBuildTests` used the forged folder as the installed package, and the Markdown scan walked the whole Hotfix home. Both now behave the same in a checkout and in a forged build.
 
 ## [0.15.0] - 2026-12-17
