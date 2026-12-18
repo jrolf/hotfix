@@ -84,11 +84,17 @@ def check_changelogs_for_version(root, version_str):
 def _requires_readme(rel_dir):
     """Return True when ``rel_dir`` is a source or package directory that must contain ``README.md``.
 
-    Excludes test suites, playtest fixtures, and built-in skill directories so
-    automated releases do not fail on leaf test/skill asset folders.
+    Excludes test suites, playtest fixtures, built-in skill directories, and
+    the frozen ``generations/`` snapshots so automated releases do not fail
+    on leaf asset folders or on hash-verified copies.
     """
     parts = [part.lower() for part in rel_dir.parts]
     if any(part in ("tests", "playtests", "playtest", "skills", "skills_builtin", "skill") for part in parts):
+        return False
+    # Frozen snapshots under generations/ are hash-verified copies. A missing
+    # README inside one is not a package we author, and adding files there
+    # would change the recorded hash.
+    if parts and parts[0] == "generations":
         return False
     return True
 
