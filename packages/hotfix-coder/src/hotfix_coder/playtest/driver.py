@@ -370,12 +370,17 @@ async def settle(pilot, app, engine, timeout, seen=None):
     Returns ``question``, ``modal``, ``idle``, or ``timeout``. A turn that
     ended on ``ask_user`` keeps the wait open until its card is on screen, so
     a slow mount is never mistaken for an idle composer. Any other idle engine
-    gets a short grace for late repaints. This polls instead of calling
+    gets a grace for a late repaint or a scripted reply. This polls instead of calling
     ``wait_idle``, which would block the Textual loop.
 
     An action that leaves an answered card unchanged on screen waits out the
     full timeout and returns ``timeout``; that only happens when the scenario
     is already broken, and the dead-action check still records it.
+
+    The idle grace is 1.5 seconds, not a few tenths. A scripted reply can be
+    scheduled with ``delay_s`` of 0.25 after the engine already looks idle.
+    On a loaded machine that reply arrives after a 0.3 second grace, and the
+    person stops before the line that the debrief is supposed to keep.
 
     ``seen`` is the screen signature from before the action. A question card
     whose screen is still exactly that is the card the person just answered,
@@ -405,7 +410,7 @@ async def settle(pilot, app, engine, timeout, seen=None):
         else:
             if idle_since is None:
                 idle_since = time.monotonic()
-            elif time.monotonic() - idle_since >= 0.3:
+            elif time.monotonic() - idle_since >= 1.5:
                 surface, _modal = current_surface(app)
                 if surface == "question":
                     await _wait_for_choices(pilot, app, deadline)
