@@ -49,20 +49,33 @@ def _recommended_model_id():
 
 
 def _catalog_models(engine=None):
-    """Return catalog model dicts from ``engine`` or ``hotfix_harness`` without hardcoding."""
-    if engine is not None and hasattr(engine, "list_models"):
-        try:
-            items = list(engine.list_models() or [])
-            if items:
-                return items
-        except Exception:
-            pass
+    """Return the full policy-filtered catalog for the connect flow.
+
+    ``SessionEngine.list_models`` lists only providers that are already set up.
+    This screen is how a provider gets set up, so it needs every model that
+    provider's catalog names (prices and display names) before the key is saved.
+    The session's serving policy is still applied. When the catalog cannot be
+    loaded, the engine's own list is the fallback (fixture engines in tests).
+    """
     try:
         from hotfix_harness.llm_factory import list_catalog_models
 
-        return list(list_catalog_models() or [])
+        config = None
+        cwd = None
+        if engine is not None and getattr(engine, "session", None) is not None:
+            config = getattr(engine.session, "config", None)
+            cwd = getattr(engine.session, "cwd", None)
+        items = list(list_catalog_models(config=config, cwd=cwd) or [])
+        if items:
+            return items
     except Exception:
-        return []
+        pass
+    if engine is not None and hasattr(engine, "list_models"):
+        try:
+            return list(engine.list_models() or [])
+        except Exception:
+            return []
+    return []
 
 
 def _format_price_from_catalog(model_id, catalog):

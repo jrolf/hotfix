@@ -953,7 +953,8 @@ def test_local_server_route_by_clicking_the_card(monkeypatch, tmp_path):
             await pilot.click("#onb-save-local")
             await _use_model(pilot, screen)
             await _wait_for(pilot, lambda: screen._step == "theme")
-            assert "Connected. qwen4 is ready." in str(screen.query_one("#onb-connected").render())
+            # The connect screen names the model from the catalog ("Qwen 4"), not the raw id.
+            assert "Connected. Qwen 4 is ready." in str(screen.query_one("#onb-connected").render())
             assert eng.session.provider == "mlx"
             assert calls.providers == ["mlx"]
 

@@ -623,6 +623,68 @@ class EngineModelTests(_IsolatedHome):
         self.assertEqual(changed[-1]["current"]["provider"], "anthropic")
         self.assertEqual(changed[-1]["current"]["name"], "Claude Sonnet 5.5")
 
+    def test_selected_provider_is_what_the_next_call_uses(self):
+        """The model chip and the next Strategist call share one config dict.
+
+        Onboarding writes the chosen provider onto ``session.config``. The runtime
+        builder used to keep the dict from launch, so the chip could read
+        ``anthropic/claude-sonnet-5-5`` while the call went to ``openrouter/z-ai/glm-5.3``.
+        """
+        from hotfix_harness.config import DEFAULT_OPENROUTER_MODEL
+        from hotfix_harness.conversation.engine import SessionEngine
+        from hotfix_harness.session_factory import build_session
+        from hotfix_harness.team import apply_team_to_runtime_config, build_default_team_config
+
+        previous = os.getcwd()
+        os.chdir(self._cwd.name)
+        try:
+            hidden_keys = {"OPENROUTER_API_KEY": "", "ANTHROPIC_API_KEY": "", "OPENAI_API_KEY": ""}
+            with mock.patch.dict(os.environ, hidden_keys, clear=False):
+                set_secret("ANTHROPIC_API_KEY", "sk-ant-test-selected", home_dir=self._home.name)
+                config = merge_config(DEFAULT_CONFIG, {
+                    "default_provider": "openrouter",
+                    "default_model": "z-ai/glm-5.3",
+                    "bare": True,
+                })
+                session = build_session(self._cwd.name, config, home_dir=self._home.name)
+                engine = SessionEngine(session, sessions_dir=None)
+                engine.set_model("anthropic", "claude-sonnet-5-5", persist=False)
+
+                _llm, spec = session.llm_builder(role="strategist")
+                self.assertEqual(spec["provider"], "anthropic")
+                self.assertEqual(spec["model"], "claude-sonnet-5-5")
+
+                _llm, via_gateway = session.gateway.llm_builder(role="builder")
+                self.assertEqual(via_gateway["provider"], "anthropic")
+                self.assertEqual(via_gateway["model"], "claude-sonnet-5-5")
+
+                # A role pin to a provider with no key cannot pull the turn off
+                # the route the person selected.
+                session.config["role_models"] = {
+                    "strategist": {"provider": "openrouter", "model": "z-ai/glm-5.3"},
+                }
+                _llm, pinned = session.llm_builder(role="strategist")
+                self.assertEqual((pinned["provider"], pinned["model"]), ("anthropic", "claude-sonnet-5-5"))
+
+                providers = set(row["provider"] for row in engine.list_models())
+                self.assertIn("anthropic", providers)
+                self.assertNotIn("openrouter", providers)
+                self.assertNotIn("openai", providers)
+
+                # The builtin team must not put the session back on the shipped default.
+                chosen = merge_config(DEFAULT_CONFIG, {
+                    "default_provider": "anthropic",
+                    "default_model": "claude-sonnet-5-5",
+                })
+                merged = apply_team_to_runtime_config(chosen, build_default_team_config())
+                self.assertEqual(merged["default_provider"], "anthropic")
+                self.assertEqual(merged["default_model"], "claude-sonnet-5-5")
+
+                self.assertEqual(DEFAULT_CONFIG["default_model"], DEFAULT_OPENROUTER_MODEL)
+                self.assertTrue(DEFAULT_OPENROUTER_MODEL.startswith("deepseek/"))
+        finally:
+            os.chdir(previous)
+
 
 class OnboardingVerifyTests(_IsolatedHome):
     def test_native_cloud_verify_lists_models_and_explains_a_bad_key(self):
