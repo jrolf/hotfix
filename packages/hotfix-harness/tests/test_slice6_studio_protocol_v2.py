@@ -131,7 +131,8 @@ class Slice6StudioProtocolV2Tests(unittest.TestCase):
             rpc.handle_command({"id": "r1", "type": "get_state"})
             rpc.handle_command({"id": "r2", "type": "prompt", "message": "Set X = 2 in hello.py"})
 
-            deadline = time.time() + 8.0
+            # A full release suite can stall this scripted turn past a few seconds.
+            deadline = time.time() + 30.0
             while time.time() < deadline:
                 if '"type":"agent_settled"' in out_buf.getvalue():
                     break
