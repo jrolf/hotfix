@@ -2223,6 +2223,14 @@ class StrategistSession:
         self.worktree_manager = worktree_manager or WorktreeManager(cwd=self.cwd)
         self.home_dir = home_dir
         self.trusted = bool(trusted)
+        # The runtime builder closes over a holder. Point it at this session's
+        # config (the copy above, after any team overlay) and at this home, so
+        # set_model changes the next call and key checks use the same home the
+        # picker uses. The model chip reads this same config dict. A test's
+        # fake builder has no holder and is left unchanged.
+        from hotfix_harness.llm_factory import bind_config_holder
+
+        bind_config_holder(self.llm_builder, self.config, home_dir=self.home_dir, cwd=self.cwd)
         self.emit_event = emit_event
         self.cancel_event = cancel_event
         self.stream_events = bool(stream_events)

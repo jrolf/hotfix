@@ -2341,19 +2341,28 @@ class NeoV7App(App):
 
         def _probe():
             try:
+                from hotfix_harness.llm_factory import providers_available_to_session
                 from hotfix_harness.onboarding import list_local_provider_options
 
+                config = getattr(engine.session, "config", None)
+                cwd = getattr(engine.session, "cwd", None)
+                home_dir = getattr(engine.session, "home_dir", None)
+                # A running server the person never connected is not a picker row.
+                # The current route and servers saved during setup still appear.
+                allowed = providers_available_to_session(config, home_dir=home_dir, cwd=cwd)
                 options = list_local_provider_options(
-                    config=getattr(engine.session, "config", None),
+                    config=config,
                     probe=True,
                     timeout=0.35,
-                    cwd=getattr(engine.session, "cwd", None),
+                    cwd=cwd,
                 )
             except Exception:
                 return
             live_rows = []
             for opt in options or []:
                 if not opt.get("ready"):
+                    continue
+                if str(opt.get("provider") or "") not in allowed:
                     continue
                 for model_id in opt.get("detected_models") or []:
                     row = _model_picker_row(
