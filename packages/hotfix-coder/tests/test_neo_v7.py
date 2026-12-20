@@ -1357,10 +1357,12 @@ def test_seven_modes_picker_chip_cycle_and_legacy_alias():
             await pilot.press("escape")
             await pilot.pause(0.05)
 
-            # Thinker shows READ ONLY badge on chip.
+            # Thinker chip is the mode name only; READ ONLY is no longer appended.
             app._set_mode("thinker")
             await pilot.pause(0.05)
-            assert "Thinker  READ ONLY" in str(app.query_one("#neo-mode-btn").label)
+            chip = str(app.query_one("#neo-mode-btn").label)
+            assert "Thinker" in chip
+            assert "READ ONLY" not in chip
 
             # Cycle wraps around all 7 modes back to thinker.
             seen = []

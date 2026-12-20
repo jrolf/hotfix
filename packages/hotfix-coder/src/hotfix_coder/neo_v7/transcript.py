@@ -16,7 +16,6 @@ from textual.widgets.option_list import Option
 from hotfix_coder.neo_v7.i18n import mark, t
 from hotfix_coder.neo_v7.kit import NeoInput
 from hotfix_coder.neo_v7.markdown import NeoMarkdown
-from hotfix_coder.neo_v7.onboarding import pack_rows
 from hotfix_coder.neo_v7.tokens import (
     GLYPHS,
     OUTER_PIPE_COLOR_KEY,
@@ -965,44 +964,65 @@ class NextStepChips(Vertical):
     so ignored suggestions simply disappear ("silence means drop it" from the identity
     layer's ``SOUL.md``).
 
-    Chips are packed with ``pack_rows`` so each one wraps whole and is never cut off.
+    Each step is one full-width row. A label that does not fit the row is shown
+    truncated with ``...``; the click still sends the full original text.
     """
 
     def __init__(self, steps, on_pick, turn_id=0, **kwargs):
         super().__init__(classes="neo-next-steps", **kwargs)
         self._steps = [str(step) for step in steps]
         self._on_pick = on_pick
-        self._rows = None
+        self._drawn_width = None
         self._picked = False
         self.turn_id = turn_id
 
     def on_mount(self):
-        """Pack the chips into rows for the current width."""
+        """Draw one row per step for the current width."""
         self._layout_rows()
 
     def on_resize(self):
-        """Re-pack when the stage width changes."""
+        """Redraw truncated labels when the stage width changes."""
         self._layout_rows()
 
+    def _visible_label(self, step, width):
+        """Return the on-screen chip text: chevron, space, then ``step`` or a ``...`` cut.
+
+        ``width`` is the row's cell count. The full ``step`` is what a click sends;
+        this string is only what the person sees.
+        """
+        prefix = GLYPHS["chevron"] + " "
+        room = int(width) - cell_len(prefix)
+        if room < 1:
+            room = 1
+        if cell_len(step) <= room:
+            return prefix + step
+        # Keep as many cells of the label as fit beside the ellipsis.
+        ellipsis = "..."
+        keep = room - cell_len(ellipsis)
+        if keep < 1:
+            return prefix + ellipsis[:room]
+        clipped = ""
+        used = 0
+        for char in step:
+            next_used = used + cell_len(char)
+            if next_used > keep:
+                break
+            clipped += char
+            used = next_used
+        return prefix + clipped + ellipsis
+
     def _layout_rows(self):
-        """Rebuild the chip rows when the packing for the current width changes."""
+        """Rebuild one full-width button per step when the available width changes."""
         if not self.is_attached:
             return
-        # Chip cells: chevron, space, label, Button's 1-cell line-pad per side, and the
-        # 1-cell right margin from neo.tcss. Gap 0 because the margin already spaces them.
-        widths = [cell_len(step) + 5 for step in self._steps]
         available = int(self.content_size.width or self.size.width or 80)
-        rows = pack_rows(widths, available, gap=0)
-        if rows == self._rows:
+        if available == self._drawn_width and list(self.children):
             return
-        self._rows = rows
+        self._drawn_width = available
         self.remove_children()
-        for row in rows:
-            chips = []
-            for idx in row:
-                label = "%s %s" % (GLYPHS["chevron"], self._steps[idx])
-                chips.append(Button(label, name="next-%d" % idx, classes="neo-next-step"))
-            self.mount(Horizontal(*chips, classes="neo-next-row"))
+        for idx, step in enumerate(self._steps):
+            label = self._visible_label(step, available)
+            self.mount(Button(label, name="next-%d" % idx, classes="neo-next-step"))
 
     def on_button_pressed(self, event):
         """Send the clicked step once; later clicks are ignored."""

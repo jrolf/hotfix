@@ -240,6 +240,27 @@ class SuggestNextStepsTests(unittest.TestCase):
             tool_texts = [m["content"] for m in sess.memory.get_msgs() if m.get("role") == "tool"]
             self.assertTrue(any("Never mention" in text for text in tool_texts))
 
+    def test_one_step_is_rejected_and_five_are_kept(self):
+        """suggest_next_steps needs 2 to 5 distinct labels; one is not a choice."""
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as home:
+            _make_repo(tmp)
+            events = []
+            sess = _chips_session(tmp, ScriptedConversationLLM([]), home, events=events)
+            tool = None
+            for item in sess.build_strategist_tools():
+                if item.name == "suggest_next_steps":
+                    tool = item
+                    break
+            self.assertIsNotNone(tool)
+            one = tool.fn(["Only this"])
+            self.assertTrue(str(one).startswith("Error:"))
+            self.assertEqual([e for e in events if e.get("type") == "hotfix_next_steps"], [])
+            five = ["One", "Two", "Three", "Four", "Five", "Six"]
+            kept = tool.fn(five)
+            self.assertIn("5 next steps", kept)
+            step_events = [e for e in events if e.get("type") == "hotfix_next_steps"]
+            self.assertEqual(step_events[-1]["steps"], ["One", "Two", "Three", "Four", "Five"])
+
     def test_steps_riding_on_the_reply_end_the_turn_with_that_reply(self):
         """No second model call, so no "click the chips above" filler replaces the answer."""
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as home:

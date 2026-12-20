@@ -281,6 +281,11 @@ class NeoV7App(App):
                 if theme in PALETTES:
                     self._settings["palette"] = theme
                     break
+            # ``neo_rail`` is the last open/closed state of the sidebar. Missing means a
+            # new install, which keeps DEFAULT_SETTINGS["rail"] ("hidden").
+            saved_rail = str(cfg.get("neo_rail") or "").strip().lower()
+            if saved_rail in ("left", "hidden"):
+                self._settings["rail"] = saved_rail
         if settings:
             self._settings.update(settings)
         active_lang = normalize_language(self._settings.get("language")) or self._saved_language or "en"
@@ -1033,12 +1038,14 @@ class NeoV7App(App):
         credit_widget.display = False
 
     def _mode_label(self, mode_id):
-        """Return display label (plus badge when guarded) for a mode ID."""
+        """Return the display label for a mode ID, without the READ ONLY / PLAN ONLY badge.
+
+        The guard itself is unchanged. The mode picker still explains it in the Promise
+        column; the chip and the picker row just show the mode name.
+        """
         cid = canonical_mode(mode_id)
         for m in MODES:
             if m["id"] == cid:
-                if m.get("badge"):
-                    return "%s  %s" % (m["label"], m["badge"])
                 return m["label"]
         return cid.capitalize()
 
@@ -2272,7 +2279,7 @@ class NeoV7App(App):
         active = canonical_mode(self._state["mode"])
         rows = []
         for m in MODES:
-            label = ("%s  %s" % (m["label"], m["badge"])) if m.get("badge") else m["label"]
+            label = m["label"]
             promise = t(m.get("promise") or m.get("hint") or "")
             current = t("Current").lower() if m["id"] == active else ""
             rows.append({"id": m["id"], "cells": [label, promise, current]})
@@ -2547,6 +2554,8 @@ class NeoV7App(App):
                 self._set_language(value)
             else:
                 self._settings[key] = value
+                if key == "rail":
+                    self._persist_rail()
                 self._apply_settings()
             self._log("settings", "Updated %s -> %s" % (key, value))
 
@@ -2704,12 +2713,25 @@ class NeoV7App(App):
         """End shortcut to jump to the bottom of the transcript and resume following."""
         self._resume_follow()
 
+    def _persist_rail(self):
+        """Save the sidebar's open or closed state as ``neo_rail`` when a writer exists.
+
+        Tests and fixture runs pass no writer, so they never touch the real settings file.
+        """
+        if not callable(self._save_settings):
+            return
+        try:
+            self._save_settings({"neo_rail": self._settings["rail"]})
+        except Exception as exc:
+            self._log("settings", "Could not save sidebar: %s" % exc)
+
     def action_toggle_rail(self):
         """Toggle the left control rail (or slide-over when narrow)."""
         if self.screen.has_class("narrow"):
             self.screen.toggle_class("rail-slideover")
         else:
             self._settings["rail"] = "hidden" if self._settings["rail"] == "left" else "left"
+            self._persist_rail()
             self._apply_settings()
 
     def action_quit_app(self):
@@ -2883,7 +2905,7 @@ def _parse_args(argv):
     parser = argparse.ArgumentParser(prog="hotfix neo-v7", description="Live Neo V7 interface")
     parser.add_argument("--skip-onboarding", action="store_true")
     parser.add_argument("--palette", choices=list(PALETTES.keys()), default="crimson")
-    parser.add_argument("--rail", choices=["left", "hidden"], default="left")
+    parser.add_argument("--rail", choices=["left", "hidden"], default="hidden")
     parser.add_argument("--density", choices=["live", "folded", "expanded"], default="live")
     parser.add_argument("--motion", choices=["full", "subtle", "off"], default="full")
     parser.add_argument("--speed", type=float, default=1.0)

@@ -3868,7 +3868,7 @@ class StrategistSession:
         return items
 
     def _make_suggest_next_steps_tool(self):
-        """Build ``suggest_next_steps``: 2 or 3 inferred next moves shown as clickable chips.
+        """Build ``suggest_next_steps``: 2 to 5 inferred next moves shown as clickable chips.
 
         Unlike ``ask_user`` and ``offer_mode_switch`` this never suspends the session. The
         steps go out as one ``hotfix_next_steps`` event, and the client renders chips under
@@ -3879,13 +3879,17 @@ class StrategistSession:
         Registered only for interactive sessions in modes whose spec has
         ``next_steps=True`` (see ``conversation/modes.py``) and only when the attached
         client declared the ``"next_steps"`` capability, so the chips are real wherever the
-        tool exists.
+        tool exists. Eval sessions never mount this tool, so changing its text does not
+        change eval-profile prompts.
 
         The call belongs at the end of the reply, in the same message as the reply text.
         ``MMUAgent._process_calls`` then ends the turn right there with that text as the
         reply (no second model call, so no filler line about the chips). Called alone, the
         result asks for the reply and forbids mentioning the chips: the person sees them
         below the turn, and prose that points at them ("the chips above") is noise.
+
+        One step is rejected: a single chip is not a choice. Two to five are kept, usually
+        three; four or five only when the choices are genuinely distinct.
         """
 
         def _suggest_next_steps(steps):
@@ -3897,9 +3901,9 @@ class StrategistSession:
                     label = scrub(label)
                 if label and label not in clean:
                     clean.append(label[:80])
-            clean = clean[:3]
-            if not clean:
-                return "Error: give 2 or 3 short, concrete next steps."
+            clean = clean[:5]
+            if len(clean) < 2:
+                return "Error: give 2 to 5 short, concrete next steps (usually 3)."
             if callable(self.emit_event):
                 self.emit_event({"type": "hotfix_next_steps", "steps": clean})
             return (
@@ -3912,11 +3916,12 @@ class StrategistSession:
             name="suggest_next_steps",
             description=(
                 "Progressive disclosure: after a meaningful answer or milestone, offer the person 2 "
-                "or 3 short, concrete next moves as clickable chips, including the deeper detail you "
-                "deliberately left out of your reply (each label is sent as their next message if "
-                "clicked). Use instead of listing next steps or offering more detail in prose. Call "
-                "it last, in the same message as your full reply; that ends the turn. Never refer to "
-                "the chips in your reply. Skip after trivial lookups. Does not pause the conversation."
+                "to 5 short, concrete next moves as clickable chips (usually 3; use 4 or 5 only when "
+                "the choices are genuinely distinct), including the deeper detail you deliberately "
+                "left out of your reply (each label is sent as their next message if clicked). Use "
+                "instead of listing next steps or offering more detail in prose. Call it last, in "
+                "the same message as your full reply; that ends the turn. Never refer to the chips "
+                "in your reply. Skip after trivial lookups. Does not pause the conversation."
             ),
             parameters={
                 "type": "object",
@@ -3924,7 +3929,10 @@ class StrategistSession:
                     "steps": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "2 or 3 imperative labels under 60 characters, e.g. 'Run the full test suite'.",
+                        "description": (
+                            "2 to 5 imperative labels under 60 characters, usually 3; use 4 or 5 "
+                            "only when the choices are genuinely distinct, e.g. 'Run the full test suite'."
+                        ),
                     },
                 },
                 "required": ["steps"],

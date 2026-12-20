@@ -843,29 +843,24 @@ Screen.narrow.rail-slideover #neo-rail {
     text-style: underline;
 }
 
-/* Next-step chips under a finished turn. Each chip is len(step) + 4 cells (chevron,
-   space, and Button's 1-cell line pad per side) plus the 1-cell right margin, so
-   padding stays 0: NextStepChips._layout_rows packs rows with that arithmetic. */
+/* Next-step chips under a finished turn. One full-width row per step, never two
+   side by side. A label that does not fit ends in "..." on screen; the click still
+   sends the full text. */
 .neo-next-steps {
     width: 1fr;
     height: auto;
     margin: 0 0 1 0;
 }
 
-.neo-next-row {
-    width: 100%;
-    height: 1;
-}
-
 .neo-next-step {
-    width: auto;
-    min-width: 6;
+    width: 1fr;
     height: 1;
-    margin: 0 1 0 0;
+    margin: 0;
     padding: 0;
     border: none;
     background: transparent;
     color: $neo-brass;
+    content-align: left middle;
 }
 
 .neo-next-step:hover {
@@ -1270,7 +1265,7 @@ OnboardingScreen.-splash {
 }
 
 .onb-card-copy {
-    height: auto;
+    height: 1fr;
     color: $neo-muted;
     margin-bottom: 1;
 }

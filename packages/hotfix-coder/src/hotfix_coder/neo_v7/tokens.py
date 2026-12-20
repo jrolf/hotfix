@@ -124,14 +124,16 @@ THINK_LEVELS = [
 # ``custom_api`` is a provider in the harness catalog (``hotfix_harness/data/models.json``)
 # with a working chat path: OpenRouter, OpenAI, and DeepSeek speak OpenAI chat-completions;
 # Anthropic and Gemini go through the harness's native adapters. ``custom_api`` is any other
-# OpenAI-compatible endpoint (Z.ai, Groq, Together, a company gateway) saved under its host.
+# OpenAI-compatible endpoint (Z.ai, Together, a company gateway) saved under its host.
+# The setup list is one line per row: the name, then "key saved" or "no key". Descriptions
+# used to sit under each name; they were dropped so the key status lines up in one column.
 API_PROVIDERS = [
-    {"id": "openrouter", "label": "OpenRouter (Recommended)", "hint": mark("One key for DeepSeek V4.1 and frontier models"), "fast": True},
-    {"id": "anthropic", "label": "Anthropic Claude", "hint": mark("Anthropic API key, Claude models direct"), "fast": False},
-    {"id": "google", "label": "Google Gemini", "hint": mark("Google AI Studio API key, Gemini models direct"), "fast": False},
-    {"id": "openai", "label": "OpenAI GPT", "hint": mark("OpenAI API key, GPT models direct"), "fast": False},
-    {"id": "deepseek", "label": "DeepSeek", "hint": mark("DeepSeek API key, DeepSeek models direct"), "fast": False},
-    {"id": "custom_api", "label": "Custom (OpenAI-compatible)", "hint": mark("Z.ai, Groq, or any OpenAI-compatible URL and key"), "fast": False},
+    {"id": "openrouter", "label": "OpenRouter", "fast": True},
+    {"id": "anthropic", "label": "Anthropic Claude", "fast": False},
+    {"id": "google", "label": "Google Gemini", "fast": False},
+    {"id": "openai", "label": "OpenAI GPT", "fast": False},
+    {"id": "deepseek", "label": "DeepSeek", "fast": False},
+    {"id": "custom_api", "label": "Custom (OpenAI-compatible)", "fast": False},
 ]
 
 LOCAL_PROVIDERS = [
@@ -377,7 +379,9 @@ PALETTES = {
 
 DEFAULT_SETTINGS = {
     "palette": "crimson",
-    "rail": "left",
+    # A new install starts with the sidebar closed. After that, ``neo_rail`` in
+    # settings.json remembers whatever the person last left it as.
+    "rail": "hidden",
     "density": "live",
     "motion": "full",
     "welcome_style": "forge",

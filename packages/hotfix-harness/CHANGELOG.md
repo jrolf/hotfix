@@ -1,5 +1,11 @@
 # Changelog (`hotfix-harness`)
 
+## [Unreleased]
+
+### Changed
+
+- **`suggest_next_steps` accepts 2 to 5 steps**: one step is rejected. The tool text says usually 3, and 4 or 5 only when the choices are genuinely distinct. Eval sessions still never mount the tool.
+
 ## [0.15.1] - 2026-12-17
 
 ### Added

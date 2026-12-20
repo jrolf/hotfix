@@ -5,8 +5,8 @@ Hotfix's interactive profile exposes seven canonical interaction modes owned by 
 ## The Seven Modes
 
 - `coder` (Coder, default): "Collaborate and execute." Promise: "I will adapt to what you need." Guard: `none`.
-- `thinker` (Thinker): "Discuss and understand." Promise: "I will preserve your environment while we think." Guard: `read_only` (`READ ONLY`).
-- `planner` (Planner): "Clarify and organize." Promise: "I will resolve uncertainty before we execute." Guard: `plan_only` (`PLAN ONLY`).
+- `thinker` (Thinker): "Discuss and understand." Promise: "I will preserve your environment while we think." Guard: `read_only`. Neo V7 shows the mode name only; the picker Promise column still explains the guard.
+- `planner` (Planner): "Clarify and organize." Promise: "I will resolve uncertainty before we execute." Guard: `plan_only`. Neo V7 shows the mode name only; the picker Promise column still explains the guard.
 - `inventor` (Inventor): "Imagine and create." Promise: "I will expand your imagination." Guard: `none`.
 - `explorer` (Explorer): "Investigate and discover." Promise: "I will actively seek the information you need." Guard: `none`.
 - `executor` (Executor): "Execute without interruption." Promise: "I will get the work done with minimal demands on you." Guard: `none`.

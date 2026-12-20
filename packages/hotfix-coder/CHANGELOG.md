@@ -1,5 +1,15 @@
 # Changelog (`hotfix-coder`)
 
+## [Unreleased]
+
+### Changed
+
+- **Cloud provider list is one line per row (`neo_v7/onboarding.py`)**: descriptions and "(Recommended)" are gone. Each named provider shows `key saved` in green or `no key` in red, starting at the same column. Custom shows no status.
+- **Cloud and Local cards share one height (`neo_v7/neo.tcss`)**: both cards take the taller height and the button sits on the bottom row. The Cloud copy is shortened so translations wrap less.
+- **Sidebar starts closed and is remembered (`neo_v7`)**: a new install hides the rail. Ctrl+B and Settings persist `neo_rail`, and the next launch restores it.
+- **Mode names without READ ONLY / PLAN ONLY (`neo_v7`)**: the chip, welcome card, and mode picker show the mode name only. Guards are unchanged; the picker Promise column still explains them.
+- **Next-step chips, one per line (`neo_v7/transcript.py`)**: each option is a full-width row. A long label ends in `...` on screen; the click still sends the full text.
+
 ## [0.15.1] - 2026-12-17
 
 ### Fixed

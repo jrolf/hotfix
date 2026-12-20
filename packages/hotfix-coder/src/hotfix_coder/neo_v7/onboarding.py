@@ -190,6 +190,7 @@ class OnboardingScreen(CenteredModal):
     - ``route``: Cloud API or Local server. Every add-model entry starts here; nothing
       assumes a cloud provider or OpenRouter.
     - ``provider`` (cloud only): OpenRouter, Anthropic, Gemini, OpenAI, DeepSeek, or Custom.
+      One line per row; named providers show "key saved" or "no key" in one column.
     - ``config``: the cloud key (a saved key is reused when the field is left blank) or the
       local server address. The check runs on a worker thread so the box keeps painting.
     - ``models``: the provider's live model list from that check, filterable, and any typed
@@ -366,7 +367,7 @@ class OnboardingScreen(CenteredModal):
 
     def _provider_name(self):
         """The chosen cloud provider's label without the "(Recommended)" tag."""
-        return self._provider["label"].replace(" (Recommended)", "")
+        return self._provider["label"]
 
     def _dismiss_payload(self, skipped=False):
         """Build the result dict passed to ``dismiss()``, carrying language when started there."""
@@ -572,7 +573,7 @@ class OnboardingScreen(CenteredModal):
         cards.mount(api_card)
         api_card.mount(Static(t("CLOUD API"), classes="onb-card-kicker"))
         api_card.mount(Static(t("OpenRouter & Frontier APIs"), classes="onb-card-name"))
-        api_card.mount(Static(t("OpenRouter, Anthropic, Gemini, OpenAI, DeepSeek, or your own endpoint."), classes="onb-card-copy"))
+        api_card.mount(Static(t("Cloud APIs, or your own endpoint."), classes="onb-card-copy"))
         api_card.mount(Button(t("Connect Cloud API"), id="onb-choose-api", classes="onb-primary-btn"))
 
         loc_cls = "onb-card selected" if self._route == "local" else "onb-card"
@@ -586,21 +587,58 @@ class OnboardingScreen(CenteredModal):
         hints.update(t("Left/Right switch card") + "  " + GLYPHS["dot"] + "  " + t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
         target = "#onb-choose-api" if self._route == "api" else "#onb-choose-local"
         self.call_after_refresh(lambda: self.query_one(target, Button).focus())
+        # Textual has no stretch align, so equal size is applied after layout, twice:
+        # the first pass can still see 1fr rounding, and the second pass locks it in.
+        self.call_after_refresh(self._match_route_card_heights)
+        self.call_after_refresh(lambda: self.call_after_refresh(self._match_route_card_heights))
+
+    def _match_route_card_heights(self):
+        """Give both route cards the same width and the height of the taller one.
+
+        Copy length changes with language and window width. ``1fr`` can also leave
+        one card a cell wider when the row has an odd leftover cell. Measuring after
+        layout keeps the cards equal without guessing a size a translation would
+        later overflow. The buttons then sit on the same bottom row because the
+        copy block grows to fill the extra height.
+        """
+        cards = list(self.query("#onb-api-card, #onb-local-card"))
+        if len(cards) != 2:
+            return
+        tallest = max(card.outer_size.height for card in cards)
+        narrowest = min(card.outer_size.width for card in cards)
+        if tallest < 1 or narrowest < 1:
+            return
+        for card in cards:
+            card.styles.height = tallest
+            card.styles.width = narrowest
 
     def _render_provider_step(self, body, hints):
-        """Render the cloud provider list; a provider with a saved key says so."""
+        """Render the cloud provider list as one line per row, with key status in one column.
+
+        Each named provider shows ``key saved`` (ok color) or ``no key`` (error color).
+        Custom has no single key, so its row is the name alone. Names are padded to the
+        longest label so the status words start at the same cell on every row.
+        """
         body.mount(Static(t("Which provider do you have a key for?"), classes="rail-row"))
         plist = OptionList(id="onb-provider-list", classes="modal-options")
         body.mount(plist)
         pal = get_palette(self._selected_palette)
         hi = 0
+        name_width = 0
+        for prov in API_PROVIDERS:
+            name_width = max(name_width, cell_len(prov["label"]))
         for idx, prov in enumerate(API_PROVIDERS):
             if prov["id"] == self._provider["id"]:
                 hi = idx
-            prompt = Text(prov["label"], style="bold")
-            if prov["id"] != "custom_api" and self._saved_key(prov["id"]):
-                prompt.append("   " + t("key saved"), style=pal["ok"])
-            prompt.append("\n  " + t(prov["hint"]), style="dim")
+            label = prov["label"]
+            pad = name_width - cell_len(label)
+            prompt = Text(label + (" " * pad), style="bold")
+            if prov["id"] != "custom_api":
+                prompt.append("  ")
+                if self._saved_key(prov["id"]):
+                    prompt.append(t("key saved"), style=pal["ok"])
+                else:
+                    prompt.append(t("no key"), style=pal["error"])
             plist.add_option(Option(prompt, id=prov["id"]))
         plist.highlighted = hi
         body.mount(Button(t("Continue"), id="onb-provider-continue", classes="onb-primary-btn"))
