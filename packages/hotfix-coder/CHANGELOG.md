@@ -10,6 +10,7 @@
 - **Thinking remembered per model (`neo_v7`)**: the Think chip, rail, and picker show the level the next request will send. The picker lists only that model's levels. A model with no levels shows `Think: none`.
 - **Session names in the header (`neo_v7`)**: clicking the date renames the session in place. The resume list gains a Name column.
 - **Mode offers (`neo_v7/transcript.py`)**: `ModeSwitchCard` is one sentence and two buttons. Plan approval clicks send the choice id. A next-step chip that names a mode switches, then sends.
+- **Transcript model (`neo_v7/model.py`)**: every mounted transcript event is also a segment dict. Copy Msg, Undo, Fork, and quoting read that list. Live Copy Chat still uses the engine transcript.
 
 ### Changed
 

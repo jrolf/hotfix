@@ -134,7 +134,9 @@ class UserMessage(Vertical):
         """Handle Copy Msg and Undo buttons."""
         if event.button.has_class("neo-copy-msg"):
             event.stop()
-            self.app.copy_text_with_toast(self._text, t("Message copied"))
+            copy = getattr(self.app, "copy_user_message", None)
+            if callable(copy):
+                copy(getattr(self, "segment_id", ""))
         elif event.button.has_class("neo-undo-msg"):
             event.stop()
             undo = getattr(self.app, "undo_from", None)
@@ -228,7 +230,9 @@ class ProseBlock(Vertical):
         """Handle Copy Msg button."""
         if event.button.has_class("neo-copy-prose"):
             event.stop()
-            self.app.copy_text_with_toast(self._buffer, t("Reply copied"))
+            copy = getattr(self.app, "copy_prose_segment", None)
+            if callable(copy):
+                copy(getattr(self, "segment_id", ""))
 
 
 class PipeFrame(Vertical):
@@ -685,6 +689,9 @@ class LaneCard(PipeFrame):
         if not self._mounted:
             return
         self.pipe_body().display = not folded
+        note = getattr(self.app, "note_segment_expanded", None)
+        if callable(note):
+            note(getattr(self, "segment_id", ""), not folded)
 
     def set_density(self, density, palette_name):
         """Update display density and palette."""
@@ -771,6 +778,9 @@ class DiffCard(Vertical):
         if event.button.has_class("neo-diff-more"):
             event.stop()
             self._expanded = not self._expanded
+            note = getattr(self.app, "note_segment_expanded", None)
+            if callable(note):
+                note(getattr(self, "segment_id", ""), self._expanded)
             self.restyle(self._palette_name)
         elif event.button.has_class("neo-diff-open"):
             event.stop()
@@ -1357,6 +1367,9 @@ class ThoughtBlock(Vertical):
     def toggle(self):
         """Expand or collapse the thought body."""
         self._collapsed = not self._collapsed
+        note = getattr(self.app, "note_segment_expanded", None)
+        if callable(note):
+            note(getattr(self, "segment_id", ""), not self._collapsed)
         if self._mounted:
             for body in self.query(".neo-thought-body"):
                 if self._collapsed:
