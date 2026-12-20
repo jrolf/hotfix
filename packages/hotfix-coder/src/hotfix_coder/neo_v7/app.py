@@ -354,6 +354,15 @@ class NeoV7App(App):
         self.user_border_phase = 0.0
         # Monotonic time until which the header clock shows a flashed message instead.
         self._clock_flash_until = 0.0
+        # Widgets the animation clock repaints. The clock iterates this set and
+        # never walks the tree.
+        self._animated = set()
+        self._anim_timer = None
+        self._stage_widget = None
+        self._header_name_btn = None
+        self._header_clock = None
+        self._header_rename = None
+        self._rail = None
         # Textual scrolls ``scroll_sensitivity_y`` rows per wheel event (default 2);
         # terminals that send two events per notch were jumping 4 rows, which reads as
         # flashing. One row per event keeps the text trackable (see ``WHEEL_LINES``).
@@ -555,12 +564,18 @@ class NeoV7App(App):
         self._sync_rail()
         self._sync_responsive()
         # The welcome card has no "end of chat" to mark, so the tail pad starts hidden.
-        self.query_one("#neo-stage", TranscriptScroll).set_tail_pad(not list(self.query("#neo-empty")))
+        self._stage_widget = self.query_one("#neo-stage", TranscriptScroll)
+        self._header_name_btn = self.query_one("#neo-header-name", Button)
+        self._header_clock = self.query_one("#neo-header-clock", Static)
+        self._header_rename = self.query_one("#neo-header-rename", NeoInput)
+        self._rail = self.query_one("#neo-rail")
+        self._stage_widget.set_tail_pad(not list(self.query("#neo-empty")))
         self._tick_clock()
         self._paint_header_identity()
         self.set_interval(1.0, self._tick_clock)
         self.set_interval(0.5, self._check_stream_idle)
-        self.set_interval(1.0 / self.BORDER_FPS, self._tick_animations)
+        self._anim_timer = self.set_interval(1.0 / self.BORDER_FPS, self._tick_animations)
+        self._pause_animation_clock_if_idle()
 
         if self._bridge is not None:
             self._bridge.attach()
@@ -784,9 +799,8 @@ class NeoV7App(App):
 
     def _header_renaming(self):
         """Return True while the header name field is open."""
-        try:
-            field = self.query_one("#neo-header-rename", NeoInput)
-        except Exception:
+        field = self._header_rename
+        if field is None:
             return False
         return bool(field.display)
 
@@ -805,10 +819,9 @@ class NeoV7App(App):
         """
         if not self.is_running or self._header_renaming():
             return
-        try:
-            button = self.query_one("#neo-header-name", Button)
-            clock = self.query_one("#neo-header-clock", Static)
-        except Exception:
+        button = self._header_name_btn
+        clock = self._header_clock
+        if button is None or clock is None:
             return
         label = self._header_label()
         width = int(self.size.width or 80)
@@ -827,8 +840,8 @@ class NeoV7App(App):
 
     def _begin_header_rename(self):
         """Swap the header label for an inline field."""
-        button = self.query_one("#neo-header-name", Button)
-        field = self.query_one("#neo-header-rename", NeoInput)
+        button = self._header_name_btn
+        field = self._header_rename
         button.display = False
         field.display = True
         field.value = str(self._state.get("session_name") or "")
@@ -836,8 +849,8 @@ class NeoV7App(App):
 
     def _cancel_header_rename(self):
         """Close the rename field and restore the label."""
-        field = self.query_one("#neo-header-rename", NeoInput)
-        button = self.query_one("#neo-header-name", Button)
+        field = self._header_rename
+        button = self._header_name_btn
         field.display = False
         button.display = True
         self._paint_header_identity()
@@ -860,8 +873,8 @@ class NeoV7App(App):
     def _flash_header(self, text, seconds=1.5):
         """Show ``text`` in the header clock slot for ``seconds``, then resume the clock."""
         self._clock_flash_until = time.monotonic() + seconds
-        for clk in self.query("#neo-header-clock"):
-            clk.update(text)
+        if self._header_clock is not None:
+            self._header_clock.update(text)
         self.set_timer(seconds + 0.05, self._tick_clock)
 
     def _preview_palette(self, name):
@@ -1261,6 +1274,8 @@ class NeoV7App(App):
 
     def _stage(self):
         """Return the ``TranscriptScroll`` stage, or None before compose."""
+        if self._stage_widget is not None:
+            return self._stage_widget
         stages = list(self.query("#neo-stage"))
         return stages[0] if stages else None
 
@@ -1379,6 +1394,27 @@ class NeoV7App(App):
         accents = accent_roles(self._settings["palette"])
         return (accents["brass"], accents["ember_deep"], accents["brass_deep"])
 
+    def register_animated(self, widget):
+        """Track ``widget`` for the shared animation clock and resume that clock."""
+        self._animated.add(widget)
+        timer = self._anim_timer
+        if timer is not None:
+            timer.resume()
+
+    def unregister_animated(self, widget):
+        """Stop tracking ``widget`` and pause the clock when nothing still moves."""
+        self._animated.discard(widget)
+        self._pause_animation_clock_if_idle()
+
+    def _pause_animation_clock_if_idle(self):
+        """Pause the animation interval when no registered widget needs a frame."""
+        timer = self._anim_timer
+        if timer is None:
+            return
+        if self._animated:
+            return
+        timer.pause()
+
     def _tick_animations(self):
         """One shared clock for the transcript's ambient motion (``BORDER_FPS``).
 
@@ -1386,23 +1422,22 @@ class NeoV7App(App):
         lanes, running tool rows, the rail TEAM list). Only widgets inside the stage's
         viewport repaint, and nothing repaints when nothing moves.
         """
-        stages = list(self.query("#neo-stage"))
-        if not stages:
+        stage = self._stage()
+        if stage is None:
             return
-        window = stages[0].content_region
+        window = stage.content_region
         self._advance_user_border(window)
         if self._settings.get("motion") == "off":
             return
-        for lane in self.query(LaneCard):
-            if not lane.closed and lane.region.overlaps(window):
-                lane.paint_head()
-        for row in self.query(ToolRow):
-            if row.running() and row.region.overlaps(window):
-                row.refresh_spinner()
+        for widget in list(self._animated):
+            if isinstance(widget, LaneCard) and not widget.closed and widget.region.overlaps(window):
+                widget.paint_head()
+            elif isinstance(widget, ToolRow) and widget.running() and widget.region.overlaps(window):
+                widget.refresh_spinner()
         if any(not member["done"] for member in self._state["team"]):
-            for rail in self.query(NeoRail):
-                if rail.display:
-                    rail.paint_team(self._state, self._settings["palette"], self._settings["motion"])
+            rail = self._rail
+            if rail is not None and rail.display:
+                rail.paint_team(self._state, self._settings["palette"], self._settings["motion"])
 
     def _advance_user_border(self, window):
         """Step the border phase and repaint only the user cards inside ``window``."""
@@ -1410,12 +1445,13 @@ class NeoV7App(App):
         if loop is None:
             if self.user_border_phase:
                 self.user_border_phase = 0.0
-                for card in self.query(UserMessage):
-                    card.refresh()
+                for card in list(self._animated):
+                    if isinstance(card, UserMessage):
+                        card.refresh()
             return
         self.user_border_phase = (self.user_border_phase + 1.0 / (loop * self.BORDER_FPS)) % 1.0
-        for card in self.query(UserMessage):
-            if card.region.overlaps(window):
+        for card in list(self._animated):
+            if isinstance(card, UserMessage) and card.region.overlaps(window):
                 card.refresh()
 
     def _prose_pending(self):

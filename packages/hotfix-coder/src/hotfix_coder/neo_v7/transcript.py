@@ -58,6 +58,18 @@ class UserMessage(Vertical):
         self._stamp = str(stamp or local_hhmmss_cc())
         self._allow_undo = bool(allow_undo)
 
+    def on_mount(self):
+        """Register this card so the border clock can find it without a tree query."""
+        register = getattr(self.app, "register_animated", None)
+        if callable(register):
+            register(self)
+
+    def on_unmount(self):
+        """Drop this card from the animation registry."""
+        unregister = getattr(self.app, "unregister_animated", None)
+        if callable(unregister):
+            unregister(self)
+
     @property
     def text(self):
         """The original prompt text (used by Undo to report what was removed)."""
@@ -555,6 +567,15 @@ class LaneCard(PipeFrame):
         super().on_mount()
         self.set_folded(self.closed if self._density == "live" else self._density == "folded")
         self._clock = self.set_interval(1.0, self._tick_clock)
+        register = getattr(self.app, "register_animated", None)
+        if callable(register) and not self.closed:
+            register(self)
+
+    def on_unmount(self):
+        """Stop the lane clock from tracking a card that left the tree."""
+        unregister = getattr(self.app, "unregister_animated", None)
+        if callable(unregister):
+            unregister(self)
 
     def pipe_color(self):
         """Each lane uses its role color."""
@@ -627,6 +648,9 @@ class LaneCard(PipeFrame):
             self._clock.stop()
             self._clock = None
         self.closed = True
+        unregister = getattr(self.app, "unregister_animated", None)
+        if callable(unregister):
+            unregister(self)
         self.ok = bool(ok)
         if summary:
             self.summary = str(summary)
@@ -1130,8 +1154,17 @@ class ToolRow(Static):
         self._summary = ""
 
     def on_mount(self):
-        """Render initial running state."""
+        """Render initial running state and join the animation registry."""
         self._paint()
+        register = getattr(self.app, "register_animated", None)
+        if callable(register):
+            register(self)
+
+    def on_unmount(self):
+        """Leave the animation registry when the row is removed."""
+        unregister = getattr(self.app, "unregister_animated", None)
+        if callable(unregister):
+            unregister(self)
 
     def running(self):
         """Return True while the tool has not reported back (its spinner is turning)."""
@@ -1146,6 +1179,9 @@ class ToolRow(Static):
         self._status = "ok" if ok else "err"
         self._summary = str(summary or "")
         self._paint()
+        unregister = getattr(self.app, "unregister_animated", None)
+        if callable(unregister):
+            unregister(self)
 
     def _paint(self):
         """Draw the tool line with glyph, name, and detail or summary."""

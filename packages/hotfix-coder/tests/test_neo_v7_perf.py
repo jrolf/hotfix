@@ -54,6 +54,7 @@ def test_baseline_runs(turns):
     numbers = measure(turns)
     print("BASELINE", numbers)
     assert numbers["turns"] == turns
+    assert numbers["idle_queries_per_second"] == 0
 
 
 @pytest.mark.skipif(not os.environ.get("HFX_SLOW"), reason="long benchmark: set HFX_SLOW=1")
