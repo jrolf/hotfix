@@ -2,7 +2,7 @@
 
 This folder ships one archive per registered harness generation that is not the default, for example `hfx-v7b.tar.gz` and `hfx-v7c.tar.gz`. The default generation (V7A) is the installed package itself and needs no bundle.
 
-The archives are not tracked in git. `scripts/release.py` builds them for every release: for each generation in `hotfix_harness/data/generations.json` it checks that the generation's branch contains the release commit, runs that branch's harness, coder, and studio test suites, and packs the branch's `packages/hotfix-harness/src`, `packages/hotfix-harness/tests`, `packages/hotfix-coder/src`, and `packages/hotfix-studio/src` with a `generation.json` record (`id`, `release`, `git_ref`, `git_commit`). The wheel includes them through hatch `artifacts` in `packages/hotfix-coder/pyproject.toml`.
+The archives are not tracked in git. `scripts/release.py` builds them for every release: for each generation in `hotfix_harness/data/generations.json` it reads the frozen folder `generations/<id>/`, verifies `GENERATION.json`, runs that folder's harness, coder, and studio test suites when they are present, and packs `packages/hotfix-harness/src`, `packages/hotfix-harness/tests`, `packages/hotfix-coder/src`, and `packages/hotfix-studio/src` with a `generation.json` record (`id`, `release`, `git_ref`, `git_commit`). The wheel includes them through hatch `artifacts` in `packages/hotfix-coder/pyproject.toml`.
 
 At runtime `hotfix_harness.generations.ensure_generation_folder` unpacks a bundle into `~/.hotfix/versions/hotfix-<generation>` the first time someone pins or switches to that generation, and again after an upgrade ships a newer bundle. The folder is only a cache: deleting it is safe, and the next use rebuilds it.
 

@@ -4,7 +4,7 @@
 
 ### Added
 
-- **Frozen generation folders (`generations/`, `ext/version_forge.py`, `scripts/snapshot_generation.py`)**: each scored generation keeps a full copy of its source and a `GENERATION.json` with the recorded `source_hash`. `read_generation_folder` verifies a folder and `forge_from_generation_folder` builds a side-by-side build from it, so old generations run without a rollback. `tests/test_generation_snapshots.py` holds every committed folder to its hash and to the no-private-paths rule.
+- **Frozen generation folders (`generations/`, `ext/version_forge.py`, `scripts/freeze_generation.py`)**: each scored generation keeps a full copy of its source and a `GENERATION.json` with the recorded `source_hash`. `read_generation_folder` verifies a folder and `forge_from_generation_folder` builds a side-by-side build from it, so old generations run without a rollback. `tests/test_frozen_generations.py` holds every committed folder to its hash and to the no-private-paths rule.
 
 ### Fixed
 

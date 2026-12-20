@@ -6,7 +6,7 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 ### Added
 
-- **Frozen generation folders (`generations/`, `ext/version_forge.py`, `scripts/snapshot_generation.py`)**: each scored generation keeps a full copy of its source and a `GENERATION.json` with the recorded `source_hash`. `read_generation_folder` verifies a folder and `forge_from_generation_folder` builds a side-by-side build from it, so old generations run without a rollback. `tests/test_generation_snapshots.py` holds every committed folder to its hash and to the no-private-paths rule.
+- **Frozen generation folders (`generations/`, `ext/version_forge.py`, `scripts/freeze_generation.py`)**: each scored generation keeps a full copy of its source and a `GENERATION.json` with the recorded `source_hash`. `read_generation_folder` verifies a folder and `forge_from_generation_folder` builds a side-by-side build from it, so old generations run without a rollback. `tests/test_frozen_generations.py` holds every committed folder to its hash and to the no-private-paths rule.
 
 ### Fixed
 
@@ -17,7 +17,7 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 ### Added
 
-- **Every release ships every harness generation, with one pinned**: PyPI installs now carry V7A (the default), V7B, and V7C. `default_harness` holds a generation id, and a plain `hotfix` runs it. New installs and upgrades run `HFX-V7A` unless someone chose another, and an explicit choice survives upgrades. V7B and V7C run from their own folders, unpacked from bundles that the release built and tested from their branches, so they can be evaluated against V7A on equal terms. See [Harness generations](docs/README.md#harness-generations).
+- **Every release ships every harness generation, with one pinned**: PyPI installs now carry V7A (the default), V7B, and V7C. `default_harness` holds a generation id, and a plain `hotfix` runs it. New installs and upgrades run `HFX-V7A` unless someone chose another, and an explicit choice survives upgrades. V7B and V7C run from their own folders, unpacked from bundles that the release built and tested from `generations/<id>/`, so they can be evaluated against V7A on equal terms. See [Harness generations](docs/README.md#harness-generations).
 - **Harness picker in Neo V7 (`hotfix-coder`)**: bare `/harness` or Settings > Model > Switch harness... lists every generation with the running one and the pin marked. Choosing one pins it for the next launch and, when it differs, resumes the conversation in it right away.
 - **`hotfix generation [list | use | forge | test]` and `hotfix --harness <hfx-id>`**: list and pin generations from the shell, launch one once without changing the pin, or build and test a generation from a git branch (how a new V7D starts).
 

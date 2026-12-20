@@ -1,6 +1,6 @@
 # Frozen harness generations (`generations/`)
 
-One folder per harness generation that has ever been scored, each holding the complete source of that generation as it ran. An eval cell, a bug hunt, or a comparison against an old design runs from this folder. Nobody has to check out an old commit or roll a branch back.
+One folder per harness generation that has ever been scored, each holding the complete source of that generation as it ran. An eval cell, a bug hunt, or a comparison against an old design runs from this folder. Nobody has to check out an old commit or keep a version branch.
 
 ## Layout
 
@@ -26,20 +26,20 @@ The `packages/` shape is the same shape `git archive packages` gives, so `fork_h
 
 ## Rules
 
-- **A folder is never edited in place.** `read_generation_folder` refuses a tree whose bytes no longer hash to `source_hash`, and `tests/test_generation_snapshots.py` checks every committed folder. A change is a new snapshot with a new hash.
-- **Folders hold only what ran.** No `.env`, no home-directory paths, no caches. `scripts/snapshot_generation.py` refuses a tree that has any.
+- **A folder is never edited in place.** `read_generation_folder` refuses a tree whose bytes no longer hash to `source_hash`, and `tests/test_frozen_generations.py` checks every committed folder. A change is a new frozen folder with a new hash.
+- **Folders hold only what ran.** No `.env`, no home-directory paths, no caches. `scripts/freeze_generation.py` refuses a tree that has any.
 - **The speech word list scan skips this folder.** Old trees keep the wording they shipped with.
-- **Branches stay the development line.** A folder is a frozen copy of a branch tip (or of a build no single commit describes). Do not merge a folder back into the shared harness.
+- **`develop` is the development line.** A folder is a frozen copy of a commit on `develop` (or of a build no single commit describes). Do not merge a folder back into the shared harness. Do not keep a version-specific branch as the source of truth for a generation.
 
 ## Making and using a folder
 
 ```bash
-python3 scripts/snapshot_generation.py hfx-v7b --ref v7b
-python3 scripts/snapshot_generation.py hfx-v7a --from-folder ~/.hotfix/versions/hotfix-v7a --note "..."
+python3 scripts/freeze_generation.py hfx-v7b --ref develop
+python3 scripts/freeze_generation.py hfx-v7a --from-folder ~/.hotfix/versions/hotfix-v7a --note "..."
 ```
 
-The eval resolver in `sage-bench` builds a runnable side-by-side folder from here with `forge_from_generation_folder(generations/<id>)`. The same call works by hand from a Python shell to run an old generation.
+The eval resolver in `sage-bench` builds a runnable side-by-side folder from here with `forge_from_generation_folder(generations/<id>)`. The same call works by hand from a Python shell to run an old generation. A release packs non-default generations from these same folders.
 
 ## ThoughtFlow Coder generations
 
-`generations/tfc-v4c/` is the frozen ThoughtFlow Coder V4c (`0.4.2a0`, commit `19785c0`). It is not a Hotfix tree: the package is `tfc/` (plus `tests/` and `pyproject.toml`), it needs only `thoughtflow` and `numpy`, and evals run it directly with `PYTHONPATH=generations/tfc-v4c`. `source_hash` is the hash of `tfc/` under the same rule Hotfix trees use. Write one with `python3 scripts/snapshot_generation.py tfc-v4c --tfc-from <project tree>`; absolute home paths in docstrings are rewritten to `/home/user` and the change is noted in `GENERATION.json`.
+`generations/tfc-v4c/` is the frozen ThoughtFlow Coder V4c (`0.4.2a0`, commit `19785c0`). It is not a Hotfix tree: the package is `tfc/` (plus `tests/` and `pyproject.toml`), it needs only `thoughtflow` and `numpy`, and evals run it directly with `PYTHONPATH=generations/tfc-v4c`. `source_hash` is the hash of `tfc/` under the same rule Hotfix trees use. Write one with `python3 scripts/freeze_generation.py tfc-v4c --tfc-from <project tree>`; absolute home paths in docstrings are rewritten to `/home/user` and the change is noted in `GENERATION.json`.

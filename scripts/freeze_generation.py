@@ -1,6 +1,6 @@
 """Freeze one harness generation into ``generations/<id>`` so it can always be run again.
 
-A generation is developed on a branch, but a branch moves and a tag needs a checkout.
+A generation is developed on a short-lived feature branch or directly on develop, then frozen so it can always be run again.
 This script copies the generation's ``packages`` tree (``src``, ``tests``, and
 ``pyproject.toml`` of the harness, coder, and studio packages) into
 ``generations/<id>/`` and writes ``generations/<id>/GENERATION.json`` beside it. The
@@ -9,21 +9,21 @@ means the same bytes on every machine.
 
 Two sources::
 
-    python3 scripts/snapshot_generation.py hfx-v7b --ref v7b
-    python3 scripts/snapshot_generation.py hfx-v7a --from-folder ~/.hotfix/versions/hotfix-v7a \
+    python3 scripts/freeze_generation.py hfx-v7b --ref develop
+    python3 scripts/freeze_generation.py hfx-v7a --from-folder ~/.hotfix/versions/hotfix-v7a \
         --note "Certified 0.13.0 build behind the historical hfx-v7a cells"
 
 A ThoughtFlow Coder generation has its own mode (``--tfc-from <project tree>``, id ``tfc-*``)
-because the layout and hash target (``tfc/``) differ; see ``snapshot_tfc``.
+because the layout and hash target (``tfc/``) differ; see ``freeze_tfc``.
 
-``--ref`` runs ``git archive`` of ``packages`` at a branch, tag, or commit. ``--from-folder``
+``--ref`` runs ``git archive`` of ``packages`` at a tag, commit, or short-lived feature branch. ``--from-folder``
 takes a forged side-by-side build (``src/`` and ``tests/`` laid out as ``version_forge``
 writes them) and maps it back into the ``packages/`` layout; use it for a build that no
-single commit describes. Re-running over an existing folder needs ``--force`` and keeps the
+single commit describes. Re-freezing over an existing folder needs ``--force`` and keeps the
 fields a person curated in the old ``GENERATION.json`` (label, signature events, eval settings).
 
 The script refuses any tree containing an absolute home path or a secret-shaped file, so a
-snapshot can be committed to the public repository as it stands.
+frozen folder can be committed to the public repository as it stands.
 """
 
 import argparse
@@ -156,7 +156,7 @@ def _load_previous(dest):
         return {}
 
 
-def snapshot(
+def freeze(
     generation_id,
     ref=None,
     from_folder=None,
@@ -186,7 +186,7 @@ def snapshot(
         raise SystemExit("%s exists; pass --force to replace it." % dest)
 
     previous = _load_previous(dest)
-    with tempfile.TemporaryDirectory(prefix="snapshot-generation-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="freeze-generation-") as tmp:
         staging = Path(tmp)
         commit = ""
         if ref:
@@ -196,7 +196,7 @@ def snapshot(
 
         problems = _scan_for_private_material(staging / "packages")
         if problems:
-            raise SystemExit("Refusing to snapshot private material:\n  " + "\n  ".join(problems[:20]))
+            raise SystemExit("Refusing to freeze private material:\n  " + "\n  ".join(problems[:20]))
 
         pkg = staging / "packages" / "hotfix-harness" / "src" / "hotfix_harness"
         identity = read_tree_identity(str(pkg))
@@ -230,7 +230,7 @@ def snapshot(
     return doc
 
 
-def snapshot_tfc(generation_id, from_dir, note="", force=False, out_root=None, label=None):
+def freeze_tfc(generation_id, from_dir, note="", force=False, out_root=None, label=None):
     """Write ``generations/<generation_id>`` from a ThoughtFlow Coder project tree; return its doc.
 
     TFC generations are not Hotfix trees: the package is ``tfc/`` (no ``packages/`` layout), it
@@ -239,7 +239,7 @@ def snapshot_tfc(generation_id, from_dir, note="", force=False, out_root=None, l
     ``pyproject.toml``, rewrites any ``/Users/<name>`` path in a text file to
     ``/home/user`` (they occur only in docstrings and comments), and records the hash of
     ``tfc/`` with the same hashing rule Hotfix trees use. The commit comes from the
-    ``GIT_PROVENANCE.txt`` a lineage snapshot carries, when present.
+    ``GIT_PROVENANCE.txt`` a lineage freeze carries, when present.
     """
     source = Path(from_dir).expanduser().resolve()
     if not (source / "tfc" / "__init__.py").is_file():
@@ -257,7 +257,7 @@ def snapshot_tfc(generation_id, from_dir, note="", force=False, out_root=None, l
         first_log_line = re.search(r"## git log[^\n]*\n([0-9a-f]{7,40}) ", provenance.read_text(encoding="utf-8"))
         commit = first_log_line.group(1) if first_log_line else ""
 
-    with tempfile.TemporaryDirectory(prefix="snapshot-tfc-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="freeze-tfc-") as tmp:
         staging = Path(tmp) / generation_id
         shutil.copytree(source / "tfc", staging / "tfc", ignore=_ignore_junk)
         if (source / "tests").is_dir():
@@ -275,7 +275,7 @@ def snapshot_tfc(generation_id, from_dir, note="", force=False, out_root=None, l
                 path.write_text(scrubbed, encoding="utf-8")
         problems = _scan_for_private_material(staging)
         if problems:
-            raise SystemExit("Refusing to snapshot private material:\n  " + "\n  ".join(problems[:20]))
+            raise SystemExit("Refusing to freeze private material:\n  " + "\n  ".join(problems[:20]))
 
         doc = {
             "id": generation_id,
@@ -283,7 +283,7 @@ def snapshot_tfc(generation_id, from_dir, note="", force=False, out_root=None, l
             "version": version_match.group(1) if version_match else "",
             "harness_id": generation_id,
             "source": {
-                "kind": "lineage_snapshot",
+                "kind": "lineage_freeze",
                 "ref": "",
                 "commit": commit,
                 "dirty": False,
@@ -327,10 +327,10 @@ def main(argv=None):
     if not re.match(r"^(hfx|tfc)-[a-z0-9][a-z0-9._-]{0,40}$", args.generation_id):
         raise SystemExit("Generation ids look like hfx-v7b.")
     if args.tfc_from:
-        doc = snapshot_tfc(args.generation_id, args.tfc_from, note=args.note, force=args.force, label=args.label)
+        doc = freeze_tfc(args.generation_id, args.tfc_from, note=args.note, force=args.force, label=args.label)
         print(json.dumps(doc, indent=2, sort_keys=True))
         return
-    doc = snapshot(
+    doc = freeze(
         args.generation_id,
         ref=args.ref,
         from_folder=args.from_folder,

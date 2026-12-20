@@ -1,16 +1,16 @@
 """Harness generations: which ones exist, which one is pinned, and where each one runs.
 
-A generation (``hfx-v7a``, ``hfx-v7b``, ``hfx-v7c``) is a complete Hotfix tree
-developed on its own branch. Exactly one is the default (``data/generations.json``
-names it); that one is the installed package itself. Every other generation runs
-from its own folder, ``<HOTFIX_HOME>/versions/hotfix-<gen>``, which is filled
-from one of two sources:
+A generation (``hfx-v7a``, ``hfx-v7b``, ``hfx-v7c``) is a complete Hotfix tree.
+Exactly one is the default (``data/generations.json`` names it); that one is the
+installed package itself. Every other generation runs from its own folder,
+``<HOTFIX_HOME>/versions/hotfix-<gen>``, which is filled from one of two sources:
 
 - a release bundle shipped inside the ``hotfix-coder`` wheel
   (``hotfix_coder/generations/<gen>.tar.gz``, built and tested by
-  ``scripts/release.py``), unpacked on first use and again after an upgrade;
+  ``scripts/release.py`` from ``generations/<id>/``), unpacked on first use and
+  again after an upgrade;
 - a local git checkout, through ``hotfix generation forge`` (development builds
-  such as a new V7D before it is ever released).
+  such as a new generation before it is ever released).
 
 The pin (``default_harness`` in ``settings.json``) stores a generation id, so it
 survives upgrades: the folder is only a cache of the pinned generation for the
@@ -55,8 +55,8 @@ def load_registry():
     """Return the packaged generation registry: ``{"default": id, "generations": [rows]}``.
 
     The registry ships with the harness, so every tree (the installed one and every
-    generation folder) reads the same list once its branch has absorbed ``develop``.
-    A missing or unreadable file degrades to the running generation alone.
+    generation folder) reads the same list. A missing or unreadable file degrades
+    to the running generation alone.
     """
     path = os.path.join(packaged_data_dir(), "generations.json")
     try:

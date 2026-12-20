@@ -13,7 +13,7 @@ cloning, isolated verification, and atomic session handoff:
      persists ``default_harness`` in ``settings.json``, and triggers ``SessionEngine.switch_harness``
      so CLI, TUI, and Studio seamlessly resume the live conversation on the new version.
   4. ``forge_generation(generation_id, ref, ...)`` builds a whole harness generation (for
-     example ``hfx-v7b`` from branch ``v7b``) into ``hotfix-<gen>`` from a git ref: harness,
+     example ``hfx-v7b`` from a git ref) into ``hotfix-<gen>``: harness,
      coder, studio, and tests all from that one commit, refused unless the tree declares the
      same ``HARNESS_ID``. Generations live side by side this way instead of as edits to the
      shared built-in harness.
@@ -315,7 +315,7 @@ def fork_harness_version(
     process imports. ``checkout_root`` instead names a monorepo tree (the
     ``packages/hotfix-*`` layout) and takes all three packages and the harness
     tests from that one tree, so the build is internally consistent: this is
-    how ``forge_generation`` builds a parked branch whose coder differs from
+    how ``forge_generation`` builds a parked generation whose coder differs from
     the installed one. ``manifest_extra`` is merged into the manifest last.
 
     Every manifest records the ``generation`` the cloned tree declares in its
@@ -730,9 +730,9 @@ def delete_forged_version(version, home_dir=None, active_root=None):
 def ensure_forged_harness(version, forge_home=None, source_root=None, refresh=False):
     """Ensure an immutable forged copy of ``hotfix-<version>`` exists and return its manifest.
 
-    Used by evaluation runners so a scored cell always executes from a frozen forged snapshot
+    Used by evaluation runners so a scored cell always executes from a frozen forged build
     rather than an editable working tree. When ``refresh=False`` and a forged build already
-    exists under ``forge_home``, returns the existing snapshot without overwriting it.
+    exists under ``forge_home``, returns the existing build without overwriting it.
     """
     slug = _normalize_version_slug(version)
     harness_id = "hotfix-%s" % slug
@@ -893,13 +893,14 @@ def _git_output(args, cwd):
 def forge_generation(generation_id, ref, repo_dir=None, home_dir=None, overwrite=False):
     """Build one harness generation from a git ref into its own side-by-side build folder.
 
-    A generation (``hfx-v7b``, ``hfx-v7c``) is developed on its own branch and
+    A generation (``hfx-v7b``, ``hfx-v7c``) is a complete harness tree that
     never lands on the shared built-in harness until it is certified. This
     gives it a runnable home anyway: the whole ``packages/`` tree at ``ref`` is
     extracted with ``git archive`` and forged into
     ``<HOTFIX_HOME>/versions/hotfix-<gen>`` (``hfx-v7b`` becomes
     ``hotfix-v7b``), harness, coder, studio, and tests all from that one commit.
-    The built-in install is never touched.
+    The built-in install is never touched. After a generation is frozen, evals
+    and releases use ``forge_from_generation_folder`` on ``generations/<id>/``.
 
     The forge refuses a tree whose ``HARNESS_ID`` is not ``generation_id``. A
     folder named for V7B that reports itself as V7A would mislabel every
@@ -917,7 +918,7 @@ def forge_generation(generation_id, ref, repo_dir=None, home_dir=None, overwrite
 
     Example::
 
-        >>> forge_generation("hfx-v7b", "v7b")["manifest"]["id"]
+        >>> forge_generation("hfx-v7b", "develop")["manifest"]["id"]
         'hotfix-v7b'
     """
     gen = str(generation_id or "").strip().lower()
