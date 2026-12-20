@@ -12,6 +12,8 @@ Hotfix's identity is not drawn by the interface. It lives in the harness, so eve
 
 See [`prompt/identity/README.md`](../../../../hotfix-harness/src/hotfix_harness/prompt/identity/README.md) and [`docs/MODES.md`](../../../../../docs/MODES.md).
 
+`/self` prints the running build and the three customization speeds. `/customize` opens Settings on the read-only Customize tab. Unknown slash lines such as `/review` fall through to the Strategist, matching classic.
+
 ## What changed from V6
 
 ### Next-step chips (`NextStepChips` in `transcript.py`)
