@@ -46,8 +46,6 @@ The eval resolver in `sage-bench` builds a runnable side-by-side folder from her
 
 `hfx-v8d` is the frozen V8D generation: a universal warm direct spine with friction-triggered escalation, built beside `hfx-v8b`. Signature event `hotfix_v8d_adaptive_spine`.
 
-`hfx-v8d` is the frozen V8D generation: a universal warm direct spine with friction-triggered escalation, built beside `hfx-v8b`. Signature event `hotfix_v8d_adaptive_spine`.
-
 ## ThoughtFlow Coder generations
 
 `generations/tfc-v4c/` is the frozen ThoughtFlow Coder V4c (`0.4.2a0`, commit `19785c0`). It is not a Hotfix tree: the package is `tfc/` (plus `tests/` and `pyproject.toml`), it needs only `thoughtflow` and `numpy`, and evals run it directly with `PYTHONPATH=generations/tfc-v4c`. `source_hash` is the hash of `tfc/` under the same rule Hotfix trees use. Write one with `python3 scripts/freeze_generation.py tfc-v4c --tfc-from <project tree>`; absolute home paths in docstrings are rewritten to `/home/user` and the change is noted in `GENERATION.json`.

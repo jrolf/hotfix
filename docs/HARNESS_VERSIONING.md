@@ -45,7 +45,7 @@ There are three folders in this design. They look similar and they do different 
 
 `generations/<id>/` on `develop` is the preserved generation. It holds the complete `packages/` tree that generation ran, plus `GENERATION.json`.
 
-Current preserved folders on `develop` are `hfx-v5c`, `hfx-v7a` through `hfx-v8a`, and `tfc-v4c`. The registry that a release ships is smaller: `data/generations.json` currently names `hfx-v7a` as default and `hfx-v7b` and `hfx-v7c` as experimental. A generation can be preserved and scored without being shipped in the picker of every install. Shipping is a registry decision. Preservation is a folder.
+Current preserved folders on `develop` are `hfx-v5c`, `hfx-v7a` through `hfx-v8d`, and `tfc-v4c`. The registry that a release ships is smaller: `data/generations.json` currently names `hfx-v7a` as default and `hfx-v7b` and `hfx-v7c` as experimental. A generation can be preserved and scored without being shipped in the picker of every install. Shipping is a registry decision. Preservation is a folder.
 
 Rules for a frozen folder:
 
