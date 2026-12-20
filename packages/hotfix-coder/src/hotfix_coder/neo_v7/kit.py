@@ -29,6 +29,7 @@ from hotfix_coder.neo_v7.tokens import (
     is_newline_key,
     lerp_hex,
     model_chip_label,
+    think_chip_label,
 )
 
 ENABLE_KEYS_SEQ = "\x1b[>4;2m"
@@ -1786,7 +1787,7 @@ class SettingsModal(CenteredModal):
         tbl.add_row(t("Active model"), model_chip_label(self._state))
         tbl.add_row(t("Model route"), route)
         tbl.add_row(t("Mode"), get_mode_spec(self._state["mode"])["label"])
-        tbl.add_row(t("Thinking depth"), self._state["thinking"])
+        tbl.add_row(t("Thinking depth"), think_chip_label(self._state))
         tbl.add_row(t("Harness"), _harness_summary())
         acts = self.query_one("#set-model-actions", OptionList)
         acts.clear_options()

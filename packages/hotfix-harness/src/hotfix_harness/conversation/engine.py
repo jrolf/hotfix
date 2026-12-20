@@ -89,6 +89,8 @@ from hotfix_harness.llm_factory import (
     load_models_catalog,
     provider_base_url,
     providers_available_to_session,
+    resolve_model_spec,
+    resolve_thinking,
 )
 from hotfix_harness.conversation.themes import THEMES, next_theme, normalize_theme, theme_ids
 
@@ -624,7 +626,8 @@ class SessionEngine:
         the session object did.
 
         Keys: ``provider``, ``model``, ``name`` (catalog display name, else the id),
-        ``provider_name``, ``base_url``, and ``is_local``.
+        ``provider_name``, ``base_url``, ``is_local``, ``thinking_effective``,
+        ``thinking_levels``, and ``thinking_reason``.
 
         Example::
 
@@ -643,13 +646,54 @@ class SessionEngine:
             if isinstance(candidate, dict) and candidate.get("id") == model_id:
                 display_name = str(candidate.get("name") or model_id)
                 break
-        return {
+        view = {
             "provider": provider_id,
             "model": model_id,
             "name": display_name,
             "provider_name": str(entry.get("name") or provider_id),
             "base_url": base_url,
             "is_local": is_local_provider(provider_id, base_url),
+        }
+        thinking = self.thinking_view()
+        view["thinking_effective"] = thinking["thinking_effective"]
+        view["thinking_levels"] = list(thinking["thinking_levels"])
+        view["thinking_reason"] = thinking["thinking_reason"]
+        return view
+
+    def thinking_view(self):
+        """Return the thinking level the next interactive call will send.
+
+        Keys: ``thinking_effective``, ``thinking_levels``, ``thinking_reason``.
+        Eval sessions still report ``default_thinking_level`` as the effective
+        level, because that profile does not use the per-model ladder.
+        """
+        config = self.session.config
+        if str(getattr(self.session, "profile", "") or config.get("profile") or "") != "interactive":
+            level = str(config.get("default_thinking_level") or "off")
+            return {
+                "thinking_effective": level,
+                "thinking_levels": list(THINKING_LEVELS),
+                "thinking_reason": "eval",
+            }
+        try:
+            spec = resolve_model_spec(
+                config,
+                home_dir=None,
+                cwd=getattr(self.session, "cwd", None),
+            )
+        except Exception:
+            spec = {}
+        levels = list(spec.get("thinking_levels") or [])
+        remembered_map = config.get("model_thinking") or {}
+        remembered = None
+        if isinstance(remembered_map, dict):
+            key = "%s/%s" % (spec.get("provider") or "", spec.get("model") or "")
+            remembered = remembered_map.get(key)
+        resolved = resolve_thinking({"thinking_levels": levels}, remembered)
+        return {
+            "thinking_effective": resolved["level"],
+            "thinking_levels": levels,
+            "thinking_reason": resolved["reason"],
         }
 
     def parse_model_target(self, raw):
@@ -951,6 +995,24 @@ class SessionEngine:
         overrides per-role defaults instead of falling back to ``role_reasoning_effort``.
         """
         lvl = str(level or "").strip().lower()
+        interactive = str(getattr(self.session, "profile", "") or self.session.config.get("profile") or "") == "interactive"
+        if interactive:
+            view = self.thinking_view()
+            levels = list(view.get("thinking_levels") or [])
+            if not levels:
+                raise ValueError("This model does not think.")
+            if lvl not in levels:
+                raise ValueError("Thinking level must be one of: %s" % ", ".join(levels))
+            current = self.current_model()
+            key = "%s/%s" % (current.get("provider") or "", current.get("model") or "")
+            remembered = dict(self.session.config.get("model_thinking") or {})
+            remembered[key] = lvl
+            self.session.config["model_thinking"] = remembered
+            should_persist = bool(self.sessions_dir) if persist is None else bool(persist)
+            if should_persist:
+                save_user_settings({"model_thinking": remembered})
+            self._dispatch({"type": "thinking_level_changed", "level": lvl})
+            return lvl
         if lvl not in THINKING_LEVELS:
             raise ValueError("Thinking level must be one of: %s" % ", ".join(THINKING_LEVELS))
         self.session.config["default_thinking_level"] = lvl
@@ -1259,6 +1321,7 @@ class SessionEngine:
         with self._lock:
             running = self._running
             queued = list(self._queue)
+        thinking = self.thinking_view()
         return {
             "sessionId": self.session.session_id,
             "title": session_title(self.session.memory),
@@ -1270,6 +1333,9 @@ class SessionEngine:
             "turns": self.turns,
             "suspended": bool(self.session.memory.is_suspended()),
             "planPending": self.plan_pending(),
+            "thinking_effective": thinking["thinking_effective"],
+            "thinking_levels": list(thinking["thinking_levels"]),
+            "thinking_reason": thinking["thinking_reason"],
         }
 
     # ------------------------------------------------------------------ slash commands
@@ -1449,8 +1515,10 @@ class SessionEngine:
     def _thinking_command(self, arg):
         """Handle ``/thinking``: show the current effort level or switch to ``arg``."""
         if not arg:
-            current = self.session.config.get("default_thinking_level") or "off"
-            return "Thinking: %s  (levels: %s)" % (current, ", ".join(THINKING_LEVELS))
+            view = self.thinking_view()
+            current = view["thinking_effective"]
+            levels = view["thinking_levels"] or THINKING_LEVELS
+            return "Thinking: %s  (levels: %s)" % (current, ", ".join(levels))
         try:
             lvl = self.set_thinking_level(arg)
         except ValueError as exc:

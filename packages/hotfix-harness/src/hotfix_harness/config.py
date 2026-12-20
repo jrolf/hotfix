@@ -99,6 +99,9 @@ DEFAULT_CONFIG = {
     "default_provider": "openrouter",
     "default_model": DEFAULT_OPENROUTER_MODEL,
     "default_thinking_level": "off",
+    # Interactive thinking is remembered per model as "<provider>/<model>" -> level.
+    # The eval profile still reads ``default_thinking_level`` and ignores this map.
+    "model_thinking": {},
     # Full-screen interface color theme id (see hotfix_harness/conversation/themes.py); switched live with /theme.
     "theme": "slate-paper",
     # Which Hotfix build the global ``hotfix`` launcher starts: the built-in
@@ -627,7 +630,7 @@ def merge_config(base, patch):
         return merged
 
     for key, value in patch.items():
-        if key in ("role_models", "role_reasoning_effort", "role_max_output_tokens") and isinstance(value, dict):
+        if key in ("role_models", "role_reasoning_effort", "role_max_output_tokens", "model_thinking") and isinstance(value, dict):
             existing = dict(merged.get(key) or {})
             existing.update(copy.deepcopy(value))
             merged[key] = existing

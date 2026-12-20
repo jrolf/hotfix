@@ -33,6 +33,22 @@ from hotfix_harness.config import (
 
 THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 
+# Lowest to highest. Used when a retry may lower thinking and must never raise it.
+THINKING_RANK = {
+    "none": 0,
+    "off": 0,
+    "minimal": 1,
+    "low": 2,
+    "medium": 3,
+    "high": 4,
+    "xhigh": 5,
+    "max": 6,
+}
+
+# Default ladder for a model the person has never set. Extra high and max stay
+# off this list on purpose: they can burn tokens and send the agent on side quests.
+THINKING_LADDER = ("medium", "high", "low")
+
 
 class CallCeilingExceeded(TimeoutError):
     """Raised when one LLM call outlives its V4a per-call ceiling (Slice B).
@@ -1009,7 +1025,7 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
       4. OpenRouter and ``DEFAULT_OPENROUTER_MODEL`` (DeepSeek V4.1 Flash) when the
          config names neither.
 
-    Precedence for reasoning effort:
+    Precedence for reasoning effort on the eval profile:
 
       1. Explicit ``thinking`` caller override (such as CLI ``--thinking high``)
       2. Role-specific ``role_models[role]['thinking']``
@@ -1017,6 +1033,10 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
          ``config['thinking_explicit']`` is True, or any non-``'off'`` level)
       4. Role-scoped ``role_reasoning_effort[role]`` (defaults to ``'low'`` in V2a so
          reasoning models never fall back to unbounded default CoT)
+
+    On the interactive profile, ``resolve_thinking`` picks the level from the
+    model's ``thinkingLevels`` and the per-model ``model_thinking`` map. The
+    eval precedence above is left unchanged.
     """
     role_override = {}
     if role and isinstance(config.get("role_models"), dict):
@@ -1039,6 +1059,9 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
     chosen_provider = provider or role_override.get("provider") or config.get("default_provider") or "openrouter"
     chosen_model = model or role_override.get("model") or config.get("default_model") or DEFAULT_OPENROUTER_MODEL
 
+    # Eval keeps the V2a precedence below. Interactive overwrites ``chosen_thinking``
+    # after the catalog row is known, because the ladder needs that model's levels.
+    interactive = str(config.get("profile") or "eval") == "interactive"
     cfg_default_thinking = config.get("default_thinking_level") or "off"
     explicit_thinking = thinking or role_override.get("thinking")
     if not explicit_thinking and (cfg_default_thinking != "off" or config.get("thinking_explicit")):
@@ -1083,7 +1106,29 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
     if isinstance(model_entry.get("compat"), dict):
         merged_compat.update(model_entry["compat"])
 
-    return {
+    thinking_levels = list(model_entry.get("thinkingLevels") or [])
+    thinking_effective = chosen_thinking
+    thinking_reason = ""
+    if interactive:
+        remembered_map = config.get("model_thinking") or {}
+        remembered = None
+        if isinstance(remembered_map, dict):
+            remembered = remembered_map.get("%s/%s" % (chosen_provider, chosen_model))
+        # A caller ``thinking=`` override is treated as the remembered choice for
+        # this call, so a one-shot CLI flag still works. The retired global
+        # ``default_thinking_level`` is not consulted.
+        if thinking:
+            remembered = thinking
+        resolved = resolve_thinking({"thinking_levels": thinking_levels}, remembered)
+        thinking_effective = resolved["level"]
+        thinking_reason = resolved["reason"]
+        if thinking_effective == "none":
+            chosen_thinking = "off"
+        else:
+            chosen_thinking = thinking_effective
+        explicit_thinking = chosen_thinking
+
+    spec = {
         "provider": chosen_provider,
         "model": chosen_model,
         "name": model_entry.get("name") or chosen_model,
@@ -1100,6 +1145,54 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
         "context_window": int(model_entry.get("contextWindow") or config["per_agent_context_cap_tokens"]),
         "max_tokens": effective_max_tokens,
     }
+    if interactive:
+        spec["interactive_thinking"] = True
+        spec["thinking_levels"] = thinking_levels
+        spec["thinking_effective"] = thinking_effective
+        spec["thinking_reason"] = thinking_reason
+    return spec
+
+
+def resolve_thinking(spec, remembered):
+    """Pick the thinking level that will actually be sent for one model.
+
+    ``spec`` carries ``thinking_levels`` (or ``thinkingLevels``). ``remembered``
+    is the level last chosen for this exact model, or nothing. The return value
+    is ``{"level": ..., "reason": ...}``. ``level`` is ``none`` when the model
+    does not think.
+
+    The ladder is medium, then high, then low, then off. Extra high and max are
+    never chosen automatically. A remembered level wins when the model supports
+    it, including extra high.
+
+    Example::
+
+        >>> resolve_thinking({"thinking_levels": ["low", "medium", "high"]}, None)
+        {'level': 'medium', 'reason': 'ladder'}
+        >>> resolve_thinking({"thinking_levels": []}, "high")
+        {'level': 'none', 'reason': 'this model does not think'}
+    """
+    levels = list(spec.get("thinking_levels") or spec.get("thinkingLevels") or [])
+    if not levels:
+        return {"level": "none", "reason": "this model does not think"}
+
+    remembered_level = str(remembered or "").strip().lower()
+    if remembered_level and remembered_level in levels:
+        return {"level": remembered_level, "reason": "remembered"}
+
+    for level in THINKING_LADDER:
+        if level in levels:
+            return {"level": level, "reason": "ladder"}
+
+    if "off" in levels:
+        return {"level": "off", "reason": "ladder"}
+
+    lowest = levels[0]
+    for candidate in THINKING_LEVELS:
+        if candidate in levels:
+            lowest = candidate
+            break
+    return {"level": lowest, "reason": "cannot be turned off"}
 
 
 NATIVE_APIS = ("anthropic-messages", "google-generative-ai", "openai-responses")
@@ -1153,6 +1246,18 @@ def default_call_params(spec):
     thinking = spec.get("thinking") or "off"
     level_map = spec.get("thinking_level_map") or {}
     mapped_thinking = level_map.get(thinking, thinking)
+    interactive = bool(spec.get("interactive_thinking"))
+    effective = spec.get("thinking_effective") or thinking
+
+    if interactive and effective == "none":
+        # The model does not think. Send no thinking field at all.
+        return params
+
+    if interactive and thinking in ("off", "none"):
+        # Off used to send nothing, so the provider fell back to its own default.
+        # Interactive Off is an explicit disable in each dialect.
+        _apply_explicit_thinking_off(params, spec)
+        return params
 
     if spec.get("reasoning"):
         if compat.get("thinkingFormat") == "reasoning-effort":
@@ -1174,6 +1279,28 @@ def default_call_params(spec):
                 "enable_thinking": bool(mapped_explicit and mapped_explicit != "off")
             }
     return params
+
+
+def _apply_explicit_thinking_off(params, spec):
+    """Write the dialect's explicit Off instruction into ``params``.
+
+    Cerebras and Groq take ``reasoning_effort: "none"``. OpenRouter takes
+    ``reasoning: {"enabled": false}``. The Qwen template flag is set false.
+    Native Anthropic, Gemini, and OpenAI adapters read ``reasoning.enabled``
+    false and emit their own Off form (no thinking block, a zero Gemini 2.x
+    budget, or ``reasoning.effort: "none"``).
+    """
+    compat = spec.get("compat") or {}
+    if compat.get("thinkingFormat") == "reasoning-effort":
+        params["reasoning_effort"] = "none"
+        reasoning_format = compat.get("reasoningFormat")
+        if reasoning_format:
+            params["reasoning_format"] = reasoning_format
+        return
+    if compat.get("thinkingFormat") == "qwen-chat-template":
+        params["chat_template_kwargs"] = {"enable_thinking": False}
+        return
+    params["reasoning"] = {"enabled": False}
 
 
 def reduced_thinking_params(spec, config, task_text=""):
@@ -1200,6 +1327,25 @@ def reduced_thinking_params(spec, config, task_text=""):
     max_field = str(compat.get("maxTokensField") or "max_tokens")
     overrides = {max_field: min(int(spec.get("max_tokens") or cap), cap)}
     preserve_math = bool(cfg.get("preserve_math_reasoning", True)) and is_math_or_algo_task(task_text)
+    if spec.get("interactive_thinking"):
+        # A retry may lower thinking. It must never raise it, and Off stays Off.
+        current = str(spec.get("thinking_effective") or spec.get("thinking") or "off")
+        current_rank = THINKING_RANK.get(current, 0)
+        if current_rank <= 0:
+            _apply_explicit_thinking_off(overrides, spec)
+            return overrides
+        if spec.get("reasoning") and not preserve_math:
+            retry_level = str(cfg.get("ceiling_retry_reasoning_effort", "low"))
+            retry_rank = THINKING_RANK.get(retry_level, THINKING_RANK["low"])
+            if retry_rank > current_rank:
+                retry_level = current
+            if compat.get("thinkingFormat") == "reasoning-effort":
+                overrides["reasoning_effort"] = retry_level
+            elif compat.get("thinkingFormat") == "qwen-chat-template":
+                overrides["chat_template_kwargs"] = {"enable_thinking": False}
+            elif _takes_effort_param(spec):
+                overrides["reasoning"] = {"effort": retry_level}
+        return overrides
     if spec.get("reasoning") and not preserve_math:
         if _takes_effort_param(spec):
             overrides["reasoning"] = {"effort": str(cfg.get("ceiling_retry_reasoning_effort", "low"))}

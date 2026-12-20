@@ -7,6 +7,7 @@
 - **Cerebras and Groq in setup (`neo_v7`)**: both appear under OpenAI in the cloud provider list, with key-page links. `hotfix setup` offers them too.
 - **Models detected at key setup (`neo_v7/onboarding.py`)**: after a passing check, seven or fewer chat models are registered and the picking step is skipped. A longer list still opens the picker.
 - **Two-pane model picker (`neo_v7/kit.py`)**: providers on the left, that provider's models on the right. A typed id is probed before it is saved. Refresh re-runs detection for the highlighted provider.
+- **Thinking remembered per model (`neo_v7`)**: the Think chip, rail, and picker show the level the next request will send. The picker lists only that model's levels. A model with no levels shows `Think: none`.
 
 ### Changed
 

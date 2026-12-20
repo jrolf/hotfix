@@ -59,7 +59,7 @@ GLYPHS = {
 }
 
 from rich.text import Text
-from hotfix_coder.neo_v7.i18n import mark
+from hotfix_coder.neo_v7.i18n import mark, t
 from hotfix_harness.conversation.modes import MODE_SPECS, public_mode_catalog
 
 _PROMISE_BY_ID = {spec["id"]: spec.get("promise", "") for spec in MODE_SPECS}
@@ -397,6 +397,29 @@ def short_model_name(model_id):
     if "/" in raw:
         return raw.rsplit("/", 1)[1]
     return raw
+
+
+def think_chip_label(state):
+    """Return the Think chip text for the resolved level on ``state``.
+
+    The chip, the rail, and Settings all call this so they cannot disagree with
+    the level the next request will send. A model with no thinking modes reads
+    ``Think: none``. A model that cannot turn thinking off appends that fact.
+
+    Example::
+
+        >>> think_chip_label({"thinking": "medium"})
+        'Think: medium'
+        >>> think_chip_label({"thinking": "none"})
+        'Think: none'
+    """
+    level = str(state.get("thinking") or "none")
+    if level == "none":
+        return t("Think: none")
+    levels = list(state.get("thinking_levels") or [])
+    if levels and "off" not in levels:
+        return t("Think: %(level)s (cannot be off)", level=level)
+    return t("Think: %(level)s", level=level)
 
 
 def model_chip_label(state):

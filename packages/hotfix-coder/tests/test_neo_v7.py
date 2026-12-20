@@ -103,6 +103,8 @@ class FakeEngine:
     def current_model(self):
         """Same shape as ``SessionEngine.current_model()``; local when the provider is."""
         is_local = self.session.provider in ("ai-server-01", "mlx", "ollama", "vllm", "local-8000")
+        thinking = str(self.session.config.get("thinking_effective") or self.session.config.get("default_thinking_level") or "medium")
+        levels = list(self.session.config.get("thinking_levels") or ["off", "low", "medium", "high"])
         return {
             "provider": self.session.provider,
             "model": self.session.model,
@@ -110,6 +112,9 @@ class FakeEngine:
             "provider_name": self.session.provider,
             "base_url": "http://localhost:8741/v1" if is_local else "https://openrouter.ai/api/v1",
             "is_local": is_local,
+            "thinking_effective": thinking,
+            "thinking_levels": levels,
+            "thinking_reason": "fixture",
         }
 
     def set_thinking_level(self, level):
@@ -3088,3 +3093,45 @@ def test_harness_picker_pins_through_the_engine(monkeypatch):
 
     asyncio.run(_run())
     assert picks == ["hfx-v7a"]
+
+
+def test_think_chip_shows_resolved_level_and_picker_lists_model_levels():
+    """The Think chip reads the resolved level, and the picker lists only that model's levels."""
+    from hotfix_coder.neo_v7.kit import OptionPickerModal
+
+    async def _run():
+        eng = FakeEngine()
+        eng.session.config["thinking_effective"] = "medium"
+        eng.session.config["thinking_levels"] = ["low", "medium", "high"]
+        eng.session.config["default_thinking_level"] = "off"
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.05)
+            chip = app.query_one("#neo-think-btn")
+            assert "medium" in str(chip.label)
+            assert "cannot be off" in str(chip.label)
+            assert "off" not in str(chip.label).split("cannot")[0]
+            app.open_think_modal()
+            await pilot.pause(0.1)
+            picker = app.screen
+            assert isinstance(picker, OptionPickerModal)
+            ids = [item["id"] for item in picker._items]
+            assert ids == ["low", "medium", "high"]
+
+    asyncio.run(_run())
+
+
+def test_think_chip_says_none_when_the_model_does_not_think():
+    """A model with no thinking levels shows Think: none."""
+
+    async def _run():
+        eng = FakeEngine()
+        eng.session.config["thinking_effective"] = "none"
+        eng.session.config["thinking_levels"] = []
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.05)
+            chip = app.query_one("#neo-think-btn")
+            assert "none" in str(chip.label).lower()
+
+    asyncio.run(_run())

@@ -1668,6 +1668,29 @@ def register_detected_models(
             home_dir=home_dir,
             extra=extra,
         )
+        # Unknown ids have no catalog levels. Probe each candidate once and
+        # write whatever the provider accepted. Known ids already took the
+        # packaged list above.
+        if model_id not in known:
+            detected = detect_thinking_levels(
+                prov,
+                model_id,
+                base_url=base_url,
+                home_dir=home_dir,
+            )
+            if detected is not None:
+                extra["thinkingLevels"] = list(detected)
+                extra["reasoning"] = bool(detected)
+                save_model_connection(
+                    prov,
+                    model_id,
+                    base_url=base_url,
+                    name=name,
+                    api_key_slot=api_key_slot,
+                    config=config,
+                    home_dir=home_dir,
+                    extra=extra,
+                )
         live_ids.append(model_id)
 
     doc, path = _read_home_models_doc(home_dir)
@@ -1795,6 +1818,160 @@ def _http_post_stream(url, headers, body, timeout):
     except (urllib.error.URLError, OSError, ValueError) as exc:
         reason = getattr(exc, "reason", exc)
         return 0, str(reason)
+
+
+DETECT_CANDIDATE_LEVELS = ("off", "low", "medium", "high", "xhigh")
+
+
+def _http_post_read(url, headers, body, timeout):
+    """POST JSON and return ``(status, error_text, response_text)``.
+
+    Unlike ``_http_post_stream``, the success body is read in full so a thinking
+    probe can see whether the provider returned reasoning tokens or thought text.
+    """
+    raw_body = json.dumps(body).encode("utf-8")
+    req_headers = {"Accept": "text/event-stream, application/json", "Content-Type": "application/json"}
+    if isinstance(headers, dict):
+        req_headers.update(headers)
+    request = urllib.request.Request(url, data=raw_body, headers=req_headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=float(timeout)) as response:
+            status = int(getattr(response, "status", 200) or 200)
+            text = response.read().decode("utf-8", "replace")
+            return status, "", text
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", "replace")
+        except OSError:
+            err_body = ""
+        parsed = None
+        if err_body.strip():
+            try:
+                parsed = json.loads(err_body)
+            except ValueError:
+                parsed = None
+        detail = _extract_clean_error_message(parsed, err_body)
+        return int(exc.code), detail or err_body or str(exc), err_body
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        reason = getattr(exc, "reason", exc)
+        return 0, str(reason), ""
+
+
+def _response_shows_thinking(text):
+    """True when a probe body carries reasoning tokens or thought text."""
+    raw = str(text or "")
+    if not raw.strip():
+        return False
+    lowered = raw.lower()
+    if "reasoning_content" in lowered or "reasoning_tokens" in lowered:
+        # A zero count is not thinking. Any positive count is.
+        if '"reasoning_tokens": 0' in lowered or '"reasoning_tokens":0' in lowered:
+            if "reasoning_content" not in lowered and '"thinking"' not in lowered:
+                return False
+        return True
+    if '"thinking"' in lowered or "thought" in lowered:
+        return True
+    if '"reasoning"' in lowered and '"reasoning": ""' not in lowered and '"reasoning":""' not in lowered:
+        return True
+    return False
+
+
+def _detect_request(api, compat, model_id, level, url, key):
+    """Return ``(endpoint, headers, body)`` for one thinking-level probe call."""
+    token_field = str((compat or {}).get("maxTokensField") or "max_tokens")
+    if api == "anthropic-messages":
+        endpoint = url.rstrip("/") + "/v1/messages"
+        headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+        body = {
+            "model": model_id,
+            "max_tokens": 8,
+            "stream": True,
+            "messages": [{"role": "user", "content": "ping"}],
+        }
+        if level == "off":
+            return endpoint, headers, body
+        body["thinking"] = {"type": "enabled", "budget_tokens": 1024}
+        return endpoint, headers, body
+    if api == "google-generative-ai":
+        endpoint = url.rstrip("/") + "/models/%s:streamGenerateContent" % model_id
+        headers = {"x-goog-api-key": key}
+        generation = {"maxOutputTokens": 8}
+        if level == "off":
+            if str(model_id).startswith("gemini-2"):
+                generation["thinkingConfig"] = {"thinkingBudget": 0, "includeThoughts": False}
+        else:
+            generation["thinkingConfig"] = {"thinkingLevel": level, "includeThoughts": True}
+        body = {
+            "contents": [{"parts": [{"text": "ping"}]}],
+            "generationConfig": generation,
+        }
+        return endpoint, headers, body
+    endpoint = url.rstrip("/") + "/chat/completions"
+    headers = {"Authorization": "Bearer %s" % key} if key else {}
+    body = {
+        "model": model_id,
+        "messages": [{"role": "user", "content": "ping"}],
+        "stream": True,
+        token_field: 8,
+    }
+    thinking_format = str((compat or {}).get("thinkingFormat") or "")
+    if thinking_format == "reasoning-effort":
+        body["reasoning_effort"] = "none" if level == "off" else level
+        reasoning_format = (compat or {}).get("reasoningFormat")
+        if reasoning_format:
+            body["reasoning_format"] = reasoning_format
+    elif thinking_format == "qwen-chat-template":
+        body["chat_template_kwargs"] = {"enable_thinking": level != "off"}
+    elif level == "off":
+        body["reasoning"] = {"enabled": False}
+    else:
+        body["reasoning"] = {"effort": level}
+    return endpoint, headers, body
+
+
+def detect_thinking_levels(provider_id, model_id, api_key="", base_url="", timeout=8.0, home_dir=None):
+    """Probe which thinking levels ``model_id`` accepts.
+
+    One small call is made per candidate (``off``, ``low``, ``medium``, ``high``,
+    ``xhigh``). A level is recorded when the provider returns HTTP 200. ``off``
+    is recorded only when that call also came back with no reasoning tokens and
+    no thought text.
+
+    Returns the list of accepted levels, or ``None`` when the provider could not
+    be reached at all (so the caller can leave levels unset).
+
+    Example::
+
+        >>> detect_thinking_levels("groq", "openai/gpt-oss-20b")  # doctest: +SKIP
+        ['low', 'medium', 'high']
+    """
+    prov = str(provider_id or "").strip()
+    mid = str(model_id or "").strip()
+    if not prov or not mid:
+        return None
+    key, url, api, compat = _provider_key_and_url(prov, home_dir=home_dir, api_key=api_key, base_url=base_url)
+    if not url:
+        return None
+
+    accepted = []
+    reached = False
+    for level in DETECT_CANDIDATE_LEVELS:
+        endpoint, headers, body = _detect_request(api, compat, mid, level, url, key)
+        status, _err, text = _http_post_read(endpoint, headers, body, timeout)
+        if status == 0:
+            if not reached:
+                return None
+            continue
+        reached = True
+        if not (200 <= status < 300):
+            continue
+        if level == "off" and _response_shows_thinking(text):
+            continue
+        accepted.append(level)
+    if not reached:
+        return None
+    return accepted
 
 
 def probe_model(provider_id, model_id, api_key="", base_url="", timeout=8.0, home_dir=None, config=None):

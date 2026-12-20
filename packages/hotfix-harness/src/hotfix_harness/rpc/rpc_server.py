@@ -256,7 +256,7 @@ class StudioRPCServer:
                 "isStreaming": engine_state["running"],
                 "suspended": engine_state["suspended"],
                 "model": {"provider": spec["provider"], "id": spec["model"], "name": spec["name"]},
-                "thinkingLevel": self.session.config.get("default_thinking_level") or "medium",
+                "thinkingLevel": self.engine.thinking_view()["thinking_effective"],
                 "sessionName": self.session_name,
                 "autoCompactionEnabled": True,
                 "steeringMode": "one-at-a-time",
@@ -299,13 +299,17 @@ class StudioRPCServer:
 
         if kind == "set_thinking_level":
             lvl = str(command.get("level") or "medium")
-            self.session.config["default_thinking_level"] = lvl
-            self.emit({"type": "thinking_level_changed", "level": lvl})
-            self.respond(command, {"thinkingLevel": lvl})
+            try:
+                saved = self.engine.set_thinking_level(lvl)
+            except ValueError as exc:
+                self.respond(command, success=False, error=str(exc))
+                return
+            self.respond(command, {"thinkingLevel": saved})
             return
 
         if kind == "get_available_thinking_levels":
-            self.respond(command, {"levels": list(THINKING_LEVELS)})
+            levels = self.engine.thinking_view()["thinking_levels"] or list(THINKING_LEVELS)
+            self.respond(command, {"levels": list(levels)})
             return
 
         if kind == "set_session_name":

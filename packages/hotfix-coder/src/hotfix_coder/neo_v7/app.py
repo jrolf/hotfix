@@ -78,6 +78,7 @@ from hotfix_coder.neo_v7.tokens import (
     palette_css_variables,
     model_chip_label,
     short_model_name,
+    think_chip_label,
 )
 from hotfix_coder.neo_v7.transcript import (
     ArtifactCard,
@@ -399,6 +400,12 @@ class NeoV7App(App):
         self._state["model"] = str(current.get("model") or "")
         self._state["model_name"] = str(current.get("name") or current.get("model") or "")
         self._state["is_local"] = bool(current.get("is_local"))
+        if "thinking_effective" in current:
+            self._state["thinking"] = str(current.get("thinking_effective") or "none")
+        if "thinking_levels" in current:
+            self._state["thinking_levels"] = list(current.get("thinking_levels") or [])
+        if "thinking_reason" in current:
+            self._state["thinking_reason"] = str(current.get("thinking_reason") or "")
 
     def _initial_state(self):
         """Build initial state dict from ``self._engine`` when present."""
@@ -412,7 +419,9 @@ class NeoV7App(App):
                 "model_name": str(current.get("name") or current.get("model") or ""),
                 "is_local": bool(current.get("is_local")),
                 "mode": canonical_mode(getattr(sess, "mode", None) or "coder"),
-                "thinking": str(cfg.get("default_thinking_level") or "medium"),
+                "thinking": str(current.get("thinking_effective") or cfg.get("default_thinking_level") or "medium"),
+                "thinking_levels": list(current.get("thinking_levels") or []),
+                "thinking_reason": str(current.get("thinking_reason") or ""),
                 "cwd": str(getattr(sess, "cwd", None) or "."),
                 "session_id": str(getattr(sess, "session_id", None) or ""),
                 "tokens_used": 0,
@@ -432,6 +441,8 @@ class NeoV7App(App):
             "is_local": False,
             "mode": "coder",
             "thinking": "medium",
+            "thinking_levels": [],
+            "thinking_reason": "",
             "cwd": ".",
             "session_id": "fixture",
             "tokens_used": 0,
@@ -896,7 +907,20 @@ class NeoV7App(App):
             pinned = ", ".join(str(x) for x in pinned if x)
         self._state["openrouter_provider"] = str(pinned or "")
         self._state["mode"] = canonical_mode(getattr(sess, "mode", None) or self._state.get("mode") or "coder")
-        self._state["thinking"] = str(cfg.get("default_thinking_level") or self._state.get("thinking") or "medium")
+        thinking = None
+        if hasattr(self._engine, "state"):
+            try:
+                engine_state = self._engine.state()
+            except Exception:
+                engine_state = None
+            if isinstance(engine_state, dict) and engine_state.get("thinking_effective"):
+                thinking = str(engine_state.get("thinking_effective"))
+                self._state["thinking_levels"] = list(engine_state.get("thinking_levels") or [])
+                self._state["thinking_reason"] = str(engine_state.get("thinking_reason") or "")
+        if thinking is None:
+            current = self._engine_current_model() or {}
+            thinking = str(current.get("thinking_effective") or cfg.get("default_thinking_level") or self._state.get("thinking") or "medium")
+        self._state["thinking"] = thinking
         self._state["cwd"] = str(getattr(sess, "cwd", None) or ".")
         self._state["session_id"] = str(getattr(sess, "session_id", None) or "")
 
@@ -1065,7 +1089,7 @@ class NeoV7App(App):
             prov = str(self._state.get("provider") or "openrouter")
             btn.tooltip = "%s / %s" % (prov, self._state["model"])
         for btn in self.query("#neo-think-btn"):
-            btn.label = t("Think: %(level)s", level=self._state["thinking"]) + " " + GLYPHS["caret"]
+            btn.label = think_chip_label(self._state) + " " + GLYPHS["caret"]
         for sc in self.query("#neo-session-cost"):
             sc.update(t("Session: %(amount)s", amount="$%.4f" % float(self._state["cost_total"])))
         for wf in self.query(WelcomeForge):
@@ -2101,11 +2125,16 @@ class NeoV7App(App):
             spec = get_mode_spec(ev.get("mode") or self._state["mode"])
             self._mount_to_stage(NoticeLine(t("Mode: %(label)s - %(summary)s", label=spec["label"], summary=t(spec["summary"]))))
         elif kind in ("model_changed", "thinking_level_changed", "workspace_changed"):
+            previous_thinking = str(self._state.get("thinking") or "")
             self._refresh_from_engine()
             if kind == "model_changed" and isinstance(ev.get("current"), dict):
                 self._apply_current_model(ev["current"])
             self._sync_chips()
             self._sync_rail()
+            if kind == "model_changed":
+                moved = str(self._state.get("thinking") or "")
+                if previous_thinking and moved and moved != previous_thinking:
+                    self._mount_to_stage(NoticeLine(t("Thinking is now %(level)s on this model.", level=moved)))
         elif kind == "theme_changed":
             # The sender already saved its choice; only follow it here.
             self._set_palette(ev.get("theme"), persist=False)
@@ -2692,15 +2721,50 @@ class NeoV7App(App):
         )
 
     def open_think_modal(self):
-        """Open the keyboard-navigable Thinking depth picker."""
+        """Open the keyboard-navigable Thinking depth picker.
+
+        Only the active model's levels are listed. A model with no levels
+        shows a single ``none`` row and does not offer Off, Low, Medium, High.
+        """
+        levels = list(self._state.get("thinking_levels") or [])
+        if not levels and self._state.get("thinking") == "none":
+            items = [
+                {
+                    "id": "none",
+                    "label": t("none"),
+                    "hint": t("This model does not think."),
+                    "on_select": lambda picked: None,
+                }
+            ]
+            self.push_screen(OptionPickerModal(t("Thinking Depth"), items, active_id="none", motion=self._settings["motion"]))
+            return
+        catalog = {item["id"]: item for item in THINK_LEVELS}
+        # Extra high and max are offered when the model has them, even though
+        # THINK_LEVELS historically listed only off/low/medium/high.
+        extra = {
+            "minimal": {"id": "minimal", "label": mark("Minimal"), "hint": mark("The lightest thinking this model offers.")},
+            "xhigh": {"id": "xhigh", "label": mark("Extra high"), "hint": mark("Very deep reasoning. Remembered when you pick it.")},
+            "max": {"id": "max", "label": mark("Max"), "hint": mark("The model's highest thinking level.")},
+        }
+        if levels:
+            source = []
+            for level_id in levels:
+                if level_id in catalog:
+                    source.append(catalog[level_id])
+                elif level_id in extra:
+                    source.append(extra[level_id])
+                else:
+                    source.append({"id": level_id, "label": level_id, "hint": ""})
+        else:
+            source = list(THINK_LEVELS)
         items = [
             {
                 "id": item["id"],
-                "label": t(item["label"]),
-                "hint": t(item["hint"]),
+                "label": t(item["label"]) if item["label"] != item["id"] else item["label"],
+                "hint": t(item["hint"]) if item.get("hint") else "",
                 "on_select": lambda picked: self._set_thinking(picked["id"]),
             }
-            for item in THINK_LEVELS
+            for item in source
         ]
         self.push_screen(OptionPickerModal(t("Thinking Depth"), items, active_id=self._state["thinking"], motion=self._settings["motion"]))
 
@@ -2790,7 +2854,12 @@ class NeoV7App(App):
     def _set_thinking(self, level):
         """Persist thinking level through ``self._engine`` when live."""
         if self._engine is not None and hasattr(self._engine, "set_thinking_level"):
-            self._state["thinking"] = self._engine.set_thinking_level(level)
+            try:
+                self._engine.set_thinking_level(level)
+            except Exception as exc:
+                self.notify(str(exc), severity="error")
+                return
+            self._refresh_from_engine()
         else:
             self._state["thinking"] = level
         self._sync_chips()
