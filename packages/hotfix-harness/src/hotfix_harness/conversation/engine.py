@@ -83,6 +83,7 @@ from hotfix_harness.conversation.turns import (
 )
 from hotfix_harness.llm_factory import (
     THINKING_LEVELS,
+    adopt_saved_cloud_provider,
     bind_config_holder,
     list_catalog_models,
     load_models_catalog,
@@ -635,7 +636,7 @@ class SessionEngine:
         provider_id = str(config.get("default_provider") or "openrouter")
         model_id = str(config.get("default_model") or "")
         catalog = load_models_catalog(cwd=getattr(self.session, "cwd", None))
-        entry = catalog.get(provider_id) or {}
+        provider_id, entry = adopt_saved_cloud_provider(provider_id, catalog)
         base_url = provider_base_url(provider_id, entry)
         display_name = model_id
         for candidate in entry.get("models") or []:

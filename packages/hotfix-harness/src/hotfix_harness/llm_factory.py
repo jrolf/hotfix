@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 
 from thoughtflow import DM, EMBED, LLM, OpenAICompatibleLLM, OpenRouterLLM
 
@@ -823,6 +824,10 @@ def list_catalog_models(home_dir=None, config=None, cwd=None):
             model_id = str(model.get("id") or "").strip()
             if not model_id:
                 continue
+            # A model the provider dropped stays in models.json so a later refresh
+            # can bring it back, but the picker must not offer a dead id.
+            if model.get("unavailable"):
+                continue
             try:
                 assert_policy_safe_provider(provider_id, base_url=base_url, model_id=model_id, config=config)
             except ValueError:
@@ -945,6 +950,50 @@ def save_model_connection(
     return path
 
 
+# Custom endpoints saved before Cerebras and Groq were named providers still
+# point at these hosts. Resolution treats them as the first-class catalog ids.
+_FIRST_CLASS_HOSTS = {
+    "api.cerebras.ai": "cerebras",
+    "api.groq.com": "groq",
+}
+
+
+def adopt_saved_cloud_provider(provider_id, catalog):
+    """Map a saved custom Cerebras or Groq host onto the first-class provider.
+
+    Returns ``(provider_id, entry)``. When the saved provider's base URL host is
+    ``api.cerebras.ai`` or ``api.groq.com``, the first-class catalog entry is
+    used for compat, API, and packaged models, while the saved key slot and any
+    models already registered on the custom entry are kept.
+
+    Example::
+
+        >>> adopt_saved_cloud_provider("cerebras-ai", catalog)  # doctest: +SKIP
+        ('cerebras', {'name': 'Cerebras (api.cerebras.ai)', ...})
+    """
+    pid = str(provider_id or "").strip()
+    catalog = catalog if isinstance(catalog, dict) else {}
+    entry = dict(catalog.get(pid) or {})
+    if pid in ("cerebras", "groq"):
+        return pid, entry
+    base = provider_base_url(pid, entry)
+    host = ""
+    try:
+        host = (urllib.parse.urlparse(str(base or "")).hostname or "").lower()
+    except ValueError:
+        host = ""
+    adopted = _FIRST_CLASS_HOSTS.get(host)
+    if not adopted:
+        return pid, entry
+    first = dict(catalog.get(adopted) or {})
+    merged = merge_provider_entry(first, {"models": list(entry.get("models") or [])})
+    if entry.get("apiKey"):
+        merged["apiKey"] = entry["apiKey"]
+    if entry.get("baseUrl") or entry.get("base_url"):
+        merged["baseUrl"] = entry.get("baseUrl") or entry.get("base_url")
+    return adopted, merged
+
+
 def resolve_model_spec(config, role=None, provider=None, model=None, thinking=None, home_dir=None, cwd=None):
     """Resolve the concrete provider/model/compat/cost/cap dictionary for ``role`` or explicit args.
 
@@ -1000,7 +1049,7 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
     chosen_thinking = explicit_thinking or role_effort or cfg_default_thinking
 
     catalog = load_models_catalog(home_dir=home_dir, cwd=cwd)
-    provider_entry = catalog.get(chosen_provider) or {}
+    chosen_provider, provider_entry = adopt_saved_cloud_provider(chosen_provider, catalog)
     base_url = role_override.get("base_url") or provider_base_url(chosen_provider, provider_entry)
     if chosen_provider == "openrouter" and os.environ.get("OPENROUTER_BASE_URL", "").strip():
         base_url = os.environ["OPENROUTER_BASE_URL"].strip()

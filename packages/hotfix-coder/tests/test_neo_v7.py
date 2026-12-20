@@ -615,11 +615,16 @@ async def _click_to_connect_step(pilot):
 
 
 async def _use_model(pilot, screen, timeout=3.0):
-    """Wait for the model step and click Use This Model (the highlighted row)."""
-    await _wait_for(pilot, lambda: screen._step == "models", timeout=timeout)
+    """Wait for the model step and click Use This Model, or continue if picking was skipped.
+
+    Seven or fewer chat models are registered at once, so the screen may already
+    be on theme or switch by the time this helper runs.
+    """
+    await _wait_for(pilot, lambda: screen._step in ("models", "theme", "switch"), timeout=timeout)
     await pilot.pause(0.05)
-    await pilot.click("#onb-use-model")
-    await pilot.pause(0.05)
+    if screen._step == "models":
+        await pilot.click("#onb-use-model")
+        await pilot.pause(0.05)
 
 
 def _status_text(app):
@@ -881,7 +886,20 @@ def test_model_step_lists_live_models_filters_and_takes_a_typed_id(monkeypatch, 
     _isolate_home(monkeypatch, tmp_path)
     _stub_verify(
         monkeypatch,
-        {"ok": True, "message": "OpenRouter key verified.", "models": [RECOMMENDED, "anthropic/claude-sonnet-5.5", "x-ai/grok-5"]},
+        {
+            "ok": True,
+            "message": "OpenRouter key verified.",
+            "models": [
+                RECOMMENDED,
+                "anthropic/claude-sonnet-5.5",
+                "x-ai/grok-5",
+                "filler/one",
+                "filler/two",
+                "filler/three",
+                "filler/four",
+                "filler/five",
+            ],
+        },
     )
     app, eng = _first_run_app()
 
@@ -896,7 +914,8 @@ def test_model_step_lists_live_models_filters_and_takes_a_typed_id(monkeypatch, 
             await pilot.pause(0.05)
             mlist = screen.query_one("#onb-model-list")
             ids = [str(mlist.get_option_at_index(i).id) for i in range(mlist.option_count)]
-            assert ids == ["m:" + RECOMMENDED, "m:anthropic/claude-sonnet-5.5", "m:x-ai/grok-5"]
+            assert ids[:3] == ["m:" + RECOMMENDED, "m:anthropic/claude-sonnet-5.5", "m:x-ai/grok-5"]
+            assert len(ids) == 8
             assert mlist.highlighted == 0
 
             screen.query_one("#onb-model-filter").value = "grok"
@@ -1085,13 +1104,14 @@ async def _add_anthropic_model(pilot, app, model_id):
     assert "Connect Anthropic Claude" in str(screen.query_one("#onb-title").render())
     screen.query_one("#onb-api-key").value = "sk-ant-test-key"
     await pilot.click("#onb-connect")
-    await _wait_for(pilot, lambda: screen._step == "models")
+    await _wait_for(pilot, lambda: screen._step in ("models", "switch", "theme"))
     await pilot.pause(0.05)
-    mlist = screen.query_one("#onb-model-list")
-    option_ids = [str(mlist.get_option_at_index(i).id) for i in range(mlist.option_count)]
-    mlist.highlighted = option_ids.index("m:" + model_id)
-    await pilot.click("#onb-use-model")
-    await pilot.pause(0.05)
+    if screen._step == "models":
+        mlist = screen.query_one("#onb-model-list")
+        option_ids = [str(mlist.get_option_at_index(i).id) for i in range(mlist.option_count)]
+        mlist.highlighted = option_ids.index("m:" + model_id)
+        await pilot.click("#onb-use-model")
+        await pilot.pause(0.05)
     return screen
 
 
@@ -1103,7 +1123,23 @@ def test_add_model_from_workspace_keep_current_saves_and_reopens_picker(monkeypa
 
     secrets_path = _isolate_home(monkeypatch, tmp_path)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    calls = _stub_verify(monkeypatch, {"ok": True, "message": "Anthropic key verified.", "models": ["claude-sonnet-5-5", "claude-next-6"]})
+    calls = _stub_verify(
+        monkeypatch,
+        {
+            "ok": True,
+            "message": "Anthropic key verified.",
+            "models": [
+                "claude-sonnet-5-5",
+                "claude-next-6",
+                "claude-fill-1",
+                "claude-fill-2",
+                "claude-fill-3",
+                "claude-fill-4",
+                "claude-fill-5",
+                "claude-fill-6",
+            ],
+        },
+    )
     eng = FakeEngine()
 
     async def _run():
@@ -1129,6 +1165,8 @@ def test_add_model_from_workspace_keep_current_saves_and_reopens_picker(monkeypa
 
 def test_add_model_switch_now_moves_the_session_and_chip(monkeypatch, tmp_path):
     """Switch now: the session moves to the new model, the chip follows, the picker lands on its row."""
+    import json
+
     from textual.widgets import DataTable
 
     from hotfix_coder.neo_v7.kit import TablePickerModal
@@ -1144,7 +1182,9 @@ def test_add_model_switch_now_moves_the_session_and_chip(monkeypatch, tmp_path):
             await pilot.pause(0.05)
             screen = await _add_anthropic_model(pilot, app, "claude-sonnet-5-5")
             assert screen._step == "switch"
-            assert not (tmp_path / "models.json").exists()
+            # One live model is registered at detection, so models.json is written.
+            saved = json.loads((tmp_path / "models.json").read_text())
+            assert [m["id"] for m in saved["providers"]["anthropic"]["models"]] == ["claude-sonnet-5-5"]
             await pilot.click("#onb-switch-now")
             # The screen becomes the picker before its table mounts, so wait for both.
             await _wait_for(pilot, lambda: isinstance(app.screen, TablePickerModal) and bool(app.screen.query(DataTable)))

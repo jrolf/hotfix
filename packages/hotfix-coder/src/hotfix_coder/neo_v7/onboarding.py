@@ -196,6 +196,8 @@ class OnboardingScreen(CenteredModal):
     - ``models``: the provider's live model list from that check, filterable, and any typed
       id is accepted. Picking one saves the connection (``models.json``) and key
       (``secrets.json``). A failed check never reaches this step, so it saves nothing.
+      When the check leaves seven or fewer chat models, all of them are registered and
+      this step is skipped.
     - ``switch`` (``single_purpose`` only): "Switch to <new> now" or "Keep <current>".
     - ``theme`` (first run only): "You're connected" plus the theme picker.
 
@@ -257,6 +259,8 @@ class OnboardingScreen(CenteredModal):
         self._pending = {}
         self._live_models = []
         self._models_note = ""
+        # True when a short detected list registered every model and skipped picking.
+        self._skipped_models = False
         # The text typed into the model filter when it is not a listed id ("Use: <id>").
         self._typed_model = ""
         # ``{"provider", "model"}`` once a connection is saved.
@@ -742,7 +746,9 @@ class OnboardingScreen(CenteredModal):
         body.mount(Static(note, id="onb-connected"))
         body.mount(Button(t("Switch to %(model)s now", model=new_name), id="onb-switch-now", classes="onb-primary-btn"))
         body.mount(Button(t("Keep %(model)s", model=self._current_model_name()), id="onb-keep", classes="onb-primary-btn"))
-        body.mount(Static("", id="onb-status"))
+        # Config already owns ``#onb-status``. ``remove_children`` is async, so a skip
+        # from config straight to switch would collide if this reused that id.
+        body.mount(Static("", id="onb-switch-status"))
         hints.update(t("Enter choose") + "  " + GLYPHS["dot"] + "  " + t("Esc keep current"))
         self.call_after_refresh(lambda: self.query_one("#onb-switch-now", Button).focus())
 
@@ -789,7 +795,7 @@ class OnboardingScreen(CenteredModal):
         text = Text(str(message), style=colors.get(kind, pal["muted"]))
         if detail:
             text.append("\n" + str(detail), style=pal["faint"])
-        for st in self.query("#onb-status"):
+        for st in list(self.query("#onb-status")) + list(self.query("#onb-switch-status")):
             st.update(text)
             if kind in ("err", "warn"):
                 # On a short window the message can sit below the fold; bring it into view.
@@ -1158,9 +1164,43 @@ class OnboardingScreen(CenteredModal):
 
     # Models, save, and switch
     def _connection_ready(self, models, note):
-        """The check passed (or was waived): remember the live list and open the model step."""
-        self._live_models = [str(mid) for mid in models if str(mid or "").strip()]
+        """The check passed (or was waived): register a short list, or open the model step.
+
+        Seven or fewer chat models are all saved and the picking step is skipped.
+        An empty list (offline, or a provider that does not list) keeps today's
+        picking step so the catalog can still be offered. More than seven keeps
+        the picking step as well.
+        """
+        from hotfix_harness.onboarding import apply_detected_models, filter_chat_models
+
+        chat = filter_chat_models(models)
+        self._live_models = [row["id"] for row in chat]
         self._models_note = str(note or "")
+        self._skipped_models = False
+        if 1 <= len(chat) <= 7 and self._engine is not None:
+            pending = dict(self._pending)
+            pid = pending.get("provider") or self._provider["id"]
+            home_dir = None
+            session = getattr(self._engine, "session", None)
+            if session is not None:
+                home_dir = getattr(session, "home_dir", None)
+            try:
+                apply_detected_models(
+                    pid,
+                    chat,
+                    home_dir=home_dir,
+                    config=self._config(),
+                    base_url=pending.get("base_url") or "",
+                    api_key_slot=pending.get("slot") or "",
+                )
+            except Exception as exc:
+                self._models_note = str(exc)
+            else:
+                _rows, preferred = self._model_candidates()
+                if preferred:
+                    self._skipped_models = True
+                    self._save_connection(preferred)
+                    return
         self._step = "models"
         self._render_step()
 
@@ -1367,6 +1407,9 @@ class OnboardingScreen(CenteredModal):
             idx = order.index(self._step)
             if idx > 0:
                 self._step = order[idx - 1]
+                # A short detected list skipped the picking step; Back should too.
+                if self._step == "models" and getattr(self, "_skipped_models", False):
+                    self._step = "config"
         self._render_step()
 
     def on_key(self, event):

@@ -5,6 +5,7 @@
 ### Added
 
 - **Cerebras and Groq in setup (`neo_v7`)**: both appear under OpenAI in the cloud provider list, with key-page links. `hotfix setup` offers them too.
+- **Models detected at key setup (`neo_v7/onboarding.py`)**: after a passing check, seven or fewer chat models are registered and the picking step is skipped. A longer list still opens the picker.
 
 ### Changed
 

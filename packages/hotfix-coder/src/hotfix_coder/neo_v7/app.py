@@ -2367,6 +2367,7 @@ class NeoV7App(App):
         )
         self.push_screen(picker)
         self._probe_local_rows(picker)
+        self._refresh_detected_on_open()
 
     def _typed_model_row(self, text, provider_names=None):
         """Build the ``Use: <route> - <id>`` commit row for typed ``text``, or ``None``.
@@ -2389,6 +2390,55 @@ class NeoV7App(App):
             "custom": True,
             "cells": [t("Use: %(route)s - %(model)s", route=route, model=model), route, model, "-", "-"],
         }
+
+    def _refresh_detected_on_open(self):
+        """Quietly re-detect cloud models at most once a day when the picker opens.
+
+        Each connected cloud provider is refreshed on a worker thread so opening
+        the picker never waits on the network. Local servers are left to the
+        live probe. Failures are ignored: the picker already has the saved list.
+        """
+        engine = self._engine
+        if engine is None or getattr(engine, "session", None) is None:
+            return
+
+        import threading
+
+        def _refresh():
+            try:
+                from hotfix_harness.config import is_local_provider
+                from hotfix_harness.llm_factory import (
+                    cloud_provider_has_key,
+                    load_models_catalog,
+                    provider_base_url,
+                    providers_available_to_session,
+                )
+                from hotfix_harness.onboarding import maybe_refresh_detected_models
+
+                # Imported here so a missing engine never pulls detection into startup.
+
+                config = getattr(engine.session, "config", None)
+                cwd = getattr(engine.session, "cwd", None)
+                home_dir = getattr(engine.session, "home_dir", None)
+                catalog = load_models_catalog(home_dir=home_dir, cwd=cwd)
+                allowed = providers_available_to_session(config, home_dir=home_dir, cwd=cwd)
+                for provider_id in sorted(allowed):
+                    entry = catalog.get(provider_id) or {}
+                    base_url = provider_base_url(provider_id, entry)
+                    if is_local_provider(provider_id, base_url):
+                        continue
+                    if not cloud_provider_has_key(provider_id, entry, home_dir=home_dir):
+                        continue
+                    maybe_refresh_detected_models(
+                        provider_id,
+                        home_dir=home_dir,
+                        config=config,
+                    )
+            except Exception:
+                return
+
+        worker = threading.Thread(target=_refresh, daemon=True)
+        worker.start()
 
     def _probe_local_rows(self, picker):
         """Probe policy-allowed local servers on a worker thread and add their models to ``picker``."""
