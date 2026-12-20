@@ -11,6 +11,7 @@ import traceback
 
 from rich.cells import cell_len
 from rich.text import Text
+from textual import events
 from textual.app import App
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -56,6 +57,7 @@ from hotfix_coder.neo_v7.onboarding import (
     WelcomeForge,
 )
 from hotfix_coder.neo_v7.rail import NeoRail
+from hotfix_coder.neo_v7.selection import InputRecorder, NeoScreen
 from hotfix_coder.neo_v7.script import SCENARIOS, ScriptReplayer
 from hotfix_coder.neo_v7.streamer import RevealQueue
 from hotfix_coder.neo_v7.tokens import (
@@ -347,6 +349,7 @@ class NeoV7App(App):
             {"time": local_hhmmss_cc(), "kind": "boot", "message": "Session initialized (hotfix_coder.neo_v7)"},
         ]
         self._state = self._initial_state()
+        self._input_recorder = InputRecorder()
 
     def _engine_current_model(self):
         """Return the engine's ``current_model()`` dict, or one derived from session config.
@@ -753,6 +756,53 @@ class NeoV7App(App):
     def _log(self, kind, msg):
         """Append a structured log entry."""
         self._logs.append({"time": local_hhmmss_cc(), "kind": kind, "message": msg})
+
+    def get_default_screen(self):
+        """Use ``NeoScreen`` so only conversation content can ever be highlighted."""
+        return NeoScreen(id="_default")
+
+    def reset_selection_everywhere(self):
+        """Clear highlights and half-finished presses on every open screen.
+
+        Called on every transition (a pop-up opening or closing, the window regaining
+        focus) so no screen stays armed by a press whose release went elsewhere.
+        """
+        for screen in list(self._screen_stack):
+            resetter = getattr(screen, "reset_selection_state", None)
+            if callable(resetter):
+                resetter()
+            else:
+                screen.clear_selection()
+                screen._selecting = False
+                screen._mouse_down_offset = None
+
+    def push_screen(self, screen, *args, **kwargs):
+        """Open a screen after resetting selection state on the ones beneath it."""
+        self.reset_selection_everywhere()
+        return super().push_screen(screen, *args, **kwargs)
+
+    def pop_screen(self):
+        """Close the top screen, then reset selection state on those that remain."""
+        result = super().pop_screen()
+        self.reset_selection_everywhere()
+        return result
+
+    def on_app_focus(self, _event):
+        """The window regained focus: a release may have been lost while it was away."""
+        self.reset_selection_everywhere()
+
+    async def on_event(self, event):
+        """Record mouse input for diagnosis; end a selection when no button is held."""
+        if isinstance(event, events.MouseEvent) and not event.is_forwarded:
+            self._input_recorder.note(event, type(self.screen).__name__)
+            if isinstance(event, events.MouseMove) and event.button == 0 and getattr(self.screen, "_selecting", False):
+                self.reset_selection_everywhere()
+        await super().on_event(event)
+
+    def note_stray_selection(self, widgets):
+        """Log the recent input events when something outside content was selected."""
+        names = ", ".join(type(w).__name__ + "#" + str(w.id) for w in widgets[:5])
+        self._log("selection", "dropped selection of %s; recent input: %s" % (names, self._input_recorder.snapshot()[-20:]))
 
     def _handle_exception(self, error):
         """Contain an unhandled widget, timer, or handler error instead of exiting.

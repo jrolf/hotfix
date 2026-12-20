@@ -20,7 +20,7 @@ from hotfix_coder.neo_v7.i18n import (
     t,
 )
 
-from hotfix_coder.neo_v7.kit import CenteredModal, TablePickerModal
+from hotfix_coder.neo_v7.kit import CenteredModal, NeoInput, TablePickerModal
 from hotfix_coder.neo_v7.tokens import (
     API_PROVIDERS,
     BRAND_GRADIENT,
@@ -385,6 +385,8 @@ class OnboardingScreen(CenteredModal):
 
     def _render_step(self):
         """Rebuild the current step, then dress the title and fit the body to the window."""
+        # Title and hint widgets are reused on every page, so nothing may stay highlighted.
+        self.clear_selection()
         self._build_step()
         title = self.query_one("#onb-title", Static)
         plain = str(title.render())
@@ -620,7 +622,7 @@ class OnboardingScreen(CenteredModal):
             body.mount(Static(t("Paste your %(provider)s API key, then click Connect.", provider=self._provider_name()), classes="rail-row"))
         if pid == "custom_api":
             body.mount(
-                Input(
+                NeoInput(
                     value=self._custom_url,
                     placeholder=t("Base URL (e.g. https://api.z.ai/api/paas/v4)"),
                     id="onb-api-url",
@@ -633,7 +635,7 @@ class OnboardingScreen(CenteredModal):
             key_placeholder = t("Paste your key here (it starts with sk-or-v1-)")
         else:
             key_placeholder = t("Paste your key here")
-        body.mount(Input(placeholder=key_placeholder, password=True, id="onb-api-key", classes="onb-input"))
+        body.mount(NeoInput(placeholder=key_placeholder, password=True, id="onb-api-key", classes="onb-input"))
         body.mount(Button(t("Connect"), id="onb-connect", classes="onb-primary-btn"))
         body.mount(Static("", id="onb-status"))
         keys_url = self._keys_url(pid)
@@ -665,14 +667,14 @@ class OnboardingScreen(CenteredModal):
         loc_list.add_option(Option(t("Custom (OpenAI-compatible server)"), id="custom"))
         first_url = self._local_options[0]["base_url"] if self._local_options else ""
         body.mount(
-            Input(
+            NeoInput(
                 value=self._custom_url or first_url,
                 placeholder=t("Base URL (e.g. http://localhost:8741/v1)"),
                 id="onb-local-url",
                 classes="onb-input",
             )
         )
-        body.mount(Input(placeholder=t("Optional local API key"), password=True, id="onb-local-key", classes="onb-input"))
+        body.mount(NeoInput(placeholder=t("Optional local API key"), password=True, id="onb-local-key", classes="onb-input"))
         body.mount(Static("", id="onb-status"))
         body.mount(Button(t("Check & Continue"), id="onb-save-local", classes="onb-primary-btn"))
         body.mount(Button(t("Connect anyway"), id="onb-local-anyway", classes="onb-link-btn hidden"))
@@ -686,7 +688,7 @@ class OnboardingScreen(CenteredModal):
             note = Text(GLYPHS["bullet_done"] + " ", style=pal["ok"])
             note.append(self._models_note, style=pal["ok"])
             body.mount(Static(note, id="onb-models-note"))
-        body.mount(Input(placeholder=t("Filter, or type any model id"), id="onb-model-filter", classes="onb-input"))
+        body.mount(NeoInput(placeholder=t("Filter, or type any model id"), id="onb-model-filter", classes="onb-input"))
         body.mount(OptionList(id="onb-model-list", classes="modal-options"))
         body.mount(Button(t("Use This Model"), id="onb-use-model", classes="onb-primary-btn"))
         hints.update(t("Type to filter") + "  " + GLYPHS["dot"] + "  " + t("Up/Down choose") + "  " + GLYPHS["dot"] + "  " + t("Enter use model"))
