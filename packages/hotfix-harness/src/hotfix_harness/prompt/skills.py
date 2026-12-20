@@ -70,6 +70,7 @@ def _parse_skill_file(path, is_command=False):
         "model_invocable": model_invocable,
         "context": str(meta.get("context") or "").strip().lower(),
         "agent": str(meta.get("agent") or "").strip().lower(),
+        "interactive_only": bool(meta.get("interactive_only", False)),
         "body": body_clean,
         "path": path,
     }
@@ -110,8 +111,13 @@ def _normalize_inline_skill(raw, idx):
     }
 
 
-def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False):
-    """Discover custom skills from ``inline_skills`` and (unless ``bare``/``hermetic``) ``.tfc/``."""
+def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, interactive=False):
+    """Discover custom skills from ``inline_skills`` and (unless ``bare``/``hermetic``) ``.tfc/``.
+
+    ``interactive`` defaults to False so eval catalogs stay byte-identical. Skills
+    whose frontmatter sets ``interactive_only: true`` appear only when the caller
+    passes ``interactive=True``.
+    """
     if bare:
         return []
 
@@ -167,11 +173,14 @@ def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bar
         sk = by_name[name]
         if role and sk["roles"] and str(role).lower() not in sk["roles"]:
             continue
+        # Interactive-only skills stay out of eval Zone 2 even if the file is on disk.
+        if sk.get("interactive_only") and not interactive:
+            continue
         found.append(sk)
     return found
 
 
-def format_progressive_skill_catalog(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False):
+def format_progressive_skill_catalog(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, interactive=False):
     """Render a compact 1-line ``name: trigger (path)`` catalog for Zone 2 when extra skills exist."""
     if bare:
         return ""
@@ -185,6 +194,7 @@ def format_progressive_skill_catalog(role=None, cwd=None, home_dir=None, trusted
             bare=False,
             inline_skills=inline_skills,
             hermetic=hermetic,
+            interactive=interactive,
         )
         if sk.get("model_invocable", True)
     ]
@@ -242,7 +252,7 @@ def _preprocess_shell_bangs(text, cwd=None, trusted=False, timeout=15):
     return _SHELL_BANG_RE.sub(_replace, text)
 
 
-def resolve_slash_invocation(prompt_text, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False):
+def resolve_slash_invocation(prompt_text, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, interactive=False):
     """If ``prompt_text`` begins with ``/<skill> [args]``, return an expanded invocation dict or ``None``."""
     if bare:
         return None
@@ -263,6 +273,7 @@ def resolve_slash_invocation(prompt_text, cwd=None, home_dir=None, trusted=False
         bare=False,
         inline_skills=inline_skills,
         hermetic=hermetic,
+        interactive=interactive,
     )
     matched = None
     for sk in skills:
