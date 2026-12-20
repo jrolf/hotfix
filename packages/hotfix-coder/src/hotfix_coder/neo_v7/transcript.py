@@ -14,6 +14,7 @@ from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from hotfix_coder.neo_v7.i18n import mark, t
+from hotfix_coder.neo_v7.kit import NeoInput
 from hotfix_coder.neo_v7.markdown import NeoMarkdown
 from hotfix_coder.neo_v7.onboarding import pack_rows
 from hotfix_coder.neo_v7.tokens import (
@@ -820,7 +821,7 @@ class QuestionCard(Vertical):
         """Compose prompt, ``OptionList``, and custom input."""
         yield Static(self._prompt, classes="neo-question-prompt")
         yield OptionList(classes="neo-question-list")
-        yield Input(placeholder=t("Or type a custom answer and press Enter..."), classes="neo-question-custom")
+        yield NeoInput(placeholder=t("Or type a custom answer and press Enter..."), classes="neo-question-custom")
 
     def on_mount(self):
         """Populate options and highlight the first one."""

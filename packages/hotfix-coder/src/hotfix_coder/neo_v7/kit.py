@@ -1020,8 +1020,25 @@ class NeoComposer(TextArea):
             self.parent.parent.remove_class("focused")
 
 
+class NeoInput(Input):
+    """Text field that does not highlight its content when it receives focus.
+
+    Textual's ``Input`` selects everything on focus (``select_on_focus``), including
+    focus the app hands over when a page opens, which shows as a highlight nobody made.
+    """
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("select_on_focus", False)
+        super().__init__(*args, **kwargs)
+
+
 class CenteredModal(ModalScreen):
-    """Consistent centered, rounded modal base that closes on Escape or backdrop click."""
+    """Consistent centered, rounded modal base that closes on Escape or backdrop click.
+
+    Modals hold no conversation content, so text selection is off for the whole screen.
+    """
+
+    ALLOW_SELECT = False
 
     BINDINGS = [
         Binding("escape", "close_modal", "Close", priority=True),
@@ -1171,7 +1188,7 @@ class TablePickerModal(CenteredModal):
         """Compose title, filter input, ``DataTable``, key hints, and footer actions."""
         with Vertical(classes="modal-shell-picker"):
             yield Static(self._title, classes="modal-title")
-            yield Input(placeholder=t("Filter..."), id="tbl-filter", classes="modal-filter")
+            yield NeoInput(placeholder=t("Filter..."), id="tbl-filter", classes="modal-filter")
             yield DataTable(id="tbl-picker", classes="modal-table", cursor_type="row")
             yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
             with Horizontal(classes="modal-footer"):
@@ -1510,7 +1527,7 @@ class LogsModal(CenteredModal):
         """Compose filter input, ``DataTable``, detail box, and Close button."""
         with Vertical(classes="modal-shell-logs"):
             yield Static(GLYPHS["logs"] + " " + t("View Logs"), classes="modal-title")
-            yield Input(placeholder=t("Filter events..."), id="logs-filter", classes="modal-filter")
+            yield NeoInput(placeholder=t("Filter events..."), id="logs-filter", classes="modal-filter")
             yield DataTable(id="logs-table", classes="modal-table", cursor_type="row")
             yield Static("", id="logs-detail", classes="modal-detail")
             yield Static(t("Up/Down inspect") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
@@ -1610,9 +1627,9 @@ class CredentialEditModal(CenteredModal):
         with Vertical(classes="modal-shell-picker"):
             yield Static(t("Edit Stored Credential"), classes="modal-title")
             yield Static(t("ENV VAR NAME"), classes="settings-label")
-            yield Input(value="OPENROUTER_API_KEY", id="cred-name", classes="onb-input")
+            yield NeoInput(value="OPENROUTER_API_KEY", id="cred-name", classes="onb-input")
             yield Static(t("SECRET VALUE (LEAVE BLANK TO KEEP)"), classes="settings-label")
-            yield Input(placeholder=t("Paste API key (sk-...)"), password=True, id="cred-value", classes="onb-input")
+            yield NeoInput(placeholder=t("Paste API key (sk-...)"), password=True, id="cred-value", classes="onb-input")
             yield Static("", id="cred-status", classes="rail-muted")
             with Horizontal(classes="modal-footer"):
                 yield Button(t("Save"), id="cred-save", classes="modal-add-btn")
