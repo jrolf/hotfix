@@ -39,6 +39,8 @@ from hotfix_coder.neo_v7.kit import (
     OptionPickerModal,
     SettingsModal,
     ShortcutsModal,
+    MODEL_PICKER_CLOUD_ORDER,
+    ModelPickerModal,
     TablePickerModal,
     TerminalInputGuard,
     ThinkingPulse,
@@ -161,6 +163,11 @@ def _model_picker_row(item, live=False):
         "provider": provider,
         "model": model_id,
         "cells": [name, route, model_id, price, context_label],
+        "name": name,
+        "price_in": ("$%.2f" % float(cost["input"])) if cost.get("input") is not None else "",
+        "price_out": ("$%.2f" % float(cost["output"])) if cost.get("output") is not None else "",
+        "context": context_label if context else "",
+        "shortName": str(item.get("shortName") or item.get("provider_name") or provider),
     }
 
 
@@ -2274,7 +2281,7 @@ class NeoV7App(App):
         """Open the Mode picker as a navigable table: Mode, Promise, and Current columns.
 
         Up/Down moves the row cursor, Enter (or a click) switches mode, and typing filters.
-        The same ``TablePickerModal`` backs the model picker, so both pickers behave alike.
+        ``TablePickerModal`` stays the mode, session, and harness picker. The model picker is ``ModelPickerModal``.
         """
         active = canonical_mode(self._state["mode"])
         rows = []
@@ -2302,19 +2309,81 @@ class NeoV7App(App):
         nxt = ids[(idx + 1) % len(ids)]
         self._set_mode(nxt)
 
+    def _model_picker_maps(self, catalog):
+        """Build the provider list and per-provider model rows for ``ModelPickerModal``.
+
+        Named cloud providers keep the setup order. Local servers and custom
+        providers follow, each by short name. The current route is always present.
+        """
+        short_names = {}
+        try:
+            from hotfix_harness.llm_factory import load_models_catalog
+
+            cwd = None
+            home_dir = None
+            if self._engine is not None and getattr(self._engine, "session", None) is not None:
+                cwd = getattr(self._engine.session, "cwd", None)
+                home_dir = getattr(self._engine.session, "home_dir", None)
+            packed = load_models_catalog(home_dir=home_dir, cwd=cwd)
+            for provider_id, entry in packed.items():
+                short_names[str(provider_id)] = str(entry.get("shortName") or entry.get("name") or provider_id)
+        except Exception:
+            short_names = {}
+
+        models = {}
+        meta = {}
+        for item in catalog or []:
+            row = _model_picker_row(item)
+            if row is None:
+                continue
+            provider_id = row["provider"]
+            models.setdefault(provider_id, []).append(row)
+            if provider_id not in meta:
+                meta[provider_id] = {
+                    "id": provider_id,
+                    "shortName": short_names.get(provider_id) or row.get("shortName") or provider_id,
+                    "is_local": bool(item.get("is_local")),
+                }
+        current = (str(self._state.get("provider") or "openrouter"), str(self._state.get("model") or ""))
+        if current[1] and current[0] not in models:
+            models[current[0]] = []
+            meta[current[0]] = {
+                "id": current[0],
+                "shortName": short_names.get(current[0]) or current[0],
+                "is_local": bool(self._state.get("is_local")),
+            }
+        current_id = _model_row_id(current[0], current[1])
+        if current[1] and current_id not in set(row["id"] for row in models.get(current[0]) or []):
+            extra = _model_picker_row({
+                "provider": current[0],
+                "id": current[1],
+                "name": self._state.get("model_name") or current[1],
+                "is_local": self._state.get("is_local"),
+            })
+            models.setdefault(current[0], []).insert(0, extra)
+
+        providers = []
+        seen = set()
+        for provider_id in MODEL_PICKER_CLOUD_ORDER:
+            if provider_id in meta:
+                providers.append(meta[provider_id])
+                seen.add(provider_id)
+        rest = [meta[pid] for pid in meta if pid not in seen]
+        rest.sort(key=lambda item: (0 if item.get("is_local") else 1, str(item.get("shortName") or "")))
+        providers.extend(rest)
+        return providers, models
+
     def open_model_modal(self, cursor_route=None):
-        """Open the Model picker: every catalog and live local model, with the current one focused.
+        """Open the two-pane Model picker on the provider and model in use.
 
-        Rows come from ``engine.list_models()`` (already filtered by the serving policy) and
-        show name, route (``OpenRouter``, ``Anthropic``, ``Local :8741``...), id, price, and
-        context. The model in use is always a row, bulleted, with the cursor on it, even
-        when the catalog does not list it. Typing an id the list does not have offers a
-        ``Use: <route> - <id>`` row that commits it through ``engine.parse_model_target``.
-        Local servers are probed on a worker thread and their mounted models are added as
-        rows when the probe answers, so opening the picker never waits on the network.
-        Enter on the row already in use writes nothing.
+        Left: connected providers by short name, then local servers and custom
+        providers, then Refresh and Add provider. Right: that provider's models
+        with Model, ID, price in and out, and Context. The filter is focused on
+        open. A typed id that matches nothing offers ``Use: <provider>, <id>``
+        and runs ``probe_model`` before anything is saved. Local servers are
+        probed on a worker thread so opening never waits on the network.
 
-        ``cursor_route`` (``(provider, model)``) starts the cursor on that row instead; the
+        ``cursor_route`` (``(provider, model)``) starts on that row instead; the
         add flow uses it so the picker reopens on the model that was just added.
         """
         catalog = []
@@ -2324,27 +2393,7 @@ class NeoV7App(App):
             except Exception:
                 catalog = []
         current = (str(self._state.get("provider") or "openrouter"), str(self._state.get("model") or ""))
-        rows = []
-        provider_names = {}
-        for item in catalog:
-            row = _model_picker_row(item)
-            if row is not None:
-                rows.append(row)
-            if item.get("provider") and item.get("provider_name"):
-                provider_names[str(item["provider"])] = str(item["provider_name"])
-        current_id = _model_row_id(current[0], current[1])
-        if current[1] and current_id not in set(row["id"] for row in rows):
-            rows.insert(
-                0,
-                _model_picker_row(
-                    {
-                        "provider": current[0],
-                        "id": current[1],
-                        "name": self._state.get("model_name") or current[1],
-                        "is_local": self._state.get("is_local"),
-                    }
-                ),
-            )
+        providers, models = self._model_picker_maps(catalog)
 
         def _on_pick(row):
             route = (row["provider"], row["model"])
@@ -2352,22 +2401,86 @@ class NeoV7App(App):
                 return
             self._set_model(row["provider"], row["model"])
 
-        picker = TablePickerModal(
-            t("Select Model"),
-            [t("Model"), t("Route"), t("ID"), t("$ in / out per M"), t("Context")],
-            rows,
-            active_id=current_id,
+        picker = ModelPickerModal(
+            providers,
+            models,
+            current,
             on_select=_on_pick,
-            add_label=t("+ Add Model"),
             on_add=self.open_add_connection,
+            on_refresh=self._refresh_picker_provider,
+            on_probe=self._probe_picker_model,
             motion=self._settings["motion"],
-            focus_filter=True,
-            custom_row_for=lambda text: self._typed_model_row(text, provider_names),
-            cursor_id=_model_row_id(*cursor_route) if cursor_route else None,
+            cursor_route=cursor_route,
         )
         self.push_screen(picker)
         self._probe_local_rows(picker)
         self._refresh_detected_on_open()
+
+    def _refresh_picker_provider(self, provider_id, picker):
+        """Refresh row: re-detect ``provider_id`` on a worker and reload the picker."""
+        engine = self._engine
+
+        def _run():
+            try:
+                from hotfix_harness.onboarding import refresh_detected_models
+
+                home_dir = None
+                config = None
+                if engine is not None and getattr(engine, "session", None) is not None:
+                    home_dir = getattr(engine.session, "home_dir", None)
+                    config = getattr(engine.session, "config", None)
+                refresh_detected_models(provider_id, home_dir=home_dir, config=config)
+            except Exception as exc:
+                try:
+                    self.call_from_thread(picker.set_status, str(exc))
+                except Exception:
+                    return
+                return
+            try:
+                catalog = list(engine.list_models() or []) if engine is not None and hasattr(engine, "list_models") else []
+                providers, models = self._model_picker_maps(catalog)
+                self.call_from_thread(picker.reload, providers, models)
+            except Exception:
+                return
+
+        self.run_worker(_run, thread=True, exclusive=True, group="model-picker-refresh")
+
+    def _probe_picker_model(self, provider_id, model_id, picker):
+        """Typed-id row: one small call; save and switch only when the provider answers."""
+        engine = self._engine
+
+        def _run():
+            try:
+                from hotfix_harness.onboarding import probe_model
+
+                home_dir = None
+                config = None
+                if engine is not None and getattr(engine, "session", None) is not None:
+                    home_dir = getattr(engine.session, "home_dir", None)
+                    config = getattr(engine.session, "config", None)
+                result = probe_model(provider_id, model_id, home_dir=home_dir, config=config)
+            except Exception as exc:
+                result = {"ok": False, "message": str(exc)}
+            if not result.get("ok"):
+                try:
+                    self.call_from_thread(picker.set_status, str(result.get("message") or "The provider refused that id."))
+                except Exception:
+                    return
+                return
+            try:
+                self.call_from_thread(self._accept_probed_model, picker, provider_id, model_id)
+            except Exception:
+                return
+
+        self.run_worker(_run, thread=True, exclusive=True, group="model-picker-probe-id")
+
+    def _accept_probed_model(self, picker, provider_id, model_id):
+        """Close the picker and switch to a model that just answered a probe."""
+        try:
+            picker.dismiss(provider_id + "::" + model_id)
+        except Exception:
+            pass
+        self._set_model(provider_id, model_id)
 
     def _typed_model_row(self, text, provider_names=None):
         """Build the ``Use: <route> - <id>`` commit row for typed ``text``, or ``None``.

@@ -1119,7 +1119,7 @@ def test_add_model_from_workspace_keep_current_saves_and_reopens_picker(monkeypa
     """Add flow from the workspace: a new Anthropic model is saved, Keep leaves the session alone."""
     import json
 
-    from hotfix_coder.neo_v7.kit import TablePickerModal
+    from hotfix_coder.neo_v7.kit import ModelPickerModal
 
     secrets_path = _isolate_home(monkeypatch, tmp_path)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
@@ -1156,7 +1156,7 @@ def test_add_model_from_workspace_keep_current_saves_and_reopens_picker(monkeypa
             assert "sk-ant-test-key" in secrets_path.read_text()
 
             await pilot.click("#onb-keep")
-            await _wait_for(pilot, lambda: isinstance(app.screen, TablePickerModal))
+            await _wait_for(pilot, lambda: isinstance(app.screen, ModelPickerModal))
             assert eng.set_model_calls == []
             assert eng.session.model == "deepseek/deepseek-v4.1-flash-1017"
 
@@ -1169,7 +1169,7 @@ def test_add_model_switch_now_moves_the_session_and_chip(monkeypatch, tmp_path):
 
     from textual.widgets import DataTable
 
-    from hotfix_coder.neo_v7.kit import TablePickerModal
+    from hotfix_coder.neo_v7.kit import ModelPickerModal
 
     _isolate_home(monkeypatch, tmp_path)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
@@ -1187,7 +1187,7 @@ def test_add_model_switch_now_moves_the_session_and_chip(monkeypatch, tmp_path):
             assert [m["id"] for m in saved["providers"]["anthropic"]["models"]] == ["claude-sonnet-5-5"]
             await pilot.click("#onb-switch-now")
             # The screen becomes the picker before its table mounts, so wait for both.
-            await _wait_for(pilot, lambda: isinstance(app.screen, TablePickerModal) and bool(app.screen.query(DataTable)))
+            await _wait_for(pilot, lambda: isinstance(app.screen, ModelPickerModal) and bool(app.screen.query(DataTable)))
             assert eng.set_model_calls == [("anthropic", "claude-sonnet-5-5")]
             assert "claude-sonnet-5-5" in str(app.query_one("#neo-model-btn").label)
             table = app.screen.query_one(DataTable)
@@ -1898,12 +1898,16 @@ def test_welcome_wordmark_and_mode_chips_fit_every_width():
         asyncio.run(_check(width))
 
 
-def test_model_picker_rows_current_row_typed_commit_and_noop():
-    """The picker lists route and price, focuses the filter with the current row under the cursor,
-    commits a typed id through ``parse_model_target``, and writes nothing for the unchanged row."""
-    from textual.widgets import DataTable
+def test_model_picker_rows_current_row_typed_commit_and_noop(monkeypatch):
+    """The two-pane picker opens on the current route, focuses the filter, and probes a typed id."""
+    from textual.widgets import DataTable, OptionList
 
-    from hotfix_coder.neo_v7.kit import TablePickerModal
+    from hotfix_coder.neo_v7.kit import ModelPickerModal
+
+    monkeypatch.setattr(
+        "hotfix_harness.onboarding.probe_model",
+        lambda provider_id, model_id, **kwargs: {"ok": True, "message": "%s answered." % model_id},
+    )
 
     async def _run():
         eng = FakeEngine()
@@ -1914,39 +1918,81 @@ def test_model_picker_rows_current_row_typed_commit_and_noop():
             app.open_model_modal()
             await pilot.pause(0.2)
             picker = app.screen
-            assert isinstance(picker, TablePickerModal)
-            table = picker.query_one(DataTable)
-            assert [str(c.label) for c in table.columns.values()] == ["Model", "Route", "ID", "$ in / out per M", "Context"]
+            assert isinstance(picker, ModelPickerModal)
+            providers = picker.query_one("#mdl-providers", OptionList)
+            labels = [str(providers.get_option_at_index(i).prompt) for i in range(providers.option_count)]
+            assert labels[0].startswith("OpenRouter")
+            assert "Anthropic" in "".join(labels)
+            assert labels[-1] == "Add provider"
+            table = picker.query_one("#mdl-models", DataTable)
+            assert [str(c.label) for c in table.columns.values()] == ["Model", "ID", "$ in", "$ out", "Context"]
             keys = [str(key.value) for key in table.rows]
-            # The model in use is not in the catalog, so it is added (first) and the cursor sits on it.
             assert keys[0] == "openrouter::z-ai/glm-5.3"
             assert table.cursor_row == 0
-            assert "anthropic::claude-sonnet-5-5" in keys
-            anthropic_row = table.get_row("anthropic::claude-sonnet-5-5")
-            assert anthropic_row[1] == "Anthropic"
-            assert anthropic_row[3] == "$2.00 / $10.00"
-            assert anthropic_row[4] == "1000k"
-            assert picker.focused is picker.query_one("#tbl-filter")
+            assert picker.focused is picker.query_one("#mdl-filter")
 
-            # Enter on the unchanged current row closes without a write.
             await pilot.press("enter")
             await pilot.pause(0.1)
-            assert not isinstance(app.screen, TablePickerModal)
+            assert not isinstance(app.screen, ModelPickerModal)
             assert eng.set_model_calls == []
 
-            # A typed id the catalog lacks becomes a "Use:" row; Enter commits it.
             app.open_model_modal()
             await pilot.pause(0.2)
-            filter_input = app.screen.query_one("#tbl-filter")
+            filter_input = app.screen.query_one("#mdl-filter")
             filter_input.value = "x-ai/grok-5"
             await pilot.pause(0.05)
-            table = app.screen.query_one(DataTable)
+            table = app.screen.query_one("#mdl-models", DataTable)
             first = table.get_row_at(0)
-            assert "Use: OpenRouter - x-ai/grok-5" in str(first[0])
+            assert "Use: OpenRouter, x-ai/grok-5" in str(first[0])
             await pilot.press("enter")
-            await pilot.pause(0.1)
-            assert eng.set_model_calls == [("openrouter", "x-ai/grok-5")]
+            await _wait_for(pilot, lambda: eng.set_model_calls == [("openrouter", "x-ai/grok-5")])
             assert "grok-5" in str(app.query_one("#neo-model-btn").label)
+
+    asyncio.run(_run())
+
+
+def test_model_picker_keyboard_filter_counts_and_live_local_rows():
+    """Left/Right switch panes, filtering shows match counts, and live local rows arrive after open."""
+    from textual.widgets import DataTable, OptionList
+
+    from hotfix_coder.neo_v7.kit import ModelPickerModal
+
+    async def _run():
+        eng = FakeEngine()
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(160, 42)) as pilot:
+            await pilot.pause(0.05)
+            app.open_model_modal()
+            await pilot.pause(0.2)
+            picker = app.screen
+            assert isinstance(picker, ModelPickerModal)
+            await pilot.press("right")
+            await pilot.pause(0.05)
+            assert picker.focused is picker.query_one("#mdl-models", DataTable)
+            await pilot.press("left")
+            await pilot.pause(0.05)
+            assert picker.focused is picker.query_one("#mdl-providers", OptionList)
+
+            picker.query_one("#mdl-filter").value = "sonnet"
+            await pilot.pause(0.05)
+            providers = picker.query_one("#mdl-providers", OptionList)
+            labels = [str(providers.get_option_at_index(i).prompt) for i in range(providers.option_count)]
+            assert any(label.startswith("Anthropic") and "1" in label for label in labels)
+            assert any(label.startswith("OpenRouter") and "1" in label for label in labels)
+
+            picker.add_rows([{
+                "id": "ollama::qwen4",
+                "provider": "ollama",
+                "model": "qwen4",
+                "name": "qwen4",
+                "price_in": "",
+                "price_out": "",
+                "context": "",
+                "shortName": "Ollama",
+            }])
+            await pilot.pause(0.05)
+            labels = [str(providers.get_option_at_index(i).prompt) for i in range(providers.option_count)]
+            assert any("Ollama" in label for label in labels)
 
     asyncio.run(_run())
 

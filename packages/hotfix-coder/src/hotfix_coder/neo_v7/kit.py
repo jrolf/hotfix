@@ -1057,7 +1057,7 @@ class CenteredModal(ModalScreen):
     def on_mount(self):
         """Fade in gently in ``full`` motion."""
         if self._motion == "full":
-            for shell in self.query(".modal-shell-picker, .modal-shell-shortcuts, .modal-shell-settings, .modal-shell-logs"):
+            for shell in self.query(".modal-shell-picker, .modal-shell-models, .modal-shell-shortcuts, .modal-shell-settings, .modal-shell-logs"):
                 shell.styles.opacity = 0.0
                 shell.styles.animate("opacity", value=1.0, duration=EASE)
 
@@ -1310,6 +1310,366 @@ class TablePickerModal(CenteredModal):
             if callable(self._on_add):
                 self._on_add()
         elif event.button.id == "tbl-close":
+            self.dismiss(None)
+
+
+# Named cloud providers appear in this order on the left of the model picker.
+# Local servers and custom providers follow, then Add provider.
+MODEL_PICKER_CLOUD_ORDER = (
+    "openrouter",
+    "anthropic",
+    "google",
+    "openai",
+    "cerebras",
+    "groq",
+    "deepseek",
+)
+
+
+class ModelPickerModal(CenteredModal):
+    """Two-pane model picker: providers on the left, that provider's models on the right.
+
+    ``providers`` is a list of dicts with ``id``, ``shortName``, and optional
+    ``is_local``. ``models_by_provider`` maps a provider id to row dicts with
+    ``id``, ``provider``, ``model``, ``name``, ``price_in``, ``price_out``, and
+    ``context``. The current route opens highlighted. The filter is focused on
+    open and narrows models; while it is non-empty each provider shows its match
+    count. A typed id that matches nothing becomes ``Use: <provider>, <id>`` and
+    is handed to ``on_probe``. A Refresh row re-runs detection for the highlighted
+    provider.     Below 90 columns the left pane narrows and the right pane keeps
+    Model and price.
+    """
+
+    BINDINGS = [
+        Binding("escape", "close_modal", "Close", priority=True),
+        Binding("left", "pane_left", "Providers", priority=True, show=False),
+        Binding("right", "pane_right", "Models", priority=True, show=False),
+        Binding("tab", "pane_toggle", "Switch pane", priority=True, show=False),
+    ]
+
+    def __init__(
+        self,
+        providers,
+        models_by_provider,
+        current,
+        on_select=None,
+        on_add=None,
+        on_refresh=None,
+        on_probe=None,
+        motion="full",
+        cursor_route=None,
+    ):
+        super().__init__(motion=motion)
+        self._providers = list(providers or [])
+        self._models = {}
+        for provider_id, rows in (models_by_provider or {}).items():
+            self._models[str(provider_id)] = list(rows or [])
+        self._current = tuple(current or ("", ""))
+        self._on_select = on_select
+        self._on_add = on_add
+        self._on_refresh = on_refresh
+        self._on_probe = on_probe
+        self._cursor_route = tuple(cursor_route) if cursor_route else None
+        self._provider_id = str(self._current[0] or "")
+        if self._cursor_route:
+            self._provider_id = str(self._cursor_route[0] or self._provider_id)
+        self._visible_rows = []
+        self._filter = ""
+        self._status = ""
+
+    def compose(self):
+        """Compose title, filter, provider list, model table, status, and footer."""
+        with Vertical(classes="modal-shell-models"):
+            yield Static(t("Select Model"), classes="modal-title")
+            yield NeoInput(placeholder=t("Filter..."), id="mdl-filter", classes="modal-filter")
+            with Horizontal(id="mdl-panes", classes="model-picker-panes"):
+                yield OptionList(id="mdl-providers", classes="model-picker-left")
+                yield DataTable(id="mdl-models", classes="model-picker-right", cursor_type="row")
+            yield Static("", id="mdl-status", classes="modal-hints")
+            yield Static(
+                t("Left/Right switch") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
+                classes="modal-hints",
+            )
+            with Horizontal(classes="modal-footer"):
+                yield Button(t("Close"), id="mdl-close", classes="modal-close-btn")
+
+    def on_mount(self):
+        """Fill both panes, focus the filter, and apply the narrow layout if needed."""
+        super().on_mount()
+        table = self.query_one("#mdl-models", DataTable)
+        table.add_column(t("Model"), key="model")
+        table.add_column(t("ID"), key="id")
+        table.add_column(t("$ in"), key="price_in")
+        table.add_column(t("$ out"), key="price_out")
+        table.add_column(t("Context"), key="context")
+        self._apply_width()
+        self._paint_providers()
+        self._paint_models()
+        self.query_one("#mdl-filter", NeoInput).focus()
+
+    def on_resize(self, event):
+        """Narrow the left pane below 90 columns."""
+        self._apply_width()
+
+    def add_rows(self, rows):
+        """Append live local rows after open, adding a provider pane when needed."""
+        added = False
+        known_providers = set(item["id"] for item in self._providers)
+        for row in rows or []:
+            provider_id = str(row.get("provider") or "")
+            model_id = str(row.get("model") or "")
+            if not provider_id or not model_id:
+                continue
+            bucket = self._models.setdefault(provider_id, [])
+            row_id = str(row.get("id") or "")
+            if row_id and row_id in set(item.get("id") for item in bucket):
+                continue
+            bucket.append(row)
+            added = True
+            if provider_id not in known_providers:
+                self._providers.append({
+                    "id": provider_id,
+                    "shortName": str(row.get("shortName") or provider_id),
+                    "is_local": True,
+                })
+                known_providers.add(provider_id)
+        if added and self.is_mounted:
+            self._paint_providers()
+            self._paint_models()
+
+    def set_status(self, message):
+        """Show ``message`` under the panes (probe errors, refresh notes)."""
+        self._status = str(message or "")
+        for node in self.query("#mdl-status"):
+            node.update(self._status)
+
+    def reload(self, providers, models_by_provider):
+        """Replace the provider and model maps after a refresh."""
+        self._providers = list(providers or [])
+        self._models = {}
+        for provider_id, rows in (models_by_provider or {}).items():
+            self._models[str(provider_id)] = list(rows or [])
+        if self.is_mounted:
+            self._paint_providers()
+            self._paint_models()
+
+    def _apply_width(self):
+        """Toggle the narrow class from the modal width."""
+        narrow = bool(self.size.width) and self.size.width < 90
+        for pane in self.query("#mdl-providers"):
+            pane.set_class(narrow, "-narrow")
+        table = self.query_one("#mdl-models", DataTable)
+        # Below 90 columns the right side keeps Model and price only.
+        try:
+            table.ordered_columns  # touch to ensure columns exist
+        except Exception:
+            return
+        show_extra = not narrow
+        for key in ("id", "context"):
+            try:
+                column = table.columns.get(key)
+            except Exception:
+                column = None
+            if column is not None:
+                column.width = None if show_extra else 0
+
+    def _match_count(self, provider_id, needle):
+        """How many of ``provider_id``'s models match ``needle``."""
+        count = 0
+        for row in self._models.get(provider_id) or []:
+            hay = ("%s %s" % (row.get("name") or "", row.get("model") or "")).lower()
+            if not needle or needle in hay:
+                count += 1
+        return count
+
+    def _paint_providers(self):
+        """Repaint the left list, with match counts while filtering."""
+        listing = self.query_one("#mdl-providers", OptionList)
+        listing.clear_options()
+        needle = self._filter.strip().lower()
+        highlight = 0
+        for index, item in enumerate(self._providers):
+            label = str(item.get("shortName") or item.get("id") or "")
+            if needle:
+                label = "%s  %d" % (label, self._match_count(item["id"], needle))
+            listing.add_option(Option(label, id="p:" + str(item["id"])))
+            if item["id"] == self._provider_id:
+                highlight = index
+        listing.add_option(Option(t("Refresh"), id="__refresh__"))
+        listing.add_option(Option(t("Add provider"), id="__add__"))
+        if listing.option_count:
+            listing.highlighted = highlight
+
+    def _paint_models(self):
+        """Repaint the right table for the highlighted provider and filter."""
+        table = self.query_one("#mdl-models", DataTable)
+        table.clear(columns=False)
+        needle = self._filter.strip()
+        lowered = needle.lower()
+        rows = []
+        known_ids = set()
+        for row in self._models.get(self._provider_id) or []:
+            hay = ("%s %s" % (row.get("name") or "", row.get("model") or "")).lower()
+            if lowered and lowered not in hay:
+                continue
+            rows.append(row)
+            known_ids.add(str(row.get("model") or ""))
+        if needle and needle not in known_ids:
+            short = self._provider_id
+            for item in self._providers:
+                if item["id"] == self._provider_id:
+                    short = str(item.get("shortName") or short)
+                    break
+            rows.insert(0, {
+                "id": "typed::%s::%s" % (self._provider_id, needle),
+                "provider": self._provider_id,
+                "model": needle,
+                "name": t("Use: %(provider)s, %(model)s", provider=short, model=needle),
+                "price_in": "",
+                "price_out": "",
+                "context": "",
+                "probe": True,
+            })
+        self._visible_rows = rows
+        active_row = 0
+        cursor_row = None
+        current_id = "%s::%s" % (self._current[0], self._current[1])
+        want_cursor = None
+        if self._cursor_route:
+            want_cursor = "%s::%s" % (self._cursor_route[0], self._cursor_route[1])
+        narrow = bool(self.size.width) and self.size.width < 90
+        for index, row in enumerate(rows):
+            name = str(row.get("name") or row.get("model") or "")
+            row_id = str(row.get("id") or "")
+            if row_id == current_id:
+                name = GLYPHS["bullet_done"] + " " + name
+                active_row = index
+            if want_cursor and row_id == want_cursor:
+                cursor_row = index
+            if narrow:
+                table.add_row(name, "", str(row.get("price_in") or ""), str(row.get("price_out") or ""), "", key=row_id)
+            else:
+                table.add_row(
+                    name,
+                    str(row.get("model") or ""),
+                    str(row.get("price_in") or ""),
+                    str(row.get("price_out") or ""),
+                    str(row.get("context") or ""),
+                    key=row_id,
+                )
+        if rows:
+            table.move_cursor(row=active_row if cursor_row is None else cursor_row)
+
+    def _highlight_provider(self, provider_id):
+        """Show ``provider_id`` on the right."""
+        self._provider_id = str(provider_id or "")
+        self._paint_models()
+
+    def _pick_visible(self, row):
+        """Select a model row, or probe a typed id."""
+        if row.get("probe"):
+            if callable(self._on_probe):
+                self._on_probe(row["provider"], row["model"], self)
+            return
+        route = (row.get("provider"), row.get("model"))
+        self.dismiss(row.get("id"))
+        if route == self._current:
+            return
+        if callable(self._on_select):
+            self._on_select(row)
+
+    def on_option_list_option_highlighted(self, event):
+        """Moving the left cursor switches the right pane."""
+        if event.option_list.id != "mdl-providers":
+            return
+        option_id = str(event.option.id or "")
+        if option_id.startswith("p:"):
+            self._highlight_provider(option_id[2:])
+
+    def on_option_list_option_selected(self, event):
+        """Enter on Refresh or Add provider."""
+        if event.option_list.id != "mdl-providers":
+            return
+        option_id = str(event.option.id or "")
+        if option_id == "__add__":
+            self.dismiss("__add__")
+            if callable(self._on_add):
+                self._on_add()
+        elif option_id == "__refresh__":
+            if callable(self._on_refresh):
+                self._on_refresh(self._provider_id, self)
+
+    def on_input_changed(self, event):
+        """Filter models live and update provider match counts."""
+        if event.input.id != "mdl-filter":
+            return
+        self._filter = str(event.value or "")
+        self._paint_providers()
+        self._paint_models()
+
+    def on_input_submitted(self, event):
+        """Enter in the filter picks the typed-id row or the highlighted model."""
+        if event.input.id != "mdl-filter" or not self._visible_rows:
+            return
+        event.stop()
+        first = self._visible_rows[0]
+        if first.get("probe"):
+            self._pick_visible(first)
+            return
+        table = self.query_one("#mdl-models", DataTable)
+        index = min(max(table.cursor_row, 0), len(self._visible_rows) - 1)
+        self._pick_visible(self._visible_rows[index])
+
+    def on_data_table_row_selected(self, event):
+        """Enter or click on a model row."""
+        row_id = str(event.row_key.value)
+        row = next((item for item in self._visible_rows if item.get("id") == row_id), None)
+        if row is not None:
+            self._pick_visible(row)
+
+    def _filter_is_editing(self):
+        """True when the filter has text, so Left/Right should move the caret."""
+        try:
+            focused = self.focused
+            filt = self.query_one("#mdl-filter", NeoInput)
+        except Exception:
+            return False
+        return focused is filt and bool(str(filt.value or ""))
+
+    def action_pane_left(self):
+        """Move focus to the provider list, unless the filter caret is moving."""
+        if self._filter_is_editing():
+            return
+        self.query_one("#mdl-providers", OptionList).focus()
+
+    def action_pane_right(self):
+        """Move focus to the model table, unless the filter caret is moving."""
+        if self._filter_is_editing():
+            return
+        self.query_one("#mdl-models", DataTable).focus()
+
+    def action_pane_toggle(self):
+        """Tab switches between the provider list and the model table."""
+        focused = self.focused
+        if isinstance(focused, DataTable):
+            self.query_one("#mdl-providers", OptionList).focus()
+        else:
+            self.query_one("#mdl-models", DataTable).focus()
+
+    def on_key(self, event):
+        """Down from the filter enters the table; Up at row 0 returns to the filter."""
+        focused = self.focused
+        if event.key == "down" and isinstance(focused, Input):
+            event.stop()
+            self.query_one("#mdl-models", DataTable).focus()
+        elif event.key == "up" and isinstance(focused, DataTable):
+            if focused.cursor_row == 0:
+                event.stop()
+                self.query_one("#mdl-filter", NeoInput).focus()
+
+    def on_button_pressed(self, event):
+        """Close the picker."""
+        if event.button.id == "mdl-close":
             self.dismiss(None)
 
 
