@@ -366,7 +366,7 @@ def create_scratch_sandbox():
 def _checkpoint_store_path():
     """Return the Studio checkpoint ledger under the Hotfix home.
 
-    The ledger is not inside the workspace, so a snapshot of the user's repo
+    The ledger is not inside the workspace, so a record of the user's repo
     does not record the IDE's own timeline.
     """
     from hotfix_harness.config import hotfix_home

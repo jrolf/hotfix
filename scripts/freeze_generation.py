@@ -7,11 +7,13 @@ This script copies the generation's ``packages`` tree (``src``, ``tests``, and
 eval harness (``sage-bench``) builds every scored cell from those folders, so a cell
 means the same bytes on every machine.
 
-Two sources::
+Three sources::
 
     python3 scripts/freeze_generation.py hfx-v7b --ref develop
     python3 scripts/freeze_generation.py hfx-v7a --from-folder ~/.hotfix/versions/hotfix-v7a \
         --note "Certified 0.13.0 build behind the historical hfx-v7a cells"
+    python3 scripts/freeze_generation.py hfx-v8d --from-packages /path/to/staging \
+        --note "V8D adaptive spine, built beside V8B"
 
 A ThoughtFlow Coder generation has its own mode (``--tfc-from <project tree>``, id ``tfc-*``)
 because the layout and hash target (``tfc/``) differ; see ``freeze_tfc``.
@@ -19,8 +21,12 @@ because the layout and hash target (``tfc/``) differ; see ``freeze_tfc``.
 ``--ref`` runs ``git archive`` of ``packages`` at a tag, commit, or short-lived feature branch. ``--from-folder``
 takes a forged side-by-side build (``src/`` and ``tests/`` laid out as ``version_forge``
 writes them) and maps it back into the ``packages/`` layout; use it for a build that no
-single commit describes. Re-freezing over an existing folder needs ``--force`` and keeps the
-fields a person curated in the old ``GENERATION.json`` (label, signature events, eval settings).
+single commit describes. ``--from-packages`` takes a staging tree that already has the
+``packages/`` layout (or is itself that ``packages/`` directory) and copies ``src``,
+``tests``, and ``pyproject.toml`` for the harness, coder, and studio. Use it when the
+generation was built beside the shared harness and is not yet a commit. Re-freezing over
+an existing folder needs ``--force`` and keeps the fields a person curated in the old
+``GENERATION.json`` (label, signature events, eval settings).
 
 The script refuses any tree containing an absolute home path or a secret-shaped file, so a
 frozen folder can be committed to the public repository as it stands.
@@ -105,6 +111,25 @@ def _stage_from_ref(ref, staging):
     return commit
 
 
+def _stage_from_packages(packages_root, staging):
+    """Copy a ``packages/`` staging tree into ``staging/packages``.
+
+    ``packages_root`` may be the ``packages`` directory itself, or a parent folder
+    that contains ``packages/``. This is the freeze path for a generation that was
+    built beside the shared harness and is not yet a git commit.
+    """
+    packages_root = Path(packages_root).expanduser().resolve()
+    if (packages_root / "packages" / "hotfix-harness").is_dir():
+        packages_root = packages_root / "packages"
+    if not (packages_root / "hotfix-harness").is_dir():
+        raise SystemExit("%s has no hotfix-harness package; is it a packages staging tree?" % packages_root)
+    out = staging / "packages"
+    for name in PACKAGES:
+        package_dir = packages_root / name
+        if package_dir.is_dir():
+            _copy_package(package_dir, out / name)
+
+
 def _stage_from_folder(folder, staging):
     """Map a forged build folder (``src/``, ``tests/``) into ``staging/packages``."""
     folder = Path(folder).expanduser().resolve()
@@ -160,6 +185,7 @@ def freeze(
     generation_id,
     ref=None,
     from_folder=None,
+    from_packages=None,
     note="",
     dirty=False,
     force=False,
@@ -169,17 +195,18 @@ def freeze(
     fallback_events=None,
     eval_settings=None,
 ):
-    """Write ``generations/<generation_id>`` from a git ref or a forged folder; return its doc.
+    """Write ``generations/<generation_id>`` from a git ref, a forged folder, or a packages staging tree; return its doc.
 
-    Exactly one of ``ref`` and ``from_folder`` must be given. Curated fields (``label``,
+    Exactly one of ``ref``, ``from_folder``, and ``from_packages`` must be given. Curated fields (``label``,
     ``signature_events``, ``fallback_events``, ``eval_settings``) come from the arguments when
     given, otherwise survive from the old document; everything computed (version, identity,
     hash, source) is rewritten from the new bytes. ``signature_events`` are event-type names
     a healthy trial of this generation must contain; ``fallback_events`` are names that must
     be absent from a healthy trial (the generation fell back to an older behavior).
     """
-    if bool(ref) == bool(from_folder):
-        raise SystemExit("Give exactly one of --ref and --from-folder.")
+    sources = [bool(ref), bool(from_folder), bool(from_packages)]
+    if sources.count(True) != 1:
+        raise SystemExit("Give exactly one of --ref, --from-folder, and --from-packages.")
     out_root = Path(out_root) if out_root else REPO / "generations"
     dest = out_root / generation_id
     if dest.exists() and not force:
@@ -191,6 +218,8 @@ def freeze(
         commit = ""
         if ref:
             commit = _stage_from_ref(ref, staging)
+        elif from_packages:
+            _stage_from_packages(from_packages, staging)
         else:
             _stage_from_folder(from_folder, staging)
 
@@ -315,6 +344,7 @@ def main(argv=None):
     parser.add_argument("generation_id", help="for example hfx-v7b")
     parser.add_argument("--ref", help="git branch, tag, or commit to freeze")
     parser.add_argument("--from-folder", help="a forged side-by-side build folder to freeze")
+    parser.add_argument("--from-packages", help="a packages/ staging tree, or a folder that contains packages/")
     parser.add_argument("--note", default="", help="provenance sentence recorded in GENERATION.json")
     parser.add_argument("--dirty", action="store_true", help="the source tree had uncommitted changes")
     parser.add_argument("--force", action="store_true", help="replace an existing folder")
@@ -334,6 +364,7 @@ def main(argv=None):
         args.generation_id,
         ref=args.ref,
         from_folder=args.from_folder,
+        from_packages=args.from_packages,
         note=args.note,
         dirty=args.dirty,
         force=args.force,

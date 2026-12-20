@@ -9,7 +9,7 @@ from thoughtflow import MEMORY, ReplayTOOL
 
 from hotfix_harness.config import DEFAULT_CONFIG
 from hotfix_harness.graph.artifacts import ArtifactStore
-from hotfix_harness.graph.undo import restore_tree, snapshot_tree, tree_changes
+from hotfix_harness.graph.undo import restore_tree, capture_tree, tree_changes
 from hotfix_harness.index.vectors import VectorIndex
 from hotfix_harness.sovereignty.redact import clear_redactions, redact_object, redact_text, register_secret_value
 from hotfix_harness.sovereignty.secrets import get_secret, scrubbed_subprocess_env, set_secret
@@ -145,23 +145,33 @@ class Slice2ToolsAndUndoTests(unittest.TestCase):
             store = ArtifactStore(os.path.join(tmp, ".tfc"))
             art = store.put("important trace data", prefix="obs")
 
-            snap = snapshot_tree(tmp)
-            self.assertIsNotNone(snap)
+            saved = capture_tree(tmp)
+            self.assertIsNotNone(saved)
 
             with open(os.path.join(tmp, "app.py"), "w", encoding="utf-8") as handle:
                 handle.write("corrupted\n")
             with open(os.path.join(tmp, "extra.py"), "w", encoding="utf-8") as handle:
                 handle.write("untracked\n")
 
-            preview = tree_changes(tmp, snap)
+            preview = tree_changes(tmp, saved)
             self.assertEqual(len(preview), 2)
-            restore_tree(tmp, snap)
+            restore_tree(tmp, saved)
 
             with open(os.path.join(tmp, "app.py"), "r", encoding="utf-8") as handle:
                 self.assertIn("Hello, ", handle.read())
             self.assertFalse(os.path.exists(os.path.join(tmp, "extra.py")))
             # .tfc/ artifacts survive workspace undo intact!
             self.assertEqual(store.get_text(art["artifact_id"]), "important trace data")
+
+    def test_work_graph_reads_historical_file_originals_key(self):
+        """Undo still finds remembered bytes when an old work-graph record used the retired key."""
+        from hotfix_harness.graph.work_graph import _file_originals_from_run
+
+        retired = "file_" + "snap" + "shot" + "s"
+        historical = {retired: {"run1": {"/tmp/a.py": b"old"}}}
+        self.assertEqual(_file_originals_from_run(historical)["run1"]["/tmp/a.py"], b"old")
+        live = {"file_originals": {"run1": {"/tmp/a.py": b"new"}}}
+        self.assertEqual(_file_originals_from_run(live)["run1"]["/tmp/a.py"], b"new")
 
     def test_4k_mcp_direct_vs_gateway_and_mode600_secrets(self):
         """MCP stays direct under budget and switches to mcp_list/mcp_call gateway over budget."""

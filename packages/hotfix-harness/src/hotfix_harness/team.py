@@ -11,7 +11,7 @@ Core operations:
     workspace model-serving policy safety.
   - ``apply_team_to_runtime_config(base_config, team_config)`` projects runtime and per-role
     model/token/reasoning settings into the standard ``config`` dict consumed by ``llm_factory``.
-  - ``export_team_config(...)`` materializes a complete standalone snapshot or a minimal
+  - ``export_team_config(...)`` materializes a complete standalone record or a minimal
     ``delta`` over ``builtin:default`` with literal secrets scrubbed to ``${ENV_VAR}``.
   - ``diff_team_configs(team_a, team_b)`` computes a deterministic structural diff between two
     team versions.
@@ -486,7 +486,7 @@ def export_team_config(cwd=None, home_dir=None, trusted=False, team_config=None,
         current = copy.deepcopy(team_config)
     else:
         current = resolve_team_config(cwd=cwd, trusted=trusted)
-        # Overlay active disk extensions into the exported snapshot.
+        # Overlay active disk extensions into the exported record.
         reg = AgentRegistry(cwd=cwd, home_dir=home_dir, trusted=trusted, bare=False)
         for spec in reg.list_specs(include_dormant=True):
             if spec.get("scope") != "builtin":

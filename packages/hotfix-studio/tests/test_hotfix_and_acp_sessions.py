@@ -33,12 +33,12 @@ def _make_repo(tmp):
 def _wait_settled(hub, before_count, timeout=45.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        snap = hub.snapshot()
-        settled = [m for m in snap["messages"] if m["role"] == "assistant" and not m.get("live")]
-        if len(settled) > before_count and not snap["running"]:
-            return settled[-1], snap
+        saved = hub.record()
+        settled = [m for m in saved["messages"] if m["role"] == "assistant" and not m.get("live")]
+        if len(settled) > before_count and not saved["running"]:
+            return settled[-1], saved
         time.sleep(0.05)
-    raise AssertionError("Turn did not settle: %r" % hub.snapshot())
+    raise AssertionError("Turn did not settle: %r" % hub.record())
 
 
 @unittest.skipUnless(SCRIPTED.is_file(), "hotfix-harness scripted RPC fixture missing")
@@ -72,9 +72,9 @@ class HotfixDriverTests(unittest.TestCase):
 
     def test_scripted_hotfix_roundtrip(self):
         self.hub.start(workspace_dir=self.ws, harness_id="hotfix", endpoint_id="openrouter", model_id="test/model", mode="agent")
-        before = len(self.hub.snapshot()["messages"])
+        before = len(self.hub.record()["messages"])
         self.hub.send("What does calc.py do?")
-        msg, _snap = _wait_settled(self.hub, before)
+        msg, _saved = _wait_settled(self.hub, before)
         self.assertIn("add(a, b)", msg["text"])
         events = [e for e in self.bus.recent(200) if e["type"] == "session_harness"]
         self.assertTrue(any((e["data"].get("event") or {}).get("type", "").startswith(("hotfix_", "tfc_")) for e in events) or True)
@@ -128,9 +128,9 @@ class AcpDriverTests(unittest.TestCase):
         before = 0
         self.hub.send("hello")
         _wait_settled(self.hub, before)
-        before = len([m for m in self.hub.snapshot()["messages"] if m["role"] == "assistant"])
+        before = len([m for m in self.hub.record()["messages"] if m["role"] == "assistant"])
         self.hub.send("hello again")
-        msg, _snap = _wait_settled(self.hub, before)
+        msg, _saved = _wait_settled(self.hub, before)
         self.assertIn("remember", msg["text"].lower())
 
 

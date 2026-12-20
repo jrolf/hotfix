@@ -6,4 +6,4 @@ The archives are not tracked in git. `scripts/release.py` builds them for every 
 
 At runtime `hotfix_harness.generations.ensure_generation_folder` unpacks a bundle into `~/.hotfix/versions/hotfix-<generation>` the first time someone pins or switches to that generation, and again after an upgrade ships a newer bundle. The folder is only a cache: deleting it is safe, and the next use rebuilds it.
 
-A development checkout normally has no bundles here. Generations then come from folders built with `hotfix generation forge <hfx-id>`.
+A development checkout normally has no bundles here. Generations then come from folders built with `hotfix generation forge <hfx-id>`. The governing rule for generation identity, folders, and Hotfix Coder switching is [`docs/HARNESS_VERSIONING.md`](../../../../../docs/HARNESS_VERSIONING.md).

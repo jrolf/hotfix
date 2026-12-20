@@ -176,7 +176,7 @@ class TestV5cSlice3ShellAndTurnEconomy(unittest.TestCase):
                 "cwd": ws,
                 "scratch_root": scratch,
                 "mutated_paths": [],
-                "file_snapshots": {},
+                "file_originals": {},
                 "config": cfg,
             }
             bash_tool = make_bash_scoped_tool(ctx)

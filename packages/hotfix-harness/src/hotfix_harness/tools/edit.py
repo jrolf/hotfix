@@ -334,7 +334,7 @@ def apply_edits_to_file(
     path,
     edits,
     allowed_paths=None,
-    file_snapshots=None,
+    file_originals=None,
     run_key="default",
     oldText=None,
     newText=None,
@@ -415,8 +415,8 @@ def apply_edits_to_file(
     if updated == content:
         raise ToolError("No changes made.")
 
-    if isinstance(file_snapshots, dict) and not is_scratch_rel_label(rel_path):
-        remember_file(file_snapshots, run_key, abs_path)
+    if isinstance(file_originals, dict) and not is_scratch_rel_label(rel_path):
+        remember_file(file_originals, run_key, abs_path)
 
     final_text = bom + _restore_line_endings(updated, ending)
     _write_atomic_preserve_mode(abs_path, final_text)
@@ -452,7 +452,7 @@ def make_edit_tool(runtime_ctx):
                 path=path,
                 edits=edits,
                 allowed_paths=runtime_ctx.get("allowed_paths"),
-                file_snapshots=runtime_ctx.get("file_snapshots"),
+                file_originals=runtime_ctx.get("file_originals"),
                 run_key=runtime_ctx.get("run_id") or "default",
                 oldText=oldText,
                 newText=newText,

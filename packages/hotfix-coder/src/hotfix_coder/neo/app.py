@@ -93,7 +93,7 @@ class NeoDemoApp(App):
         self._active_prose = None
         self._lanes = {}
         self._turn_lanes = []
-        self._turn_snapshots = {}
+        self._turn_states = {}
         self._demo = {
             "workspace": "hotfix-harness",
             "branch": "main",
@@ -291,7 +291,7 @@ class NeoDemoApp(App):
             self.notify("Steering the current turn", timeout=2.0)
             return
         self._turn_id += 1
-        self._turn_snapshots[self._turn_id] = {
+        self._turn_states[self._turn_id] = {
             "changes": list(self._demo["changes"]),
             "session_cost": self._demo["session_cost"],
             "context_used": self._demo["context_used"],
@@ -521,19 +521,19 @@ class NeoDemoApp(App):
         self.copy_text_with_toast("\n\n".join(parts) or "(no prose)", "Reply copied")
 
     def undo_turn(self, turn_id):
-        """Remove widgets from ``turn_id`` and restore the pre-turn snapshot."""
+        """Remove widgets from ``turn_id`` and restore the pre-turn record."""
         if self._demo["running"]:
             self.notify("Stop the active turn before undoing.", timeout=2.0)
             return
         for widget in list(self.query_one("#neo-stage", VerticalScroll).children):
             if getattr(widget, "turn_id", None) == turn_id:
                 widget.remove()
-        snap = self._turn_snapshots.pop(turn_id, None)
-        if snap is not None:
-            self._demo["changes"] = list(snap["changes"])
-            self._demo["session_cost"] = snap["session_cost"]
-            self._demo["context_used"] = snap["context_used"]
-            self._demo["cost_history"] = list(snap["cost_history"])
+        saved = self._turn_states.pop(turn_id, None)
+        if saved is not None:
+            self._demo["changes"] = list(saved["changes"])
+            self._demo["session_cost"] = saved["session_cost"]
+            self._demo["context_used"] = saved["context_used"]
+            self._demo["cost_history"] = list(saved["cost_history"])
         self._refresh_rail()
         self.notify("Turn undone", timeout=2.0)
 

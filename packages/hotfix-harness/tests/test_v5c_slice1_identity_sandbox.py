@@ -75,7 +75,7 @@ class TestV5cSlice1IdentityAndSandbox(unittest.TestCase):
             h1 = compute_source_tree_hash(forged_pkg)
             self.assertEqual(h1, manifest["source_hash"])
 
-            # Mutate one file inside the forged snapshot and verify the hash changes immediately.
+            # Mutate one file inside the forged record and verify the hash changes immediately.
             init_py = os.path.join(forged_pkg, "__init__.py")
             with open(init_py, "a", encoding="utf-8") as handle:
                 handle.write("\n# mid-run mutation check\n")
@@ -102,7 +102,7 @@ class TestV5cSlice1IdentityAndSandbox(unittest.TestCase):
                 "scratch_root": scratch,
                 "allowed_paths": ["src/**"],
                 "mutated_paths": [],
-                "file_snapshots": {},
+                "file_originals": {},
                 "config": cfg,
             }
             w_tool = make_write_tool(ctx)

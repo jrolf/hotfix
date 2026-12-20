@@ -1478,7 +1478,7 @@ class SessionHub:
                 self.driver = None
             driver.close()
             raise
-        return self.snapshot()
+        return self.record()
 
     def ensure(self, workspace_dir, harness_id, endpoint_id, model_id, mode=None):
         """Start a session unless one already matches this workspace, harness, and model."""
@@ -1490,7 +1490,7 @@ class SessionHub:
         }
         current = {key: self.config.get(key) for key in wanted}
         if self.driver is not None and current == wanted:
-            return self.snapshot()
+            return self.record()
         return self.start(mode=mode, **wanted)
 
     def _require(self):
@@ -1565,12 +1565,12 @@ class SessionHub:
     def load_session(self, session_id):
         """Resume a saved harness session."""
         self._require().load_session(session_id)
-        return self.snapshot()
+        return self.record()
 
     def new_session(self):
         """Start a fresh conversation inside the same harness process."""
         self._require().new_session()
-        return self.snapshot()
+        return self.record()
 
     def close(self, reason="closed"):
         """Stop the harness process, if any."""
@@ -1584,7 +1584,7 @@ class SessionHub:
                 pass
             self._bus.publish("session_closed", {"reason": reason})
 
-    def snapshot(self):
+    def record(self):
         """Return everything the UI needs to render the chat after a reload."""
         with self._lock:
             messages = list(self.messages)

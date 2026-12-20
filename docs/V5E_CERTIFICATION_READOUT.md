@@ -67,7 +67,7 @@ Docker pre-edit token share moved the wrong direction, from V5d's 19.1% to 27.4%
 
 ## Earlier checks, before the 50
 
-Unit tests `tests/test_v5e_corrections.py`, the V5d seam tests, and the V5c routing and identity tests passed against the V5e tree before the forge snapshot. The scripted scout fixture is that unit module. A hotfix-coder TUI playtest was not added on this tree.
+Unit tests `tests/test_v5e_corrections.py`, the V5d seam tests, and the V5c routing and identity tests passed against the V5e tree before the forged build. The scripted scout fixture is that unit module. A hotfix-coder TUI playtest was not added on this tree.
 
 Preflight `sage_bcb_001` failed, as it has on every prior V5 cell. The four-task flip replay (`sage_swep_005`, `sage_bcb_013`, `sage_bcb_004`, `sage_swev_004`) scored 3/4. `sage_bcb_004` missed that replay at 3/6 after a warm repair and passed the full cell. One seed is not a stable estimate of that task.
 

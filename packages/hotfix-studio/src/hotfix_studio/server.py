@@ -201,7 +201,7 @@ def make_handler_class(ide_state):
                             "catalog": catalog.build_public_catalog(user_cfg=cfg, probe_local=True),
                             "tree": workspace_fs.list_file_tree(ws),
                             "git": workspace_fs.get_git_status(ws),
-                            "session": ide_state.sessions.snapshot(),
+                            "session": ide_state.sessions.record(),
                             "modes": public_mode_catalog(),
                             "terminal": ide_state.terminal.get_state(),
                             "arena": vault_bridge.load_arena_runs(),
@@ -210,7 +210,7 @@ def make_handler_class(ide_state):
                     )
                     return
                 if path == "/api/control-room":
-                    self._send_json(200, {"ok": True, "control_room": control_room.snapshot()})
+                    self._send_json(200, {"ok": True, "control_room": control_room.record()})
                     return
                 if path == "/api/catalog":
                     probe = (qs.get("probe", ["1"])[0] != "0")
@@ -237,7 +237,7 @@ def make_handler_class(ide_state):
                     self._send_json(200, {"ok": True, "git": workspace_fs.get_git_status(ide_state.workspace_dir)})
                     return
                 if path == "/api/session":
-                    self._send_json(200, {"ok": True, "session": ide_state.sessions.snapshot()})
+                    self._send_json(200, {"ok": True, "session": ide_state.sessions.record()})
                     return
                 if path == "/api/session/list":
                     self._send_json(200, {"ok": True, "sessions": ide_state.sessions.list_sessions()})
@@ -331,7 +331,7 @@ def make_handler_class(ide_state):
                             **res,
                             "tree": workspace_fs.list_file_tree(res["workspace_dir"]),
                             "git": workspace_fs.get_git_status(res["workspace_dir"]),
-                            "session": ide_state.sessions.snapshot(),
+                            "session": ide_state.sessions.record(),
                         },
                     )
                     return
@@ -461,14 +461,14 @@ def make_handler_class(ide_state):
                     if not scratch:
                         raise ValueError("Unknown arena slot.")
                     hub = ide_state.sessions.arena_hub(body.get("slot_id"))
-                    snap = hub.start(
+                    saved = hub.start(
                         workspace_dir=scratch["path"],
                         harness_id=body.get("harness_id") or "hotfix",
                         endpoint_id=body.get("endpoint_id") or "openrouter",
                         model_id=body.get("model_id") or "",
                         mode=body.get("mode") or "agent",
                     )
-                    self._send_json(200, {"ok": True, "session": snap})
+                    self._send_json(200, {"ok": True, "session": saved})
                     return
 
                 if path == "/api/arena/session/send":
@@ -478,7 +478,7 @@ def make_handler_class(ide_state):
                     return
 
                 if path == "/api/session/start":
-                    snap = ide_state.sessions.start(
+                    saved = ide_state.sessions.start(
                         workspace_dir=ws,
                         harness_id=str(body.get("harness_id") or "hotfix"),
                         endpoint_id=str(body.get("endpoint_id") or "openrouter"),
@@ -486,7 +486,7 @@ def make_handler_class(ide_state):
                         mode=body.get("mode") or None,
                         resume_session_id=body.get("session_id") or None,
                     )
-                    self._send_json(200, {"ok": True, "session": snap})
+                    self._send_json(200, {"ok": True, "session": saved})
                     return
 
                 if path == "/api/session/send":
@@ -514,8 +514,8 @@ def make_handler_class(ide_state):
                     return
 
                 if path == "/api/session/load":
-                    snap = ide_state.sessions.load_session(str(body.get("session_id") or ""))
-                    self._send_json(200, {"ok": True, "session": snap})
+                    saved = ide_state.sessions.load_session(str(body.get("session_id") or ""))
+                    self._send_json(200, {"ok": True, "session": saved})
                     return
 
                 if path == "/api/session/new":
@@ -524,7 +524,7 @@ def make_handler_class(ide_state):
 
                 if path == "/api/session/close":
                     ide_state.sessions.close()
-                    self._send_json(200, {"ok": True, "session": ide_state.sessions.snapshot()})
+                    self._send_json(200, {"ok": True, "session": ide_state.sessions.record()})
                     return
 
                 if path == "/api/terminal/run":
@@ -695,7 +695,7 @@ def doctor_report(workspace_dir="."):
     except OSError as exc:
         lines.append("[FAIL] Cannot bind 127.0.0.1 (%s)." % exc)
         ok = False
-    room = control_room.snapshot()
+    room = control_room.record()
     mlx = room.get("mlx_local") or {}
     if mlx.get("reachable"):
         lines.append("[OK] Local MLX on port %s (%s)." % (mlx.get("port"), mlx.get("model") or "no model name"))

@@ -289,10 +289,10 @@ def seed_provider(home, provider, base_url, model_id):
         handle.write("\n")
 
 
-def snapshot_tree(workspace):
+def capture_tree(workspace):
     """Return ``{relative path: sha256}`` for the workspace, skipping VCS and caches.
 
-    The fact sheet diffs two snapshots to see which files the session actually
+    The fact sheet diffs two records to see which files the session actually
     changed. ``.git`` and the project meta dirs are left out so a harness
     bookkeeping write is not reported as the person's work.
     """
@@ -315,7 +315,7 @@ def snapshot_tree(workspace):
 
 
 def changed_paths(before, after):
-    """Return workspace paths whose bytes differ between two snapshots."""
+    """Return workspace paths whose bytes differ between two records."""
     changed = []
     for rel, digest in after.items():
         if before.get(rel) != digest:

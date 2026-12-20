@@ -71,9 +71,9 @@ def make_write_tool(runtime_ctx):
             )
 
             if not is_scratch_rel_label(rel_path):
-                snapshots = runtime_ctx.get("file_snapshots")
-                if isinstance(snapshots, dict):
-                    remember_file(snapshots, runtime_ctx.get("run_id") or "default", abs_path)
+                records = runtime_ctx.get("file_originals")
+                if isinstance(records, dict):
+                    remember_file(records, runtime_ctx.get("run_id") or "default", abs_path)
 
             _atomic_write(abs_path, content)
             if not is_scratch_rel_label(rel_path):

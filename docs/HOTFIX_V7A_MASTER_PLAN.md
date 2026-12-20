@@ -1,6 +1,6 @@
 # Hotfix V7a (`HFX-V7A` / `hfx-v7a`) Master Plan: Rebase Onto V5e and Make Hotfix Coder Just Work
 
-Status: active engineering master plan (2026-12-10, revision 2 after a critical pass). Base: the frozen `hotfix-v5e` harness snapshot (`0.11.0`, the last V5 variant) plus the current `hotfix-coder` IDE tree. **Version 6 (`V6a`, `0.10.0`) is abandoned and skipped in its entirety.** Target: **`HFX-V7A`** (slug `hfx-v7a`, `hotfix-harness` `0.12.0`), the default harness in Hotfix Coder and the line all future iteration builds on. V5 execution physics still bind: [HOTFIX_V5C_MASTER_PLAN.md](HOTFIX_V5C_MASTER_PLAN.md), [HOTFIX_V5D_MASTER_PLAN.md](HOTFIX_V5D_MASTER_PLAN.md), [HOTFIX_V5E_MASTER_PLAN.md](HOTFIX_V5E_MASTER_PLAN.md), and [SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md](SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md).
+Status: active engineering master plan (2026-12-10, revision 2 after a critical pass). Base: the frozen `hotfix-v5e` harness folder (`0.11.0`, the last V5 variant) plus the current `hotfix-coder` IDE tree. **Version 6 (`V6a`, `0.10.0`) is abandoned and skipped in its entirety.** Target: **`HFX-V7A`** (slug `hfx-v7a`, `hotfix-harness` `0.12.0`), the default harness in Hotfix Coder and the line all future iteration builds on. V5 execution physics still bind: [HOTFIX_V5C_MASTER_PLAN.md](HOTFIX_V5C_MASTER_PLAN.md), [HOTFIX_V5D_MASTER_PLAN.md](HOTFIX_V5D_MASTER_PLAN.md), [HOTFIX_V5E_MASTER_PLAN.md](HOTFIX_V5E_MASTER_PLAN.md), and [SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md](SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md).
 
 ## 1. Mandate
 
@@ -33,11 +33,11 @@ Function and file names below refer to the V5e base plus the coder tree. Line nu
 
 ### 3.1 Preserve Work, Rebase, and Establish Identity (F1, F2, F3)
 
-**Preserve first.** The V5e source currently exists only as a frozen snapshot in a cache directory that is excluded from sync, and nothing after V5c is committed (the V5d, V5e, V6a, and coder IDE work are all uncommitted on branch `v6a`). Before any file is restored:
+**Preserve first.** The V5e source currently exists only as a frozen folder in a cache directory that is excluded from sync, and nothing after V5c is committed (the V5d, V5e, V6a, and coder IDE work are all uncommitted on branch `v6a`). Before any file is restored:
 
 1. Commit the current working tree on `v6a` as an archive commit, after confirming the staged set contains no `.env` files, keys, caches, or machine-specific paths. This is the only record of V6a and of the coder IDE work.
 2. Create branch `v7a` from that commit.
-3. Replace `packages/hotfix-harness/src/hotfix_harness/` and `packages/hotfix-harness/tests/` with the `hotfix-v5e` snapshot contents and commit that as the V5e import, so V5e is finally in git history.
+3. Replace `packages/hotfix-harness/src/hotfix_harness/` and `packages/hotfix-harness/tests/` with the `hotfix-v5e` frozen-folder contents and commit that as the V5e import, so V5e is finally in git history.
 
 **Rebase.** The current coder imports and starts cleanly against the raw V5e harness (verified), so the rebase needs only three small coder-integration seams re-applied on top of V5e: `coder_package_root()` and the `@coder/` read alias in `tools/common.py`; coder bundling plus `last_activation_previous` and `revert_to_previous` in `ext/version_forge.py`; and `@coder/` reporting in `tools/introspect.py`. `roles/beats.py`, `tests/test_v6a_decisions.py`, and the `phased_edit.json` playtest scenario do not come forward. The gate for this step is the V5e test suite passing unchanged.
 
@@ -106,7 +106,7 @@ Define "add_and_verify_mcp_server", given [server_name, spec, scope, manager, co
 ### 3.5 Version Forge Integrity (F8)
 
 - **Scoped write lease.** `resolve_workspace_path` accepts `@forge/<version>/...`, mapping to that forged build's directory, and permits leased `edit`, `write`, and test commands there from any working directory, only while that build is inactive. `@self/`, `@coder/`, the constitutional frozen paths, each build's `manifest.json`, and every file at the root of the Hotfix home stay write-protected. Depth-0 `read_slice` can read `@forge/` too.
-- **Zero-diff guard.** `list_forged_versions` and the `test` result include `changed_files_count`. The `manage_harness_version` tool refuses `test` and `activate` on a fork with zero changed files, with the message "this fork has no changes since its baseline; edit it under `@forge/<version>/` first". The guard lives in the agent-facing tool, not in `activate_harness_version` itself, so frozen eval snapshots and existing forge tests are unaffected.
+- **Zero-diff guard.** `list_forged_versions` and the `test` result include `changed_files_count`. The `manage_harness_version` tool refuses `test` and `activate` on a fork with zero changed files, with the message "this fork has no changes since its baseline; edit it under `@forge/<version>/` first". The guard lives in the agent-facing tool, not in `activate_harness_version` itself, so frozen eval builds and existing forge tests are unaffected.
 - **Self-reading.** `repo_outline` and `repo_map` accept `@self/` and `@coder/`, and `repo_outline` on a file path outlines that file rather than its parent directory.
 
 ### 3.6 Workspace and Transcript Fidelity (F9, F10)
@@ -153,5 +153,5 @@ Cut during the critical pass because no session witnessed the need, or because a
 - Mounting custom tools at Depth 0: direct `mcp_call` removes the motive.
 - Per-server MCP startup timeouts, header scrubbing in imported MCP configs, and OAuth detection by host list: not witnessed. Header scrubbing is the first to revisit if imported configs with literal bearer tokens appear.
 - A dotfile denylist across every file tool: only the home-directory outline exposed names.
-- A `hfx-v7a` adapter in `sage-bench` and retirement of the `hfx-v6a` adapter: belongs with the first planned V7a evaluation cell and its frozen snapshot.
+- A `hfx-v7a` adapter in `sage-bench` and retirement of the `hfx-v6a` adapter: belongs with the first planned V7a evaluation cell and its frozen folder.
 - New specialist roles, planner layers, or changes to V5 fast-path lanes, leases, handoffs, or the verification ladder.

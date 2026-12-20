@@ -793,7 +793,7 @@ def execute_specialist_loop(
 
     mutated_paths = []
     contracts_written = []
-    file_snapshots = {}
+    file_originals = {}
     resolved_model_id = (model_spec or {}).get("model")
 
     runtime_ctx = {
@@ -808,7 +808,7 @@ def execute_specialist_loop(
         "base_tree_hash": base_tree_hash,
         "mutated_paths": mutated_paths,
         "contracts_written": contracts_written,
-        "file_snapshots": file_snapshots,
+        "file_originals": file_originals,
         "model_id": resolved_model_id,
         "calibrator": calibrator,
         "cancel": cancel_event,
@@ -1054,7 +1054,7 @@ def execute_specialist_loop(
         "prose_reply": prose_reply,
         "mutated_paths": mutated_paths,
         "contracts_written": contracts_written,
-        "file_snapshots": file_snapshots,
+        "file_originals": file_originals,
         "stats": combined_stats,
         "telemetry_history": list(agent.telemetry_history),
         "tool_names": [t.name for t in tools],

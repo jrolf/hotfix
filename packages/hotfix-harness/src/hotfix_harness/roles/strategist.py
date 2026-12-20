@@ -58,7 +58,7 @@ from hotfix_harness.ext.capabilities import CapabilityManager, read_capabilities
 from hotfix_harness.ext.hooks import HookBus
 from hotfix_harness.ext.policy import PolicyEngine
 from hotfix_harness.graph.artifacts import ArtifactStore
-from hotfix_harness.graph.undo import diff_unified_since_tree, restore_tree, snapshot_tree, tree_changes
+from hotfix_harness.graph.undo import diff_unified_since_tree, restore_tree, capture_tree, tree_changes
 from hotfix_harness.graph.work_graph import WorkGraph
 from hotfix_harness.graph.worktree import WorktreeManager
 from hotfix_harness.index.symbols import extract_code_outline
@@ -259,8 +259,8 @@ def _collect_mutated_paths(cwd, explicit_paths, base_tree):
 
 
 def _run_readonly_check_cmd(cwd, argv_or_cmd, use_shell=False, timeout_s=30):
-    """Execute a verification command inside a non-mutating snapshot guard."""
-    snap = snapshot_tree(cwd)
+    """Execute a verification command inside a non-mutating record guard."""
+    saved = capture_tree(cwd)
     env = scrubbed_subprocess_env()
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONPATH"] = cwd + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
@@ -283,8 +283,8 @@ def _run_readonly_check_cmd(cwd, argv_or_cmd, use_shell=False, timeout_s=30):
         rc = 127
         combined = "Failed to execute check: %s" % exc
     finally:
-        if snap is not None and tree_changes(cwd, snap):
-            restore_tree(cwd, snap)
+        if saved is not None and tree_changes(cwd, saved):
+            restore_tree(cwd, saved)
     return rc, combined
 
 
@@ -1425,7 +1425,7 @@ def run_verify_repair_rounds(
         reason = outcome["reason"] or "verification failed"
         next_action = outcome["next_action"] or "Re-read the task and fix the behavior the check exposed."
 
-        pre_repair_tree = snapshot_tree(gateway.cwd) if gateway.cwd else None
+        pre_repair_tree = capture_tree(gateway.cwd) if gateway.cwd else None
         pre_passing_checks = int(t1.get("passing_checks") or 0)
         pre_t1_passed = bool(t1.get("passed"))
 
@@ -1506,7 +1506,7 @@ def run_verify_repair_rounds(
                 _merge(gateway.run_ephemeral_specialist(dbg_contract, **dbg_kwargs))
 
         # Repair rollback guard: never keep a repair that lowers passing acceptance checks
-        # or introduces a Tier-1 failure on top of a previously passing Tier-1 snapshot.
+        # or introduces a Tier-1 failure on top of a previously passing Tier-1 record.
         if repair_mode != "none" and pre_repair_tree:
             t1_post = _tier1()
             post_passing_checks = int(t1_post.get("passing_checks") or 0)
@@ -1572,7 +1572,7 @@ def run_verified_build_workflow(
     if build_contract["role"] not in ("builder", "debugger"):
         return gateway.dispatch_contracts([build_contract], parent_hop=0, parent_role="strategist")
 
-    base_tree = snapshot_tree(gateway.cwd)
+    base_tree = capture_tree(gateway.cwd)
     plan = plan_turn_stages(
         gateway.config,
         agent_registry=gateway.agent_registry,
@@ -1635,7 +1635,7 @@ def run_verified_multi_contract_workflow(
             repair_role=repair_role,
         )
 
-    base_tree = snapshot_tree(gateway.cwd)
+    base_tree = capture_tree(gateway.cwd)
     plan = plan_turn_stages(
         gateway.config,
         agent_registry=gateway.agent_registry,
@@ -2431,7 +2431,7 @@ class StrategistSession:
                 "vector_index": self.vector_index,
                 "mutated_paths": [],
                 "contracts_written": [],
-                "file_snapshots": {},
+                "file_originals": {},
                 "calibrator": self.calibrator,
                 "cancel": self.cancel_event,
                 "on_file_read": make_rule_injector(
@@ -3087,9 +3087,9 @@ class StrategistSession:
         def _connected_server_lookup():
             """Return the currently connected servers as ``{name: server record}``.
 
-            Built from the live manager on every call rather than snapshotted here,
+            Built from the live manager on every call rather than copied here,
             because MCP servers connect lazily in the background and ``manage_mcp`` can
-            add or reconnect one mid-conversation. A snapshot would hide both.
+            add or reconnect one mid-conversation. A record would hide both.
             """
             manager = getattr(self, "mcp_manager", None)
             if manager is None:
@@ -3811,7 +3811,7 @@ class StrategistSession:
         return res
 
     def introspect_extensions(self):
-        """Return a read-only JSON-serializable snapshot of all active V3 extensions and budgets."""
+        """Return a read-only JSON-serializable record of all active V3 extensions and budgets."""
         from hotfix_harness import __version__
         from hotfix_harness.prompt.rules import load_workspace_rules
         from hotfix_harness.prompt.skills import discover_extra_skills
@@ -4034,7 +4034,7 @@ class StrategistSession:
         llm, model_spec = self.llm_builder(role="strategist")
         if callable(getattr(type(llm), "bind_stage", None)):
             llm.bind_stage(deadline_monotonic=None, has_draft_fn=None, ceiling_policy=ceiling_policy_from_config(self.config))
-        turn_start_tree = snapshot_tree(self.cwd)
+        turn_start_tree = capture_tree(self.cwd)
         tools = self.build_strategist_tools()
         self._last_execution_route = "hop0_interactive"
         self._last_verifier_tier = "none"
@@ -4323,7 +4323,7 @@ class StrategistSession:
             config=self.config,
             env_info=env_for_route,
         )
-        turn_start_tree = snapshot_tree(self.cwd)
+        turn_start_tree = capture_tree(self.cwd)
         tools = self.build_strategist_tools()
 
         def _is_mem_suspended(mem):

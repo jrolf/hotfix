@@ -333,7 +333,7 @@ class StudioRPCServer:
 
         # ---------------- Layer 2 Studio Protocol v2 RPC Commands ----------------
         if kind == "get_work_graph":
-            self.respond(command, {"graph": self.session.work_graph.snapshot()})
+            self.respond(command, {"graph": self.session.work_graph.record()})
             return
 
         if kind == "list_harnesses":
@@ -434,8 +434,8 @@ class StudioRPCServer:
             return
 
         if kind == "get_extensions":
-            snapshot = self.session.introspect_extensions() if hasattr(self.session, "introspect_extensions") else {}
-            self.respond(command, snapshot)
+            record = self.session.introspect_extensions() if hasattr(self.session, "introspect_extensions") else {}
+            self.respond(command, record)
             return
 
         if kind == "approve_capability":

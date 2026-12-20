@@ -205,7 +205,7 @@ class ZeroDiffGuardTests(unittest.TestCase):
             "allowed_paths": ["@forge/0.12.9-zero/**"],
             "home_dir": self.home,
             "mutated_paths": [],
-            "file_snapshots": {},
+            "file_originals": {},
         }
         builder_tools = {tool.name: tool for tool in build_specialist_tools("builder", runtime_ctx)}
         written = builder_tools["write"].fn(
