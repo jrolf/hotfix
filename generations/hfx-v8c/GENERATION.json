@@ -1,0 +1,16 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "hfx-v8c",
+  "id": "hfx-v8c",
+  "label": "HFX-V8C",
+  "signature_events": [
+    "hotfix_adoption_metrics"
+  ],
+  "source": {
+    "kind": "folder",
+    "note": "Standalone folder copy of hfx-v7c with full YOLO liberation"
+  },
+  "source_hash": "a1dba5d7b8eb0e64057bde202f59da0faf3fa12112c7968e8d8df4d31a1b74a4",
+  "version": "0.15.0"
+}
