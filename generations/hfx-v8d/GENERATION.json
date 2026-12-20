@@ -1,0 +1,19 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "hfx-v8d",
+  "id": "hfx-v8d",
+  "label": "HFX-V8D",
+  "signature_events": [
+    "hotfix_v8d_adaptive_spine"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "V8D universal warm direct spine with friction-triggered escalation, built beside frozen hfx-v8b",
+    "ref": ""
+  },
+  "source_hash": "5cca8b9e3aedc79915afd3a763c4a1f5035bab96c3b469603e5ec22d67cd349b",
+  "version": "0.15.1"
+}
