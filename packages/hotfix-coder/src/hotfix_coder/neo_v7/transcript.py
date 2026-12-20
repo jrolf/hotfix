@@ -16,6 +16,7 @@ from textual.widgets.option_list import Option
 from hotfix_coder.neo_v7.i18n import mark, t
 from hotfix_coder.neo_v7.kit import NeoInput
 from hotfix_coder.neo_v7.markdown import NeoMarkdown
+from hotfix_coder.neo_v7.model import split_markdown_blocks
 from hotfix_coder.neo_v7.tokens import (
     GLYPHS,
     OUTER_PIPE_COLOR_KEY,
@@ -171,13 +172,20 @@ class ProseBlock(Vertical):
             yield Static("", classes="neo-time")
             with Horizontal(classes="neo-inline-actions"):
                 yield Button(t("Copy Msg"), classes="neo-inline-btn neo-copy-prose")
-        yield NeoMarkdown("", classes="neo-prose-md")
+        with Vertical(classes="neo-prose-blocks"):
+            yield NeoMarkdown("", classes="neo-prose-md")
+
+    def _markdown_blocks(self):
+        """Return this reply's Markdown widgets, streaming or finished."""
+        return list(self.query(NeoMarkdown))
 
     def on_mount(self):
         """Render any buffered markdown text on mount (without etching it)."""
         self._mounted = True
         if self._buffer:
-            self.query_one(NeoMarkdown).feed(self._buffer)
+            self._markdown_blocks()[0].feed(self._buffer)
+        if self._finished:
+            self.call_later(self._show_finished_blocks)
 
     def append_delta(self, delta):
         """Append streamed text to the Markdown widget and etch its newest cells."""
@@ -185,7 +193,7 @@ class ProseBlock(Vertical):
         self._buffer += chunk
         if not self._mounted or not chunk:
             return
-        md = self.query_one(NeoMarkdown)
+        md = self._markdown_blocks()[0]
         # ``feed`` only queues (the append runs on the event loop), so the tick below
         # still counts the cells already on screen: it fixes the watermark there, every
         # cell the append is about to mount renders at t = 0 (never white first), and
@@ -198,9 +206,39 @@ class ProseBlock(Vertical):
                 self._etch_timer = self.set_interval(STREAM_TICK_SECONDS, self._paint_etch)
 
     def finish(self):
-        """Stop the streaming rail (the etch settles on its own; nothing is remounted)."""
+        """Stop the streaming rail and show one Markdown widget per finished block.
+
+        Streaming stays one document so the etch can append in place. After the reply
+        is complete the settled text is split at Markdown block boundaries. Each block
+        is its own widget, built from the same source the model stores.
+        """
         self._finished = True
         self.remove_class("streaming")
+        self.clear_etch()
+        self.call_later(self._show_finished_blocks)
+        split = getattr(self.app, "split_finished_prose", None)
+        if callable(split):
+            split(getattr(self, "segment_id", ""), self._buffer)
+
+    async def _show_finished_blocks(self):
+        """Replace the streaming document with one settled Markdown widget per block."""
+        if not self._mounted or not self.is_attached:
+            return
+        blocks = split_markdown_blocks(self._buffer)
+        if len(blocks) <= 1:
+            return
+        host = self.query_one(".neo-prose-blocks")
+        current = self._markdown_blocks()
+        if len(current) == len(blocks):
+            return
+        # Wait out any append still in flight, then give the streaming widget the
+        # first block and mount the rest beside it.
+        md = current[0]
+        while md.feeding():
+            await md._drain_feed()
+        await md.update(blocks[0])
+        for block in blocks[1:]:
+            await host.mount(NeoMarkdown(block, classes="neo-prose-md"))
 
     def _etch_colors(self):
         """Return ``(background, primary, text)`` from the app, or None (motion off)."""
@@ -210,7 +248,11 @@ class ProseBlock(Vertical):
     def _paint_etch(self):
         """Advance the etch one tick; stop the timer once everything has settled."""
         colors = self._etch_colors()
-        md = self.query_one(NeoMarkdown)
+        blocks = self._markdown_blocks()
+        if not blocks:
+            self.clear_etch()
+            return
+        md = blocks[0]
         if colors is None or not md.etch_tick(colors):
             self.clear_etch()
 
@@ -220,7 +262,8 @@ class ProseBlock(Vertical):
             self._etch_timer.stop()
             self._etch_timer = None
         if self._mounted:
-            self.query_one(NeoMarkdown).clear_etch()
+            for md in self._markdown_blocks():
+                md.clear_etch()
 
     def plain_text(self):
         """Return the accumulated markdown prose."""
@@ -1347,7 +1390,8 @@ class ThoughtBlock(Vertical):
         still sits visually below the answer. It is only parsed while expanded.
         """
         yield _ThoughtHead("", classes="neo-thought-head neo-quiet")
-        yield NeoMarkdown("", classes="neo-thought-body collapsed")
+        with Vertical(classes="neo-thought-blocks collapsed"):
+            yield NeoMarkdown("", classes="neo-thought-body collapsed")
 
     def on_mount(self):
         """Paint the header and any buffered text."""
@@ -1371,7 +1415,7 @@ class ThoughtBlock(Vertical):
         if callable(note):
             note(getattr(self, "segment_id", ""), not self._collapsed)
         if self._mounted:
-            for body in self.query(".neo-thought-body"):
+            for body in self.query(".neo-thought-body, .neo-thought-blocks"):
                 if self._collapsed:
                     body.add_class("collapsed")
                 else:
@@ -1403,8 +1447,38 @@ class ThoughtBlock(Vertical):
         if self._collapsed or self._rendered == self._buffer:
             return
         self._rendered = self._buffer
-        for body in self.query(".neo-thought-body"):
-            body.update(self._buffer)
+        self._show_thought_blocks()
+
+    def _show_thought_blocks(self):
+        """Render the thought as one Markdown widget per block.
+
+        Thoughts stay Markdown. A collapsed thought does not parse its body. An
+        expanded thought mounts one ``NeoMarkdown`` per block, from the same split
+        the model uses.
+        """
+        blocks = split_markdown_blocks(self._buffer) or [self._buffer]
+        host = self.query_one(".neo-thought-blocks")
+        current = list(host.query(NeoMarkdown))
+        if not current:
+            return
+        self.call_later(self._mount_thought_blocks, blocks)
+
+    async def _mount_thought_blocks(self, blocks):
+        """Await the thought block widgets into place."""
+        if not self._mounted or not self.is_attached:
+            return
+        host = self.query_one(".neo-thought-blocks")
+        current = list(host.query(NeoMarkdown))
+        if not current:
+            return
+        await current[0].update(blocks[0] if blocks else "")
+        for extra in current[1:]:
+            await extra.remove()
+        for block in blocks[1:]:
+            widget = NeoMarkdown(block, classes="neo-thought-body")
+            if self._collapsed:
+                widget.add_class("collapsed")
+            await host.mount(widget)
 
 
 class PlanCard(Vertical):

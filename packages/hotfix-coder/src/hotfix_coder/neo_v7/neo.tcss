@@ -502,6 +502,12 @@ Screen.narrow.rail-slideover #neo-rail {
     padding: 0;
 }
 
+.neo-prose-blocks {
+    height: auto;
+    margin: 0;
+    padding: 0;
+}
+
 .neo-prose-md {
     height: auto;
     margin: 0;
@@ -678,6 +684,20 @@ Screen.narrow.rail-slideover #neo-rail {
 
 .neo-thought-body.collapsed {
     display: none;
+}
+
+.neo-thought-blocks {
+    height: auto;
+    margin: 0;
+    padding: 0;
+}
+
+.neo-thought-blocks.collapsed {
+    display: none;
+}
+
+.neo-thought-blocks .neo-thought-body {
+    padding: 0 2;
 }
 
 .neo-plan-card {

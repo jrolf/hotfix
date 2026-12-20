@@ -147,6 +147,85 @@ def user_text_for_segment(segments, segment_id):
     return str(segment.get("data", {}).get("text") or "")
 
 
+def split_markdown_blocks(text):
+    """Split Markdown into top-level block slices that join back to ``text``.
+
+    Uses the same ``gfm-like`` parser Textual's Markdown widget uses, so a fence,
+    list, table, or quote stays one block. Blank lines between blocks stay attached
+    to the block before them, so ``"".join(split_markdown_blocks(text)) == text``.
+    An empty or whitespace-only string returns no blocks.
+
+    Example: ``split_markdown_blocks("A\\n\\nB")`` is ``["A\\n\\n", "B"]``.
+    """
+    source = str(text or "")
+    if not source.strip():
+        return []
+    from markdown_it import MarkdownIt
+
+    parser = MarkdownIt("gfm-like")
+    lines = source.splitlines(keepends=True)
+    ranges = []
+    for token in parser.parse(source):
+        if token.level != 0 or token.map is None or token.nesting == -1:
+            continue
+        start, end = token.map
+        if ranges and start < ranges[-1][1]:
+            continue
+        ranges.append((start, end))
+    if not ranges:
+        return [source]
+    slices = []
+    cursor = 0
+    for index, (_start, end) in enumerate(ranges):
+        stop = end
+        if index + 1 < len(ranges):
+            # Keep the blank lines that sit between this block and the next.
+            stop = ranges[index + 1][0]
+        slices.append("".join(lines[cursor:stop]))
+        cursor = stop
+    if cursor < len(lines):
+        tail = "".join(lines[cursor:])
+        if slices:
+            slices[-1] += tail
+        else:
+            slices.append(tail)
+    if "".join(slices) != source:
+        return [source]
+    return slices
+
+
+def replace_segment_with_blocks(segments, segment_id, kind):
+    """Replace one prose or thought segment with one segment per Markdown block.
+
+    The first block keeps the original id so Copy Msg still finds the reply. Each
+    block stores the full reply in ``data["run"]`` and its own slice in ``data["text"]``.
+    Returns the new block segments, or an empty list when there is nothing to split.
+    """
+    segment = segment_by_id(segments, segment_id)
+    if segment is None:
+        return []
+    text = str(segment.get("data", {}).get("text") or "")
+    blocks = split_markdown_blocks(text)
+    if len(blocks) <= 1:
+        return [segment]
+    index = segments.index(segment)
+    turn = segment.get("turn")
+    expanded = segment.get("expanded", True)
+    built = []
+    for offset, block in enumerate(blocks):
+        if offset == 0:
+            piece = segment
+            piece["kind"] = kind
+        else:
+            piece = new_segment("%s.%d" % (segment_id, offset), turn, kind, expanded=expanded)
+        piece["data"] = dict(segment.get("data") or {})
+        piece["data"]["text"] = block
+        piece["data"]["run"] = text
+        built.append(piece)
+    segments[index:index + 1] = built
+    return built
+
+
 def reply_text_for_turn(segments, turn_id):
     """Return every prose chunk of ``turn_id``, joined in model order."""
     tid = int(turn_id or 0)
@@ -163,32 +242,56 @@ def reply_text_for_turn(segments, turn_id):
 
 
 def prose_text_for_segment(segments, segment_id):
-    """Return one prose segment's text, or ``""``."""
+    """Return the reply a prose Copy Msg should copy.
+
+    After a reply is split into blocks, the clicked card still names the first
+    block. ``data["run"]`` holds the whole reply so Copy Msg stays the full text.
+    """
     segment = segment_by_id(segments, segment_id)
     if segment is None or segment.get("kind") != "prose":
         return ""
+    run = segment.get("data", {}).get("run")
+    if run:
+        return str(run)
     return str(segment.get("data", {}).get("text") or "")
 
 
 def copy_chat_from_model(segments):
     """Format user and prose segments as the stage walk's Copy Chat text.
 
-    User cards become ``YOU (stamp):`` plus the message. Prose becomes ``AGENT:``
-    plus the stripped reply. Other kinds (thoughts, tools, notices) stay out, matching
-    the previous walk. Empty prose is skipped. Chunks are joined with a blank line.
+    User cards become ``YOU (stamp):`` plus the message. Consecutive prose blocks
+    of the same reply become one ``AGENT:`` section, so splitting a reply does not
+    change Copy Chat. Other kinds stay out. Empty prose is skipped.
     """
     chunks = []
+    prose_parts = []
+    prose_turn = None
+
+    def flush_prose():
+        text = "".join(prose_parts).strip()
+        if text:
+            chunks.append("AGENT:\n" + text)
+        prose_parts.clear()
+
     for segment in segments:
         kind = segment.get("kind")
         data = segment.get("data") or {}
+        if kind == "prose":
+            turn = int(segment.get("turn") or 0)
+            if prose_parts and turn != prose_turn:
+                flush_prose()
+            prose_turn = turn
+            prose_parts.append(str(data.get("text") or ""))
+            continue
+        if prose_parts:
+            flush_prose()
+            prose_turn = None
         if kind == "user":
             stamp = str(data.get("stamp") or "")
             text = str(data.get("text") or "")
             chunks.append("YOU (%s):\n%s" % (stamp, text))
-        elif kind == "prose":
-            text = str(data.get("text") or "").strip()
-            if text:
-                chunks.append("AGENT:\n" + text)
+    if prose_parts:
+        flush_prose()
     return "\n\n".join(chunks)
 
 

@@ -68,6 +68,7 @@ from hotfix_coder.neo_v7.model import (
     has_turn,
     prose_text_for_segment,
     quote_from_model,
+    replace_segment_with_blocks,
     reply_text_for_turn,
     segment_by_id,
     set_segment_expanded,
@@ -1565,6 +1566,30 @@ class NeoV7App(App):
     def note_segment_expanded(self, segment_id, expanded):
         """Record a fold or expand so a later rebuild can restore it."""
         set_segment_expanded(self._segments, segment_id, expanded)
+        if expanded:
+            self.split_finished_thought(segment_id)
+
+    def split_finished_prose(self, segment_id, text=None):
+        """Split a finished reply into one model segment per Markdown block."""
+        segment = segment_by_id(self._segments, segment_id)
+        if segment is None:
+            return
+        if text is not None:
+            segment["data"]["text"] = str(text)
+        replace_segment_with_blocks(self._segments, segment_id, "prose")
+
+    def split_finished_thought(self, segment_id):
+        """Split a thought into one model segment per Markdown block."""
+        replace_segment_with_blocks(self._segments, segment_id, "thought")
+
+    def _split_open_thoughts(self):
+        """Split every thought segment that is still one run of source text."""
+        for segment in list(self._segments):
+            if segment.get("kind") != "thought":
+                continue
+            if segment.get("data", {}).get("run"):
+                continue
+            self.split_finished_thought(segment["id"])
 
     def _mount_to_stage(self, widget, turn_id=None):
         """Mount ``widget`` into ``#neo-stage`` and track it under its turn (for Undo) if ``turn_id`` is set."""
@@ -2461,6 +2486,7 @@ class NeoV7App(App):
             self._thought_queues = {}
             self._clear_live_row()
             self._active_thought = None
+            self._split_open_thoughts()
             if self._active_prose is not None:
                 self._active_prose.finish()
                 self._active_prose = None

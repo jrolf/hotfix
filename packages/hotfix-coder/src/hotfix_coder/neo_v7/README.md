@@ -67,6 +67,8 @@ Streaming is append-only: `NeoMarkdown.feed` queues chunks into Textual's in-pla
 
 **Transcript model (`model.py`).** Each mounted transcript event is also a segment dict (`id`, `turn`, `kind`, `data`, `expanded`, `height`, `width`). The screen still draws the same widgets. Copy Msg, Undo, Fork, and Ctrl+G quoting read the model. Live Copy Chat still copies `engine.transcript_markdown()`. Without that transcript, Copy Chat formats the model's user and prose segments.
 
+**Block segments.** While a reply streams it stays one Markdown document, so the etch can append in place. When the reply finishes, and when a thought is expanded, the text is split at Markdown block boundaries into one widget per block. Thoughts stay Markdown. Copy Chat joins those blocks back into one agent reply.
+
 **Sidebar.** A new install starts with the left rail closed. Ctrl+B and Settings both persist the new state as `neo_rail`, and the next launch restores it. Mode chips, the welcome card, and the mode picker show the mode name only; `READ ONLY` and `PLAN ONLY` are gone from those labels. The guards themselves are unchanged, and the picker's Promise column still explains them.
 
 **Fork (`TurnFooter`, `fork_from`, `kit.open_terminal_window`).** The fork icon on each turn footer saves the conversation through that exchange as a new session (`SessionEngine.fork`) and opens it in a new terminal window running `python -m hotfix_coder neo-v7 --resume <id>`: iTerm2, WezTerm, or kitty when you are in one, otherwise Terminal.app on macOS, the usual emulators on Linux, and Windows Terminal or `cmd` on Windows. If no window can be opened, the command is copied to the clipboard instead. The icon only appears with a live engine.
