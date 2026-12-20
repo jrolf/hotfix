@@ -89,6 +89,7 @@ from hotfix_harness.llm_factory import (
     load_models_catalog,
     provider_base_url,
     providers_available_to_session,
+    cost_knowledge_snapshot,
     resolve_model_spec,
     resolve_thinking,
 )
@@ -446,6 +447,7 @@ class SessionEngine:
         if hasattr(self.session, "intercept_pending_answer"):
             message = self.session.intercept_pending_answer(message)
         cost_before = self.session.aggregate_metrics()["total_cost_usd"]
+        knowledge_before = cost_knowledge_snapshot(self.session.config)
         started_at = time.monotonic()
         # Every event of this turn reports the same 1-based ``turn_index``, from the person's
         # message through the turn result, so one number identifies the turn in the log.
@@ -466,6 +468,12 @@ class SessionEngine:
         result["error"] = error
         result["aborted"] = bool(self.session.cancel_event.is_set())
         result["turn_cost_usd"] = max(0.0, float(cost_after) - float(cost_before))
+        knowledge_after = cost_knowledge_snapshot(self.session.config)
+        result["turn_cost_known"] = knowledge_after["unknown"] == knowledge_before["unknown"]
+        result["session_cost_known"] = knowledge_after["unknown"] == 0
+        if knowledge_after["calls"] == 0:
+            result["session_cost_known"] = self._current_model_price_known()
+            result["turn_cost_known"] = result["session_cost_known"]
         self.last_result = result
         self.save()
         # The thinking record lands before the turn result so a log read top to bottom
@@ -482,6 +490,8 @@ class SessionEngine:
             "changed_files": list(result.get("changed_files") or []),
             "metrics": result.get("metrics") or {},
             "turn_cost_usd": result["turn_cost_usd"],
+            "turn_cost_known": bool(result.get("turn_cost_known")),
+            "session_cost_known": bool(result.get("session_cost_known")),
             # Wall time for the turn. Carried on the event so a redrawn session can print the
             # same elapsed figure the live footer showed, without storing a second place.
             "elapsed_s": int(time.monotonic() - started_at),
@@ -1336,7 +1346,32 @@ class SessionEngine:
             "thinking_effective": thinking["thinking_effective"],
             "thinking_levels": list(thinking["thinking_levels"]),
             "thinking_reason": thinking["thinking_reason"],
+            "session_cost_known": self.session_cost_known(),
         }
+
+    def _current_model_price_known(self):
+        """True when the active model's catalog row has a price table."""
+        try:
+            spec = resolve_model_spec(
+                self.session.config,
+                cwd=getattr(self.session, "cwd", None),
+            )
+        except Exception:
+            return False
+        return bool(spec.get("cost"))
+
+    def session_cost_known(self):
+        """True when every call so far had a known price.
+
+        Before the first call, this follows the active model's price table so
+        an unpriced custom connection does not open on ``$0.0000``.
+        """
+        snap = cost_knowledge_snapshot(self.session.config)
+        if snap["unknown"] > 0:
+            return False
+        if snap["calls"] > 0:
+            return True
+        return self._current_model_price_known()
 
     # ------------------------------------------------------------------ slash commands
 

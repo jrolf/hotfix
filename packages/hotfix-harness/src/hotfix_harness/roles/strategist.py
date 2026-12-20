@@ -2339,6 +2339,10 @@ class StrategistSession:
             "peak_tokens": 0,
             "cost_usd": 0.0,
         }
+        # Shared across MMUAgent shallow config copies so every hop can mark an
+        # unpriced call. The engine reads this when a turn ends.
+        if not isinstance(self.config.get("_cost_knowledge"), dict):
+            self.config["_cost_knowledge"] = {"calls": 0, "unknown": 0}
         self._last_tools = []
         self._last_execution_route = "hop0"
         self._last_verifier_tier = "none"

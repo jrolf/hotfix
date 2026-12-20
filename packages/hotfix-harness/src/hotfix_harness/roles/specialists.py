@@ -11,7 +11,7 @@ import sys
 from thoughtflow import MEMORY, THOUGHT
 from thoughtflow._util import extract_balanced_json
 
-from hotfix_harness.llm_factory import price_usage
+from hotfix_harness.llm_factory import note_cost_knowledge, price_usage, usage_cost_known
 from hotfix_harness.mmu.tokens import default_calibrator
 from hotfix_harness.prompt import (
     format_progressive_skill_catalog,
@@ -1041,8 +1041,10 @@ def execute_specialist_loop(
         combined_stats["cached_tokens"] += ca_tok
         if (p_tok + c_tok) > combined_stats["peak_tokens"]:
             combined_stats["peak_tokens"] = p_tok + c_tok
+        thought_cost = price_usage(thought_usage, model_spec)
+        note_cost_knowledge(config, usage_cost_known(thought_usage, model_spec))
         combined_stats["cost_usd"] = round(
-            combined_stats["cost_usd"] + price_usage(thought_usage, model_spec),
+            combined_stats["cost_usd"] + thought_cost,
             6,
         )
 
@@ -1140,7 +1142,9 @@ def continue_warm_specialist_loop(
         delta_stats["cached_tokens"] += ca_tok
         if (p_tok + c_tok) > delta_stats["peak_tokens"]:
             delta_stats["peak_tokens"] = p_tok + c_tok
-        delta_stats["cost_usd"] = round(delta_stats["cost_usd"] + price_usage(thought_usage, model_spec), 6)
+        thought_cost = price_usage(thought_usage, model_spec)
+        note_cost_knowledge(config, usage_cost_known(thought_usage, model_spec))
+        delta_stats["cost_usd"] = round(delta_stats["cost_usd"] + thought_cost, 6)
 
     return {
         "agent": agent,

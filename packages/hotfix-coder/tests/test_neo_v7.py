@@ -3121,6 +3121,103 @@ def test_think_chip_shows_resolved_level_and_picker_lists_model_levels():
     asyncio.run(_run())
 
 
+def test_unknown_cost_omits_dollar_text_in_footer_composer_and_rail():
+    """An unpriced turn shows no dollar text and no $0.0000 in the three cost places."""
+
+    async def _run():
+        eng = FakeEngine()
+        app = NeoV7App(engine=eng, settings={"motion": "off", "rail": "shown"}, skip_onboarding=True)
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.pause(0.05)
+            app._state["session_cost_known"] = False
+            app._sync_chips()
+            app._sync_rail()
+            await pilot.pause(0.05)
+            cost = app.query_one("#neo-session-cost")
+            assert cost.display is False
+            assert "$" not in str(cost.render())
+            rail = app.query_one("#rail-cost-section")
+            assert rail.display is False
+            app._on_ui_event({"type": "user_message", "text": "hello", "stamp": "12:00:00.00"})
+            app._on_ui_event({
+                "type": "turn_end",
+                "status": "Done",
+                "duration": 2,
+                "turn_cost": 0.0,
+                "turn_cost_known": False,
+                "session_cost_known": False,
+                "trace_id": "",
+                "ok": True,
+            })
+            await pilot.pause(0.1)
+            footer = app.query_one(TurnFooter)
+            meta = str(footer.query_one(".neo-footer-meta").render())
+            assert "$" not in meta
+            assert "$0.0000" not in meta
+
+    asyncio.run(_run())
+
+
+def test_priced_turn_still_shows_dollar_cost():
+    """A priced model still prints turn and session dollars."""
+
+    async def _run():
+        app = NeoV7App(engine=FakeEngine(), settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.pause(0.05)
+            app._on_ui_event({"type": "user_message", "text": "hello", "stamp": "12:00:00.00"})
+            app._on_ui_event({
+                "type": "turn_end",
+                "status": "Done",
+                "duration": 2,
+                "turn_cost": 0.0012,
+                "turn_cost_known": True,
+                "session_cost_known": True,
+                "trace_id": "",
+                "ok": True,
+            })
+            await pilot.pause(0.1)
+            footer = app.query_one(TurnFooter)
+            meta = str(footer.query_one(".neo-footer-meta").render())
+            assert "$0.0012" in meta
+            assert "Session $" in meta
+
+    asyncio.run(_run())
+
+
+def test_local_zero_price_still_shows_cost():
+    """A local model with a stated price of zero still shows $0.0000."""
+
+    async def _run():
+        eng = FakeEngine()
+        eng.session.provider = "ai-server-01"
+        eng.session.model = "default"
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.pause(0.05)
+            app._state["session_cost_known"] = True
+            app._state["cost_total"] = 0.0
+            app._sync_chips()
+            await pilot.pause(0.05)
+            app._on_ui_event({"type": "user_message", "text": "hello", "stamp": "12:00:00.00"})
+            app._on_ui_event({
+                "type": "turn_end",
+                "status": "Done",
+                "duration": 1,
+                "turn_cost": 0.0,
+                "turn_cost_known": True,
+                "session_cost_known": True,
+                "trace_id": "",
+                "ok": True,
+            })
+            await pilot.pause(0.1)
+            footer = app.query_one(TurnFooter)
+            meta = str(footer.query_one(".neo-footer-meta").render())
+            assert "$0.0000" in meta
+
+    asyncio.run(_run())
+
+
 def test_think_chip_says_none_when_the_model_does_not_think():
     """A model with no thinking levels shows Think: none."""
 

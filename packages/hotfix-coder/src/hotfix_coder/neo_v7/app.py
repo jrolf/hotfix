@@ -428,6 +428,7 @@ class NeoV7App(App):
                 "tokens_limit": 128000,
                 "cost_total": 0.0,
                 "cost_history": [],
+                "session_cost_known": bool(self._engine.session_cost_known()) if hasattr(self._engine, "session_cost_known") else True,
                 "turns": 0,
                 "session_elapsed": "00:00",
                 "running": False,
@@ -449,6 +450,7 @@ class NeoV7App(App):
             "tokens_limit": 128000,
             "cost_total": 0.0,
             "cost_history": [],
+            "session_cost_known": True,
             "turns": 0,
             "session_elapsed": "00:00",
             "running": False,
@@ -923,6 +925,18 @@ class NeoV7App(App):
         self._state["thinking"] = thinking
         self._state["cwd"] = str(getattr(sess, "cwd", None) or ".")
         self._state["session_id"] = str(getattr(sess, "session_id", None) or "")
+        if hasattr(self._engine, "session_cost_known"):
+            try:
+                self._state["session_cost_known"] = bool(self._engine.session_cost_known())
+            except Exception:
+                pass
+        elif hasattr(self._engine, "state"):
+            try:
+                engine_state = self._engine.state()
+            except Exception:
+                engine_state = None
+            if isinstance(engine_state, dict) and "session_cost_known" in engine_state:
+                self._state["session_cost_known"] = bool(engine_state.get("session_cost_known"))
 
     def _apply_settings(self):
         """Apply theme, rail visibility, density, and motion across all widgets."""
@@ -1007,7 +1021,11 @@ class NeoV7App(App):
 
     def _fit_session_cost(self, row, free):
         """Show the session cost only when it fits whole; return the cells still free."""
+        known = bool(self._state.get("session_cost_known", True))
         for cost in self.query("#neo-session-cost"):
+            if not known:
+                cost.display = False
+                continue
             padding = cost.styles.padding
             need = cell_len(str(cost.render())) + padding.left + padding.right
             fits = need <= free
@@ -1090,8 +1108,14 @@ class NeoV7App(App):
             btn.tooltip = "%s / %s" % (prov, self._state["model"])
         for btn in self.query("#neo-think-btn"):
             btn.label = think_chip_label(self._state) + " " + GLYPHS["caret"]
+        known = bool(self._state.get("session_cost_known", True))
         for sc in self.query("#neo-session-cost"):
-            sc.update(t("Session: %(amount)s", amount="$%.4f" % float(self._state["cost_total"])))
+            if known:
+                sc.update(t("Session: %(amount)s", amount="$%.4f" % float(self._state["cost_total"])))
+                sc.display = True
+            else:
+                sc.update("")
+                sc.display = False
         for wf in self.query(WelcomeForge):
             wf.refresh_status(
                 cwd=self._state.get("cwd"),
@@ -2072,6 +2096,8 @@ class NeoV7App(App):
             if ev.get("error"):
                 self._mount_to_turn(NoticeLine(t("Error: %(detail)s", detail=str(ev["error"]))), turn_id=tid)
             turn_cost = float(ev.get("turn_cost", 0.0))
+            if "session_cost_known" in ev:
+                self._state["session_cost_known"] = bool(ev.get("session_cost_known"))
             if turn_cost and (len(self._state["cost_history"]) < tid):
                 self._state["cost_history"].append(turn_cost)
                 self._state["cost_total"] = sum(self._state["cost_history"])
@@ -2100,6 +2126,8 @@ class NeoV7App(App):
                 palette_name=pal,
                 turn_id=tid,
                 allow_fork=self._engine is not None and hasattr(self._engine, "fork"),
+                turn_cost_known=bool(ev.get("turn_cost_known", True)),
+                session_cost_known=bool(ev.get("session_cost_known", self._state.get("session_cost_known", True))),
             )
             # The footer is the strategist pipe's tail row, so the curve closes on it.
             pipe = self._ensure_turn_pipe(turn_id=tid)

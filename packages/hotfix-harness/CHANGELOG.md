@@ -7,6 +7,8 @@
 - **Cerebras and Groq catalog providers (`data/models.json`)**: OpenAI chat format, `CEREBRAS_API_KEY` and `GROQ_API_KEY`, `shortName` on every provider, and `thinkingLevels` on every model. Cerebras prices were read from `https://api.cerebras.ai/public/v1/models`. Call params for these routes send `reasoning_effort`, `reasoning_format: parsed`, and `max_completion_tokens`.
 - **Model detection (`onboarding.py`)**: `filter_chat_models`, `register_detected_models`, `probe_model`, and a once-a-day refresh. A saved custom Cerebras or Groq host resolves as the first-class provider. A dropped model is marked `unavailable` and is not deleted.
 - **Thinking per model (`llm_factory.py`)**: interactive sessions resolve thinking with `resolve_thinking` and remember the choice in `model_thinking`. Off is sent as an explicit disable. Unknown model ids have their levels detected. Eval request bodies are unchanged.
+- **`usage_cost_known` (`llm_factory.py`)**: a call is known when a price table or a provider-reported cost existed. A stated price of 0 counts as known. Turn results carry `turn_cost_known` and `session_cost_known`.
+- **`usage_cost_known` (`llm_factory.py`)**: a call is known when a price table or a provider-reported cost existed. A stated price of 0 counts as known. Turn results carry `turn_cost_known` and `session_cost_known`.
 
 ### Changed
 

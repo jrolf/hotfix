@@ -85,7 +85,7 @@ class NeoRail(VerticalScroll):
             yield Static("", id="rail-diag-session", classes="rail-muted")
             yield Static("", id="rail-diag-route", classes="rail-muted")
 
-        with Vertical(classes="rail-section"):
+        with Vertical(classes="rail-section", id="rail-cost-section"):
             yield localized(Static("", classes="rail-heading"), "COST")
             with Horizontal(classes="rail-row"):
                 yield CountingNumber(_fmt_dollars, 0.0, id="rail-cost-num", classes="rail-row")
@@ -140,10 +140,13 @@ class NeoRail(VerticalScroll):
         provider = _provider_for_model(state)
         self.query_one("#rail-diag-route", Static).update(t("Provider: %(name)s", name=provider))
 
-        self.query_one("#rail-cost-num", CountingNumber).set_value(state["cost_total"], motion=motion)
-        self.query_one("#rail-cost-spark", Static).update("  " + _sparkline(state["cost_history"]))
-        avg = (state["cost_total"] / float(turns)) if turns > 0 else 0.0
-        self.query_one("#rail-cost-avg", Static).update(t("Avg/turn: %(amount)s", amount="$%.4f" % avg))
+        cost_known = bool(state.get("session_cost_known", True))
+        self.query_one("#rail-cost-section").display = cost_known
+        if cost_known:
+            self.query_one("#rail-cost-num", CountingNumber).set_value(state["cost_total"], motion=motion)
+            self.query_one("#rail-cost-spark", Static).update("  " + _sparkline(state["cost_history"]))
+            avg = (state["cost_total"] / float(turns)) if turns > 0 else 0.0
+            self.query_one("#rail-cost-avg", Static).update(t("Avg/turn: %(amount)s", amount="$%.4f" % avg))
 
         self.paint_team(state, palette_name, motion)
 

@@ -258,12 +258,16 @@ class EngineBridge:
             ok = not bool(err) and not bool(event.get("aborted"))
             status = "Stopped" if event.get("aborted") else ("Error" if err else "Done")
             turn_cost = float(event.get("cost_usd") or sum(self._agent_costs.values()))
+            turn_known = event.get("turn_cost_known")
+            session_known = event.get("session_cost_known")
             self._emit_ui(
                 {
                     "type": "turn_end",
                     "status": status,
                     "duration": elapsed,
                     "turn_cost": turn_cost,
+                    "turn_cost_known": True if turn_known is None else bool(turn_known),
+                    "session_cost_known": True if session_known is None else bool(session_known),
                     "trace_id": str(event.get("event_id") or event.get("trace_id") or event.get("run_id") or ""),
                     "ok": ok,
                     "reply": str(event.get("reply") or ""),

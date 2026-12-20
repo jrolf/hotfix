@@ -891,6 +891,8 @@ class TurnFooter(Horizontal):
         palette_name="crimson",
         turn_id=0,
         allow_fork=False,
+        turn_cost_known=True,
+        session_cost_known=True,
         **kwargs
     ):
         super().__init__(classes="neo-turn-footer", **kwargs)
@@ -899,6 +901,8 @@ class TurnFooter(Horizontal):
         self._duration = int(duration)
         self._turn_cost = float(turn_cost)
         self._session_cost = float(session_cost)
+        self._turn_cost_known = bool(turn_cost_known)
+        self._session_cost_known = bool(session_cost_known)
         self._trace_id = trace_id
         self._ok = bool(ok)
         self._palette_name = palette_name
@@ -931,8 +935,10 @@ class TurnFooter(Horizontal):
         meta = Text(no_wrap=True, overflow="ellipsis")
         meta.append(glyph + " ", style=color)
         meta.append("%s %ds" % (self._status, self._duration), style=pal["muted"])
-        meta.append(dot + "$%.4f" % self._turn_cost, style=pal["faint"])
-        meta.append(dot + "Session $%.4f" % self._session_cost, style=pal["faint"])
+        if self._turn_cost_known:
+            meta.append(dot + "$%.4f" % self._turn_cost, style=pal["faint"])
+        if self._session_cost_known:
+            meta.append(dot + "Session $%.4f" % self._session_cost, style=pal["faint"])
         meta.append(dot, style=pal["faint"])
         for m in self.query(".neo-footer-meta"):
             m.update(meta)

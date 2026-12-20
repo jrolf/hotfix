@@ -1474,8 +1474,54 @@ def build_embed(config):
     return None
 
 
+def usage_cost_known(usage, spec):
+    """True when a price table or a provider-reported cost existed for this call.
+
+    A stated price of 0 counts as known. A missing table and no provider cost
+    is unknown, even though ``price_usage`` still returns 0.0 for the books.
+    """
+    prices = (spec or {}).get("cost") or {}
+    if prices:
+        return True
+    if isinstance(usage, dict) and usage.get("cost") is not None:
+        return True
+    return False
+
+
+def note_cost_knowledge(config, known):
+    """Record whether one priced call had a known cost.
+
+    The shared session config holds the counters so every hop can mark an
+    unknown call. The engine reads them when the turn ends.
+    """
+    if not isinstance(config, dict):
+        return
+    box = config.get("_cost_knowledge")
+    if not isinstance(box, dict):
+        box = {"calls": 0, "unknown": 0}
+        config["_cost_knowledge"] = box
+    box["calls"] = int(box.get("calls") or 0) + 1
+    if not known:
+        box["unknown"] = int(box.get("unknown") or 0) + 1
+
+
+def cost_knowledge_snapshot(config):
+    """Return ``{"calls", "unknown"}`` from ``config``, or zeros."""
+    box = (config or {}).get("_cost_knowledge") if isinstance(config, dict) else None
+    if not isinstance(box, dict):
+        return {"calls": 0, "unknown": 0}
+    return {
+        "calls": int(box.get("calls") or 0),
+        "unknown": int(box.get("unknown") or 0),
+    }
+
+
 def price_usage(usage, spec):
-    """Compute dollar cost from ``usage`` and ``spec['cost']`` per-million-token prices."""
+    """Compute dollar cost from ``usage`` and ``spec['cost']`` per-million-token prices.
+
+    The numeric result is unchanged from earlier releases. Callers that also
+    need to know whether the figure is real should call ``usage_cost_known``.
+    """
     if not isinstance(usage, dict):
         return 0.0
     prompt = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
@@ -1492,6 +1538,9 @@ def price_usage(usage, spec):
         ) / 1e6
         if table_cost > 0.0:
             return round(table_cost, 6)
+        # A stated price of 0 is a known zero, not a missing table.
+        if usage.get("cost") is None:
+            return 0.0
     if usage.get("cost") is not None:
         return round(float(usage["cost"]), 6)
     return 0.0
