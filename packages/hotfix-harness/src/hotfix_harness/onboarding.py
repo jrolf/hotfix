@@ -585,6 +585,8 @@ CLOUD_PROVIDER_HELP = {
     "anthropic": ("Anthropic", "https://console.anthropic.com/settings/keys"),
     "google": ("Google Gemini", "https://aistudio.google.com/apikey"),
     "openai": ("OpenAI", "https://platform.openai.com/api-keys"),
+    "cerebras": ("Cerebras", "https://cloud.cerebras.ai/"),
+    "groq": ("Groq", "https://console.groq.com/keys"),
     "deepseek": ("DeepSeek", "https://platform.deepseek.com/api_keys"),
 }
 

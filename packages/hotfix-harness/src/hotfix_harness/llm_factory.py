@@ -1106,7 +1106,15 @@ def default_call_params(spec):
     mapped_thinking = level_map.get(thinking, thinking)
 
     if spec.get("reasoning"):
-        if _takes_effort_param(spec):
+        if compat.get("thinkingFormat") == "reasoning-effort":
+            # Cerebras and Groq take a flat ``reasoning_effort`` string, and
+            # ``reasoning_format: parsed`` so thoughts arrive beside the answer.
+            if mapped_thinking and mapped_thinking != "off":
+                params["reasoning_effort"] = mapped_thinking
+            reasoning_format = compat.get("reasoningFormat")
+            if reasoning_format:
+                params["reasoning_format"] = reasoning_format
+        elif _takes_effort_param(spec):
             if mapped_thinking and mapped_thinking != "off":
                 params["reasoning"] = {"effort": mapped_thinking}
         elif compat.get("thinkingFormat") == "qwen-chat-template":

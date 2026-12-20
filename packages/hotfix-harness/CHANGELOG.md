@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Cerebras and Groq catalog providers (`data/models.json`)**: OpenAI chat format, `CEREBRAS_API_KEY` and `GROQ_API_KEY`, `shortName` on every provider, and `thinkingLevels` on every model. Cerebras prices were read from `https://api.cerebras.ai/public/v1/models`. Call params for these routes send `reasoning_effort`, `reasoning_format: parsed`, and `max_completion_tokens`.
+
 ### Changed
 
 - **`suggest_next_steps` accepts 2 to 5 steps**: one step is rejected. The tool text says usually 3, and 4 or 5 only when the choices are genuinely distinct. Eval sessions still never mount the tool.

@@ -65,8 +65,10 @@ CLI_CLOUD_PROVIDERS = (
     ("anthropic", "Anthropic Claude"),
     ("google", "Google Gemini"),
     ("openai", "OpenAI GPT"),
+    ("cerebras", "Cerebras"),
+    ("groq", "Groq"),
     ("deepseek", "DeepSeek"),
-    ("custom", "Custom OpenAI-compatible endpoint (Z.ai, Groq, ...)"),
+    ("custom", "Custom OpenAI-compatible endpoint (Z.ai, a company gateway, ...)"),
 )
 
 # How many model ids the wizard numbers on screen; any other id can be typed.

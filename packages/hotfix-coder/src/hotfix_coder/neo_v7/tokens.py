@@ -132,6 +132,8 @@ API_PROVIDERS = [
     {"id": "anthropic", "label": "Anthropic Claude", "fast": False},
     {"id": "google", "label": "Google Gemini", "fast": False},
     {"id": "openai", "label": "OpenAI GPT", "fast": False},
+    {"id": "cerebras", "label": "Cerebras", "fast": True},
+    {"id": "groq", "label": "Groq", "fast": True},
     {"id": "deepseek", "label": "DeepSeek", "fast": False},
     {"id": "custom_api", "label": "Custom (OpenAI-compatible)", "fast": False},
 ]

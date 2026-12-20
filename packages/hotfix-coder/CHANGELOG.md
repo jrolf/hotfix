@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Cerebras and Groq in setup (`neo_v7`)**: both appear under OpenAI in the cloud provider list, with key-page links. `hotfix setup` offers them too.
+
 ### Changed
 
 - **Cloud provider list is one line per row (`neo_v7/onboarding.py`)**: descriptions and "(Recommended)" are gone. Each named provider shows `key saved` in green or `no key` in red, starting at the same column. Custom shows no status.

@@ -5,7 +5,7 @@ Terminal coding agent and full-screen TUI powered by `hotfix-harness`.
 ```bash
 pip install hotfix-coder
 hotfix          # launches the full-screen TUI (opens guided Step-0 model setup when unconfigured)
-hotfix setup    # interactive wizard: OpenRouter, Anthropic, Gemini, OpenAI, DeepSeek, a custom API, or a local server
+hotfix setup    # interactive wizard: OpenRouter, Anthropic, Gemini, OpenAI, Cerebras, Groq, DeepSeek, a custom API, or a local server
 hotfix doctor   # verify Python >=3.12, PATH, secrets.json permissions, and model connection
 hotfix update   # upgrade hotfix-coder using the installer that owns this environment
 hfx --repl      # scrolling terminal REPL (/setup re-opens model & credential onboarding anytime)
@@ -16,7 +16,7 @@ hotfix studio   # requires pip install "hotfix-coder[studio]" when hotfix-studio
 
 On a fresh installation without API keys or a running local endpoint, `hotfix-coder` never exposes raw HTTP `401` JSON errors. Instead, it guides you through setup via `hotfix setup`, `/setup`, or `Ctrl+K`, and Neo V7 offers the same flow any time from Settings -> Model -> Add a model, or `+ Add Model` in the model picker. Every path starts with one choice, Cloud API or Local, and never assumes a provider:
 
-- **Cloud API**: OpenRouter (recommended, one key for hundreds of models), Anthropic, Google Gemini, OpenAI, DeepSeek, or any OpenAI-compatible URL and key (Z.ai, Groq, a company gateway). Anthropic, Gemini, and OpenAI run on native adapters, so a direct key gets full tool use, thinking, and Stop. The key is entered in a masked field and checked live, and the models that key can use are listed (or type any id).
+- **Cloud API**: OpenRouter (recommended, one key for hundreds of models), Anthropic, Google Gemini, OpenAI, Cerebras, Groq, DeepSeek, or any OpenAI-compatible URL and key (Z.ai, a company gateway). Anthropic, Gemini, and OpenAI run on native adapters, so a direct key gets full tool use, thinking, and Stop. The key is entered in a masked field and checked live, and the models that key can use are listed (or type any id).
 - **Local Model Server**: Passively detect live OpenAI-compatible local servers (MLX, vLLM, SGLang, llama.cpp, Ollama, or a custom `http://host:port/v1` endpoint) within user policy (`disallowed_local_backends` and `allowed_local_ports` in `~/.hotfix/settings.json`), show each one's status (ready, needs an API key, running with no model loaded, not running), and list the models it serves.
 
 Only a connection that checks out is saved: the model to `~/.hotfix/models.json` and the key to `~/.hotfix/secrets.json` (`0600`). Added mid-session, Hotfix asks "Switch to it now" or "Keep current", then reopens the model picker on the new row. The picker lists models for providers that are set up, and the model on the chip is the model the next turn calls. See [Models, Providers, and Local Servers](../../docs/LOCAL_MODELS_AND_QWEN.md) for routes, the picker, and how typed model ids resolve.

@@ -1076,7 +1076,7 @@ async def _add_anthropic_model(pilot, app, model_id):
     assert screen._step == "provider"
     plist = screen.query_one("#onb-provider-list")
     ids = [str(plist.get_option_at_index(i).id) for i in range(plist.option_count)]
-    assert ids == ["openrouter", "anthropic", "google", "openai", "deepseek", "custom_api"]
+    assert ids == ["openrouter", "anthropic", "google", "openai", "cerebras", "groq", "deepseek", "custom_api"]
     plist.highlighted = ids.index("anthropic")
     await pilot.pause(0.05)
     await pilot.click("#onb-provider-continue")

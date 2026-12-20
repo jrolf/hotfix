@@ -189,7 +189,7 @@ class OnboardingScreen(CenteredModal):
     - ``language``: language only or language first (``language_only`` decides).
     - ``route``: Cloud API or Local server. Every add-model entry starts here; nothing
       assumes a cloud provider or OpenRouter.
-    - ``provider`` (cloud only): OpenRouter, Anthropic, Gemini, OpenAI, DeepSeek, or Custom.
+    - ``provider`` (cloud only): OpenRouter, Anthropic, Gemini, OpenAI, Cerebras, Groq, DeepSeek, or Custom.
       One line per row; named providers show "key saved" or "no key" in one column.
     - ``config``: the cloud key (a saved key is reused when the field is left blank) or the
       local server address. The check runs on a worker thread so the box keeps painting.
@@ -366,7 +366,7 @@ class OnboardingScreen(CenteredModal):
         return len(order)
 
     def _provider_name(self):
-        """The chosen cloud provider's label without the "(Recommended)" tag."""
+        """Return the chosen cloud provider's display label."""
         return self._provider["label"]
 
     def _dismiss_payload(self, skipped=False):

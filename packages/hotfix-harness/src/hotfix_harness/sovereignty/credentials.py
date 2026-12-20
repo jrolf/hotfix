@@ -31,6 +31,8 @@ KNOWN_CREDENTIAL_SLOTS = [
     {"name": "ANTHROPIC_API_KEY", "label": "Anthropic", "category": "Models", "purpose": "Claude models through the native Anthropic Messages API."},
     {"name": "GEMINI_API_KEY", "label": "Google Gemini", "category": "Models", "purpose": "Gemini models through the native Gemini API. GOOGLE_API_KEY also works."},
     {"name": "OPENAI_API_KEY", "label": "OpenAI", "category": "Models", "purpose": "OpenAI models through api.openai.com."},
+    {"name": "CEREBRAS_API_KEY", "label": "Cerebras", "category": "Models", "purpose": "Cerebras models through api.cerebras.ai."},
+    {"name": "GROQ_API_KEY", "label": "Groq", "category": "Models", "purpose": "Groq models through api.groq.com."},
     {"name": "DEEPSEEK_API_KEY", "label": "DeepSeek", "category": "Models", "purpose": "DeepSeek models through api.deepseek.com."},
     {"name": "AI_SERVER_API_KEY", "label": "AI-SERVER-01 (this Mac)", "category": "Models", "purpose": "Local MLX model server."},
     {"name": "AI_SERVER_MBP_API_KEY", "label": "AI-SERVER-MBP (Tailscale)", "category": "Models", "purpose": "MLX server on the other Mac."},
