@@ -72,10 +72,15 @@ from hotfix_harness.conversation.modes import (
 )
 from hotfix_harness.conversation.turns import (
     MODES,
+    MODE_STAY_ID,
+    MODE_SWITCH_ID,
+    MODE_SWITCH_KIND,
     PLAN_APPROVAL_KIND,
     PLAN_BUILD_CHOICE,
+    PLAN_BUILD_ID,
     PLAN_BUILD_LEGACY,
     add_control_record,
+    plan_message_approves,
     normalize_mode,
     rewind_memory,
     session_title,
@@ -238,7 +243,10 @@ class SessionEngine:
         """
         record = self._identity({
             "type": "hotfix_next_steps_shown",
-            "steps": [str(step) for step in steps or []],
+            "steps": [
+                str(step.get("label") or "") if isinstance(step, dict) else str(step)
+                for step in steps or []
+            ],
         })
         self._record_event(record)
         return record
@@ -476,6 +484,10 @@ class SessionEngine:
             result["turn_cost_known"] = result["session_cost_known"]
         self.last_result = result
         self.save()
+        # Executor hands the session back to Coder once the approved plan's turn
+        # finishes without asking another question. A suspended or aborted turn
+        # is not finished, so the flag stays until a later turn completes.
+        self._finish_approved_plan(result)
         # The thinking record lands before the turn result so a log read top to bottom
         # shows what the strategist considered, then what it concluded.
         self._flush_reasoning()
@@ -520,11 +532,14 @@ class SessionEngine:
         mean the same thing everywhere. Only an idle engine can hold a pending plan, so
         the mode switch never lands mid-turn.
         """
-        approves = message.lower() in (PLAN_BUILD_CHOICE.lower(), PLAN_BUILD_LEGACY.lower(), "/build")
+        approves = plan_message_approves(message)
         plan_path = self.plan_pending()
         if not approves or not plan_path or self.is_running():
             return message
         self.set_mode("executor")
+        # Remember that this Executor stretch is an approved plan, so the turn
+        # that finishes the plan can hand the session back to Coder.
+        self.session._plan_build_active = True
         add_control_record(
             self.session.memory,
             "The user approved the plan at %s. Treat it as the implementation brief: "
@@ -543,10 +558,54 @@ class SessionEngine:
         if pending.get("kind") != "mode_switch":
             return message
         switch_choice = str(pending.get("switch_choice") or "")
+        stay_choice = str(pending.get("stay_choice") or "")
         target_mode = str(pending.get("target_mode") or "")
-        if target_mode and switch_choice and message.strip().lower() == switch_choice.strip().lower():
+        text = message.strip()
+        accepted = text.lower() in (MODE_SWITCH_ID, switch_choice.strip().lower())
+        if target_mode and accepted:
             self.set_mode(target_mode)
+            prompting = str(pending.get("prompting_request") or "").strip()
+            # The person accepted the switch so the request that prompted the
+            # offer can be carried out, not so the agent waits for a new task.
+            carry = "The user accepted switching to %s." % target_mode
+            if prompting:
+                carry += " Carry out the request that prompted this offer: %s" % prompting
+            add_control_record(self.session.memory, carry, "mode_switch_accepted")
+            return switch_choice or message
+        # Stay, Esc, and any new typed message all count as declining this target.
+        declined = list(self.session.config.get("_declined_mode_targets") or [])
+        if target_mode and target_mode not in declined:
+            declined.append(target_mode)
+            self.session.config["_declined_mode_targets"] = declined
+        add_control_record(
+            self.session.memory,
+            "The user stayed in the current mode. Do the work here as well as this mode allows, "
+            "and do not offer %s again in this session." % (target_mode or "that switch"),
+            "mode_switch_declined",
+        )
+        # A typed stay keeps the stay label. A new message stays itself, so the
+        # agent reads what the person actually asked.
+        if text.lower() in (MODE_STAY_ID, stay_choice.strip().lower()):
+            return stay_choice or message
         return message
+
+    def _finish_approved_plan(self, result):
+        """Switch Executor back to Coder when an approved plan's turn has finished."""
+        if getattr(self.session, "profile", "") != "interactive":
+            return
+        if not getattr(self.session, "_plan_build_active", False):
+            return
+        if result.get("suspended") or result.get("aborted") or result.get("error"):
+            return
+        if self.session.mode != "executor":
+            self.session._plan_build_active = False
+            return
+        self.session._plan_build_active = False
+        self.set_mode("coder")
+        self._dispatch({
+            "type": "hotfix_notice",
+            "text": "Plan finished. Switched to Coder.",
+        })
 
     def abort(self):
         """Stop the running turn at the next safe point and drop queued follow-ups."""
@@ -575,7 +634,24 @@ class SessionEngine:
             if self.session.memory.is_suspended():
                 self.session.memory.resolve_suspension(decision=value)
             return self.submit("User answered dialog: %s" % text)
+        # A click sends the choice id. Resolve it to the card's label so the
+        # transcript and the approval checks see the same words a typed answer would.
+        text = self._label_for_choice(text)
         return self.submit(text)
+
+    def _label_for_choice(self, value):
+        """Return the pending choice label for ``value`` when ``value`` is a choice id."""
+        memory = self.session.memory
+        if not memory.is_suspended():
+            return value
+        pending = (memory.get_suspension() or {}).get("pending") or {}
+        wanted = str(value or "").strip()
+        for choice in pending.get("choices") or []:
+            if isinstance(choice, dict) and str(choice.get("id") or "") == wanted:
+                return str(choice.get("label") or wanted)
+        if wanted == PLAN_BUILD_ID:
+            return PLAN_BUILD_CHOICE
+        return value
 
     # ------------------------------------------------------------------ modes and sessions
 

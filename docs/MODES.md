@@ -20,6 +20,17 @@ Only `thinker` and `planner` install the `PolicyEngine` read-only overlay denyin
 
 Interactive mode cards live in `packages/hotfix-harness/src/hotfix_harness/prompt/modes/<id>.md` and are delivered on every Hop 0 Strategist call in the uncached Zone 4 `<live_tail>` (`mode_notice`), ahead of any budget/step lines. Because Zone 2 is epoch-pinned (`_mmu_zone2_frozen`), placing the active mode in Zone 4 guarantees mid-conversation switches take effect on the very next model call without invalidating Zone 1 or Zone 2 KV-cache prefixes. When a mode switch happens after messages already exist in `MEMORY`, the next turn injects a one-shot `mode_switch` control record stating that prior hypotheticals are not authorization to act.
 
+## Mode switches
+
+A switch is automatic only when the person has just made a choice that implies it. Everything else is an offer. The agent never changes its own mode silently.
+
+- Approving a plan switches to Executor. The click sends the choice id `build`, so the language of the card does not matter. Typing `yes`, `go`, `build`, `do it`, `approved`, `proceed`, `looks good`, `Build this plan`, `Build it`, or `/build` also approves. Anything else is a request to revise the plan.
+- When Executor finishes that approved plan, the session switches to Coder and shows `Plan finished. Switched to Coder.`
+- Clicking a next-step chip that names a mode switches to that mode, then sends the chip label.
+- Other switches are offers: one sentence and two buttons (`Switch to ...` and `Stay in ...`). Enter or 1 switches, Esc or 2 stays, and a new typed message counts as staying. Accepting carries out the request that prompted the offer. Declining works in the current mode and does not offer that target again in the session.
+- At most one offer per turn, and none while a plan is waiting for approval.
+- Question events carry `kind` (`plan_approval`, `mode_switch`, or `question`) and each choice has an `id`. `SessionEngine.answer` accepts that id.
+
 ## Legacy Aliases
 
 - `agent` -> `coder`

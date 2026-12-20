@@ -789,6 +789,22 @@ Screen.narrow.rail-slideover #neo-rail {
     border: round $neo-ice;
 }
 
+.neo-mode-switch-card {
+    height: auto;
+    margin: 1 0 1 2;
+    padding: 1 2;
+    background: $neo-surface;
+    border: round $neo-heat-0;
+}
+
+.neo-mode-switch-actions {
+    height: auto;
+}
+
+.neo-mode-switch-yes, .neo-mode-switch-no {
+    margin-right: 1;
+}
+
 /* Subdued turn footer (no files/tests clutter). */
 .neo-turn-footer {
     height: 1;

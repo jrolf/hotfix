@@ -71,6 +71,38 @@ PLAN_APPROVAL_KIND = "plan_approval"
 PLAN_BUILD_CHOICE = "Build this plan"
 PLAN_BUILD_LEGACY = "Build it"
 PLAN_REVISE_CHOICE = "Keep planning"
+# Stable choice ids. A click sends the id, so approval does not depend on the
+# language the card was drawn in.
+PLAN_BUILD_ID = "build"
+PLAN_REVISE_ID = "revise"
+MODE_SWITCH_KIND = "mode_switch"
+MODE_SWITCH_ID = "switch"
+MODE_STAY_ID = "stay"
+# Short typed yeses that approve a pending plan. Anything else is a revision.
+PLAN_APPROVE_PHRASES = (
+    "build this plan",
+    "build it",
+    "/build",
+    "yes",
+    "go",
+    "build",
+    "do it",
+    "approved",
+    "proceed",
+    "looks good",
+)
+
+
+def plan_message_approves(message):
+    """Return True when ``message`` is a plan-approval id or a short typed yes.
+
+    Matching is exact on the stripped, lowercased text so a longer sentence
+    ("yes, but change the retry") stays a revision request.
+    """
+    text = str(message or "").strip().lower()
+    if text == PLAN_BUILD_ID:
+        return True
+    return text in PLAN_APPROVE_PHRASES
 
 CONTROL_PREFIX = "[Harness control"
 

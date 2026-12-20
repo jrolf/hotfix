@@ -219,10 +219,12 @@ class EngineBridge:
             self._emit_ui(
                 {
                     "type": "question",
-                    "request_id": event.get("request_id"),
+                    "request_id": event.get("request_id") or event.get("id"),
                     "prompt": str(event.get("title") or event.get("prompt") or "Question"),
                     "options": list(event.get("options") or []),
-                    "is_plan": bool(event.get("is_plan")),
+                    "choices": list(event.get("choices") or []),
+                    "kind": str(event.get("kind") or "question"),
+                    "is_plan": bool(event.get("is_plan") or event.get("kind") == "plan_approval"),
                     "decline_text": str(event.get("decline_text") or "Not now. Keep going with what I asked."),
                 }
             )
@@ -283,6 +285,7 @@ class EngineBridge:
             "hotfix_verifier_gate",
             "hotfix_artifact",
             "hotfix_next_steps",
+            "hotfix_notice",
             "mode_changed",
             "model_changed",
             "thinking_level_changed",

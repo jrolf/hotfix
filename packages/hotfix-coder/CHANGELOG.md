@@ -8,6 +8,7 @@
 - **Models detected at key setup (`neo_v7/onboarding.py`)**: after a passing check, seven or fewer chat models are registered and the picking step is skipped. A longer list still opens the picker.
 - **Two-pane model picker (`neo_v7/kit.py`)**: providers on the left, that provider's models on the right. A typed id is probed before it is saved. Refresh re-runs detection for the highlighted provider.
 - **Thinking remembered per model (`neo_v7`)**: the Think chip, rail, and picker show the level the next request will send. The picker lists only that model's levels. A model with no levels shows `Think: none`.
+- **Mode offers (`neo_v7/transcript.py`)**: `ModeSwitchCard` is one sentence and two buttons. Plan approval clicks send the choice id. A next-step chip that names a mode switches, then sends.
 
 ### Changed
 

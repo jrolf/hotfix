@@ -623,11 +623,11 @@ class V4bYoloAndPlanModeTests(unittest.TestCase):
             self.assertTrue(first_result["reply"].startswith("Plan ready: Set RATE to 2"))
             self.assertEqual(first_result["changed_files"], [])
 
-            # 2. "/build" approves: executor mode, the visible message is "Build this plan", and it builds.
+            # 2. "/build" approves: the build runs in Executor, then the finished plan returns to Coder.
             self.assertIsNone(engine.handle_slash("/build"))
             engine.submit("/build")
             engine.wait_idle(30)
-            self.assertEqual(sess.mode, "executor")
+            self.assertEqual(sess.mode, "coder")
             self.assertEqual(engine.plan_pending(), "")
             self.assertIn("RATE = 2", _read(tmp, "calc.py"))
             self.assertNotIn("propose_plan", llm.strategist_calls[-1]["tools"])

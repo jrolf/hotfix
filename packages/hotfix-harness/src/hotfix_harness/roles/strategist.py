@@ -40,9 +40,14 @@ from hotfix_harness.conversation.modes import (
 from hotfix_harness.conversation.turns import (
     DEFAULT_MODE,
     MUTATING_TOOLS,
+    MODE_STAY_ID,
+    MODE_SWITCH_ID,
+    MODE_SWITCH_KIND,
     PLAN_APPROVAL_KIND,
     PLAN_BUILD_CHOICE,
+    PLAN_BUILD_ID,
     PLAN_REVISE_CHOICE,
+    PLAN_REVISE_ID,
     add_control_record,
     build_conversation_brief,
     is_control_message,
@@ -2468,7 +2473,12 @@ class StrategistSession:
                         "Error [MODE_READ_ONLY]: The session is in %s mode, so mutating specialists (%s) "
                         "cannot run and no file may change. Tell the person what you would change and that "
                         "switching to Coder or Executor mode is the one action that clears this. ask_user does not "
-                        "grant it." % (self.mode, ", ".join(sorted(set(blocked))))
+                        "grant it.%s" % (
+                            self.mode,
+                            ", ".join(sorted(set(blocked))),
+                            " Call offer_mode_switch with mode coder so the person can allow the change."
+                            if self.profile == "interactive" else "",
+                        )
                     )
 
             # Interactive profile: the harness attaches the recent conversation to every
@@ -2574,6 +2584,25 @@ class StrategistSession:
             )
             return out[:1400]
 
+        def _choice_rows(choices, kind):
+            """Return ``[{id, label}]`` for ``choices``, using stable ids for plan and mode cards."""
+            rows = []
+            labels = list(choices or [])
+            for index, label in enumerate(labels):
+                text = str(label)
+                if kind == PLAN_APPROVAL_KIND and index == 0:
+                    choice_id = PLAN_BUILD_ID
+                elif kind == PLAN_APPROVAL_KIND and index == 1:
+                    choice_id = PLAN_REVISE_ID
+                elif kind == MODE_SWITCH_KIND and index == 0:
+                    choice_id = MODE_SWITCH_ID
+                elif kind == MODE_SWITCH_KIND and index == 1:
+                    choice_id = MODE_STAY_ID
+                else:
+                    choice_id = text
+                rows.append({"id": choice_id, "label": text})
+            return rows
+
         def _suspend_for_answer(question, choices=None, extra=None):
             """Suspend memory on a question and emit the answerable ``extension_ui_request``.
 
@@ -2586,8 +2615,13 @@ class StrategistSession:
                 question = scrub(question)
                 if choices:
                     choices = [scrub(choice) for choice in choices]
-            schema = {"choices": list(choices)} if choices else {"type": "string"}
+            kind = str((extra or {}).get("kind") or "question")
+            choice_rows = _choice_rows(choices, kind)
+            # ``choices`` carries ids so a click can answer without depending on the
+            # drawn language. ``options`` stays a list of labels for older clients.
+            schema = {"choices": choice_rows} if choice_rows else {"type": "string"}
             schema.update(extra or {})
+            schema["kind"] = kind
             self.memory.suspend(reason=question, pending=schema)
             # V4b: the request carries the suspension id so a client can answer it with
             # ``extension_ui_response {id, value}`` (Pi's dialog protocol requires an id).
@@ -2599,8 +2633,12 @@ class StrategistSession:
                     "method": "select" if choices else "input",
                     "title": question,
                     "options": list(choices or []),
+                    "choices": choice_rows,
+                    "kind": kind,
                 }
                 event.update(extra or {})
+                event["kind"] = kind
+                event["choices"] = choice_rows
                 self.emit_event(event)
 
         def _clean_question_text(text):
@@ -2700,7 +2738,11 @@ class StrategistSession:
             _suspend_for_answer(
                 question,
                 [PLAN_BUILD_CHOICE, PLAN_REVISE_CHOICE],
-                extra={"kind": PLAN_APPROVAL_KIND, "plan_path": rel_path},
+                extra={
+                    "kind": PLAN_APPROVAL_KIND,
+                    "plan_path": rel_path,
+                    "choice_ids": [PLAN_BUILD_ID, PLAN_REVISE_ID],
+                },
             )
             return (
                 "Plan saved to %s and shown to the person, who will answer '%s' or '%s' (or give "
@@ -2928,18 +2970,36 @@ class StrategistSession:
                 target = normalize_mode(mode, profile=self.profile)
                 target_spec = get_mode_spec(target)
                 cur_spec = get_mode_spec(self.mode)
+                # One offer per turn, and none while a plan is waiting for approval.
+                if int(getattr(self, "_mode_offers_this_turn", 0) or 0) >= 1:
+                    return "Error: this turn already offered a mode switch. Do not offer another."
+                pending = {}
+                if self.memory.is_suspended():
+                    pending = (self.memory.get_suspension() or {}).get("pending") or {}
+                if pending.get("kind") == PLAN_APPROVAL_KIND:
+                    return "Error: a plan is waiting for approval. Do not offer a mode switch."
+                declined = list(self.config.get("_declined_mode_targets") or [])
+                if target in declined:
+                    return (
+                        "Error: the user already declined switching to %s in this session. "
+                        "Do the work in the current mode." % target_spec["label"]
+                    )
                 switch_choice = "Switch to %s" % target_spec["label"]
                 stay_choice = "Stay in %s" % cur_spec["label"]
                 prompt = str(reason or "").strip() or (
                     "Switch from %s to %s?" % (cur_spec["label"], target_spec["label"])
                 )
+                self._mode_offers_this_turn = int(getattr(self, "_mode_offers_this_turn", 0) or 0) + 1
                 _suspend_for_answer(
                     prompt,
                     [switch_choice, stay_choice],
                     extra={
-                        "kind": "mode_switch",
+                        "kind": MODE_SWITCH_KIND,
                         "target_mode": target,
                         "switch_choice": switch_choice,
+                        "stay_choice": stay_choice,
+                        "choice_ids": [MODE_SWITCH_ID, MODE_STAY_ID],
+                        "prompting_request": str(getattr(self, "_turn_user_task", "") or ""),
                     },
                 )
                 return "Session suspended awaiting user confirmation to switch to %s." % target_spec["label"]
@@ -3898,13 +3958,25 @@ class StrategistSession:
 
         def _suggest_next_steps(steps):
             clean = []
+            seen = []
             for step in list(steps or []):
-                label = " ".join(str(step or "").split())
+                mode = ""
+                if isinstance(step, dict):
+                    label = " ".join(str(step.get("label") or step.get("text") or "").split())
+                    mode = str(step.get("mode") or "").strip()
+                else:
+                    label = " ".join(str(step or "").split())
                 # Chip labels are the whole sentence the person reads.
                 if self.profile == "interactive":
                     label = scrub(label)
-                if label and label not in clean:
-                    clean.append(label[:80])
+                if not label or label in seen:
+                    continue
+                seen.append(label)
+                row = label[:80]
+                if mode:
+                    clean.append({"label": row, "mode": normalize_mode(mode, profile=self.profile)})
+                else:
+                    clean.append(row)
             clean = clean[:5]
             if len(clean) < 2:
                 return "Error: give 2 to 5 short, concrete next steps (usually 3)."
@@ -3932,10 +4004,23 @@ class StrategistSession:
                 "properties": {
                     "steps": {
                         "type": "array",
-                        "items": {"type": "string"},
+                        "items": {
+                            "anyOf": [
+                                {"type": "string"},
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": {"type": "string"},
+                                        "mode": {"type": "string"},
+                                    },
+                                    "required": ["label"],
+                                },
+                            ]
+                        },
                         "description": (
                             "2 to 5 imperative labels under 60 characters, usually 3; use 4 or 5 "
-                            "only when the choices are genuinely distinct, e.g. 'Run the full test suite'."
+                            "only when the choices are genuinely distinct, e.g. 'Run the full test suite'. "
+                            "A step may be an object with label and mode; clicking it switches to that mode, then sends the label."
                         ),
                     },
                 },
@@ -4036,6 +4121,8 @@ class StrategistSession:
 
         self._turn_start_monotonic = time.monotonic()
         self._turn_user_task = prompt_text
+        # At most one mode-switch offer may be raised during this turn.
+        self._mode_offers_this_turn = 0
         self.work_graph.append_user_spec(prompt_text)
         runs_before = len(self.gateway.completed_runs)
         tier1_before = len(self.work_graph.state.get("runs") or [])

@@ -11,8 +11,10 @@ from hotfix_coder.neo_v7.transcript import (
     CodeBlockCard,
     DiffCard,
     LaneCard,
+    ModeSwitchCard,
     NextStepChips,
     NoticeLine,
+    QuestionCard,
     ProseBlock,
     ToolRow,
     TurnFooter,
@@ -3214,6 +3216,106 @@ def test_local_zero_price_still_shows_cost():
             footer = app.query_one(TurnFooter)
             meta = str(footer.query_one(".neo-footer-meta").render())
             assert "$0.0000" in meta
+
+    asyncio.run(_run())
+
+
+def test_german_plan_approval_click_sends_the_build_id(monkeypatch, tmp_path):
+    """A German plan card still approves by click, because the click sends the choice id."""
+    from hotfix_coder.neo_v7 import i18n
+
+    _isolate_home(monkeypatch, tmp_path)
+    i18n.set_language("de")
+    eng = FakeEngine()
+
+    async def _run():
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.05)
+            eng.emit({"type": "hotfix_user_message", "text": "Plan", "local_time": "14:00:00.00"})
+            eng.emit({
+                "type": "extension_ui_request",
+                "id": "plan-1",
+                "title": "Plan fertig. Bauen?",
+                "kind": "plan_approval",
+                "options": ["Diesen Plan bauen", "Weiterplanen"],
+                "choices": [
+                    {"id": "build", "label": "Diesen Plan bauen"},
+                    {"id": "revise", "label": "Weiterplanen"},
+                ],
+            })
+            eng.emit({"type": "hotfix_turn_result", "elapsed_s": 1, "reply": "Plan fertig.", "suspended": True})
+            eng._running = False
+            await pilot.pause(0.2)
+            assert app.query_one(QuestionCard)
+            await pilot.press("1")
+            await pilot.pause(0.05)
+            assert eng.answered == [("build", "plan-1")]
+
+    try:
+        asyncio.run(_run())
+    finally:
+        i18n.set_language("en")
+
+
+def test_mode_switch_card_enter_switches_and_escape_stays(monkeypatch, tmp_path):
+    """ModeSwitchCard has two buttons, no text field; Esc stays."""
+    _isolate_home(monkeypatch, tmp_path)
+    eng = FakeEngine()
+
+    async def _run():
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.05)
+            eng.emit({"type": "hotfix_user_message", "text": "Edit now", "local_time": "14:00:00.00"})
+            eng.emit({
+                "type": "extension_ui_request",
+                "id": "mode-1",
+                "title": "Switch to Coder so I can edit?",
+                "kind": "mode_switch",
+                "options": ["Switch to Coder", "Stay in Thinker"],
+                "choices": [
+                    {"id": "switch", "label": "Switch to Coder"},
+                    {"id": "stay", "label": "Stay in Thinker"},
+                ],
+            })
+            eng.emit({"type": "hotfix_turn_result", "elapsed_s": 1, "reply": "Need a switch.", "suspended": True})
+            eng._running = False
+            await pilot.pause(0.2)
+            card = app.query_one(ModeSwitchCard)
+            assert not list(card.query("Input"))
+            await pilot.press("escape")
+            await pilot.pause(0.05)
+            assert eng.answered == [("stay", "mode-1")]
+
+    asyncio.run(_run())
+
+
+def test_next_step_chip_with_mode_switches_then_sends(monkeypatch, tmp_path):
+    """A next-step chip that names a mode switches to it, then sends the label."""
+    _isolate_home(monkeypatch, tmp_path)
+    eng = FakeEngine()
+
+    async def _run():
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.05)
+            comp = app.query_one("#neo-composer", NeoComposer)
+            comp.insert("What next?")
+            await pilot.press("enter")
+            await pilot.pause(0.05)
+            eng.emit({
+                "type": "hotfix_next_steps",
+                "steps": [{"label": "Plan the rewrite", "mode": "planner"}, "Run the tests"],
+            })
+            eng.emit({"type": "hotfix_turn_result", "elapsed_s": 1, "reply": "Done."})
+            eng._running = False
+            await pilot.pause(0.15)
+            chips = app.query_one(NextStepChips)
+            chips.query(".neo-next-step").first().press()
+            await pilot.pause(0.1)
+            assert eng.session.mode == "planner"
+            assert eng.submitted[-1] == "Plan the rewrite"
 
     asyncio.run(_run())
 

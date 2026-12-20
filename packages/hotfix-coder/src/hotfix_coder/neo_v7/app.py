@@ -87,6 +87,7 @@ from hotfix_coder.neo_v7.transcript import (
     DiffCard,
     LaneCard,
     NextStepChips,
+    ModeSwitchCard,
     NoticeLine,
     PipeFrame,
     PlanCard,
@@ -356,6 +357,8 @@ class NeoV7App(App):
         # ``NextStepChips``; the mounted row is kept so the next message can remove it.
         self._pending_next_steps = []
         self._next_step_chips = None
+        # The open mode-switch card, if any. Esc and a new composer message stay.
+        self._mode_switch_card = None
         self._selected_text = ""
         self._last_prompt = ""
         self._logs = [
@@ -1569,6 +1572,8 @@ class NeoV7App(App):
         ``SteerCard`` in the running turn (via the bridge), which then tracks delivery
         and the strategist's side reply.
         """
+        # A new message while a mode offer is open counts as staying.
+        self._stay_on_mode_switch()
         result = self._engine.submit(text)
         if isinstance(result, dict):
             if result.get("queued"):
@@ -2007,15 +2012,38 @@ class NeoV7App(App):
                 self._active_prose.finish()
                 self._active_prose = None
             req_id = ev.get("request_id")
-            self._mount_to_turn(
-                QuestionCard(
+            qkind = str(ev.get("kind") or "question")
+            choices = list(ev.get("choices") or [])
+            if qkind == "mode_switch":
+                switch_label = t("Switch")
+                stay_label = t("Stay")
+                if len(choices) >= 2:
+                    switch_label = str(choices[0].get("label") or switch_label)
+                    stay_label = str(choices[1].get("label") or stay_label)
+                elif len(ev.get("options") or []) >= 2:
+                    switch_label = str(ev["options"][0])
+                    stay_label = str(ev["options"][1])
+                card = ModeSwitchCard(
                     ev["prompt"],
-                    ev["options"],
+                    switch_label,
+                    stay_label,
                     lambda ans, rid=req_id: self._on_question_answered(ans, rid),
                     turn_id=tid,
-                ),
-                turn_id=tid,
-            )
+                )
+                self._mode_switch_card = card
+                self._mount_to_turn(card, turn_id=tid)
+            else:
+                options = choices or ev["options"]
+                self._mount_to_turn(
+                    QuestionCard(
+                        ev["prompt"],
+                        options,
+                        lambda ans, rid=req_id: self._on_question_answered(ans, rid),
+                        turn_id=tid,
+                        answer_with_id=(qkind == "plan_approval"),
+                    ),
+                    turn_id=tid,
+                )
         elif kind == "hotfix_plan":
             self._mount_to_turn(
                 PlanCard(ev.get("path"), ev.get("markdown"), palette_name=pal, turn_id=tid),
@@ -2034,12 +2062,26 @@ class NeoV7App(App):
                 NoticeLine(t("Verifier %(status)s (%(count)d defects)", status=status, count=defects)),
                 turn_id=tid,
             )
+        elif kind == "hotfix_notice":
+            notice = str(ev.get("text") or "")
+            if notice == "Plan finished. Switched to Coder.":
+                notice = t("Plan finished. Switched to Coder.")
+            elif notice:
+                notice = t(notice)
+            self._mount_to_stage(NoticeLine(notice))
         elif kind == "hotfix_artifact":
             title = str(ev.get("title") or ev.get("path") or t("Artifact"))
             content = str(ev.get("content") or ev.get("summary") or "")
             self._mount_to_turn(ArtifactCard(title, content, turn_id=tid), turn_id=tid)
         elif kind == "hotfix_next_steps":
-            self._pending_next_steps = [str(s) for s in (ev.get("steps") or []) if str(s).strip()]
+            kept = []
+            for step in ev.get("steps") or []:
+                if isinstance(step, dict):
+                    if str(step.get("label") or "").strip():
+                        kept.append(step)
+                elif str(step).strip():
+                    kept.append(str(step))
+            self._pending_next_steps = kept
         elif kind == "steer_open":
             running = [lane.role for lane in self._active_lanes.values() if not lane.closed]
             card = SteerCard(ev.get("text") or "", running_roles=running, turn_id=tid)
@@ -2138,7 +2180,7 @@ class NeoV7App(App):
             # A turn still waiting on a question card is not finished, so it gets no chips.
             if steps and ev.get("ok", True) and not ev.get("suspended"):
                 chips = self._mount_to_stage(
-                    NextStepChips(steps, self._submit_prompt, turn_id=tid),
+                    NextStepChips(steps, self._pick_next_step, turn_id=tid),
                     turn_id=tid,
                 )
                 self._next_step_chips = chips
@@ -2223,8 +2265,34 @@ class NeoV7App(App):
             return ""
         return text
 
+    def _pick_next_step(self, step):
+        """Switch mode when the chip names one, then send the chip label."""
+        label = step
+        mode = ""
+        if isinstance(step, dict):
+            label = str(step.get("label") or "")
+            mode = str(step.get("mode") or "")
+        if mode and self._engine is not None and hasattr(self._engine, "set_mode"):
+            self._engine.set_mode(mode)
+        self._submit_prompt(label)
+
+    def _stay_on_mode_switch(self):
+        """Close an open mode offer because the person typed a new message.
+
+        The typed message itself is the stay: the engine treats any answer other
+        than the switch id as declining, and that message is what the agent reads.
+        """
+        card = self._mode_switch_card
+        self._mode_switch_card = None
+        if card is None or not card.is_attached or card._answered:
+            return
+        card._answered = True
+        for button in card.query(Button):
+            button.disabled = True
+
     def _on_question_answered(self, answer, request_id=None):
         """Forward question/approval answer to ``SessionEngine`` or fixture."""
+        self._mode_switch_card = None
         self._mount_to_stage(UserMessage("Selected: " + answer, turn_id=self._active_turn_id), turn_id=self._active_turn_id)
         self._log("question", "Answered: " + answer)
         if self._engine is not None and hasattr(self._engine, "answer"):
@@ -3004,6 +3072,10 @@ class NeoV7App(App):
         """Dismiss an open modal, or stop an active run."""
         if isinstance(self.screen, ModalScreen):
             self.screen.dismiss(None)
+            return
+        card = self._mode_switch_card
+        if card is not None and card.is_attached and not card._answered:
+            card.answer("stay")
             return
         self.stop_run()
 

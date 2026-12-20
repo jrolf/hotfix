@@ -802,9 +802,10 @@ class CodeBlockCard(Vertical):
 class QuestionCard(Vertical):
     """Rounded multiple-choice question card backed by keyboard-navigable ``OptionList``."""
 
-    def __init__(self, prompt, options, on_answer, turn_id=0, **kwargs):
+    def __init__(self, prompt, options, on_answer, turn_id=0, answer_with_id=False, **kwargs):
         super().__init__(classes="neo-question-card", **kwargs)
         self._prompt = prompt
+        self._answer_with_id = bool(answer_with_id)
         norm = []
         for idx, opt in enumerate(options or []):
             if isinstance(opt, dict):
@@ -839,7 +840,8 @@ class QuestionCard(Vertical):
             idx = int(event.key) - 1
             if 0 <= idx < len(self._options):
                 event.stop()
-                self._finish_with(self._options[idx]["label"])
+                chosen = self._options[idx]
+                self._finish_with(chosen["id"] if self._answer_with_id else chosen["label"])
 
     def on_option_list_option_selected(self, event):
         """Submit the chosen option."""
@@ -847,7 +849,10 @@ class QuestionCard(Vertical):
             return
         event.stop()
         opt = next((o for o in self._options if o["id"] == event.option.id), None)
-        self._finish_with(opt["label"] if opt else str(event.option.id))
+        if opt and self._answer_with_id:
+            self._finish_with(opt["id"])
+        else:
+            self._finish_with(opt["label"] if opt else str(event.option.id))
 
     def on_input_submitted(self, event):
         """Submit a custom answer from the text input."""
@@ -867,6 +872,66 @@ class QuestionCard(Vertical):
             inp.disabled = True
         if callable(self._on_answer):
             self._on_answer(answer)
+
+
+class ModeSwitchCard(Vertical):
+    """One-sentence mode offer with two buttons and no text field.
+
+    Enter or 1 switches. Esc or 2 stays. A new message typed in the composer
+    also counts as staying; the app answers the card before sending that message.
+    The click sends the choice id (``switch`` or ``stay``), not the drawn label.
+    """
+
+    can_focus = True
+
+    def __init__(self, prompt, switch_label, stay_label, on_answer, turn_id=0, **kwargs):
+        super().__init__(classes="neo-mode-switch-card", **kwargs)
+        self._prompt = prompt
+        self._switch_label = switch_label
+        self._stay_label = stay_label
+        self._on_answer = on_answer
+        self.turn_id = turn_id
+        self._answered = False
+
+    def compose(self):
+        """Compose the sentence and the two buttons."""
+        yield Static(self._prompt, classes="neo-question-prompt")
+        with Horizontal(classes="neo-mode-switch-actions"):
+            yield Button(self._switch_label, id="mode-switch-yes", classes="neo-mode-switch-yes")
+            yield Button(self._stay_label, id="mode-switch-no", classes="neo-mode-switch-no")
+
+    def on_mount(self):
+        """Focus the switch button so Enter accepts."""
+        self.query_one("#mode-switch-yes", Button).focus()
+
+    def on_key(self, event):
+        """1 switches, 2 stays, Enter switches, Esc stays."""
+        if self._answered:
+            return
+        if event.key in ("1", "enter"):
+            event.stop()
+            self.answer("switch")
+        elif event.key in ("2", "escape"):
+            event.stop()
+            self.answer("stay")
+
+    def on_button_pressed(self, event):
+        """Switch or stay from the matching button."""
+        event.stop()
+        if event.button.id == "mode-switch-yes":
+            self.answer("switch")
+        elif event.button.id == "mode-switch-no":
+            self.answer("stay")
+
+    def answer(self, choice_id):
+        """Disable the buttons and report ``switch`` or ``stay`` once."""
+        if self._answered:
+            return
+        self._answered = True
+        for button in self.query(Button):
+            button.disabled = True
+        if callable(self._on_answer):
+            self._on_answer(choice_id)
 
 
 class TurnFooter(Horizontal):
@@ -976,7 +1041,7 @@ class NextStepChips(Vertical):
 
     def __init__(self, steps, on_pick, turn_id=0, **kwargs):
         super().__init__(classes="neo-next-steps", **kwargs)
-        self._steps = [str(step) for step in steps]
+        self._steps = list(steps or [])
         self._on_pick = on_pick
         self._drawn_width = None
         self._picked = False
@@ -990,12 +1055,19 @@ class NextStepChips(Vertical):
         """Redraw truncated labels when the stage width changes."""
         self._layout_rows()
 
+    def _step_label(self, step):
+        """Return the chip label from a string step or a ``{label, mode}`` step."""
+        if isinstance(step, dict):
+            return str(step.get("label") or "")
+        return str(step)
+
     def _visible_label(self, step, width):
         """Return the on-screen chip text: chevron, space, then ``step`` or a ``...`` cut.
 
         ``width`` is the row's cell count. The full ``step`` is what a click sends;
         this string is only what the person sees.
         """
+        step = self._step_label(step)
         prefix = GLYPHS["chevron"] + " "
         room = int(width) - cell_len(prefix)
         if room < 1:

@@ -23,11 +23,17 @@ After a meaningful milestone the agent may call `suggest_next_steps` with 2 to 5
 - Once the chips are on screen, `app.py` sends the engine a receipt (`note_next_steps_shown`), logged as `hotfix_next_steps_shown` in the session's event log, so a trace shows both what was offered and what was drawn.
 - `bridge.py` passes the event through and hides the tool's own row (`HIDDEN_TOOLS`), so the chips are its only rendering.
 - `app.py` holds the steps until `turn_end`, then mounts one `NextStepChips` row directly below the closed turn pipe. A turn that ends suspended on a question card, or with an error, gets no chips.
-- Clicking a chip sends its label as the next message through the normal submit path (slash routing, readiness check, and the wait-for-idle guard all apply). A row can be used once.
+- Clicking a chip sends its label as the next message through the normal submit path (slash routing, readiness check, and the wait-for-idle guard all apply). A row can be used once. A step may also name a `mode`; that click switches to the mode, then sends the label.
 - The chips disappear when the next message starts, on Undo, and on a new or resumed session. Typing something else is how the person says no; nothing is remembered or repeated. This is the "silence means drop it" rule from `SOUL.md`.
 - Each chip is one full-width row, never two side by side. A label that does not fit the row ends in `...` on screen; clicking still sends the full text.
 
 Planner mode has `next_steps` off, because `propose_plan` and its approval card are how a planning turn ends.
+
+### Mode switches (`ModeSwitchCard` in `transcript.py`)
+
+A plan approval card answers with the choice id, so a click works in every language. Typing a short yes (`yes`, `go`, `build`, `do it`, `approved`, `proceed`, `looks good`) also approves and switches to Executor. When that Executor turn finishes, the session returns to Coder and the transcript shows `Plan finished. Switched to Coder.`
+
+A mode offer is a `ModeSwitchCard`: one sentence, two buttons, and no text field. Enter or 1 switches, Esc or 2 stays, and typing a new message counts as staying.
 
 ### Polish pass (layout unchanged)
 

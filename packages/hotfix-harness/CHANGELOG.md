@@ -8,7 +8,7 @@
 - **Model detection (`onboarding.py`)**: `filter_chat_models`, `register_detected_models`, `probe_model`, and a once-a-day refresh. A saved custom Cerebras or Groq host resolves as the first-class provider. A dropped model is marked `unavailable` and is not deleted.
 - **Thinking per model (`llm_factory.py`)**: interactive sessions resolve thinking with `resolve_thinking` and remember the choice in `model_thinking`. Off is sent as an explicit disable. Unknown model ids have their levels detected. Eval request bodies are unchanged.
 - **`usage_cost_known` (`llm_factory.py`)**: a call is known when a price table or a provider-reported cost existed. A stated price of 0 counts as known. Turn results carry `turn_cost_known` and `session_cost_known`.
-- **`usage_cost_known` (`llm_factory.py`)**: a call is known when a price table or a provider-reported cost existed. A stated price of 0 counts as known. Turn results carry `turn_cost_known` and `session_cost_known`.
+- **Mode-switch answers by id (`conversation/engine.py`)**: question events carry `kind` and choice ids. A short typed yes approves a plan. Accepting an offer carries out the request that prompted it. Declining is remembered for the session. Executor returns to Coder when an approved plan finishes.
 
 ### Changed
 
