@@ -220,6 +220,8 @@ PALETTES = {
         "diff_del_bg": "#2c1519",
         "diff_del_fg": "#fca5a5",
         "heat": ["#b91c1c", "#dc2626", "#ef4444", "#f87171", "#fecaca"],
+        # Five colors the thinking animation glides through (ember, amber, green, ice, violet).
+        "pulse": ["#ef4444", "#f59e0b", "#63e2a2", "#67c8ff", "#a78bfa"],
     },
     "slate-neon": {
         "label": "Slate & Warm Paper",

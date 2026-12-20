@@ -422,35 +422,41 @@ class HeatLine(Static):
 
 # Thinking pulse motion, per motion setting. Glyphs churn quickly (the "busy" signal)
 # while color drifts slowly (the calm part): color is a pure function of cell position
-# and time, never random, so nothing strobes. The gradient spans two widths of cells,
-# so neighbouring cells differ by a small step and the loop glides past in 2.5 s.
+# and time, never random, so nothing strobes. The row spans one stop of the theme's
+# five-color loop, so it reads as one color leaning toward the next, and the whole loop
+# glides by so that one color's peak follows the previous one after PULSE_PEAK_SECONDS.
 PULSE_CELLS = 10
 PULSE_TICK_SECONDS = {"full": 0.05, "subtle": 0.12}
-PULSE_DRIFT_LOOPS_PER_SECOND = {"full": 0.4, "subtle": 0.2}
+PULSE_PEAK_SECONDS = {"full": 2.0, "subtle": 4.0}
 PULSE_BIRTH_SECONDS = 0.5
 
 
 def pulse_stops(palette_name):
-    """Return the pulse's closed-loop gradient stops: one hue family from the theme's heat ramp.
+    """Return the pulse's closed-loop gradient stops: five or more colors from the theme.
 
-    Example (Crimson): deep red, coral, pale rose. The secondary ``ice`` hue is never
-    mixed in, which is what made the old pulse read as a police light.
+    A theme lists them under ``pulse``. A theme without a list gets its deepest heat, warn,
+    ok, ice, and error colors, so every theme travels through five hues of its own.
     """
-    heat = get_palette(palette_name)["heat"]
-    return (heat[1], heat[3], heat[4])
+    pal = get_palette(palette_name)
+    listed = pal.get("pulse")
+    if listed:
+        return tuple(listed)
+    return (pal["heat"][0], pal["warn"], pal["ok"], pal["ice"], pal["error"])
 
 
 def pulse_colors(width, elapsed, palette_name, motion="full"):
     """Return the ``#rrggbb`` color of each of ``width`` pulse cells ``elapsed`` seconds in.
 
-    Pure and deterministic: cell ``x`` sits at ``x / (2 * width)`` along the loop, and
-    the whole pattern drifts right at ``PULSE_DRIFT_LOOPS_PER_SECOND``. Example: with
-    motion off the drift is 0, so every frame returns the same colors.
+    Pure and deterministic: cell ``x`` sits at ``x / (width * stops)`` along the loop (a
+    span of one stop), and the loop drifts right so a new color peaks every
+    ``PULSE_PEAK_SECONDS``. Example: with motion off the drift is 0, so every frame
+    returns the same colors.
     """
     stops = pulse_stops(palette_name)
-    drift = PULSE_DRIFT_LOOPS_PER_SECOND.get(motion, 0.0)
+    peak = PULSE_PEAK_SECONDS.get(motion)
+    drift = 0.0 if peak is None else 1.0 / (peak * len(stops))
     phase = float(elapsed) * drift
-    span = 2.0 * max(int(width), 1)
+    span = float(max(int(width), 1) * len(stops))
     colors = []
     for x in range(int(width)):
         colors.append(cyclic_gradient(x / span - phase, stops))
