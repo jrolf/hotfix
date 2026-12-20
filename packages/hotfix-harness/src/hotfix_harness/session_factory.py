@@ -136,9 +136,22 @@ def switch_argv(pending, cwd):
 
 def resolve_resume_target(engine, resume):
     """Return the session id ``--resume`` refers to (``latest`` = newest saved), or ``""``."""
-    if resume and resume != "latest":
-        return str(resume)
     rows = engine.list_sessions()
+    if resume and resume != "latest":
+        from hotfix_harness.conversation import store
+
+        resolved = store.resolve_session_ref(rows, resume)
+        if resolved.get("session_id"):
+            return resolved["session_id"]
+        if resolved.get("ambiguous"):
+            # Callers that only check for a non-empty id would load the wrong
+            # session. Return the raw ref only when nothing matched, so an old
+            # exact id that is not in the listing still tries to load.
+            names = []
+            for row in resolved["ambiguous"]:
+                names.append("%s (%s)" % (row.get("session_id"), row.get("name") or row.get("title") or ""))
+            raise ValueError("Ambiguous session %s: %s" % (resume, "; ".join(names)))
+        return str(resume)
     if rows:
         return rows[0]["session_id"]
     return ""

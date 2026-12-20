@@ -1573,17 +1573,18 @@ class ResumeSessionModal(TablePickerModal):
     """Session-resume dialog backed by ``engine.list_sessions()``."""
 
     def __init__(self, sessions, on_select, active_id=None, motion="full"):
-        """Normalize session records into When / Title / Turns table rows."""
+        """Normalize session records into When / Name / Title / Turns table rows."""
         rows = []
         for sess in sessions or []:
             sid = str(sess.get("session_id") or sess.get("id") or "")
             when = str(sess.get("updated_at") or sess.get("created_at") or sess.get("local_time") or "-")[:19]
+            name = str(sess.get("name") or "")[:60]
             title = str(sess.get("title") or sid or "Session")[:60]
             turns = str(sess.get("turn_count") or sess.get("turns") or "-")
-            rows.append({"id": sid, "cells": [when, title, turns]})
+            rows.append({"id": sid, "cells": [when, name, title, turns], "search": sid})
         super().__init__(
             t("Resume Session"),
-            [t("When"), t("Title"), t("Turns")],
+            [t("When"), t("Name"), t("Title"), t("Turns")],
             rows,
             active_id=active_id,
             on_select=lambda row: on_select(row["id"]),

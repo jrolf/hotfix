@@ -523,7 +523,10 @@ def run_stdio_rpc_server(
     if resume:
         from hotfix_harness.session_factory import resolve_resume_target
 
-        target = resolve_resume_target(server.engine, resume)
+        try:
+            target = resolve_resume_target(server.engine, resume)
+        except ValueError:
+            target = ""
         if target:
             server.engine.load_session(target)
 

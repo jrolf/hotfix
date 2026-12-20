@@ -96,6 +96,13 @@ class FakeEngine:
         self.emit({"type": "mode_changed", "mode": mode})
         return mode
 
+    def set_name(self, name):
+        self.session_name = str(name or "").strip()[:60]
+        return self.session_name
+
+    def state(self):
+        return {"name": getattr(self, "session_name", ""), "sessionId": self.session.session_id}
+
     def set_model(self, provider, model):
         self.session.provider = provider
         self.session.model = model
@@ -3316,6 +3323,42 @@ def test_next_step_chip_with_mode_switches_then_sends(monkeypatch, tmp_path):
             await pilot.pause(0.1)
             assert eng.session.mode == "planner"
             assert eng.submitted[-1] == "Plan the rewrite"
+
+    asyncio.run(_run())
+
+
+def test_header_rename_and_long_name_keeps_buttons(monkeypatch, tmp_path):
+    """Clicking the header date renames the session; a 60-character name keeps the four buttons."""
+    _isolate_home(monkeypatch, tmp_path)
+    eng = FakeEngine()
+
+    async def _run():
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(100, 40)) as pilot:
+            await pilot.pause(0.05)
+            await pilot.click("#neo-header-name")
+            await pilot.pause(0.05)
+            field = app.query_one("#neo-header-rename")
+            assert field.display
+            field.value = "A" * 60
+            await pilot.press("enter")
+            await pilot.pause(0.05)
+            assert eng.session_name == "A" * 60
+            label = str(app.query_one("#neo-header-name").label)
+            assert label.endswith("...")
+            assert len(label) >= 8
+            for bid in ("#neo-shortcuts-btn", "#neo-copy-chat-btn", "#neo-logs-btn", "#neo-settings-btn"):
+                button = app.query_one(bid)
+                assert button.display
+                assert str(button.label).strip()
+            await pilot.click("#neo-header-name")
+            await pilot.pause(0.05)
+            field = app.query_one("#neo-header-rename")
+            field.value = ""
+            await pilot.press("enter")
+            await pilot.pause(0.05)
+            assert eng.session_name == ""
+            assert str(app.query_one("#neo-header-name").label)
 
     asyncio.run(_run())
 

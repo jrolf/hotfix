@@ -1242,6 +1242,7 @@ class TablePickerModal(CenteredModal):
                 candidates.append(custom)
         for row in self._rows:
             hay = " ".join(str(v) for v in row["cells"]).lower()
+            hay = hay + " " + str(row.get("search") or row.get("id") or "").lower()
             if needle and needle not in hay:
                 continue
             candidates.append(row)

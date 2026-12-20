@@ -36,6 +36,7 @@ from hotfix_coder.neo_v7.kit import (
     HeatLine,
     LogsModal,
     NeoComposer,
+    NeoInput,
     OptionPickerModal,
     SettingsModal,
     ShortcutsModal,
@@ -109,6 +110,21 @@ def _format_header_clock(dt=None):
     now = dt or datetime.now()
     text = now.strftime("%a %b %d ~ %H:%M:%S")
     return text.replace(" Sep ", " Sept ")
+
+
+def _format_header_date(dt=None):
+    """Format the clickable header date as ``Mon Sept 03``."""
+    now = dt or datetime.now()
+    text = now.strftime("%a %b %d")
+    return text.replace(" Sep ", " Sept ")
+
+
+def _format_header_time(dt=None, seconds=True):
+    """Format the live header clock, with seconds unless width forced them off."""
+    now = dt or datetime.now()
+    if seconds:
+        return now.strftime("%H:%M:%S")
+    return now.strftime("%H:%M")
 
 
 def _model_row_id(provider, model):
@@ -481,7 +497,9 @@ class NeoV7App(App):
         with Horizontal(id="neo-header"):
             yield Button(GLYPHS["panel"], id="neo-rail-btn")
             yield _BrandLink("", id="neo-brand")
-            yield Static(_format_header_clock(), id="neo-header-clock")
+            yield Button(_format_header_date(), id="neo-header-name")
+            yield Static(_format_header_time(), id="neo-header-clock")
+            yield NeoInput(id="neo-header-rename", classes="neo-header-rename")
             yield localized(Button("", id="neo-shortcuts-btn", classes="neo-hdr-btn"), "Shortcuts", prefix=GLYPHS["bolt"] + " ")
             yield localized(Button("", id="neo-copy-chat-btn", classes="neo-hdr-btn"), "Copy Chat", prefix=GLYPHS["copy"] + " ")
             yield localized(Button("", id="neo-logs-btn", classes="neo-hdr-btn"), "View Logs", prefix=GLYPHS["logs"] + " ")
@@ -539,6 +557,7 @@ class NeoV7App(App):
         # The welcome card has no "end of chat" to mark, so the tail pad starts hidden.
         self.query_one("#neo-stage", TranscriptScroll).set_tail_pad(not list(self.query("#neo-empty")))
         self._tick_clock()
+        self._paint_header_identity()
         self.set_interval(1.0, self._tick_clock)
         self.set_interval(0.5, self._check_stream_idle)
         self.set_interval(1.0 / self.BORDER_FPS, self._tick_animations)
@@ -642,10 +661,8 @@ class NeoV7App(App):
         """Update the centered live date/time clock and session elapsed timer."""
         if not self.is_running or not getattr(self, "_screen_stack", None):
             return
-        now = _format_header_clock()
         if time.monotonic() >= self._clock_flash_until:
-            for clk in self.query("#neo-header-clock"):
-                clk.update(now)
+            self._paint_header_identity()
         secs = max(int(time.monotonic() - self._boot_ts), 0)
         self._state["session_elapsed"] = "%02d:%02d" % (secs // 60, secs % 60)
 
@@ -764,6 +781,81 @@ class NeoV7App(App):
         label = PALETTES[following]["label"].replace(" (Default)", "")
         self._flash_header(t("Theme: %(name)s", name=label))
         self._log("settings", "Theme -> %s" % following)
+
+    def _header_renaming(self):
+        """Return True while the header name field is open."""
+        try:
+            field = self.query_one("#neo-header-rename", NeoInput)
+        except Exception:
+            return False
+        return bool(field.display)
+
+    def _header_label(self):
+        """Return the session name, or today's date when the session is unnamed."""
+        name = str(self._state.get("session_name") or "").strip()
+        if name:
+            return name
+        return _format_header_date()
+
+    def _paint_header_identity(self):
+        """Draw the name or date, then the clock, shrinking the name before the clock.
+
+        The name shortens with ``...`` down to 8 characters. Only then does the clock
+        drop its seconds. The four header buttons keep their full labels.
+        """
+        if not self.is_running or self._header_renaming():
+            return
+        try:
+            button = self.query_one("#neo-header-name", Button)
+            clock = self.query_one("#neo-header-clock", Static)
+        except Exception:
+            return
+        label = self._header_label()
+        width = int(self.size.width or 80)
+        # Leave room for the rail button, brand, clock, and the four header buttons.
+        reserved = 62
+        room = max(8, width - reserved)
+        shown = label
+        seconds = True
+        if len(shown) > room:
+            keep = max(8, room - 3)
+            shown = shown[:keep] + "..."
+        if len(shown) + 10 > width - 52:
+            seconds = False
+        button.label = shown
+        clock.update(_format_header_time(seconds=seconds))
+
+    def _begin_header_rename(self):
+        """Swap the header label for an inline field."""
+        button = self.query_one("#neo-header-name", Button)
+        field = self.query_one("#neo-header-rename", NeoInput)
+        button.display = False
+        field.display = True
+        field.value = str(self._state.get("session_name") or "")
+        field.focus()
+
+    def _cancel_header_rename(self):
+        """Close the rename field and restore the label."""
+        field = self.query_one("#neo-header-rename", NeoInput)
+        button = self.query_one("#neo-header-name", Button)
+        field.display = False
+        button.display = True
+        self._paint_header_identity()
+
+    def _commit_header_rename(self, value):
+        """Save the typed name. An empty value clears the name."""
+        name = str(value or "").strip()[:60]
+        if self._engine is not None and hasattr(self._engine, "set_name"):
+            name = self._engine.set_name(name)
+        self._state["session_name"] = name
+        self._cancel_header_rename()
+
+    def on_input_submitted(self, event):
+        """Enter in the header rename field saves the name."""
+        if getattr(event.input, "id", "") != "neo-header-rename":
+            return
+        event.stop()
+        self._commit_header_rename(event.value)
 
     def _flash_header(self, text, seconds=1.5):
         """Show ``text`` in the header clock slot for ``seconds``, then resume the clock."""
@@ -928,6 +1020,14 @@ class NeoV7App(App):
         self._state["thinking"] = thinking
         self._state["cwd"] = str(getattr(sess, "cwd", None) or ".")
         self._state["session_id"] = str(getattr(sess, "session_id", None) or "")
+        name = ""
+        if hasattr(self._engine, "state"):
+            try:
+                name = str((self._engine.state() or {}).get("name") or "")
+            except Exception:
+                name = str(getattr(self._engine, "session_name", "") or "")
+        self._state["session_name"] = name
+        self._paint_header_identity()
         if hasattr(self._engine, "session_cost_known"):
             try:
                 self._state["session_cost_known"] = bool(self._engine.session_cost_known())
@@ -1149,6 +1249,7 @@ class NeoV7App(App):
         """Update responsive rail and measured credit layout when terminal width changes."""
         self._sync_responsive()
         self._paint_credit()
+        self._paint_header_identity()
 
     def _on_follow_change(self, follow):
         """Show the Jump to latest pill exactly when the transcript stops following."""
@@ -3073,6 +3174,9 @@ class NeoV7App(App):
         if isinstance(self.screen, ModalScreen):
             self.screen.dismiss(None)
             return
+        if self._header_renaming():
+            self._cancel_header_rename()
+            return
         card = self._mode_switch_card
         if card is not None and card.is_attached and not card._answered:
             card.answer("stay")
@@ -3198,6 +3302,8 @@ class NeoV7App(App):
             self.open_shortcuts_modal()
         elif bid == "neo-settings-btn":
             self.open_settings_modal()
+        elif bid == "neo-header-name":
+            self._begin_header_rename()
         elif bid == "neo-sel-copy":
             if self._selected_text:
                 self.copy_text_with_toast(self._selected_text, t("Selection copied"))

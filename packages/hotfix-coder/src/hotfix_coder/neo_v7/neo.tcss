@@ -40,6 +40,26 @@ Screen {
     color: $neo-heat-3;
 }
 
+#neo-header-name {
+    width: auto;
+    height: 1;
+    margin: 0 1;
+    padding: 0 1;
+    border: none;
+    background: $neo-surface;
+    color: $neo-muted;
+}
+
+#neo-header-rename {
+    display: none;
+    width: 24;
+    height: 1;
+    margin: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-paper;
+}
+
 #neo-header-clock {
     width: 1fr;
     height: 1;

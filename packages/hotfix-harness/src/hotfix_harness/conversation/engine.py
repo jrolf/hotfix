@@ -120,7 +120,8 @@ HELP_TEXT = "\n".join([
     "  /keys                 show API credentials and where to set them (Ctrl+K in the full-screen interface)",
     "  /copy                 copy the whole conversation as Markdown (full-screen interface)",
     "  /sessions             list saved sessions for this workspace",
-    "  /resume [id]          resume a saved session (latest other one when no id)",
+    "  /resume [id]          resume a saved session by name, id, or unique prefix",
+    "  /rename <name>        name this session (empty clears the name)",
     "  /new                  start a fresh session",
     "  /abort                stop the running turn",
     "  /quit                 leave",
@@ -183,6 +184,7 @@ class SessionEngine:
         self.listeners = []
         self.turns = 0
         self.created_at = time.time()
+        self.session_name = ""
         self.last_result = None
         # Set by ``switch_harness``; the entry point execs the target build after the client exits.
         self.pending_switch = None
@@ -1262,7 +1264,8 @@ class SessionEngine:
         self.session.reset_conversation(session_id)
         self.turns = 0
         self.created_at = time.time()
-        self._dispatch({"type": "session_changed", "sessionId": session_id, "title": ""})
+        self.session_name = ""
+        self._dispatch({"type": "session_changed", "sessionId": session_id, "title": "", "name": ""})
         return session_id
 
     def load_session(self, session_id):
@@ -1274,7 +1277,13 @@ class SessionEngine:
         self.session.reset_conversation(meta["session_id"], memory=memory, mode=meta["mode"])
         self.turns = meta["turns"]
         self.created_at = meta["created_at"] or time.time()
-        self._dispatch({"type": "session_changed", "sessionId": meta["session_id"], "title": meta["title"]})
+        self.session_name = str(meta.get("name") or "")
+        self._dispatch({
+            "type": "session_changed",
+            "sessionId": meta["session_id"],
+            "title": meta["title"],
+            "name": self.session_name,
+        })
         spec = get_mode_spec(self.session.mode)
         self._dispatch({
             "type": "mode_changed",
@@ -1306,7 +1315,36 @@ class SessionEngine:
             mode=self.session.mode,
             turns=self.turns,
             created_at=self.created_at,
+            name=self.session_name,
         )
+
+    def set_name(self, name):
+        """Save the session name (up to 60 characters) and emit ``session_changed``.
+
+        An empty name clears it, and the header goes back to showing the date.
+        """
+        self.session_name = store._clean_name(name)
+        saved = self.save()
+        # A rename before the first message still has to land on disk.
+        if saved is None and self.sessions_dir:
+            store.save_session(
+                self.sessions_dir,
+                self.session.cwd,
+                self.session.session_id,
+                self.session.memory,
+                title=session_title(self.session.memory),
+                mode=self.session.mode,
+                turns=self.turns,
+                created_at=self.created_at,
+                name=self.session_name,
+            )
+        self._dispatch({
+            "type": "session_changed",
+            "sessionId": self.session.session_id,
+            "title": session_title(self.session.memory),
+            "name": self.session_name,
+        })
+        return self.session_name
 
     def visible_messages(self):
         """Return the person-visible transcript derived from session memory."""
@@ -1345,6 +1383,7 @@ class SessionEngine:
                 mode=self.session.mode,
                 turns=self.turns,
                 created_at=self.created_at,
+                name=self.session_name,
             )
         self._dispatch({
             "type": "session_rewound",
@@ -1393,6 +1432,7 @@ class SessionEngine:
             title=title,
             mode=self.session.mode,
             turns=target,
+            name=self.session_name,
         )
         self._dispatch({
             "type": "session_forked",
@@ -1411,6 +1451,7 @@ class SessionEngine:
         return {
             "sessionId": self.session.session_id,
             "title": session_title(self.session.memory),
+            "name": self.session_name,
             "mode": self.session.mode,
             "mode_catalog": public_mode_catalog(),
             "profile": self.session.profile,
@@ -1505,7 +1546,18 @@ class SessionEngine:
                 return {"output": str(exc), "quit": False}
         if name == "resume":
             return {"output": self._resume_command(arg), "quit": False}
+        if name == "rename":
+            rest = stripped.split(None, 1)
+            label = rest[1] if len(rest) > 1 else ""
+            return {"output": self._rename_command(label), "quit": False}
         return None
+
+    def _rename_command(self, name):
+        """Handle ``/rename``: save ``name``, or clear it when ``name`` is empty."""
+        saved = self.set_name(name)
+        if saved:
+            return "Session named %s" % saved
+        return "Session name cleared."
 
     def _format_mode_switch(self, mode_id):
         """Format the confirmation line for a mode switch."""
@@ -1563,6 +1615,14 @@ class SessionEngine:
                     break
         if not target:
             return "No other saved session to resume."
+        resolved = store.resolve_session_ref(self.list_sessions(), target)
+        if resolved.get("ambiguous"):
+            lines = ["Ambiguous session %s:" % target]
+            for row in resolved["ambiguous"]:
+                lines.append("  %s  %s" % (row["session_id"], row.get("name") or row.get("title") or ""))
+            return "\n".join(lines)
+        if resolved.get("session_id"):
+            target = resolved["session_id"]
         try:
             meta = self.load_session(target)
         except (OSError, RuntimeError, ValueError) as exc:
