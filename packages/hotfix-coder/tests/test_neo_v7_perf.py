@@ -27,7 +27,25 @@ def measure(turns, idle_seconds=1.0):
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause(0.1)
             build_synthetic_session(app, turns)
-            await pilot.pause(0.2)
+            # Finished replies split into Markdown blocks after the turn ends.
+            # Those splits query the tree. A short session can still be splitting
+            # at 0.2 s, which made the idle count read 10 instead of 0. Wait until
+            # a short probe sees no queries, then start the real idle window.
+            for _ in range(20):
+                probe = {"queries": 0}
+                original_probe = DOMNode.query
+
+                def counting_probe(self, *args, **kwargs):
+                    probe["queries"] += 1
+                    return original_probe(self, *args, **kwargs)
+
+                DOMNode.query = counting_probe
+                try:
+                    await pilot.pause(0.1)
+                finally:
+                    DOMNode.query = original_probe
+                if probe["queries"] == 0:
+                    break
             counter = {"queries": 0}
             original = DOMNode.query
 

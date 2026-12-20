@@ -465,8 +465,15 @@ def test_next_step_chips_render_send_and_clear():
             eng.emit({"type": "hotfix_next_steps", "steps": steps})
             eng.emit({"type": "hotfix_turn_result", "elapsed_s": 1, "reply": "Done."})
             eng._running = False
-            await pilot.pause(0.1)
-            assert len(list(app.query(NextStepChips))) == 1
+            # Chips mount after the turn closes. A fixed 0.1 s pause missed them
+            # on a busy machine, so wait until they appear.
+            chips_after = []
+            for _ in range(40):
+                chips_after = list(app.query(NextStepChips))
+                if chips_after:
+                    break
+                await pilot.pause(0.05)
+            assert len(chips_after) == 1
             app.undo_from(3)
             await pilot.pause(0.2)
             assert not list(app.query(NextStepChips))
