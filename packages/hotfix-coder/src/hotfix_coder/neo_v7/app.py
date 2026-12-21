@@ -1420,7 +1420,20 @@ class NeoV7App(App):
                     return True
         return False
 
-    def _turn_is_settled(self, tid):
+    def _turns_with_footer(self):
+        """Return the set of turn ids that have a recorded footer segment.
+
+        Built once per slice. ``_turn_is_settled`` is asked about every turn in the
+        band on every slice, so scanning the whole segment list per turn would make a
+        slice quadratic in conversation length.
+        """
+        turns = set()
+        for segment in self._segments:
+            if segment.get("kind") == "footer":
+                turns.add(int(segment.get("turn") or 0))
+        return turns
+
+    def _turn_is_settled(self, tid, footed=None):
         """Return True when ``tid`` has finished and its reply is fully laid out.
 
         A turn is only ever released after its footer exists and its prose has split
@@ -1428,19 +1441,14 @@ class NeoV7App(App):
         half-written reply, and the spacer standing in for it would then be wrong for
         the rest of the session, which is the one thing the scrollbar must never do.
 
-        Prose mounts inside the turn's pipe, not beside it, so the check walks the
-        pipe's own children rather than the turn's top-level widget list.
+        ``footed`` is the result of ``_turns_with_footer`` when a caller already has it;
+        passing it keeps a whole-band check linear instead of quadratic.
         """
         if self._state.get("running") and self._active_turn_id and tid == self._active_turn_id:
             return False
-        has_footer = False
-        for segment in self._segments:
-            if int(segment.get("turn") or 0) != int(tid):
-                continue
-            if segment.get("kind") == "footer":
-                has_footer = True
-                break
-        if not has_footer:
+        if footed is None:
+            footed = self._turns_with_footer()
+        if int(tid) not in footed:
             return False
         for widget in self._turn_widgets.get(tid) or []:
             bodies = [widget] if isinstance(widget, ProseBlock) else []
@@ -1451,31 +1459,35 @@ class NeoV7App(App):
                     return False
         return True
 
-    def _fill_missing_heights(self, band):
+    def _fill_missing_heights(self, band, footed=None):
         """Record heights for settled turns that have none yet.
 
         A missing height means the turn has never been released, so nothing depends on
         the value. Existing records are left alone: overwriting them from a layout that
         is still settling (a block split in flight) is what would leave a spacer wrong.
         """
+        if footed is None:
+            footed = self._turns_with_footer()
         for tid in band:
             if self._turn_heights.get(tid):
                 continue
-            if not self._turn_is_settled(tid):
+            if not self._turn_is_settled(tid, footed):
                 continue
             height = self._measure_turn(tid)
             if height > 0:
                 self._turn_heights[tid] = height
 
-    def _remeasure_turns(self, band):
+    def _remeasure_turns(self, band, footed=None):
         """Overwrite the recorded height of every settled, built turn in ``band``.
 
         Used after a restore: a restored turn lays out at its real height, which can
         differ from the height recorded before it was released (a resize, a reflow), and
         that difference is exactly what the correction pass has to absorb.
         """
+        if footed is None:
+            footed = self._turns_with_footer()
         for tid in band:
-            if not self._turn_is_settled(tid):
+            if not self._turn_is_settled(tid, footed):
                 continue
             height = self._measure_turn(tid)
             if height > 0:
@@ -1532,10 +1544,11 @@ class NeoV7App(App):
         self._band = [tid for tid in self._band if tid in built]
         if not self._band:
             self._band = list(built or turns)
-        self._fill_missing_heights(self._band)
+        footed = self._turns_with_footer()
+        self._fill_missing_heights(self._band, footed)
         anchor = self._window_anchor(stage, turns)
         changed = self._cover_viewport(stage, turns)
-        changed = self._band_thresholds(stage, turns) or changed
+        changed = self._band_thresholds(stage, turns, footed) or changed
         above, below = self._band_sums(turns, self._band)
         stage.set_band_rows(above, below)
         self._window_syncs += 1
@@ -1587,7 +1600,7 @@ class NeoV7App(App):
             break
         return changed
 
-    def _band_thresholds(self, stage, turns):
+    def _band_thresholds(self, stage, turns, footed=None):
         """Build toward the reader and release far behind, one turn per step.
 
         The band settles between half a buffer and one and a half buffers of built
@@ -1595,6 +1608,8 @@ class NeoV7App(App):
         """
         buffer_lines = self._window_buffer()
         viewport = max(int(stage.size.height or 0), 1)
+        if footed is None:
+            footed = self._turns_with_footer()
         changed = False
         for _ in range(self.WINDOW_STEPS_PER_SLICE):
             above, below = self._band_sums(turns, self._band)
@@ -1609,10 +1624,10 @@ class NeoV7App(App):
                 can_restore_above=self._band[0] > turns[0],
                 can_restore_below=self._band[-1] < turns[-1],
                 can_release_above=len(self._band) > 1
-                and self._turn_is_settled(self._band[0])
+                and self._turn_is_settled(self._band[0], footed)
                 and not self._turn_is_protected(self._band[0]),
                 can_release_below=len(self._band) > 1
-                and self._turn_is_settled(self._band[-1])
+                and self._turn_is_settled(self._band[-1], footed)
                 and not self._turn_is_protected(self._band[-1]),
             )
             if action == "restore_above":
