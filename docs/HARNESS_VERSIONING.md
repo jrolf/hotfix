@@ -110,7 +110,7 @@ Launch resolution is deliberately strict:
 
 - The installed Hotfix decides what runs. A process already inside a generation folder never re-execs into another folder. Switching from inside one returns through that folder's `bin/hotfix-home` to the installed Hotfix, which then launches the new pin.
 - An explicit `--harness` that cannot run is an error. A stale pin prints a warning and starts the installed V7C harness, so a pin cannot lock anyone out.
-- Only a verified build runs. A release bundle was checked by the release gate. A forged folder must pass `hotfix generation test`.
+- Only a verified build runs. A release bundle was hash-verified by the release gate. A forged folder must pass `hotfix generation test`.
 - The headless `hotfix-harness` entry point always runs the installed harness. Eval runners pick a build explicitly through the forge.
 
 The pin is a product setting. It is how a person chooses a generation. It is not a git operation.

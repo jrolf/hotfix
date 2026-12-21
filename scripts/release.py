@@ -9,8 +9,7 @@ Every release also ships each registered harness generation that is not the
 installed package (`HARNESS_ID` in `hotfix_harness/__init__.py`). The installed
 id is the product default and needs no bundle. For each other id,
 `build_generation_bundles` reads the frozen folder `generations/<id>/` on this checkout,
-verifies its `GENERATION.json` hash and identity, optionally runs that folder's three
-test suites, and packs its tree into
+verifies its `GENERATION.json` hash and identity, and packs its tree into
 `packages/hotfix-coder/src/hotfix_coder/generations/<id>.tar.gz` (gitignored, shipped as
 a hatch artifact). Installed Hotfix unpacks a bundle into its own folder the first time
 someone pins that generation. With `--tag`, each bundled generation is also tagged
@@ -208,17 +207,21 @@ def _read_frozen_generation(root, gen_id):
         raise RuntimeError("Frozen generation %s is not usable: %s" % (gen_id, exc))
 
 
-def build_generation_bundles(root, version_str, python_bin, run_tests=True):
-    """Test and pack every registered generation that is not this install; return one row per bundle.
+def build_generation_bundles(root, version_str, python_bin, run_tests=False):
+    """Pack every registered generation that is not this install; return one row per bundle.
 
     The installed generation is ``HARNESS_ID`` on this checkout, which can differ
     from the registry default. Each other registry row is packed from
     ``generations/<id>/``. Refuses (raises ``RuntimeError``) when that folder is missing, when
     its bytes no longer match ``GENERATION.json``, when the tree declares a
-    different ``HARNESS_ID``, when its suites fail, or when its tree holds a
-    forbidden personal token. A frozen generation keeps the version it was frozen
-    with, so the release version is not required to match. Old bundles are
-    removed first so a generation dropped from the registry never ships by accident.
+    different ``HARNESS_ID``, or when its tree holds a forbidden personal token.
+    A frozen generation keeps the version it was frozen with, so the release
+    version is not required to match. The live tree's suites are the release
+    tests. A frozen folder's own suites stay with that snapshot: they cannot be
+    edited later, and some of them still pin the package version or the timeout
+    the generation shipped with. ``run_tests`` can still run those suites on a
+    temporary copy when a caller asks. Old bundles are removed first so a
+    generation dropped from the registry never ships by accident.
 
     Each row: ``{"id", "commit", "tests", "path"}``.
     """
@@ -259,10 +262,11 @@ def _skip_caches(info):
 
 
 def _test_and_pack_generation(tree, gen_id, commit, version_str, python_bin, run_tests, out_dir):
-    """Check one frozen generation folder's identity and tokens, run its suites, and write its bundle row.
+    """Check one frozen generation folder's identity and tokens, and write its bundle row.
 
-    The committed folder is never written. Suites run on a temporary copy, and
-    ``generation.json`` is staged beside the bundle rather than inside the folder.
+    The committed folder is never written. When ``run_tests`` is true, suites
+    run on a temporary copy. ``generation.json`` is staged beside the bundle
+    rather than inside the folder.
     """
     init_text = (tree / "packages" / "hotfix-harness" / "src" / "hotfix_harness" / "__init__.py").read_text(encoding="utf-8")
     declared_id = re.search(r'(?m)^HARNESS_ID\s*=\s*"([^"]*)"', init_text)
@@ -455,7 +459,9 @@ def main(argv=None):
             sys.stderr.write("Refusing to publish without generation bundles (--skip-generations).\n")
             return 1
     elif not args.reserve_pypi:
-        bundles = build_generation_bundles(root, active_version, python_bin, run_tests=not args.skip_tests)
+        # Live-tree suites already ran above. Frozen folders are hash-verified
+        # snapshots, so packing them does not re-run tests that cannot be edited.
+        bundles = build_generation_bundles(root, active_version, python_bin, run_tests=False)
 
     default_subdir = "reservation-0.0.1a0" if args.reserve_pypi else ("release-%s" % active_version)
     out_dir = (

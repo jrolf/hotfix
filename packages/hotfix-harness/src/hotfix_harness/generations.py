@@ -181,10 +181,10 @@ def _forged_row(folder_id, home_dir=None):
 def materialize_generation(generation_id, bundle=None, home_dir=None):
     """Unpack a release bundle into the generation's folder and return the forge result.
 
-    The bundle was tested by the release gate before it shipped, so the folder is
-    recorded as verified (``verified_by: "release <version>"``) without running the
-    suite again on this machine. It is refused when the tree inside declares a
-    different ``HARNESS_ID``, the same guard ``forge_generation`` applies.
+    The bundle was hash-verified by the release gate before it shipped, so the
+    folder is recorded as verified (``verified_by: "release <version>"``) without
+    running the suite again on this machine. It is refused when the tree inside
+    declares a different ``HARNESS_ID``, the same guard ``forge_generation`` applies.
     """
     source = bundle or bundle_path(generation_id)
     if not source:
