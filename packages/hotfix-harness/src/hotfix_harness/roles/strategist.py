@@ -2975,6 +2975,9 @@ class StrategistSession:
             tools.append(make_store_secret_tool(self))
             tools.append(make_verify_integration_tool(self))
             tools.append(make_request_secret_tool(self, _suspend_for_answer))
+            from hotfix_harness.tools.service_request import make_service_request_tool
+
+            tools.append(make_service_request_tool(self, _suspend_for_answer))
 
             def _offer_mode_switch(mode, reason=""):
                 target = normalize_mode(mode, profile=self.profile)
