@@ -31,6 +31,10 @@ from hotfix_harness.tools.bash_scoped import recursive_scan_refusal
 # A budget a third of that separates "aborted" from "ran to the end" with room
 # for a busy machine, where a tight 3 seconds failed for scheduling alone.
 ABORT_BUDGET_S = 20.0
+# Starting the turn is setup, not the abort claim. On a loaded machine the
+# first tool event can take longer than the abort budget, and a 20 second
+# start wait then fails before abort is even called.
+TOOL_START_WAIT_S = 60.0
 SLOW_COMMAND = "sleep 60"
 
 
@@ -96,7 +100,7 @@ class AbortReliabilityTests(unittest.TestCase):
 
         engine.add_listener(listen)
         engine.submit("Run the slow job")
-        self.assertTrue(tool_started.wait(20.0), "the slow shell command never started")
+        self.assertTrue(tool_started.wait(TOOL_START_WAIT_S), "the slow shell command never started")
         time.sleep(0.5)
         aborted_at = time.monotonic()
         engine.abort()
