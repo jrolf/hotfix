@@ -486,6 +486,7 @@ def _build_zone2_specialist_brief(
         bare=bare,
         inline_skills=inline_skills,
         hermetic=hermetic,
+        skill_dirs=(config or {}).get("skill_dirs"),
     )
     if extra_skills:
         sections.append(extra_skills)

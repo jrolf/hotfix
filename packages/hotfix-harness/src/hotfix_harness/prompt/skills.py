@@ -110,8 +110,28 @@ def _normalize_inline_skill(raw, idx):
     }
 
 
-def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False):
-    """Discover custom skills from ``inline_skills`` and (unless ``bare``/``hermetic``) ``.tfc/``."""
+def _load_skills_root(skills_root, by_name):
+    """Load every ``<name>/SKILL.md`` under ``skills_root`` into ``by_name``."""
+    if not skills_root or not os.path.isdir(skills_root):
+        return
+    for entry in sorted(os.listdir(skills_root)):
+        if entry.startswith("."):
+            continue
+        skill_md = os.path.join(skills_root, entry, "SKILL.md")
+        if os.path.isfile(skill_md):
+            parsed = _parse_skill_file(skill_md, is_command=False)
+            if parsed:
+                by_name[parsed["name"]] = parsed
+
+
+def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, skill_dirs=None):
+    """Discover custom skills from ``inline_skills`` and (unless ``bare``/``hermetic``) ``.tfc/``.
+
+    ``skill_dirs`` is a list of extra skill roots a client ships with itself. Each
+    root holds ``<name>/SKILL.md`` folders, the same layout as ``~/.hotfix/skills``.
+    Those roots load even in a hermetic team, because the client named them. ``bare``
+    still returns nothing, so eval and bare sessions stay unchanged.
+    """
     if bare:
         return []
 
@@ -140,16 +160,7 @@ def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bar
             bases.append(project_legacy_tfc_dir(cwd))
 
         for base in bases:
-            skills_root = os.path.join(base, "skills")
-            if os.path.isdir(skills_root):
-                for entry in sorted(os.listdir(skills_root)):
-                    if entry.startswith("."):
-                        continue
-                    skill_md = os.path.join(skills_root, entry, "SKILL.md")
-                    if os.path.isfile(skill_md):
-                        parsed = _parse_skill_file(skill_md, is_command=False)
-                        if parsed:
-                            by_name[parsed["name"]] = parsed
+            _load_skills_root(os.path.join(base, "skills"), by_name)
 
             cmds_root = os.path.join(base, "commands")
             if os.path.isdir(cmds_root):
@@ -162,6 +173,11 @@ def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bar
                         if parsed and parsed["name"] not in by_name:
                             by_name[parsed["name"]] = parsed
 
+    # Client skill roots are explicit session config, so they load after disk
+    # skills and can replace a same-named skill the person already has.
+    for skills_root in skill_dirs or []:
+        _load_skills_root(str(skills_root or ""), by_name)
+
     found = []
     for name in sorted(by_name.keys()):
         sk = by_name[name]
@@ -171,7 +187,7 @@ def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bar
     return found
 
 
-def format_progressive_skill_catalog(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False):
+def format_progressive_skill_catalog(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, skill_dirs=None):
     """Render a compact 1-line ``name: trigger (path)`` catalog for Zone 2 when extra skills exist."""
     if bare:
         return ""
@@ -185,6 +201,7 @@ def format_progressive_skill_catalog(role=None, cwd=None, home_dir=None, trusted
             bare=False,
             inline_skills=inline_skills,
             hermetic=hermetic,
+            skill_dirs=skill_dirs,
         )
         if sk.get("model_invocable", True)
     ]
@@ -242,7 +259,7 @@ def _preprocess_shell_bangs(text, cwd=None, trusted=False, timeout=15):
     return _SHELL_BANG_RE.sub(_replace, text)
 
 
-def resolve_slash_invocation(prompt_text, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False):
+def resolve_slash_invocation(prompt_text, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, skill_dirs=None):
     """If ``prompt_text`` begins with ``/<skill> [args]``, return an expanded invocation dict or ``None``."""
     if bare:
         return None
@@ -263,6 +280,7 @@ def resolve_slash_invocation(prompt_text, cwd=None, home_dir=None, trusted=False
         bare=False,
         inline_skills=inline_skills,
         hermetic=hermetic,
+        skill_dirs=skill_dirs,
     )
     matched = None
     for sk in skills:

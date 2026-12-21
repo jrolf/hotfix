@@ -12,6 +12,7 @@
 - **Mode offers (`neo_v7/transcript.py`)**: `ModeSwitchCard` is one sentence and two buttons. Plan approval clicks send the choice id. A next-step chip that names a mode switches, then sends.
 - **Transcript model (`neo_v7/model.py`)**: every mounted transcript event is also a segment dict. Copy Msg, Undo, Fork, and quoting read that list. Live Copy Chat still uses the engine transcript.
 - **Replies and thoughts split by Markdown block (`neo_v7`)**: a finished reply and an expanded thought render as one Markdown widget per block. Streaming still uses one document so the etch can append in place.
+- **Service registry (`skills/capabilities/services.json`)**: 21 services, each with a secret name, key shape, key page, and verify call. Interactive sessions pass `skill_dirs` and `credential_slots` to the harness.
 
 ### Changed
 

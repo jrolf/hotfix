@@ -3247,6 +3247,7 @@ class StrategistSession:
                 bare=False,
                 inline_skills=self._inline_skills,
                 hermetic=self.hermetic_team,
+                skill_dirs=self.config.get("skill_dirs"),
             )
             if skill_cat:
                 sections.append(skill_cat)
@@ -3896,6 +3897,7 @@ class StrategistSession:
             bare=bare_flag,
             inline_skills=self._inline_skills,
             hermetic=self.hermetic_team,
+            skill_dirs=self.config.get("skill_dirs"),
         )
         return {
             "version": __version__,
@@ -4111,6 +4113,7 @@ class StrategistSession:
             bare=bool(self.config.get("bare")),
             inline_skills=self._inline_skills,
             hermetic=self.hermetic_team,
+            skill_dirs=self.config.get("skill_dirs"),
         )
         prompt_text = slash_inv["expanded_prompt"] if slash_inv is not None else raw_text
 
@@ -4356,6 +4359,7 @@ class StrategistSession:
             bare=bare,
             inline_skills=self._inline_skills,
             hermetic=self.hermetic_team,
+            skill_dirs=self.config.get("skill_dirs"),
         )
         if slash_inv is not None:
             if slash_inv.get("context") == "fork":

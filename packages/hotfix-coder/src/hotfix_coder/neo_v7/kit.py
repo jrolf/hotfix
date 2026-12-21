@@ -1804,9 +1804,10 @@ class SettingsModal(CenteredModal):
         tbl.clear(columns=True)
         tbl.add_columns(t("Credential"), t("Status"), t("Source"))
         try:
+            from hotfix_coder.skills.capabilities import client_credential_slots
             from hotfix_harness.sovereignty.credentials import describe_credentials
 
-            rows = describe_credentials(cwd=self._state.get("cwd"))
+            rows = describe_credentials(cwd=self._state.get("cwd"), extra_slots=client_credential_slots())
             for row in rows:
                 status = (t("Set") + " (" + row["hint"] + ")") if row.get("configured") and row.get("hint") else (t("Set") if row.get("configured") else t("Missing"))
                 tbl.add_row(str(row.get("name") or ""), status, str(row.get("source") or "-"))

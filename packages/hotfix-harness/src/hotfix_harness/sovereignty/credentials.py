@@ -100,13 +100,17 @@ def _masked_hint(value):
     return "set"
 
 
-def describe_credentials(cwd=None, trusted=False, home_dir=None, env=None):
+def describe_credentials(cwd=None, trusted=False, home_dir=None, env=None, extra_slots=None):
     """Return redacted status rows for every credential slot, grouped-sortable by ``category``.
 
     Each row: ``name``, ``label``, ``category``, ``purpose``, ``configured`` (bool), ``source``
     (``secrets.json`` / ``environment`` / ``workspace .env`` / ``Keychain`` / ``AI-SERVER helper``
     / ``not set``), and ``masked_hint``. ``in_file`` says whether the value is in secrets.json
     (the only place the TUI can clear).
+
+    ``extra_slots`` is a list of slot dicts a client adds (``name``, and optionally
+    ``label``, ``category``, ``purpose``). A name that is already built in is left
+    alone, so Brave and Jina keep their existing rows.
 
     Example::
 
@@ -116,6 +120,19 @@ def describe_credentials(cwd=None, trusted=False, home_dir=None, env=None):
     """
     slots = [dict(slot) for slot in KNOWN_CREDENTIAL_SLOTS]
     known = {slot["name"] for slot in slots}
+    for slot in extra_slots or []:
+        if not isinstance(slot, dict):
+            continue
+        name = str(slot.get("name") or "").strip()
+        if not name or name in known:
+            continue
+        slots.append({
+            "name": name,
+            "label": str(slot.get("label") or name),
+            "category": str(slot.get("category") or "Integrations"),
+            "purpose": str(slot.get("purpose") or ""),
+        })
+        known.add(name)
     for name, server in sorted(discover_mcp_slots(cwd=cwd, trusted=trusted, home_dir=home_dir).items()):
         if name not in known:
             slots.append({"name": name, "label": name, "category": "MCP servers", "purpose": "Used by MCP server %s." % server})
@@ -160,11 +177,11 @@ def clear_credential(name, home_dir=None):
     return delete_secret(name, home_dir=home_dir)
 
 
-def credentials_help_text(cwd=None, trusted=False, home_dir=None):
+def credentials_help_text(cwd=None, trusted=False, home_dir=None, extra_slots=None):
     """Plain-text status table plus every way to set a key (used by ``/keys`` outside the TUI)."""
     lines = ["API credentials (values are never shown):"]
     category = None
-    for row in describe_credentials(cwd=cwd, trusted=trusted, home_dir=home_dir):
+    for row in describe_credentials(cwd=cwd, trusted=trusted, home_dir=home_dir, extra_slots=extra_slots):
         if row["category"] != category:
             category = row["category"]
             lines.append("  %s" % category)

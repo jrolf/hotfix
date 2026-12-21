@@ -10,6 +10,7 @@
 - **`usage_cost_known` (`llm_factory.py`)**: a call is known when a price table or a provider-reported cost existed. A stated price of 0 counts as known. Turn results carry `turn_cost_known` and `session_cost_known`.
 - **Session names and 16-character ids (`conversation/store.py`)**: new sessions use the same stamp as trace events. A session can be named, and `--resume` accepts a name, an id, or a unique prefix.
 - **Mode-switch answers by id (`conversation/engine.py`)**: question events carry `kind` and choice ids. A short typed yes approves a plan. Accepting an offer carries out the request that prompted it. Declining is remembered for the session. Executor returns to Coder when an approved plan finishes.
+- **Client skill roots and key slots (`prompt/skills.py`, `sovereignty/credentials.py`)**: session config may pass `skill_dirs` and `credential_slots`. The harness never imports the coder.
 
 ### Changed
 

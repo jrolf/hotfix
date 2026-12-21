@@ -1666,7 +1666,10 @@ class SessionEngine:
         """Handle ``/keys`` outside the full-screen interface: a redacted status table and where to edit."""
         from hotfix_harness.sovereignty.credentials import credentials_help_text
 
-        return credentials_help_text(cwd=self.session.cwd)
+        return credentials_help_text(
+            cwd=self.session.cwd,
+            extra_slots=self.session.config.get("credential_slots"),
+        )
 
     def _theme_command(self, arg):
         """Handle ``/theme``: list themes when bare, or switch to ``arg`` (an id or ``next``)."""
