@@ -11,6 +11,11 @@ the turn ends.
 A click, key, type, or send that leaves the viewport and the composer text
 unchanged is recorded as a dead end. Keystroke time is kept apart from the
 time the app itself stayed busy.
+
+A question card stays on screen after it is answered, with its buttons
+disabled. That card is history. The surface is ``question`` only while a
+card still has a live choice, so settle waits for the reply that follows
+the click instead of treating the old card as a new question.
 """
 
 import asyncio
@@ -255,15 +260,34 @@ def current_surface(app):
     """Return ``(surface, modal class name)``.
 
     A modal wins over a question card because setup and the pickers cover
-    the composer. A question card is the surface when one is mounted and no
-    modal is up. Otherwise the person is looking at the composer.
+    the composer. A question card is the surface when one is still waiting
+    for an answer and no modal is up. An answered card stays mounted with
+    its buttons disabled; that card is not the surface. Otherwise the
+    person is looking at the composer.
     """
     screen = app.screen
     if isinstance(screen, ModalScreen):
         return "modal", type(screen).__name__
-    if app.query(QuestionCard):
+    if _open_question(app):
         return "question", ""
     return "composer", ""
+
+
+def _open_question(app):
+    """Return True when a mounted question card still wants an answer.
+
+    A card whose buttons have not composed yet still counts, because the
+    person can see the question before the choices paint. A card whose
+    buttons are all disabled has already been answered or superseded.
+    """
+    for card in app.query(QuestionCard):
+        buttons = list(card.query(Button))
+        if not buttons:
+            return True
+        for button in buttons:
+            if not button.disabled:
+                return True
+    return False
 
 
 def affordances(app):
@@ -373,9 +397,12 @@ async def settle(pilot, app, engine, timeout, seen=None):
     gets a grace for a late repaint or a scripted reply. This polls instead of calling
     ``wait_idle``, which would block the Textual loop.
 
-    An action that leaves an answered card unchanged on screen waits out the
-    full timeout and returns ``timeout``; that only happens when the scenario
-    is already broken, and the dead-action check still records it.
+    An answered card stays mounted with its buttons disabled, so it is not
+    the question surface. Settle then waits for the engine to go idle and
+    for the reply that follows the click. An action that leaves an
+    unanswered card unchanged on screen waits out the full timeout and
+    returns ``timeout``; that only happens when the scenario is already
+    broken, and the dead-action check still records it.
 
     The idle grace is 1.5 seconds, not a few tenths. A scripted reply can be
     scheduled with ``delay_s`` of 0.25 after the engine already looks idle.
@@ -441,12 +468,56 @@ async def _wait_for_choices(pilot, app, deadline):
 
     The card widget can be queryable a tick before its buttons are composed.
     Matching a label in that gap looks like the screen offered no choice.
+    The buttons can also move after they first appear, because the turn
+    footer is still landing. Waiting until a choice stays on the same cells
+    keeps the later click on the label the person matched.
     """
     while time.monotonic() < deadline:
-        if list(app.query("Button.choice")):
-            await pilot.pause(0.05)
+        buttons = list(app.query("Button.choice"))
+        live = [button for button in buttons if not button.disabled]
+        if live:
+            await _wait_for_stable_region(pilot, live[0], deadline)
             return
         await pilot.pause(0.05)
+
+
+async def _wait_for_stable_region(pilot, widget, deadline):
+    """Wait until ``widget`` stays on the same cells for a few frames.
+
+    The question card can mount while the turn is still finishing, so the
+    choice buttons move up a couple of rows after they first appear. A
+    click aimed at the old row then hits the next choice. Three matching
+    frames is enough for that landing to finish. If the deadline arrives
+    first, the click still goes ahead rather than hanging the session.
+    """
+    last = None
+    stable = 0
+    while time.monotonic() < deadline:
+        region = widget.region
+        key = (int(region.x), int(region.y), int(region.width), int(region.height))
+        if key == last and key[2] > 0 and key[3] > 0:
+            stable += 1
+            if stable >= 3:
+                return
+        else:
+            stable = 0
+            last = key
+        await pilot.pause(0.05)
+
+
+def _click_offset(widget):
+    """Return a point inside ``widget``, near the left of a one-row button.
+
+    Textual click offsets are relative to the widget's top-left cell. A
+    one-row choice has only row 0, so the y offset stays 0. Two cells in
+    from the left keeps the click off the padding edge.
+    """
+    region = widget.region
+    width = int(region.width or 0)
+    height = int(region.height or 0)
+    x = 2 if width > 4 else max(width // 2, 0)
+    y = 0 if height <= 1 else height // 2
+    return (x, y)
 
 
 def _button_label(button):
@@ -506,9 +577,18 @@ async def apply_action(pilot, app, action):
         if widget is None:
             raise PlaytestError("Affordance disappeared before the click: %s" % action.get("target"))
         if hasattr(widget, "scroll_visible"):
-            widget.scroll_visible()
-        await pilot.pause(0.05)
-        await pilot.click(widget, offset=(2, 0))
+            # Instant scroll. An animated scroll is still moving when the
+            # click coordinates are computed, and the pointer then lands on
+            # the row that slid into that cell.
+            widget.scroll_visible(animate=False)
+        deadline = time.monotonic() + 2.0
+        await _wait_for_stable_region(pilot, widget, deadline)
+        landed = await pilot.click(widget, offset=_click_offset(widget))
+        if not landed:
+            await _wait_for_stable_region(pilot, widget, time.monotonic() + 2.0)
+            landed = await pilot.click(widget, offset=_click_offset(widget))
+        if not landed:
+            raise PlaytestError("Click missed %s." % (action.get("target") or "the control"))
         return {"method": ""}
     raise PlaytestError("Cannot apply action %r." % kind)
 
