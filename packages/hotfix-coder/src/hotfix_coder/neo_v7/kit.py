@@ -1221,6 +1221,126 @@ def _harness_summary():
     return "%s (%s: %s)" % (HARNESS_GENERATION, t("pinned"), pinned)
 
 
+def format_self_report(engine):
+    """Return the Neo V7 ``/self`` notice: running identity plus the customize footer.
+
+    Neo V7 must not import ``hotfix_coder.interface``, so this rebuilds the same
+    identity facts classic ``/self`` prints, then adds the three-speed map.
+    """
+    from hotfix_coder import __version__ as coder_version
+    from hotfix_harness import HARNESS_GENERATION, HARNESS_ID
+    from hotfix_harness.tools.common import coder_package_root, harness_package_root
+    from hotfix_harness.tools.introspect import build_self_introspection_report
+
+    session = getattr(engine, "session", None)
+    identity = {}
+    if session is not None:
+        try:
+            report = build_self_introspection_report(session, section="summary")
+            identity = report.get("identity") or {}
+        except Exception as exc:
+            identity = {"error": "%s: %s" % (type(exc).__name__, exc)}
+    engine_root = harness_package_root()
+    coder_root = coder_package_root() or ""
+    lines = [
+        "Harness %s (%s)" % (HARNESS_GENERATION, HARNESS_ID),
+        "hotfix-harness %s | hotfix-coder %s" % (identity.get("harness_version", "?"), coder_version),
+        "Engine %s" % engine_root,
+        "Interface %s" % coder_root,
+    ]
+    git_state = identity.get("git_state") or ""
+    if git_state:
+        dirty = " (uncommitted changes)" if identity.get("git_dirty") else ""
+        lines.append("Build %s%s" % (git_state, dirty))
+    if identity.get("error"):
+        lines.append("Identity unavailable: %s" % identity["error"])
+    lines.extend([
+        "",
+        t("Customize: /customize"),
+        t("Fast: skills, MCP, identity overlays, palettes. No relaunch."),
+        t("Relaunch: harness or interface through the Version Forge."),
+        t("Switch: named generations with /harness."),
+        t("Ask Hotfix to change this. The live install stays read-only."),
+    ])
+    return "\n".join(lines)
+
+
+def customize_inventory_rows(engine):
+    """Return read-only Customize-tab rows for the running session.
+
+    Each row is ``(label, value)``. Missing engine data becomes ``-`` rather
+    than raising, so Settings still opens on a fixture or a half-started app.
+    """
+    from hotfix_harness.generations import current_pin
+    from hotfix_harness.prompt.assemble import IDENTITY_REFERENCE_DOCS, identity_doc_source
+    from hotfix_harness.tools.introspect import build_self_introspection_report
+
+    session = getattr(engine, "session", None) if engine is not None else None
+    home_dir = getattr(session, "home_dir", None)
+    rows = []
+    identity = {}
+    extensions = {}
+    versions = {}
+    if session is not None:
+        try:
+            summary = build_self_introspection_report(session, section="summary")
+            identity = summary.get("identity") or {}
+            extensions = summary.get("extensions_summary") or {}
+        except Exception:
+            identity = {}
+            extensions = {}
+        try:
+            versions = build_self_introspection_report(session, section="versions")
+        except Exception:
+            versions = {}
+
+    rows.append((t("Harness"), _harness_summary()))
+    try:
+        pinned = current_pin(home_dir=home_dir) or "-"
+    except Exception:
+        pinned = "-"
+    rows.append((t("Pinned generation"), pinned))
+    rows.append((t("Engine source"), identity.get("active_build_source") or "-"))
+    rows.append((t("Interface source"), identity.get("coder_source_root") or "-"))
+
+    skill_names = []
+    for item in extensions.get("skills") or []:
+        if isinstance(item, dict) and item.get("name"):
+            skill_names.append(str(item["name"]))
+        elif item:
+            skill_names.append(str(item))
+    rows.append((t("Skills"), ", ".join(skill_names) if skill_names else t("none")))
+
+    mcp_names = [str(name) for name in (extensions.get("mcp_servers") or []) if name]
+    rows.append((t("MCP servers"), ", ".join(mcp_names) if mcp_names else t("none")))
+
+    overlay_bits = []
+    try:
+        soul_src = identity_doc_source("SOUL.md", home_dir=home_dir)
+        overlay_bits.append("SOUL.md:%s" % ("override" if soul_src and home_dir and str(soul_src).startswith(str(home_dir)) else "shipped"))
+        for name in IDENTITY_REFERENCE_DOCS:
+            src = identity_doc_source(name, home_dir=home_dir)
+            if src and home_dir and str(src).startswith(str(home_dir)):
+                overlay_bits.append("%s:override" % name)
+    except Exception:
+        overlay_bits = []
+    rows.append((t("Identity overlays"), ", ".join(overlay_bits) if overlay_bits else t("shipped")))
+
+    forge_ids = []
+    for item in versions.get("forged_versions") or []:
+        if isinstance(item, dict):
+            forge_ids.append(str(item.get("version") or item.get("id") or ""))
+        elif item:
+            forge_ids.append(str(item))
+    forge_ids = [fid for fid in forge_ids if fid]
+    rows.append((t("Forge builds"), ", ".join(forge_ids) if forge_ids else t("none")))
+    rows.append((t("Fast loop"), t("skills, MCP, identity overlays, palettes. No relaunch.")))
+    rows.append((t("Relaunch loop"), t("fork, edit @forge/<version>/, test, activate.")))
+    rows.append((t("Switch loop"), t("named generations with /harness.")))
+    rows.append((t("How to change"), t("Ask Hotfix. This tab is read-only.")))
+    return rows
+
+
 class TablePickerModal(CenteredModal):
     """Keyboard-first multi-column picker with filter ``Input`` and ``DataTable``.
 
@@ -1757,17 +1877,19 @@ class ModelPickerModal(CenteredModal):
 class SettingsModal(CenteredModal):
     """Unified keyboard-navigable tabbed settings hub."""
 
-    def __init__(self, state, settings, on_update):
+    def __init__(self, state, settings, on_update, engine=None, initial_tab="tab-appearance"):
         super().__init__(motion=settings.get("motion", "full"))
         self._state = state
         self._settings = settings
         self._on_update = on_update
+        self._engine = engine
+        self._initial_tab = initial_tab or "tab-appearance"
 
     def compose(self):
         """Compose ``TabbedContent`` with Appearance, Model, Keys, and Environment."""
         with Vertical(classes="modal-shell-settings"):
             yield localized(Static("", classes="modal-title"), "Settings", prefix=GLYPHS["gear"] + " ")
-            with TabbedContent(initial="tab-appearance", classes="settings-tabs"):
+            with TabbedContent(initial=self._initial_tab, classes="settings-tabs"):
                 with TabPane(t("1 Appearance"), id="tab-appearance"):
                     with VerticalScroll(classes="settings-pane"):
                         yield localized(Static("", classes="settings-label"), "LANGUAGE")
@@ -1793,6 +1915,10 @@ class SettingsModal(CenteredModal):
                 with TabPane(t("4 Environment"), id="tab-env"):
                     with VerticalScroll(classes="settings-pane"):
                         yield DataTable(id="set-env-kv", classes="settings-kv", show_header=False)
+                with TabPane(t("5 Customize"), id="tab-customize"):
+                    with VerticalScroll(classes="settings-pane"):
+                        yield localized(Static("", classes="settings-label"), "CUSTOMIZE")
+                        yield DataTable(id="set-customize-kv", classes="settings-kv", show_header=False)
             yield Static(
                 t("Left/Right switch tabs") + "  " + GLYPHS["dot"] + "  " + t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
                 classes="modal-hints",
@@ -1801,13 +1927,17 @@ class SettingsModal(CenteredModal):
                 yield localized(Button("", id="set-close", classes="modal-close-btn"), "Close")
 
     def on_mount(self):
-        """Populate all 4 tabs and focus the palette list."""
+        """Populate all tabs and focus the first control of the opening tab."""
         super().on_mount()
         self._populate_appearance()
         self._populate_model()
         self._populate_keys()
         self._populate_env()
-        self.query_one("#set-language-list", OptionList).focus()
+        self._populate_customize()
+        if self._initial_tab == "tab-customize":
+            self.query_one("#set-customize-kv", DataTable).focus()
+        else:
+            self.query_one("#set-language-list", OptionList).focus()
 
     def _fill_radio_list(self, list_id, options, current):
         """Fill an ``OptionList`` with radio-marked choices."""
@@ -1913,6 +2043,14 @@ class SettingsModal(CenteredModal):
         tbl.add_row(t("Enter / Newline"), active_enter_layer_summary())
         tbl.add_row(t("Reading width"), t("140 columns max"))
 
+    def _populate_customize(self):
+        """Fill the read-only Customize inventory from the live session."""
+        tbl = self.query_one("#set-customize-kv", DataTable)
+        tbl.clear(columns=True)
+        tbl.add_columns(t("Item"), t("Value"))
+        for label, value in customize_inventory_rows(self._engine):
+            tbl.add_row(label, value)
+
     def on_option_list_option_selected(self, event):
         """Handle radio changes and action selections."""
         lid = event.option_list.id
@@ -1924,6 +2062,7 @@ class SettingsModal(CenteredModal):
             self._populate_model()
             self._populate_keys()
             self._populate_env()
+            self._populate_customize()
         elif lid == "set-palette-list":
             self._on_update("palette", oid)
             self._populate_appearance()
@@ -1939,7 +2078,7 @@ class SettingsModal(CenteredModal):
         elif lid in ("set-model-actions", "set-keys-actions"):
             self.dismiss("replay_onboarding" if oid.startswith("replay_onboarding") else oid)
 
-    TAB_ORDER = ("tab-appearance", "tab-model", "tab-keys", "tab-env")
+    TAB_ORDER = ("tab-appearance", "tab-model", "tab-keys", "tab-env", "tab-customize")
 
     def on_key(self, event):
         """Left/Right move between tabs, as the hint line promises, unless a text field has focus."""

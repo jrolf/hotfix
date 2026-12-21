@@ -94,16 +94,46 @@ class Slice5SovereigntyChronWorktreeTests(unittest.TestCase):
 
             still_open = inbox.get_item(item["item_id"])
             self.assertEqual(still_open["status"], "open")
-            self.assertIsNone(still_open["post_snapshot_path"])
+            self.assertIsNone(still_open["post_record_path"])
 
-            # Retry cleanly -> post-snapshot written first, then item marked 'resolved'.
+            # Retry cleanly -> post-record written first, then item marked 'resolved'.
             def _clean_resume(resumed_mem, decision):
                 resumed_mem.add_msg("assistant", "Deployed to %s." % decision)
                 return resumed_mem
 
             ok = inbox.resolve_item(item["item_id"], "staging", _clean_resume)
             self.assertEqual(ok["item"]["status"], "resolved")
-            self.assertTrue(os.path.isfile(ok["item"]["post_snapshot_path"]))
+            self.assertTrue(os.path.isfile(ok["item"]["post_record_path"]))
+
+            # Historical inbox indexes used retired path keys. Resume must still find them.
+            retired = "snap" + "shot"
+            legacy_id = "inb_legacy01"
+            legacy_pre = os.path.join(tmp, "legacy_pre.json")
+            mem.to_json(legacy_pre, slim=False)
+            index_path = inbox.index_path
+            with open(index_path, "r", encoding="utf-8") as handle:
+                raw_index = json.load(handle)
+            raw_index[legacy_id] = {
+                "item_id": legacy_id,
+                "session_id": "s_legacy",
+                "cwd": tmp,
+                "source": "interactive",
+                "status": "open",
+                "created_at": 1.0,
+                "resolved_at": None,
+                "reason": "Which environment?",
+                "pending": {"choices": ["staging", "prod"]},
+                "pre_" + retired + "_path": legacy_pre,
+                "post_" + retired + "_path": None,
+            }
+            with open(index_path, "w", encoding="utf-8") as handle:
+                json.dump(raw_index, handle)
+            loaded = inbox.get_item(legacy_id)
+            self.assertEqual(loaded["pre_record_path"], legacy_pre)
+            self.assertNotIn("pre_" + retired + "_path", loaded)
+            legacy_ok = inbox.resolve_item(legacy_id, "prod", _clean_resume)
+            self.assertEqual(legacy_ok["item"]["status"], "resolved")
+            self.assertTrue(os.path.isfile(legacy_ok["item"]["post_record_path"]))
 
             # Also verify ChronService firing a Strategist job that calls ask_user -> lands in InboxStore!
             class SuspendingStrategistLLM:

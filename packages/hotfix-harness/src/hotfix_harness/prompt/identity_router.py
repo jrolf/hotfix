@@ -69,6 +69,15 @@ IDENTITY_TOPIC_PATTERNS = [
             r"\bhow\s+(should|can|do)\s+(i|we)\s+(work|collaborate)\s+with\s+you\b",
             r"\bhow\s+do\s+your\s+modes\s+work\b",
             r"\b(change|customi[sz]e|override|evolve|edit)\s+your\s+(personality|identity|voice|soul|behavio(u)?r)\b",
+            # Ordinary self-customization questions. Keep the second-person or
+            # product-name guard so "add a tool to this function" stays unmatched.
+            r"\b(customi[sz]e|evolve|modify)\s+(yourself|you|hotfix)\b",
+            r"\bmake\s+(you|hotfix)\s+(my|your|our)\s+own\b",
+            r"\bhow\s+(do|can|should)\s+(i|we)\s+make\s+(you|hotfix)\b",
+            r"\bchange\s+your\s+(user\s+)?(interface|ui|harness|tools)\b",
+            r"\bevolve\s+your\s+harness\b",
+            r"\b(you|hotfix)\b.*\b(mcp(\s+server)?|custom\s+tool|new\s+tool)\b",
+            r"\b(add|create|write)\s+(an?\s+)?(mcp(\s+server)?|custom\s+tool|new\s+tool)\b.*\b(you|hotfix|for\s+me)\b",
         ],
     ),
 ]

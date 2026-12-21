@@ -7,7 +7,7 @@ from hotfix_harness.graph.undo import (
     remember_file,
     restore_files,
     restore_tree,
-    snapshot_tree,
+    capture_tree,
     tree_changes,
 )
 from hotfix_harness.graph.work_graph import WorkGraph
@@ -23,6 +23,6 @@ __all__ = [
     "remember_file",
     "restore_files",
     "restore_tree",
-    "snapshot_tree",
+    "capture_tree",
     "tree_changes",
 ]

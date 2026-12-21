@@ -18,7 +18,7 @@ Target User           =  Technical Software & AI Engineers Who Demand Both High-
 When an engineer types `hotfix studio` inside a repository, two synchronized surfaces come alive immediately:
 
 1. **The Browser IDE Window (Primary Engineering Workspace)**: Opens automatically on `http://127.0.0.1:<port>` (or in a chromeless macOS/Linux desktop `--app` window docked beside native apps). Here the engineer reads and edits code with full syntax and symbol intelligence, runs interactive shells, configures API keys and per-role model routing visually, steers the **Strategist (`Hop 0`)**, comments line-by-line on **Architect Contracts**, inspects **Causal Diffs** backed by **Fresh-Context Verifier** proofs, races local MLX models against frontier cloud models in isolated `git worktree` arenas, and x-rays every token inside the `50,000`-token Context MMU.
-2. **The Launching Terminal Window (Quiet Daemon Flight Recorder)**: Just like `jupyter lab`, the terminal where `hotfix studio` was started stays open in the background as a clean, structured, one-line-per-event daemon console. The user never *has* to stare at command-line text or type CLI flags to configure or drive the system, yet glancing at that terminal shows crisp server telemetry: workspace index readiness, `AI-SERVER-01` MLX health, git snapshot hashes, specialist hop completions, keychain vault updates, and clean `Ctrl+C` hibernate-and-shutdown semantics.
+2. **The Launching Terminal Window (Quiet Daemon Flight Recorder)**: Just like `jupyter lab`, the terminal where `hotfix studio` was started stays open in the background as a clean, structured, one-line-per-event daemon console. The user never *has* to stare at command-line text or type CLI flags to configure or drive the system, yet glancing at that terminal shows crisp server telemetry: workspace index readiness, `AI-SERVER-01` MLX health, git tree hashes, specialist hop completions, keychain vault updates, and clean `Ctrl+C` hibernate-and-shutdown semantics.
 
 Why does this specific union of **Supervisor-Specialist V2 Engine** + **Jupyter-Launched Browser IDE** beat both terminal harnesses and Electron IDEs?
 
@@ -39,7 +39,7 @@ TF Coder V1 ([`../../tf-coder/MASTER-PLAN.md`](../../tf-coder/MASTER-PLAN.md)) a
 
 1. **Mechanical User Sovereignty**: The agent can be proactive, but it can never silently alter its own capabilities. Prompts ship as inspectable Markdown sections; `capabilities.jsonl` enforces full-content human approval and SHA-256 startup verification; `trusted.json` gates cloned-repo code execution; `redact.py` scrubs every resolved secret across streams, disk traces, and logs.
 2. **Single Append-Only Event Truth + Pure UI Reducer**: Pi Studio ([`../../../studio/web/README.md`](../../../studio/web/README.md)) proved that feeding one sequence-numbered SSE stream through a pure client-side state reducer makes page reloads, multi-tab viewing, and crash recovery effortless.
-3. **30-Millisecond `GIT_INDEX_FILE` Snapshots**: Capturing tracked and untracked workspace trees via a throwaway git index before every mutating turn gives instant, surgical time travel without touching the user's real git staging area.
+3. **30-Millisecond `GIT_INDEX_FILE` Tree Captures**: Capturing tracked and untracked workspace trees via a throwaway git index before every mutating turn gives instant, surgical time travel without touching the user's real git staging area.
 4. **4,000-Token MCP Schema Gateway**: Automatically collapsing bloated MCP servers behind two lightweight tools (`mcp_list` and `mcp_call`) protects small and local models from tool-confusion cliffs.
 5. **Unattended Scheduling + Hibernate/Resume Inbox**: Using `thoughtflow.CHRON` + `MEMORY.suspend(...)` + `inbox.jsonl` turns background automation from a dangerous YOLO gamble into an auditable workflow that pauses cleanly whenever human judgment is needed.
 
@@ -114,7 +114,7 @@ Define "launch_tfc_daemon", given [workspace_cwd, cli_flags]:
 A crucial nuance of the Jupyter paradigm is **division of cognitive labor between the browser and the launching terminal**:
 
 - **The Browser Window Owns 100% of Interactive Work & Configuration**: You never drop back to the command line to set an API key, switch models, run pytest, inspect git diffs, approve capabilities, or edit system prompts. Everything has a fast, keyboard-driven visual control in the browser.
-- **The Launching Terminal Window Serves as a Trustworthy Flight Recorder**: Engineers love Jupyter's terminal window because when something heavy runs - a local GPU prefill, a subprocess test suite, a port bind, or a file-watcher reload - one glance at the terminal proves the daemon is alive and shows raw operational truth without cluttering the GUI. In `hotfix studio`, the terminal prints timestamped, color-coded, strictly secret-redacted milestones (`LISTEN`, `POLICY`, `INDEX`, `COMPUTE`, `RUN`, `HOP`, `SNAPSHOT`, `VERIFY`, `VAULT`, `CHRON`). Pressing `Ctrl+C` once gracefully suspends any active `ThoughtFlow` `MEMORY` and checkpoints `.tfc/work_graph.json`; pressing `Ctrl+C` twice forces immediate process-group termination.
+- **The Launching Terminal Window Serves as a Trustworthy Flight Recorder**: Engineers love Jupyter's terminal window because when something heavy runs - a local GPU prefill, a subprocess test suite, a port bind, or a file-watcher reload - one glance at the terminal proves the daemon is alive and shows raw operational truth without cluttering the GUI. In `hotfix studio`, the terminal prints timestamped, color-coded, strictly secret-redacted milestones (`LISTEN`, `POLICY`, `INDEX`, `COMPUTE`, `RUN`, `HOP`, `CAPTURE`, `VERIFY`, `VAULT`, `CHRON`). Pressing `Ctrl+C` once gracefully suspends any active `ThoughtFlow` `MEMORY` and checkpoints `.tfc/work_graph.json`; pressing `Ctrl+C` twice forces immediate process-group termination.
 
 ---
 
@@ -142,7 +142,7 @@ Right inside Step 2 of the onboarding card (and anytime later in the Vault), the
 Three clean toggle switches establish personal engineering defaults and write human-readable `~/.hotfix/USER.md` + `~/.hotfix/settings.json` (showing the exact file paths on screen as they update):
 
 - **Verification Gate**: `Strict Fresh-Context Verifier Required` (default) vs `Fast Host-Test Gate`.
-- **Workspace Mutation Mode**: `Direct Edits + Automatic 30 ms Git Snapshots` (default) vs `Isolated Scratch Worktrees (Explicit Adopt/Discard)`.
+- **Workspace Mutation Mode**: `Direct Edits + Automatic 30 ms Git Tree Captures` (default) vs `Isolated Scratch Worktrees (Explicit Adopt/Discard)`.
 - **Import Existing Conventions**: One-click detection to honor existing `AGENTS.md`, `CLAUDE.md`, `.cursor/rules`, and `~/.cursor/skills` in place without copying or mangling files.
 
 ### Step 4: Repo Trust Handshake & Optional "60-Second Architecture Recon"
@@ -231,7 +231,7 @@ To serve uncompromising technical users, Hotfix Studio defaults to a crisp, high
 |   [x] T3 Builder     |  + Inline Verifier Proof Annotations      | > [verifier | FRESH | 14/14 OK]|
 |   [x] T4 Verifier    |-------------------------------------------|--------------------------------|
 |                      |  Integrated Multi-Tab PTY Terminal        | Composer (@file @sym /cmd)     |
-| Snapshot Scrubber:   |  (xterm.js <-> local zsh/pytest)          | [Inline | Fast | Deep Rigor]   |
+| Tree Scrubber:       |  (xterm.js <-> local zsh/pytest)          | [Inline | Fast | Deep Rigor]   |
 | o-o-o-* 28ms         |  [Send Selection to Debugger]             | [Steer / Queue / Voice / Img]  |
 +----------------------+-------------------------------------------+--------------------------------+
 ```
@@ -268,7 +268,7 @@ This is where Hotfix Studio transforms code review for real engineers. Clicking 
 1. **Grouped by Engineering Intent, Not Alphabet**: Diffs are sequenced in the exact dependency order of `.tfc/work_graph.json` (`Contract -> Core State Module -> Downstream Callers -> Test Suite`).
 2. **Causal Provenance Annotations**: Each diff card header shows *which task node* and *which Specialist run* produced the change, its 2-sentence engineering rationale, and **clickable Hunk Accept / Reject / Edit-in-Buffer** controls.
 3. **Pinned Fresh-Verifier Proof**: Attached directly to every mutated task's diff header is the green/red **Fresh-Context Verifier Badge**. Expanding it shows the exact adversarial checks run by `verifier` inside its clean-room `MEMORY` (with zero access to `builder`'s chain-of-thought rationalizations), what failed on attempt 1 if `debugger` intervened, and any residual uncertainties explicitly flagged for human eyes.
-4. **30-Millisecond Git-Tree Timeline Scrubber**: Every mutating Specialist step records a `pre_tree_hash` via `tfc/graph/undo.py`. A horizontal timeline scrubber lets you drag across `Baseline -> T2 Builder -> T3 Debugger -> T4 Builder`, view incremental diffs between any two snapshots, or click **`Revert Task T3`** to surgically roll back one task in ~30 ms.
+4. **30-Millisecond Git-Tree Timeline Scrubber**: Every mutating Specialist step records a `pre_tree_hash` via `tfc/graph/undo.py`. A horizontal timeline scrubber lets you drag across `Baseline -> T2 Builder -> T3 Debugger -> T4 Builder`, view incremental diffs between any two captured trees, or click **`Revert Task T3`** to surgically roll back one task in ~30 ms.
 
 ```python
 # CAUSAL ENGINEERING EXECUTION AND HUMAN INSPECTION LOOP
@@ -281,7 +281,7 @@ Define "execute_and_inspect_task", given [user_objective, selected_gear, session
         Classify user_objective via a bounded decision step into fast_build or deep_rigor and emit the chosen gear badge.
 
     If the active gear is fast_build:
-        Snapshot the git working tree in thirty milliseconds and record pre_tree_hash on a single task node.
+        Capture the git working tree in thirty milliseconds and record pre_tree_hash on a single task node.
         Dispatch one scoped builder specialist with middle-snipped Zone 3 context and deterministic host test commands.
         Stream causal diff hunks and host test exit status directly into the Workbench editor.
         Stop with a fast-build verified terminal state once host checks pass.
@@ -292,11 +292,11 @@ Define "execute_and_inspect_task", given [user_objective, selected_gear, session
     If the engineer enabled contract interception:
         Present the contract in the center editor for line-level engineer comments before locking.
     For each dependency-ready build task in the work graph:
-        Capture a thirty-millisecond git tree snapshot on the task node.
+        Capture a thirty-millisecond git tree on the task node.
         Run builder inside its allowed_paths lease, offloading bulky tool outputs to Plane B artifacts.
         Spawn a brand-new verifier specialist with zero builder reasoning trace to audit the diff and run checks.
         While verifier reports defects and the retry budget remains:
-            Dispatch debugger with the verifier defect report, re-snapshot, and re-run a fresh verifier.
+            Dispatch debugger with the verifier defect report, recapture the tree, and re-run a fresh verifier.
     Present the verified changes in causal work-graph order inside the Workbench diff inspector.
     Stop with a deep-rigor verified terminal state once zero mutated tasks remain unverified.
 ```
@@ -312,7 +312,7 @@ When an engineer zooms out from editing a single module to directing parallel wo
    - Clicking any node opens its contract, live tool execution ticker, diff preview, or lazy-loaded ephemeral Specialist trace (`get_specialist_trace`), and lets you **Pause**, **Re-route Model**, **Edit Contract**, or **Undo Node** independently.
 2. **Multi-Workspace Fleet & Contract-Locked `git worktree` Parallelism**:
    - Left fleet rail tracks concurrent Strategist sessions across multiple repositories (with unread completion dots, cumulative cost/budget guards, and local vs. cloud badges).
-   - Within one repo, enabling **Parallel Worktrees (`Mode C`)** provisions isolated `.tfc/worktrees/<task_id>/` checkouts whenever `architect` locks disjoint `allowed_paths` contracts, merging sibling branches into an integration snapshot tested by a final fresh `verifier` before fast-forwarding your main tree.
+   - Within one repo, enabling **Parallel Worktrees (`Mode C`)** provisions isolated `.tfc/worktrees/<task_id>/` checkouts whenever `architect` locks disjoint `allowed_paths` contracts, merging sibling branches into an integration tree tested by a final fresh `verifier` before fast-forwarding your main tree.
 3. **The Worktree Model Arena (Empirical Engineering on Live Tasks)**:
    - Want proof of whether a newly mounted 32B MLX model on `AI-SERVER-01` handles your codebase as cleanly as `glm-5.3` or `Claude`? Click **`Race Models in Arena`** on any prompt.
    - Hotfix Studio clones isolated scratch worktrees, executes identical `50k`-capped runs across 2 to 4 chosen models simultaneously, runs the **same Fresh-Context Verifier** against every candidate patch, and displays a side-by-side **Arena Comparison Matrix** (Verifier pass/fail, test runtime, lines changed, KV-cache hit %, wall time, dollar spend) with side-by-side diffs and a single **`Adopt Winner`** button.
@@ -377,8 +377,8 @@ Alongside Layer 1 (Pi Studio compatibility) and Layer 2 (`get_work_graph`, `get_
 | --- | --- | --- |
 | `POST /api/vault/set` & `GET /api/vault/status` | Write-only secret storage, live provider handshake, per-tool scope bindings (never returns secret values). | OS Keychain, `~/.hotfix/secrets.json` (`0600`), `~/.hotfix/secret_bindings.json` |
 | `GET/POST /api/editor/file` & `/api/editor/symbols` | Read/save files (guarded by `safe_path`), fetch AST symbol outlines & import graph. | Repository working tree + `.tfc/index/` |
-| `POST /api/editor/inline_transform` | Fast-path `Cmd+K` buffer range rewrite returning unified diff hunks in 2-4s. | Ephemeral 30 ms git snapshot + buffer diff |
-| `GET /api/git/causal_diff` & `POST /api/git/apply_hunk` | Diffs grouped by `.tfc/work_graph.json` task nodes + surgical hunk accept/reject/revert. | `.tfc/work_graph.json` + `GIT_INDEX_FILE` snapshots |
+| `POST /api/editor/inline_transform` | Fast-path `Cmd+K` buffer range rewrite returning unified diff hunks in 2-4s. | Ephemeral 30 ms git tree capture + buffer diff |
+| `GET /api/git/causal_diff` & `POST /api/git/apply_hunk` | Diffs grouped by `.tfc/work_graph.json` task nodes + surgical hunk accept/reject/revert. | `.tfc/work_graph.json` + `GIT_INDEX_FILE` tree captures |
 | `POST /api/contracts/<id>/comment` & `/lock` | Line-anchored engineer review comments on `Architect` contracts before `Builder` dispatch. | `.tfc/contracts/<id>.json` |
 | `POST /api/arena/start` & `/adopt` | Spawn N isolated `git worktree` runs across chosen models + Fresh-Verifier scorecard + 1-click merge. | `.tfc/worktrees/` + `.tfc/traces/` |
 | `WS /api/pty/<term_id>` | Bidirectional binary/UTF-8 frame stream for multi-tab integrated shells (scrubbed env). | Ephemeral POSIX `pty` subprocess |
@@ -400,7 +400,7 @@ Because Slices 1 through 6 of the TFC V2 engine, `50k` MMU, 6-Specialist kernel,
 
 ### Phase C: Surface 1 (`Workbench`) - Code Editor, PTY Shells, `Cmd+K`, and Causal Diffs
 - Embed offline-bundled **CodeMirror 6** and **`xterm.js`** inside `tfc/studio/web/`.
-- Wire `editor_api.py` (file tree, fuzzy `Cmd+P`, AST symbol jump, multi-tab editing), `pty_bridge.py` (multi-tab scrubbed shells + `Send Traceback to Debugger`), `Cmd+K` inline transforms, `Cmd+L` AST slice pinning, **PR-style line comments on `Architect` contracts**, **Causal Diff Review** ordered by `work_graph.json`, and the **30 ms Snapshot Scrubber**.
+- Wire `editor_api.py` (file tree, fuzzy `Cmd+P`, AST symbol jump, multi-tab editing), `pty_bridge.py` (multi-tab scrubbed shells + `Send Traceback to Debugger`), `Cmd+K` inline transforms, `Cmd+L` AST slice pinning, **PR-style line comments on `Architect` contracts**, **Causal Diff Review** ordered by `work_graph.json`, and the **30 ms Tree Scrubber**.
 - **Exit Gate**: An engineer can spend an entire workday coding, running tests, reviewing multi-file diffs hunk-by-hunk, and reverting individual tasks inside the browser Workbench without needing Cursor or an external terminal.
 
 ### Phase D: Surface 2 (`Mission Control`) & Surface 3 (`Cognitive X-Ray`)

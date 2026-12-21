@@ -10,13 +10,13 @@ This directory holds Hotfix's identity and collaboration character as plain Mark
 | `ORIGIN.md` | 2 | On demand | Creator, mission, AI sovereignty, real strengths and tradeoffs |
 | `NATURE.md` | 2 | On demand | AI ontology, functional self-awareness, car / cockpit / fuel / road / driver |
 | `CRAFT.md` | 2 | On demand | Engineering convictions and the Zen of ThoughtFlow |
-| `COLLABORATION.md` | 2 | On demand | Collaboration protocols, how modes shape the stance, self-evolution |
+| `COLLABORATION.md` | 2 | On demand | Collaboration protocols, how modes shape the stance, and the three-speed self-customization map |
 
 `SOUL.md` is mode-agnostic on purpose. Zone 1 is byte-frozen for KV-cache reuse, so it must read the same in all seven modes. Its behavioral defaults say they yield to the session mode block, which arrives in Zone 4 (`<live_tail>`) through `render_mode_notice` in `conversation/modes.py`.
 
 Tier 2 files reach the model in two ways:
 
-1. **Automatically.** `prompt/identity_router.py` matches identity questions ("who made you", "are you conscious", "what do you believe about code") with plain regexes. The strategist then appends the matching file as an `identity_context` control record in Zone 3, at most once per file per session. Zone 1 and Zone 2 are never touched, so caches stay warm.
+1. **Automatically.** `prompt/identity_router.py` matches identity questions ("who made you", "are you conscious", "what do you believe about code") and ordinary self-customization questions ("make you my own", "change your interface", "add an MCP server") with plain regexes. The strategist then appends the matching file as an `identity_context` control record in Zone 3, at most once per file per session. Zone 1 and Zone 2 are never touched, so caches stay warm.
 2. **On request.** `SOUL.md` tells the model to `read_slice("@self/prompt/identity/<FILE>.md")` for subtler identity questions, and `introspect_self(section="identity")` lists the files and which source is active.
 
 ## Overrides

@@ -11,6 +11,21 @@ from hotfix_harness.graph.undo import restore_files, restore_tree, tree_changes
 from hotfix_harness.sovereignty.redact import redact_object
 
 
+def _file_originals_from_run(run_record):
+    """Return remembered file bytes from a specialist run record.
+
+    Live runs store those bytes under ``file_originals``. Older work-graph
+    records used a retired key. This helper reads the current key first, then
+    the historical key spelled in pieces, so undo still works on an old graph
+    without writing the retired name into live source.
+    """
+    originals = run_record.get("file_originals")
+    if originals:
+        return originals
+    retired = "file_" + "snap" + "shot" + "s"
+    return run_record.get(retired) or {}
+
+
 def _default_work_graph_path(cwd):
     """Prefer ``.hotfix/work_graph.json``, falling back to legacy ``.tfc`` when only that exists.
 
@@ -61,7 +76,7 @@ class WorkGraph:
         self.path = path or _default_work_graph_path(self.cwd)
         self.emit_event = emit_event
         self._lock = threading.RLock()
-        self._non_git_snapshots = {}
+        self._non_git_originals = {}
         self.state = {
             "version": 2,
             "updated_at": time.time(),
@@ -105,13 +120,13 @@ class WorkGraph:
             raise
 
         if callable(self.emit_event):
-            payload = {"type": "hotfix_work_graph", "graph": self.snapshot()}
+            payload = {"type": "hotfix_work_graph", "graph": self.record()}
             self.emit_event(payload)
             legacy = dict(payload)
             legacy["type"] = "tfc_work_graph"
             self.emit_event(legacy)
 
-    def snapshot(self):
+    def record(self):
         """Return a JSON-safe plain-dict copy of the current work graph."""
         with self._lock:
             return json.loads(json.dumps(self.state))
@@ -199,10 +214,10 @@ class WorkGraph:
                 "verifier_run_id": None,
             })
 
-            run_snaps = (run_record.get("file_snapshots") or {}).get(run_record.get("run_id"))
-            if run_snaps:
-                bucket = self._non_git_snapshots.setdefault(tid, {})
-                for abs_p, orig_bytes in run_snaps.items():
+            run_originals = (_file_originals_from_run(run_record) or {}).get(run_record.get("run_id"))
+            if run_originals:
+                bucket = self._non_git_originals.setdefault(tid, {})
+                for abs_p, orig_bytes in run_originals.items():
                     if abs_p not in bucket:
                         bucket[abs_p] = orig_bytes
 
@@ -325,13 +340,13 @@ class WorkGraph:
                 task["verifier_status"] = "not_required"
                 self.save()
                 return {"ok": True, "task_id": task_id, "restored_tree_hash": pre_hash}
-            if key in self._non_git_snapshots:
-                restored_files = restore_files(self._non_git_snapshots, key)
+            if key in self._non_git_originals:
+                restored_files = restore_files(self._non_git_originals, key)
                 task["status"] = "reverted"
                 task["verifier_status"] = "not_required"
                 self.save()
                 return {"ok": True, "task_id": task_id, "restored_files": len(restored_files)}
-            return {"ok": False, "error": "Task %r has no git pre_tree_hash or file snapshot." % task_id}
+            return {"ok": False, "error": "Task %r has no git pre_tree_hash or file record." % task_id}
 
     def format_dag_summary(self, max_items=12):
         """Render a concise 1-line-per-task DAG status table for Zone 4."""

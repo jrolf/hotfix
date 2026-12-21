@@ -2409,20 +2409,34 @@ class NeoV7App(App):
         if text.lower() == "/harness" and self._engine is not None and hasattr(self._engine, "switch_harness"):
             self.open_harness_modal()
             return
+        if text.lower() == "/self":
+            from hotfix_coder.neo_v7.kit import format_self_report
+
+            self._mount_to_stage(NoticeLine(format_self_report(self._engine)))
+            return
+        if text.lower() == "/customize":
+            self.open_settings_modal(initial_tab="tab-customize")
+            return
 
         if text.startswith("/") and self._engine is not None and hasattr(self._engine, "handle_slash"):
             try:
                 res = self._engine.handle_slash(text)
-                # ``SessionEngine.handle_slash`` returns ``{"output": str, "quit": bool}``.
-                msg = res.get("output") if isinstance(res, dict) else str(res or "")
-                if msg:
-                    self._mount_to_stage(NoticeLine(msg))
-                self._refresh_from_engine()
-                self._sync_chips()
-                self._sync_rail()
+                # ``None`` means this is not a built-in: skill commands such as
+                # ``/review`` must fall through to the Strategist, as classic does.
+                if res is not None:
+                    msg = res.get("output") if isinstance(res, dict) else str(res or "")
+                    if msg:
+                        self._mount_to_stage(NoticeLine(msg))
+                    if isinstance(res, dict) and res.get("quit"):
+                        self.exit()
+                        return
+                    self._refresh_from_engine()
+                    self._sync_chips()
+                    self._sync_rail()
+                    return
             except Exception as exc:
                 self._mount_to_stage(NoticeLine(t("Slash error: %(detail)s", detail=exc)))
-            return
+                return
 
         if self._engine is None:
             self._begin_fixture_turn(text)
@@ -3940,8 +3954,11 @@ class NeoV7App(App):
         """Open the static Shortcuts guide modal."""
         self.push_screen(ShortcutsModal(motion=self._settings["motion"]))
 
-    def open_settings_modal(self):
-        """Open the unified tabbed Settings modal."""
+    def open_settings_modal(self, initial_tab="tab-appearance"):
+        """Open the unified tabbed Settings modal.
+
+        ``initial_tab`` is a ``TabPane`` id. ``/customize`` opens ``tab-customize``.
+        """
         def _on_update(key, value):
             if key == "palette":
                 self._set_palette(value)
@@ -3977,7 +3994,16 @@ class NeoV7App(App):
                     _on_cred_done,
                 )
 
-        self.push_screen(SettingsModal(self._state, self._settings, _on_update), _after_settings)
+        self.push_screen(
+            SettingsModal(
+                self._state,
+                self._settings,
+                _on_update,
+                engine=self._engine,
+                initial_tab=initial_tab,
+            ),
+            _after_settings,
+        )
 
     def open_add_key(self):
         """Offer registry services (name pre-filled, key page, Test) or a custom name."""

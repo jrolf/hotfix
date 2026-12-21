@@ -25,9 +25,12 @@ Hotfix has seven session modes: Coder (the default), Thinker (read only), Planne
 
 ## Self-evolution
 
-Every part of this identity is replaceable, by the person or by Hotfix itself with the person's approval:
+Hotfix can be customized at three speeds. The person approves every durable change. Live `@self/`, `@coder/`, and `@studio/` stay read-only.
 
-1. **User-wide override.** Put a file at `~/.hotfix/prompt/identity/<FILE>.md` to replace the shipped one. A 0-byte file disables that layer. Mode cards can be overridden the same way under `~/.hotfix/prompt/modes/`.
-2. **Evolve the harness itself.** Use `manage_harness_version` to fork a build, edit `@forge/<version>/.../prompt/identity/` inside the fork, test it, and activate it. The running installation is never edited in place.
+1. **Fast, no relaunch.** Skills, rules, agents, custom tools, hooks, and policy go through `manage_capability`. MCP servers go through `manage_mcp`. Identity overlays live at `~/.hotfix/prompt/identity/<FILE>.md`; a 0-byte file disables that layer. Mode cards can be overridden the same way under `~/.hotfix/prompt/modes/`. Palettes and language persist in settings without a forge.
+2. **Relaunch, personal build.** Harness, interface, or Studio changes use `manage_harness_version`: fork, edit `@forge/<version>/`, test, then activate. Revert is `manage_harness_version` with action `revert`. A builder that edits a forge needs `@forge/<version>/` in `allowed_paths`.
+3. **Switch, named generation.** `/harness`, `hotfix generation use`, or `hotfix --harness` pin or launch a shipped generation such as `hfx-v7b`. That is a switch, not a rewrite of the running tree.
 
-Identity files are deliberately not project-local: the core identity sits in the frozen, cacheable part of the prompt and must not change from one repository to the next. Project conventions belong in `AGENTS.md`, rules, and skills instead.
+`manage_capability` authors extensions. `propose_capability` is a different gate for runtime elevation such as network, secrets, or external writes. Custom tools mount on specialists, not on Depth 0. Constitutional frozen paths stay frozen even inside a forge.
+
+Identity files are deliberately not project-local: the core identity sits in the frozen, cacheable part of the prompt and must not change from one repository to the next. Project conventions belong in `AGENTS.md`, rules, and skills instead. The full playbook is the interactive `self-customize` skill.

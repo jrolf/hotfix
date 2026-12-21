@@ -108,6 +108,8 @@ class Zone1IdentityTests(unittest.TestCase):
             self.assertNotIn("trimmed to zone cap", system_prompts[0])
             self.assertIn("overrides the defaults in this prompt", system_prompts[0])
             self.assertIn("## How you communicate", system_prompts[0])
+            self.assertIn("self-customize", system_prompts[0])
+            self.assertIn("three speeds", system_prompts[0])
             for text in system_prompts[1:]:
                 self.assertEqual(text, system_prompts[0])
 
@@ -121,6 +123,13 @@ class Zone1IdentityTests(unittest.TestCase):
                 joined = "\n".join(str(m.get("content") or "") for m in call["messages"])
                 self.assertNotIn("## Who you are", joined)
             self.assertEqual(_identity_records(sess), [])
+            joined = "\n".join(
+                str(m.get("content") or "")
+                for call in llm.strategist_calls
+                for m in call["messages"]
+            )
+            self.assertNotIn("self-customize", joined)
+            self.assertNotIn("three speeds", joined)
 
 
 class IdentityRouterTests(unittest.TestCase):
@@ -136,8 +145,19 @@ class IdentityRouterTests(unittest.TestCase):
             "What do you think about this code?",
             "How do modes work in this app?",
             "Fix the hotfix branch",
+            "Add a tool to this function",
         ):
             self.assertEqual(match_identity_topics(text), [], text)
+        for text in (
+            "How do I make you my own?",
+            "Can you customize yourself?",
+            "Can you change your user interface?",
+            "Can you evolve your harness?",
+            "Can you add an MCP server for Linear?",
+            "Can you create a new tool for me?",
+            "Change your personality to be more terse",
+        ):
+            self.assertEqual(match_identity_topics(text), ["COLLABORATION.md"], text)
 
     def test_identity_doc_attached_once_and_hidden_from_transcript(self):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as home:
@@ -292,6 +312,33 @@ class SuggestNextStepsTests(unittest.TestCase):
             result = sess.run_turn("Explain calc")
             self.assertIn("adds two numbers", result["reply"])
             self.assertEqual(len(llm.strategist_calls), 2)
+
+
+class SelfCustomizeCatalogTests(unittest.TestCase):
+    """The self-customize skill is interactive-only, so eval Zone 2 stays unchanged."""
+
+    def test_interactive_zone2_lists_self_customize_and_eval_does_not(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as home:
+            _make_repo(tmp)
+            interactive_llm = ScriptedConversationLLM([("Hello", [_final("Hi.")])])
+            interactive = _session(tmp, interactive_llm, home)
+            interactive.run_turn("Hello")
+            interactive_text = "\n".join(
+                str(m.get("content") or "")
+                for m in interactive_llm.strategist_calls[0]["messages"]
+            )
+            self.assertIn("self-customize", interactive_text)
+            self.assertIn("@self/prompt/skills_builtin/self-customize/SKILL.md", interactive_text)
+
+            eval_llm = ScriptedConversationLLM([("Fix", [_final("Done.")])])
+            eval_sess = _session(tmp, eval_llm, home, config=DEFAULT_CONFIG)
+            eval_sess.run_turn("Fix")
+            eval_text = "\n".join(
+                str(m.get("content") or "")
+                for m in eval_llm.strategist_calls[0]["messages"]
+            )
+            self.assertNotIn("self-customize", eval_text)
+            self.assertIn("filesystem-recon", eval_text)
 
 
 if __name__ == "__main__":

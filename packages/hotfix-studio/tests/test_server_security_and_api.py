@@ -28,7 +28,7 @@ class ServerSecurityTests(unittest.TestCase):
 
     def _get(self, path):
         # The control room probes local servers and credential sources. On a
-        # loaded machine that snapshot takes longer than a few seconds.
+        # loaded machine that record takes longer than a few seconds.
         with urllib.request.urlopen(self.base + path, timeout=45) as resp:
             return json.loads(resp.read().decode("utf-8"))
 

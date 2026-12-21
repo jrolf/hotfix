@@ -70,6 +70,7 @@ def _parse_skill_file(path, is_command=False):
         "model_invocable": model_invocable,
         "context": str(meta.get("context") or "").strip().lower(),
         "agent": str(meta.get("agent") or "").strip().lower(),
+        "interactive_only": bool(meta.get("interactive_only", False)),
         "body": body_clean,
         "path": path,
     }
@@ -124,13 +125,17 @@ def _load_skills_root(skills_root, by_name):
                 by_name[parsed["name"]] = parsed
 
 
-def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, skill_dirs=None):
+def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, skill_dirs=None, interactive=False):
     """Discover custom skills from ``inline_skills`` and (unless ``bare``/``hermetic``) ``.tfc/``.
 
     ``skill_dirs`` is a list of extra skill roots a client ships with itself. Each
     root holds ``<name>/SKILL.md`` folders, the same layout as ``~/.hotfix/skills``.
     Those roots load even in a hermetic team, because the client named them. ``bare``
     still returns nothing, so eval and bare sessions stay unchanged.
+
+    ``interactive`` defaults to False so eval catalogs stay byte-identical. Skills
+    whose frontmatter sets ``interactive_only: true`` appear only when the caller
+    passes ``interactive=True``.
     """
     if bare:
         return []
@@ -183,11 +188,14 @@ def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bar
         sk = by_name[name]
         if role and sk["roles"] and str(role).lower() not in sk["roles"]:
             continue
+        # Interactive-only skills stay out of eval Zone 2 even if the file is on disk.
+        if sk.get("interactive_only") and not interactive:
+            continue
         found.append(sk)
     return found
 
 
-def format_progressive_skill_catalog(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, skill_dirs=None):
+def format_progressive_skill_catalog(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, skill_dirs=None, interactive=False):
     """Render a compact 1-line ``name: trigger (path)`` catalog for Zone 2 when extra skills exist."""
     if bare:
         return ""
@@ -202,6 +210,7 @@ def format_progressive_skill_catalog(role=None, cwd=None, home_dir=None, trusted
             inline_skills=inline_skills,
             hermetic=hermetic,
             skill_dirs=skill_dirs,
+            interactive=interactive,
         )
         if sk.get("model_invocable", True)
     ]
@@ -259,7 +268,7 @@ def _preprocess_shell_bangs(text, cwd=None, trusted=False, timeout=15):
     return _SHELL_BANG_RE.sub(_replace, text)
 
 
-def resolve_slash_invocation(prompt_text, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, skill_dirs=None):
+def resolve_slash_invocation(prompt_text, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, skill_dirs=None, interactive=False):
     """If ``prompt_text`` begins with ``/<skill> [args]``, return an expanded invocation dict or ``None``."""
     if bare:
         return None
@@ -281,6 +290,7 @@ def resolve_slash_invocation(prompt_text, cwd=None, home_dir=None, trusted=False
         inline_skills=inline_skills,
         hermetic=hermetic,
         skill_dirs=skill_dirs,
+        interactive=interactive,
     )
     matched = None
     for sk in skills:

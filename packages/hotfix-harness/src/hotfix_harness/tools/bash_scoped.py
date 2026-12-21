@@ -14,7 +14,7 @@ import time
 from thoughtflow import TOOL
 
 from hotfix_harness.config import eval_enforced
-from hotfix_harness.graph.undo import diff_unified_since_tree, restore_tree, snapshot_tree
+from hotfix_harness.graph.undo import diff_unified_since_tree, restore_tree, capture_tree
 from hotfix_harness.sovereignty.secrets import scrubbed_subprocess_env
 from hotfix_harness.tools.common import (
     ToolError,
@@ -40,7 +40,7 @@ def _is_forbidden_verifier_command(cmd_str, scratch_dir=None):
     Git history mutations and in-place ``sed -i`` / ``perl -i`` are always forbidden in
     verifier mode. File commands (``rm``, ``mv``, ``cp``) are permitted ONLY when every
     explicit file operand on that subcommand targets ``/tmp``, ``/private/tmp``, ``$TMPDIR``,
-    or ``scratch_dir`` (the workspace git tree is additionally protected by ``snapshot_tree``
+    or ``scratch_dir`` (the workspace git tree is additionally protected by ``capture_tree``
     + ``restore_tree``).
     """
     raw = str(cmd_str or "").strip()
@@ -97,13 +97,13 @@ def _sha256_path(abs_path):
         return None
 
 
-def _snapshot_protected_hashes(cwd, protected_paths):
+def _capture_protected_hashes(cwd, protected_paths):
     """Capture ``{rel_path: sha256_or_none}`` for all protected baseline test files."""
-    snaps = {}
+    hashes = {}
     root = os.path.abspath(cwd)
     for rel in protected_paths:
-        snaps[rel] = _sha256_path(os.path.join(root, rel))
-    return snaps
+        hashes[rel] = _sha256_path(os.path.join(root, rel))
+    return hashes
 
 
 def _check_shell_protected_write(command, protected_paths):
@@ -756,7 +756,7 @@ def handle_inplace_shell_edit(command, runtime_ctx):
     hint_path = target_rel or "<workspace_file>"
     return (
         "Error [INPLACE_EDIT_REDIRECT]: In-place `sed -i` / `perl -i` on workspace files bypasses "
-        "path-lease and undo snapshots. Call `edit(path=%r, edits=[{\"oldText\": \"...\", \"newText\": \"...\"}])` "
+        "path-lease and undo records. Call `edit(path=%r, edits=[{\"oldText\": \"...\", \"newText\": \"...\"}])` "
         "directly instead (scratch files under `/tmp/` remain allowed)." % hint_path
     )
 
@@ -1175,7 +1175,7 @@ def make_bash_scoped_tool(runtime_ctx):
                         "put scratch verification scripts in /tmp/." % hit_rel
                     )
                 if protected:
-                    before_hashes = _snapshot_protected_hashes(cwd, protected)
+                    before_hashes = _capture_protected_hashes(cwd, protected)
             trial_scratch = runtime_ctx.get("scratch_root") or resolve_scratch_root(config=cfg)
             # Forge tokens are resolved last, through the same write lease as edit and
             # write, so the governor above reasons about what the person typed while the
@@ -1232,7 +1232,7 @@ def make_bash_scoped_tool(runtime_ctx):
 def make_run_checks_tool(runtime_ctx):
     """Build ``verifier``'s non-mutating ``run_checks`` tool.
 
-    Snapshots the git tree before running the check command and automatically rolls back any
+    Records the git tree before running the check command and automatically rolls back any
     unexpected workspace file modifications so ``verifier`` can never edit application source.
     """
 
@@ -1259,7 +1259,7 @@ def make_run_checks_tool(runtime_ctx):
                     "target that covers the changed code, for example 'go test ./path/to/pkg -run TestName'."
                 )
             exec_cmd = rewrite_shell_tmp_to_scratch(cmd_str, scratch_dir) if scratch_dir else cmd_str
-            pre_tree = snapshot_tree(cwd)
+            pre_tree = capture_tree(cwd)
             code, output = _execute_scrubbed_shell(
                 command=exec_cmd,
                 cwd=cwd,
@@ -1271,7 +1271,7 @@ def make_run_checks_tool(runtime_ctx):
             )
             if scratch_dir:
                 _enforce_scratch_quota(scratch_dir, cfg.get("verifier_scratch_quota_mb", 512))
-            post_tree = snapshot_tree(cwd)
+            post_tree = capture_tree(cwd)
             revert_note = ""
             if pre_tree and post_tree and pre_tree != post_tree:
                 restored = restore_tree(cwd, pre_tree)

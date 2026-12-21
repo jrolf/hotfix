@@ -164,7 +164,7 @@ def run_task_once(
     except Exception as exc:
         error_msg = "%s: %s" % (exc.__class__.__name__, exc)
     finally:
-        telemetry = gw.snapshot() if gw is not None else {}
+        telemetry = gw.record() if gw is not None else {}
         if gw is not None:
             try:
                 gw.stop()

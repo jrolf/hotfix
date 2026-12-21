@@ -2046,7 +2046,7 @@ def test_model_chip_says_local_for_local_routes():
 
 
 def test_settings_left_right_switch_tabs():
-    """Left/Right in Settings move between the four tabs and wrap around."""
+    """Left/Right in Settings move between the five tabs and wrap around."""
     from textual.widgets import TabbedContent
 
     async def _run():
@@ -2066,10 +2066,13 @@ def test_settings_left_right_switch_tabs():
             assert tabs.active == "tab-env"
             await pilot.press("right")
             await pilot.pause(0.05)
+            assert tabs.active == "tab-customize"
+            await pilot.press("right")
+            await pilot.pause(0.05)
             assert tabs.active == "tab-appearance"
             await pilot.press("left")
             await pilot.pause(0.05)
-            assert tabs.active == "tab-env"
+            assert tabs.active == "tab-customize"
 
     asyncio.run(_run())
 
@@ -3382,5 +3385,44 @@ def test_think_chip_says_none_when_the_model_does_not_think():
             await pilot.pause(0.05)
             chip = app.query_one("#neo-think-btn")
             assert "none" in str(chip.label).lower()
+
+    asyncio.run(_run())
+
+
+def test_self_and_customize_and_unknown_slash_fallthrough():
+    """`/self` reports identity, `/customize` opens the tab, unknown slash reaches the Strategist."""
+    from textual.widgets import TabbedContent
+
+    class FallthroughEngine(FakeEngine):
+        def handle_slash(self, text):
+            self.slash_calls.append(text)
+            return None
+
+    engine = FallthroughEngine()
+
+    async def _run():
+        app = NeoV7App(engine=engine, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(140, 42)) as pilot:
+            await pilot.pause(0.05)
+            app._submit_prompt("/self")
+            await pilot.pause(0.1)
+            notices = [str(n.render()) for n in app.query(NoticeLine)]
+            joined = "\n".join(notices)
+            assert "Harness " in joined
+            assert "/customize" in joined
+            assert engine.submitted == []
+
+            app._submit_prompt("/customize")
+            await pilot.pause(0.2)
+            assert isinstance(app.screen, SettingsModal)
+            tabs = app.screen.query_one(TabbedContent)
+            assert tabs.active == "tab-customize"
+            await pilot.press("escape")
+            await pilot.pause(0.1)
+
+            app._submit_prompt("/review")
+            await pilot.pause(0.1)
+            assert engine.slash_calls == ["/review"]
+            assert engine.submitted == ["/review"]
 
     asyncio.run(_run())

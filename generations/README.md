@@ -1,6 +1,6 @@
 # Frozen harness generations (`generations/`)
 
-One folder per harness generation that has ever been scored, each holding the complete source of that generation as it ran. An eval cell, a bug hunt, or a comparison against an old design runs from this folder. Nobody has to check out an old commit or keep a version branch.
+One folder per harness generation that has ever been scored, each holding the complete source of that generation as it ran. An eval cell, a bug hunt, or a comparison against an old design runs from this folder. Nobody has to check out an old commit or keep a version branch. The governing rule for why generations are folders, and how Hotfix Coder switches among them, is [`docs/HARNESS_VERSIONING.md`](../docs/HARNESS_VERSIONING.md).
 
 ## Layout
 
@@ -30,15 +30,21 @@ The `packages/` shape is the same shape `git archive packages` gives, so `fork_h
 - **Folders hold only what ran.** No `.env`, no home-directory paths, no caches. `scripts/freeze_generation.py` refuses a tree that has any.
 - **The speech word list scan skips this folder.** Old trees keep the wording they shipped with.
 - **`develop` is the development line.** A folder is a frozen copy of a commit on `develop` (or of a build no single commit describes). Do not merge a folder back into the shared harness. Do not keep a version-specific branch as the source of truth for a generation.
+- **Name a preserved generation a frozen folder.** Write it with `scripts/freeze_generation.py`. Never give that folder, or any other live object, a second name.
 
 ## Making and using a folder
 
 ```bash
 python3 scripts/freeze_generation.py hfx-v7b --ref develop
 python3 scripts/freeze_generation.py hfx-v7a --from-folder ~/.hotfix/versions/hotfix-v7a --note "..."
+python3 scripts/freeze_generation.py hfx-v8d --from-packages /path/to/staging --note "..."
 ```
 
 The eval resolver in `sage-bench` builds a runnable side-by-side folder from here with `forge_from_generation_folder(generations/<id>)`. The same call works by hand from a Python shell to run an old generation. A release packs non-default generations from these same folders.
+
+`hfx-v8b` is the frozen V8A-plus-YOLO generation. Its design, merge rules, and eval hypothesis versus V8A are in [`docs/HOTFIX_V8B_MASTER_PLAN.md`](../docs/HOTFIX_V8B_MASTER_PLAN.md).
+
+`hfx-v8d` is the frozen V8D generation: a universal warm direct spine with friction-triggered escalation, built beside `hfx-v8b`. Signature event `hotfix_v8d_adaptive_spine`.
 
 ## ThoughtFlow Coder generations
 

@@ -29,7 +29,7 @@ Two historical notes apply to everything below.
 
 First, Slice 0 repaired `sage50_v2_hfx-v5b_qwen4_35b_a3b` on the untouched final V5b build (rerunning `sage_scicode_002`, `sage_scicode_004`, `sage_scicode_005`, `sage_scicode_006`, `sage_bcb_001`, `sage_bcb_009`, and `sage_scicode_008`) and completed the full 50-task readout. All previously unmeasured rows in section 3 and section 8 now carry exact 50-task measurements.
 
-Second, V5a and V5b were not separated by version control prior to Slice 1. Slice 1 commits V5b cleanly as it ran and branches V5c from it, launching all V5c evaluations from an immutable Version Forge snapshot.
+Second, V5a and V5b were not separated by version control prior to Slice 1. Slice 1 commits V5b cleanly as it ran and branches V5c from it, launching all V5c evaluations from an immutable Version Forge build.
 
 Two statements in the V5a audits were wrong and have been corrected in place. They said the recon governor and scout pre-localization existed in V5a and failed to fire. Both are V5b additions. The measured counts in those audits are unaffected.
 
@@ -149,7 +149,7 @@ The token case, stated as an upper bound: V5a spent about 295k tokens per Docker
 Fix the V5b critic first, because these are defects and not design questions.
 
 - State the workspace path and the working directory in the critic's prompt, and run `run_checks` there. Three wasted probes in 18 trials came from the critic guessing.
-- Let the probe write into the trial scratch root. The mutation refusal should protect the workspace, which the tree snapshot already does.
+- Let the probe write into the trial scratch root. The mutation refusal should protect the workspace, which the tree capture already does.
 - Guarantee a verdict. Reserve the final critic call for the JSON object alone with reasoning effort at its minimum, and treat a missing verdict as "inconclusive" in the events, never as "partial".
 - Correct the report generator so a final-turn critic `length` finish is not classified as a builder truncation.
 
@@ -234,14 +234,14 @@ If the verdict is green:
 
 # Repair is chosen by what kind of failure it is.
 While repair rounds and budget remain:
-    Snapshot the workspace tree.
+    Capture the workspace tree.
     If the failure is visible in the builder's own check output:
         Continue the warm builder with the failure.
     Otherwise:
         Dispatch a fresh debugger with the failing probe, the diff, and the mutated paths.
     Verify the result again.
     If fewer acceptance checks pass than before the repair:
-        Restore the snapshot.
+        Restore the captured tree.
         Stop with a repair-rolled-back terminal reason.
     If the verdict is green:
         Stop with a verified-after-repair terminal reason.
