@@ -279,11 +279,14 @@ class EngineBridge:
             )
             return
 
+        if etype == "hotfix_artifact":
+            self._on_artifact(event)
+            return
+
         if etype in (
             "hotfix_plan",
             "hotfix_decision",
             "hotfix_verifier_gate",
-            "hotfix_artifact",
             "hotfix_next_steps",
             "hotfix_notice",
             "mode_changed",
@@ -325,7 +328,15 @@ class EngineBridge:
             return
         detail = short_args(args)
         if hop > 0 and aid:
-            self._emit_ui({"type": "lane_step", "id": aid, "text": "%s %s" % (name, detail)})
+            self._emit_ui(
+                {
+                    "type": "lane_step",
+                    "id": aid,
+                    "text": "%s %s" % (name, detail),
+                    "toolCallId": tcid,
+                    "toolName": name,
+                }
+            )
             return
         if name not in ("edit", "write"):
             self._emit_ui(
@@ -336,6 +347,34 @@ class EngineBridge:
                     "detail": detail,
                 }
             )
+
+    def _on_artifact(self, event):
+        """Forward a contract card, or a spill the chat will attach to its command.
+
+        Observation records have a path and a line count, and no title or body.
+        Drawing them as cards left only the path on screen. The chat now hangs
+        that spill on the lane step or tool row that produced it.
+        """
+        kind = str(event.get("kind") or "")
+        artifact_id = str(event.get("artifact_id") or "")
+        if kind == "observation" or artifact_id.startswith("obs_"):
+            self._flush_buffers()
+            self._emit_ui(
+                {
+                    "type": "observation_spill",
+                    "agent_id": str(event.get("agent_id") or ""),
+                    "toolCallId": str(event.get("toolCallId") or ""),
+                    "toolName": str(event.get("toolName") or ""),
+                    "line_count": event.get("line_count") or 0,
+                    "path": str(event.get("path") or ""),
+                    "artifact_id": artifact_id,
+                    "source": str(event.get("source") or ""),
+                    "summary": str(event.get("summary") or ""),
+                    "kind": kind or "observation",
+                }
+            )
+            return
+        self._emit_ui(dict(event))
 
     def _on_tool_end(self, event, hop):
         """Handle ``tool_execution_end`` including diff cards, write cards, and errors."""

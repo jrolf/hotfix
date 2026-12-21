@@ -18,6 +18,7 @@
 
 ### Changed
 
+- **Long command output stays on the command (`neo_v7`)**: a spilled observation adds its line count to the specialist step or tool row that produced it. Click the row to preview the first 40 lines, and Copy Text copies the full saved file. The artifact path is no longer a chat card. A contract or other non-observation artifact still uses the existing card.
 - **Plain launch runs V7C**: the installed package reports `HFX-V7C`. The picker also offers every other 7-series and 8-series generation, each from its frozen folder.
 - **Cost text only when the price is known (`neo_v7`)**: the turn footer, the Session chip, and the rail cost block omit dollar amounts when a call had no price table and no provider-reported cost. A stated price of 0 still shows.
 

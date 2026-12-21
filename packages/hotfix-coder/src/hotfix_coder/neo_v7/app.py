@@ -259,7 +259,7 @@ class NeoV7App(App):
         "lane_step", "lane_close", "parallel_fold", "prose_delta", "prose_end",
         "code_open", "code_delta", "code_end", "diff_open", "diff_line", "diff_end",
         "question", "hotfix_plan", "hotfix_decision", "hotfix_verifier_gate",
-        "hotfix_artifact", "hotfix_next_steps",
+        "hotfix_artifact", "observation_spill", "hotfix_next_steps",
         "steer_open", "steer_received", "steer_delta", "steer_reply_end",
     )
 
@@ -1814,6 +1814,8 @@ class NeoV7App(App):
                 )
                 row.segment_id = segment["id"]
                 row.finish(data.get("summary") or "", ok=bool(data.get("ok", True)))
+                if data.get("spill"):
+                    row.attach_spill(data.get("spill"))
                 ensure_pipe().mount_block(row)
             elif kind == "group":
                 group = DelegationGroup(data.get("id"), label=data.get("label") or "", palette_name=pal, turn_id=tid)
@@ -2214,6 +2216,123 @@ class NeoV7App(App):
         """Append one segment for a widget this event just mounted, and return it."""
         tid = self._active_turn_id if turn is None else turn
         return append_segment(self._segments, self._segment_seq, tid or 0, kind, data=data, expanded=expanded)
+
+    def _spill_payload(self, ev):
+        """Return the spill fields stored on a lane step or tool row."""
+        return {
+            "line_count": ev.get("line_count") or 0,
+            "path": str(ev.get("path") or ""),
+            "artifact_id": str(ev.get("artifact_id") or ""),
+        }
+
+    def _spill_tool_name(self, ev):
+        """Return the tool name used to match an older spill that has no call id."""
+        name = str(ev.get("toolName") or "").strip()
+        if name:
+            return name
+        source = str(ev.get("source") or "").strip()
+        if source and "/" not in source and "\\" not in source:
+            return source
+        summary = str(ev.get("summary") or "")
+        if " output (" in summary:
+            return summary.split(" output (")[0].strip()
+        if summary.startswith("raw file "):
+            return "read_slice"
+        return ""
+
+    def _persist_lane_steps(self, lane):
+        """Rewrite the lane segment from the live step records, including spills."""
+        recorded = segment_by_id(
+            self._segments,
+            self._lane_segment_ids.get(getattr(lane, "lane_id", None)) or getattr(lane, "segment_id", None),
+        )
+        if recorded is None:
+            return
+        stored = []
+        for step in getattr(lane, "_steps", []) or []:
+            item = {
+                "text": str(step.get("text") or ""),
+                "toolCallId": str(step.get("toolCallId") or ""),
+                "toolName": str(step.get("toolName") or ""),
+            }
+            if step.get("spill"):
+                item["spill"] = dict(step.get("spill") or {})
+            stored.append(item)
+        recorded["data"]["steps"] = stored
+
+    def _attach_observation_spill(self, ev):
+        """Hang a spilled observation on the command that produced it.
+
+        A specialist spill updates that lane's matching step. A hop-0 spill
+        updates the matching ``ToolRow``. An older event with no agent id
+        attaches to the latest step whose text starts with the tool name.
+        Observation spills never become path cards.
+        """
+        spill = self._spill_payload(ev)
+        agent_id = str(ev.get("agent_id") or "")
+        tool_call_id = str(ev.get("toolCallId") or "")
+        tool_name = self._spill_tool_name(ev)
+
+        lane = self._active_lanes.get(agent_id) if agent_id else None
+        if lane is None and not agent_id:
+            lane = self._lane_for_legacy_spill(tool_name)
+        if lane is not None:
+            step = lane.attach_spill(spill, tool_call_id=tool_call_id, tool_name=tool_name)
+            if step is not None:
+                self._persist_lane_steps(lane)
+                self._scroll_bottom()
+            return
+
+        # A named specialist with no open lane should not land on a hop-0 row.
+        if agent_id and agent_id != "strategist_hop0":
+            return
+
+        row = self._tool_row_for_spill(tool_call_id, tool_name)
+        if row is None:
+            return
+        row.attach_spill(spill)
+        recorded = segment_by_id(
+            self._segments,
+            self._tool_segment_ids.get(row.tool_id) or getattr(row, "segment_id", None),
+        )
+        if recorded is not None:
+            recorded["data"]["spill"] = spill
+        self._scroll_bottom()
+
+    def _lane_for_legacy_spill(self, tool_name):
+        """Return the open lane whose latest matching step starts with ``tool_name``."""
+        prefix = str(tool_name or "").strip()
+        chosen = None
+        for lane in self._active_lanes.values():
+            steps = getattr(lane, "_steps", []) or []
+            if not prefix:
+                if steps:
+                    chosen = lane
+                continue
+            for step in reversed(steps):
+                text = str(step.get("text") or "")
+                if text == prefix or text.startswith(prefix + " ") or text.startswith("FAIL " + prefix):
+                    chosen = lane
+                    break
+        return chosen
+
+    def _tool_row_for_spill(self, tool_call_id, tool_name):
+        """Return the hop-0 tool row that should own this spill."""
+        wanted_id = str(tool_call_id or "")
+        if wanted_id:
+            row = self._active_tools.get(wanted_id)
+            if row is not None:
+                return row
+            for candidate in self.query(ToolRow):
+                if str(getattr(candidate, "tool_id", "") or "") == wanted_id:
+                    return candidate
+        prefix = str(tool_name or "").strip()
+        matched = None
+        for candidate in self.query(ToolRow):
+            name = str(getattr(candidate, "_name", "") or "")
+            if not prefix or name == prefix:
+                matched = candidate
+        return matched
 
     def _bind_segment(self, widget, segment):
         """Remember which model segment a mounted widget is drawing."""
@@ -2866,10 +2985,15 @@ class NeoV7App(App):
         elif kind == "lane_step":
             lane = self._active_lanes.get(ev["id"])
             if lane is not None:
-                lane.add_step(ev["text"])
+                step = {
+                    "text": str(ev.get("text") or ""),
+                    "toolCallId": str(ev.get("toolCallId") or ""),
+                    "toolName": str(ev.get("toolName") or ""),
+                }
+                lane.add_step(step)
                 recorded = segment_by_id(self._segments, self._lane_segment_ids.get(ev["id"]))
                 if recorded is not None:
-                    recorded["data"].setdefault("steps", []).append(str(ev.get("text") or ""))
+                    recorded["data"].setdefault("steps", []).append(step)
                 self._scroll_bottom()
         elif kind == "lane_close":
             lane = self._active_lanes.get(ev["id"])
@@ -3086,7 +3210,15 @@ class NeoV7App(App):
             line = NoticeLine(notice)
             self._bind_segment(line, self._record_segment("notice", {"text": notice}, turn=tid or 0))
             self._mount_to_stage(line)
+        elif kind == "observation_spill":
+            self._attach_observation_spill(ev)
         elif kind == "hotfix_artifact":
+            artifact_kind = str(ev.get("kind") or "")
+            artifact_id = str(ev.get("artifact_id") or "")
+            if artifact_kind == "observation" or artifact_id.startswith("obs_"):
+                # Direct UI feeds (smoke, older bridges) still send the raw event.
+                self._attach_observation_spill(ev)
+                return
             title = str(ev.get("title") or ev.get("path") or t("Artifact"))
             content = str(ev.get("content") or ev.get("summary") or "")
             card = ArtifactCard(title, content, turn_id=tid)
