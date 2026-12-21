@@ -62,13 +62,13 @@ class PlanApprovalTests(unittest.TestCase):
             engine, sess = _engine(tmp, llm, mode="planner")
             engine.add_listener(events.append)
             engine.submit("Plan change")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             self.assertTrue(engine.plan_pending())
             question = [e for e in events if e.get("type") == "extension_ui_request"][0]
             self.assertEqual(question["kind"], "plan_approval")
             self.assertEqual(question["choices"][0]["id"], "build")
             engine.submit("yes")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             modes = [e.get("mode") for e in events if e.get("type") == "mode_changed"]
             self.assertIn("executor", modes)
             self.assertEqual(sess.mode, "coder")
@@ -92,9 +92,9 @@ class PlanApprovalTests(unittest.TestCase):
             ])
             engine, sess = _engine(tmp, llm, mode="planner")
             engine.submit("Plan change")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             engine.answer("build")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             self.assertEqual(sess.mode, "coder")
             self.assertEqual(engine.plan_pending(), "")
 
@@ -116,13 +116,13 @@ class OfferRuleTests(unittest.TestCase):
         ])
         engine, sess = _engine(tmp, llm, mode=start_mode)
         engine.submit(request)
-        engine.wait_idle(30)
+        self.assertTrue(engine.wait_idle(120), "turn did not finish")
         self.assertTrue(sess.memory.is_suspended())
         pending = (sess.memory.get_suspension() or {}).get("pending") or {}
         self.assertEqual(pending.get("kind"), "mode_switch")
         self.assertEqual(pending.get("target_mode"), target)
         engine.answer("switch")
-        engine.wait_idle(30)
+        self.assertTrue(engine.wait_idle(120), "turn did not finish")
         self.assertEqual(sess.mode, target)
         accepted = [
             m for m in sess.memory.get_msgs()
@@ -170,13 +170,13 @@ class OfferRuleTests(unittest.TestCase):
             ])
             engine, sess = _engine(tmp, llm, mode="thinker")
             engine.submit("Do it now")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             engine.answer("stay")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             self.assertEqual(sess.mode, "thinker")
             self.assertIn("coder", sess.config.get("_declined_mode_targets") or [])
             engine.submit("Offer again")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             self.assertFalse(sess.memory.is_suspended())
             self.assertEqual(sess.mode, "thinker")
 
@@ -201,7 +201,7 @@ class OfferRuleTests(unittest.TestCase):
             ])
             engine, sess = _engine(tmp, llm, mode="coder")
             engine.submit("Two offers")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             pending = (sess.memory.get_suspension() or {}).get("pending") or {}
             self.assertEqual(pending.get("target_mode"), "planner")
 
@@ -221,7 +221,7 @@ class OfferRuleTests(unittest.TestCase):
             ])
             engine, sess = _engine(tmp, llm, mode="planner")
             engine.submit("Plan change")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             self.assertTrue(engine.plan_pending())
             tools = {tool.name: tool for tool in sess.build_strategist_tools()}
             result = tools["offer_mode_switch"].fn(mode="coder", reason="Need edits.")
@@ -291,7 +291,7 @@ class NextStepModeTests(unittest.TestCase):
             engine.declare_client_capabilities(["next_steps"])
             engine.add_listener(events.append)
             engine.submit("Next")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             offered = [e for e in events if e.get("type") == "hotfix_next_steps"]
             self.assertTrue(offered)
             steps = offered[0]["steps"]

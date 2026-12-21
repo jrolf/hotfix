@@ -401,11 +401,11 @@ class PlannerToExecutorHandoffTests(unittest.TestCase):
             engine = SessionEngine(sess)
             engine.set_mode("planner")
             engine.submit("Plan change")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             plan_path = engine.plan_pending()
             self.assertTrue(plan_path)
             engine.submit("Build it")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             self.assertEqual(sess.mode, "coder")
             approved = [
                 m for m in sess.memory.get_msgs()
@@ -456,17 +456,17 @@ class OfferModeSwitchTests(unittest.TestCase):
             engine = SessionEngine(sess)
             engine.set_mode("thinker")
             engine.submit("Do it now")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             self.assertTrue(sess.memory.is_suspended())
             engine.answer("Switch to Coder")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             self.assertEqual(sess.mode, "coder")
 
             engine.set_mode("thinker")
             engine.submit("Do it now")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             engine.answer("Stay in Thinker")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             self.assertEqual(sess.mode, "thinker")
 
 
@@ -514,10 +514,10 @@ class LanguageLineTests(unittest.TestCase):
             )
             engine = SessionEngine(sess)
             engine.submit("first")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             engine.set_language("ja")
             engine.submit("second")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
 
             self.assertEqual(len(llm.strategist_calls), 2)
             msgs_en = llm.strategist_calls[0]["messages"]
