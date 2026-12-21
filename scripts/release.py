@@ -108,7 +108,7 @@ def run_sanitization_audit(root):
         dirnames[:] = [
             d
             for d in dirnames
-            if d not in (".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", "dist", "build", ".hotfix", ".tfc")
+            if d not in (".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", "dist", "build", ".hotfix", ".tfc", "playtest-cache")
             and not d.endswith(".egg-info")
         ]
         rel_dir = Path(dirpath).relative_to(root)
