@@ -488,6 +488,12 @@ class _MMUChatProxy:
     def chat(self, messages, tools=None, params=None, stream=False, cancel=None):
         """Execute ``chat()`` with byte-frozen ``tools``, dual-axis stage guards, and telemetry."""
         agent = self._agent
+        # Pasted keys live in the vault; no outgoing request body carries a value. The vault
+        # is empty unless an interactive client pasted a key, so eval requests are untouched.
+        from hotfix_harness.sovereignty import vault as _vault
+
+        if _vault.has_items():
+            messages = _vault.mask_object(messages)
         cancel_ev = cancel or agent.cancel_event
         use_stream = bool(stream or (agent.stream_events and hasattr(self._base, "chat")))
 

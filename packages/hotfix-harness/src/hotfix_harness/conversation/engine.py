@@ -266,6 +266,11 @@ class SessionEngine:
         older name, and giving it a second stamp would make one moment look like two.
         """
         stamped = self._identity(event)
+        if getattr(self.session, "profile", "") == "interactive":
+            from hotfix_harness.sovereignty import vault
+
+            # Replace any vault value in every listener-bound and logged event.
+            stamped = vault.mask_object(stamped)
         self._fanout_event(stamped)
         typ = stamped.get("type")
         if (
@@ -384,6 +389,9 @@ class SessionEngine:
         message = str(text or "").strip()
         if not message:
             raise ValueError("Empty message.")
+        if getattr(self.session, "profile", "") == "interactive" and not self._pending_secret_input():
+            # Mask before the text reaches memory, the event log, or any listener.
+            message = self.mask_secrets(message)
         message = self._apply_plan_approval(message)
         message = self._apply_mode_switch_approval(message)
         with self._lock:
@@ -410,6 +418,27 @@ class SessionEngine:
         worker = threading.Thread(target=self._worker, args=(message,), daemon=True)
         worker.start()
         return {"accepted": True}
+
+    def _pending_secret_input(self):
+        """Return True when the open card is a masked key prompt (its value is saved straight to the secrets file)."""
+        memory = self.session.memory
+        if not memory.is_suspended():
+            return False
+        pending = (memory.get_suspension() or {}).get("pending") or {}
+        return pending.get("kind") == "secret_input"
+
+    def mask_secrets(self, text):
+        """Replace pasted keys in ``text`` with ``hfx-secret-XXXX`` references and return the safe text.
+
+        The value stays in the harness vault. One control line names each reference and its
+        likely service. A client calls this on paste so the screen never shows the key.
+        """
+        from hotfix_harness.sovereignty import vault
+
+        masked, items = vault.mask_text(str(text or ""), self.session.config.get("secret_patterns"))
+        if items:
+            masked = masked + "\n" + vault.control_line(items)
+        return masked
 
     def run_turn_sync(self, text):
         """Run one turn on the calling thread and return its result dict.

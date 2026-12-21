@@ -62,4 +62,8 @@ def client_session_settings():
     return {
         "skill_dirs": client_skill_dirs(),
         "credential_slots": client_credential_slots(),
+        "services": load_services(),
+        "secret_patterns": [
+            {"service": e["id"], "name": e["name"], "pattern": e["key_pattern"]} for e in load_services()
+        ],
     }

@@ -2966,6 +2966,16 @@ class StrategistSession:
             tools.append(make_manage_workspace_trust_tool(self, suspend_fn=_suspend_for_answer))
             tools.append(self._make_set_workspace_tool())
 
+            from hotfix_harness.tools.secret_tools import (
+                make_request_secret_tool,
+                make_store_secret_tool,
+                make_verify_integration_tool,
+            )
+
+            tools.append(make_store_secret_tool(self))
+            tools.append(make_verify_integration_tool(self))
+            tools.append(make_request_secret_tool(self, _suspend_for_answer))
+
             def _offer_mode_switch(mode, reason=""):
                 target = normalize_mode(mode, profile=self.profile)
                 target_spec = get_mode_spec(target)
@@ -3780,8 +3790,10 @@ class StrategistSession:
                 self.memory.resolve_suspension(decision={"cancelled": True})
                 return scrubbed
             from hotfix_harness.sovereignty.secrets import set_secret
+            from hotfix_harness.sovereignty.vault import resolve_refs as vault_resolve
 
-            set_secret(sec_name, text, home_dir=self.home_dir)
+            # A key pasted into the composer arrives as a vault reference; save the value.
+            set_secret(sec_name, vault_resolve(text), home_dir=self.home_dir)
             conn_note = ""
             # An add that suspended on a missing secret resumes here: now that the secret
             # exists, verify the handshake and only then write the entry to mcp.json.

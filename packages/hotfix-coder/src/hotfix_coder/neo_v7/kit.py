@@ -957,6 +957,14 @@ class NeoComposer(TextArea):
         self._history = []
         self._cursor = None
         self._modifier_probe = modifier_probe or probe_macos_newline_modifier
+        # Set by the app to ``engine.mask_secrets`` so a pasted key never lands in the box.
+        self.mask_fn = None
+
+    async def _on_paste(self, event):
+        """Mask pasted keys through the engine before the text is inserted."""
+        if callable(self.mask_fn):
+            event.text = self.mask_fn(event.text)
+        await super()._on_paste(event)
 
     def record_sent(self, text):
         """Remember a sent prompt for Up/Down history recall."""
