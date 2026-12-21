@@ -1974,12 +1974,190 @@ def detect_thinking_levels(provider_id, model_id, api_key="", base_url="", timeo
     return accepted
 
 
-def probe_model(provider_id, model_id, api_key="", base_url="", timeout=8.0, home_dir=None, config=None):
-    """Make one small streamed call to ``model_id`` and register it only on success.
+# The wake check is the only proof that a chosen model can answer. A reachable
+# URL or a saved key is not enough: setup used to say "connected" after that
+# handshake, and the first chat turn then failed because the model id was wrong
+# or the endpoint returned no text. The prompt is fixed so every caller asks
+# the same question. A decent model answers with the digits 12 somewhere in
+# its text, even if it adds a few extra words.
+WAKE_PROMPT = (
+    "This is a simple test to see if you are awake. "
+    "Answer this question with only your numeric response: 5 + 7 ="
+)
+WAKE_TOKEN_CAP = 64
+WAKE_TIMEOUT = 20.0
 
-    The prompt is the word ``ping`` and the output cap is 8 tokens. On success the
-    model is saved through ``register_detected_models``. On failure the provider's
-    error text is returned and nothing is written.
+
+def _wake_request(api, compat, model_id, url, key):
+    """Return ``(endpoint, headers, body)`` for one non-stream wake call.
+
+    Thinking is turned off where the dialect allows it, so the short output
+    budget is spent on the answer rather than on reasoning. The body is not
+    streamed: the wake check needs the model's text, not merely a 2xx start.
+    """
+    token_field = str((compat or {}).get("maxTokensField") or "max_tokens")
+    if api == "anthropic-messages":
+        endpoint = url.rstrip("/") + "/v1/messages"
+        headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+        body = {
+            "model": model_id,
+            "max_tokens": WAKE_TOKEN_CAP,
+            "messages": [{"role": "user", "content": WAKE_PROMPT}],
+        }
+        return endpoint, headers, body
+    if api == "google-generative-ai":
+        endpoint = url.rstrip("/") + "/models/%s:generateContent" % model_id
+        headers = {"x-goog-api-key": key}
+        generation = {"maxOutputTokens": WAKE_TOKEN_CAP}
+        if str(model_id).startswith("gemini-2"):
+            generation["thinkingConfig"] = {"thinkingBudget": 0, "includeThoughts": False}
+        body = {
+            "contents": [{"parts": [{"text": WAKE_PROMPT}]}],
+            "generationConfig": generation,
+        }
+        return endpoint, headers, body
+    if api == "openai-responses":
+        endpoint = url.rstrip("/") + "/responses"
+        headers = {"Authorization": "Bearer %s" % key} if key else {}
+        body = {
+            "model": model_id,
+            "input": WAKE_PROMPT,
+            "max_output_tokens": WAKE_TOKEN_CAP,
+            "store": False,
+            "reasoning": {"effort": "none"},
+        }
+        return endpoint, headers, body
+    endpoint = url.rstrip("/") + "/chat/completions"
+    headers = {"Authorization": "Bearer %s" % key} if key else {}
+    body = {
+        "model": model_id,
+        "messages": [{"role": "user", "content": WAKE_PROMPT}],
+        token_field: WAKE_TOKEN_CAP,
+    }
+    thinking_format = str((compat or {}).get("thinkingFormat") or "")
+    if thinking_format == "reasoning-effort":
+        body["reasoning_effort"] = "none"
+        reasoning_format = (compat or {}).get("reasoningFormat")
+        if reasoning_format:
+            body["reasoning_format"] = reasoning_format
+    elif thinking_format == "qwen-chat-template":
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+    elif thinking_format:
+        body["reasoning"] = {"enabled": False}
+    return endpoint, headers, body
+
+
+def _response_objects(raw):
+    """Return the JSON objects in a provider body, including SSE ``data:`` lines.
+
+    A gateway may answer with one JSON document, a JSON array, or an event
+    stream even when the request did not ask for a stream. Non-JSON lines are
+    skipped so a stray comment cannot hide the model's text.
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return []
+    if text[:1] in ("{", "["):
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            return [parsed]
+        if isinstance(parsed, list):
+            return [item for item in parsed if isinstance(item, dict)]
+    objects = []
+    for line in text.splitlines():
+        piece = line.strip()
+        if piece.startswith("data:"):
+            piece = piece[5:].strip()
+        if not piece or piece == "[DONE]":
+            continue
+        try:
+            parsed = json.loads(piece)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            objects.append(parsed)
+    return objects
+
+
+def _collect_text(parts, value):
+    """Append plain text from a string, or from a list of strings and ``text`` parts."""
+    if isinstance(value, str):
+        if value:
+            parts.append(value)
+        return
+    if not isinstance(value, list):
+        return
+    for item in value:
+        if isinstance(item, str) and item:
+            parts.append(item)
+        elif isinstance(item, dict):
+            _collect_text(parts, item.get("text"))
+
+
+def wake_reply_text(raw):
+    """Return the model text carried by a wake-check body.
+
+    Only assistant content is collected: OpenAI ``message`` or ``delta``
+    content, Anthropic ``content`` text, Gemini candidate parts, and Responses
+    ``output_text``. Usage counters, ids, and the raw envelope are ignored,
+    because those fields can contain the digits ``12`` even when the model
+    returned no answer.
+    """
+    parts = []
+    for obj in _response_objects(raw):
+        _collect_text(parts, obj.get("output_text"))
+        for choice in obj.get("choices") or []:
+            if not isinstance(choice, dict):
+                continue
+            _collect_text(parts, choice.get("text"))
+            message = choice.get("message")
+            if isinstance(message, dict):
+                _collect_text(parts, message.get("content"))
+            delta = choice.get("delta")
+            if isinstance(delta, dict):
+                _collect_text(parts, delta.get("content"))
+        content = obj.get("content")
+        if isinstance(content, str):
+            _collect_text(parts, content)
+        else:
+            for block in content or []:
+                if isinstance(block, dict):
+                    if block.get("type") in (None, "text", "output_text"):
+                        _collect_text(parts, block.get("text"))
+                else:
+                    _collect_text(parts, block)
+        delta = obj.get("delta")
+        if isinstance(delta, dict):
+            _collect_text(parts, delta.get("text"))
+        for candidate in obj.get("candidates") or []:
+            if not isinstance(candidate, dict):
+                continue
+            content = candidate.get("content")
+            if isinstance(content, dict):
+                _collect_text(parts, content.get("parts"))
+        for item in obj.get("output") or []:
+            if isinstance(item, dict):
+                _collect_text(parts, item.get("content"))
+                _collect_text(parts, item.get("text"))
+    return "".join(parts)
+
+
+def probe_model(provider_id, model_id, api_key="", base_url="", timeout=WAKE_TIMEOUT, home_dir=None, config=None):
+    """Ask ``model_id`` the wake question and register it only when the reply contains ``12``.
+
+    The user message is ``WAKE_PROMPT``. The output cap is ``WAKE_TOKEN_CAP``
+    tokens, enough for a short sentence if the model ignores the request to
+    answer with digits only. Success requires the extracted model text to
+    contain the consecutive digits ``12``. Extra words are allowed. A 2xx
+    response with empty text, or with text that never says 12, is a failure
+    and writes nothing.
+
+    ``api_key`` and ``base_url`` may be passed before the provider is saved,
+    which is how a custom endpoint is checked. On success the model is saved
+    through ``register_detected_models``.
 
     Returns ``{"ok": bool, "message": str}``.
 
@@ -1996,47 +2174,28 @@ def probe_model(provider_id, model_id, api_key="", base_url="", timeout=8.0, hom
     if not url:
         return {"ok": False, "message": "No base URL is known for %s." % prov}
 
-    if api == "anthropic-messages":
-        endpoint = url.rstrip("/") + "/v1/messages"
-        headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
-        body = {
-            "model": mid,
-            "max_tokens": 8,
-            "stream": True,
-            "messages": [{"role": "user", "content": "ping"}],
-        }
-    elif api == "google-generative-ai":
-        endpoint = url.rstrip("/") + "/models/%s:streamGenerateContent" % mid
-        headers = {"x-goog-api-key": key}
-        body = {
-            "contents": [{"parts": [{"text": "ping"}]}],
-            "generationConfig": {"maxOutputTokens": 8},
-        }
-    else:
-        endpoint = url.rstrip("/") + "/chat/completions"
-        headers = {"Authorization": "Bearer %s" % key} if key else {}
-        token_field = str(compat.get("maxTokensField") or "max_tokens")
-        body = {
-            "model": mid,
-            "messages": [{"role": "user", "content": "ping"}],
-            "stream": True,
-            token_field: 8,
-        }
+    endpoint, headers, body = _wake_request(api, compat, mid, url, key)
+    status, err_text, raw = _http_post_read(endpoint, headers, body, timeout)
+    if not (200 <= status < 300):
+        if status == 0:
+            return {"ok": False, "message": "Could not reach %s (%s)." % (prov, err_text)}
+        return {"ok": False, "message": err_text or ("%s returned HTTP %d." % (prov, status))}
 
-    status, err_text = _http_post_stream(endpoint, headers, body, timeout)
-    if 200 <= status < 300:
-        register_detected_models(
-            prov,
-            [{"id": mid}],
-            home_dir=home_dir,
-            config=config,
-            base_url=base_url,
-            mark_missing=False,
-        )
-        return {"ok": True, "message": "%s answered." % mid}
-    if status == 0:
-        return {"ok": False, "message": "Could not reach %s (%s)." % (prov, err_text)}
-    return {"ok": False, "message": err_text or ("%s returned HTTP %d." % (prov, status))}
+    reply = wake_reply_text(raw)
+    if "12" not in reply:
+        return {
+            "ok": False,
+            "message": "%s did not answer the wake check with 12." % mid,
+        }
+    register_detected_models(
+        prov,
+        [{"id": mid}],
+        home_dir=home_dir,
+        config=config,
+        base_url=base_url,
+        mark_missing=False,
+    )
+    return {"ok": True, "message": "%s answered." % mid}
 
 
 def refresh_detected_models(

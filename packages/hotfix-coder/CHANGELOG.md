@@ -19,6 +19,7 @@
 ### Changed
 
 - **Plain launch runs V7C**: the installed package reports `HFX-V7C`. The picker also offers every other 7-series and 8-series generation, each from its frozen folder.
+- **Connected means the model answered**: setup, `hotfix setup`, and the classic setup modal say a model is ready only after the wake check returns text containing `12`. A custom URL that answers, with a mistyped model id, stays on the setup step and saves nothing.
 - **Cost text only when the price is known (`neo_v7`)**: the turn footer, the Session chip, and the rail cost block omit dollar amounts when a call had no price table and no provider-reported cost. A stated price of 0 still shows.
 
 - **Cloud provider list is one line per row (`neo_v7/onboarding.py`)**: descriptions and "(Recommended)" are gone. Each named provider shows `key saved` in green or `no key` in red, starting at the same column. Custom shows no status.
