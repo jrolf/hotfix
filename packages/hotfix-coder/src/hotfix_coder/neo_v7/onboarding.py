@@ -1302,15 +1302,94 @@ class OnboardingScreen(CenteredModal):
         for note in self.query("#onb-models-note"):
             note.update(Text(str(message), style=get_palette(self._selected_palette)["error"]))
             return
-        self.notify(str(message), severity="error")
+        # The picking step was skipped, so the connect step is still on screen.
+        self._set_status(message, "err")
+
+    def _wake_status(self, message, error=False):
+        """Show the wake-check line on the model step, or on the connect step if picking was skipped."""
+        if error:
+            self._set_model_status(message)
+            return
+        pal = get_palette(self._selected_palette)
+        for note in self.query("#onb-models-note"):
+            note.update(Text(str(message), style=pal["muted"]))
+            return
+        self._set_status(message)
 
     def _save_connection(self, model_id):
+        """Ask the chosen model the wake question, then save only if the reply contains 12.
+
+        The URL check only proved the endpoint answered. The connected sentence waits
+        for ``probe_model``. The call runs on a worker so the box keeps painting.
+        A failure stays on this step and writes nothing.
+        """
+        if self._connecting:
+            return
+        pending = dict(self._pending)
+        pid = pending.get("provider") or self._provider["id"]
+        key = str(pending.get("raw_key") or "").strip()
+        if not key:
+            key = self._saved_key(pid)
+        home_dir = None
+        session = getattr(self._engine, "session", None) if self._engine is not None else None
+        if session is not None:
+            home_dir = getattr(session, "home_dir", None)
+        self._connecting = True
+        self._wake_status(t("Checking that %(model)s answers...", model=model_id))
+        attempt = self._connect_attempt
+        self.run_worker(
+            lambda: self._probe_in_thread(
+                pid,
+                model_id,
+                key,
+                pending.get("base_url") or "",
+                home_dir,
+                attempt,
+            ),
+            thread=True,
+            exclusive=True,
+            group="onb-wake",
+        )
+
+    def _probe_in_thread(self, provider_id, model_id, api_key, base_url, home_dir, attempt):
+        """Worker body: run the wake check and hand the answer back to the UI thread."""
+        try:
+            from hotfix_harness.onboarding import probe_model
+
+            result = probe_model(
+                provider_id,
+                model_id,
+                api_key=api_key,
+                base_url=base_url,
+                home_dir=home_dir,
+                config=self._config(),
+            )
+        except Exception as exc:
+            result = {"ok": False, "message": str(exc)}
+        try:
+            self.app.call_from_thread(self._after_probe, result, model_id, attempt)
+        except Exception:
+            # The app closed while the model was answering; nothing is left to update.
+            pass
+
+    def _after_probe(self, result, model_id, attempt):
+        """Save and continue only when the wake check passed; otherwise stay and say why."""
+        if not self.is_attached or attempt != self._connect_attempt:
+            return
+        self._connecting = False
+        if not result.get("ok"):
+            self._wake_status(str(result.get("message") or t("The model did not answer.")), error=True)
+            return
+        self._commit_connection(model_id)
+
+    def _commit_connection(self, model_id):
         """Save the checked connection with ``model_id``, then ask Switch/Keep or finish setup.
 
         Write order: the connection first (``models.json``, checked against the serving
         policy), then the pasted key (``secrets.json``), so a refused connection leaves no
         orphan key behind. A model the catalog already lists for a known provider needs no
         write; a new id or a custom endpoint is added through ``save_model_connection``.
+        The wake check has already passed before this runs.
         """
         pending = dict(self._pending)
         pid = pending.get("provider") or self._provider["id"]

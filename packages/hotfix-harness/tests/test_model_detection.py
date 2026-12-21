@@ -72,8 +72,8 @@ class _DetectHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        # A short SSE body is enough: probe_model treats any 2xx as success.
-        body = b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n'
+        # The wake check passes only when the model text contains the digits 12.
+        body = b'data: {"choices":[{"delta":{"content":"12"}}]}\n\ndata: [DONE]\n\n'
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Content-Length", str(len(body)))

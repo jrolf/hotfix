@@ -601,6 +601,12 @@ def _stub_verify(monkeypatch, answer=None, delay=0.0):
         return dict(reply)
 
     monkeypatch.setattr(harness_onboarding, "verify_provider_connection", fake_verify)
+
+    def fake_probe(provider_id, model_id, api_key="", base_url="", timeout=20.0, home_dir=None, config=None):
+        # Onboarding tests stub the URL check. The wake check must not leave the machine.
+        return {"ok": True, "message": "%s answered." % model_id}
+
+    monkeypatch.setattr(harness_onboarding, "probe_model", fake_probe)
     return calls
 
 
