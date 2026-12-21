@@ -119,6 +119,7 @@ from hotfix_coder.neo_v7.transcript import (
     UserMessage,
     local_hhmmss_cc,
 )
+from hotfix_coder.neo_v7.window import built_margins, next_action, turn_offsets
 
 
 def _format_header_clock(dt=None):
@@ -416,6 +417,16 @@ class NeoV7App(App):
         self._mode_switch_card = None
         self._selected_text = ""
         self._last_prompt = ""
+        # Transcript window (see ``window.py`` and ``sync_transcript_window``). ``band``
+        # is the contiguous run of turns that is built, ``heights`` remembers the
+        # measured height of every turn so a released one can be stood in for, and the
+        # two sums are the released heights on each side of the band.
+        self._band = []
+        self._turn_heights = {}
+        self._band_above_rows = 0
+        self._band_below_rows = 0
+        self._window_slice_scheduled = False
+        self._window_syncs = 0
         self._logs = [
             {"time": local_hhmmss_cc(), "kind": "boot", "message": "Session initialized (hotfix_coder.neo_v7)"},
         ]
@@ -595,6 +606,7 @@ class NeoV7App(App):
         self._sync_responsive()
         # The welcome card has no "end of chat" to mark, so the tail pad starts hidden.
         self._stage_widget = self.query_one("#neo-stage", TranscriptScroll)
+        self._stage_widget.on_scroll = self.schedule_transcript_window
         self._header_name_btn = self.query_one("#neo-header-name", Button)
         self._header_clock = self.query_one("#neo-header-clock", Static)
         self._header_rename = self.query_one("#neo-header-rename", NeoInput)
@@ -686,6 +698,7 @@ class NeoV7App(App):
         self._turn_widgets = {}
         self._turn_prompts = {}
         self._turn_replies = {}
+        self._reset_window_state()
         self._reset_transcript_model()
         tid = 0
         for msg in messages:
@@ -1330,6 +1343,268 @@ class NeoV7App(App):
         if stage is not None:
             stage.resume_follow()
 
+    # ---- transcript window -------------------------------------------------
+    # A long conversation keeps one contiguous band of turns built around the
+    # reader and stands in for the rest with two spacers (see ``window.py``).
+    # Nothing here runs inside a scroll call: the stage's scroll watcher only
+    # asks for a slice, and a slice does one round of work after input is done.
+
+    # One slice gets at most this many threshold steps before it yields, so a
+    # keypress or a paint is never held up by a long band adjustment.
+    WINDOW_STEPS_PER_SLICE = 8
+
+    def _window_enabled(self):
+        """Return True when the band window should run: setting on and a usable buffer."""
+        if not self._settings.get("transcript_window", True):
+            return False
+        return self._window_buffer() > 0
+
+    def _window_buffer(self):
+        """Return the band size in transcript lines, or 0 when the setting is unusable."""
+        try:
+            return max(int(self._settings.get("transcript_buffer_lines") or 0), 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def _built_turns(self):
+        """Return every turn id that still has widgets, in transcript order."""
+        return sorted(self._turn_widgets.keys())
+
+    def _measure_turn(self, tid):
+        """Return the laid-out height of a turn, its margins included.
+
+        A hidden turn lays out at zero, so callers that need a released turn's
+        height read the recorded value from ``_turn_heights`` instead.
+        """
+        total = 0
+        for widget in self._turn_widgets.get(tid) or []:
+            if not widget.display:
+                continue
+            margin = widget.styles.margin
+            total += widget.outer_size.height + margin.top + margin.bottom
+        return total
+
+    def _set_turn_built(self, tid, built):
+        """Show or hide every widget of a turn. The widgets themselves are kept."""
+        for widget in self._turn_widgets.get(tid) or []:
+            widget.display = bool(built)
+
+    def _turn_is_protected(self, tid):
+        """Return True when releasing ``tid`` would lose state the reader is using.
+
+        The running turn, any turn while a selection is live, and a turn whose card
+        is still awaiting an answer are never released. A released card would take
+        its pending question off screen with it. Protection applies only while a run
+        is in flight: once the turn is finished, its content is ordinary transcript.
+        """
+        if self._selected_text:
+            return True
+        if self._state.get("running") and self._active_turn_id and tid == self._active_turn_id:
+            return True
+        for widget in self._turn_widgets.get(tid) or []:
+            if isinstance(widget, (QuestionCard, ModeSwitchCard)):
+                if any(not button.disabled for button in widget.query(Button)):
+                    return True
+        return False
+
+    def _record_band_heights(self, band):
+        """Refresh recorded heights for the turns that are currently built."""
+        for tid in band:
+            height = self._measure_turn(tid)
+            if height > 0:
+                self._turn_heights[tid] = height
+
+    def _band_sums(self, turns, band):
+        """Return ``(above, below)``: recorded heights of released turns on each side."""
+        if not band:
+            return 0, 0
+        above = sum(self._turn_heights.get(tid, 0) for tid in turns if tid < band[0])
+        below = sum(self._turn_heights.get(tid, 0) for tid in turns if tid > band[-1])
+        return above, below
+
+    def _reset_window_state(self):
+        """Forget the band: a new session, a rewind, or a restored history starts whole."""
+        self._band = []
+        self._turn_heights = {}
+        self._window_slice_scheduled = False
+
+    def schedule_transcript_window(self):
+        """Ask for one window slice after the current input is handled."""
+        if self._window_slice_scheduled or not self._window_enabled():
+            return
+        self._window_slice_scheduled = True
+        self.call_after_refresh(self._run_window_slice)
+
+    def _run_window_slice(self):
+        """Run the scheduled slice and clear the pending flag first."""
+        self._window_slice_scheduled = False
+        self.sync_transcript_window()
+
+    def sync_transcript_window(self):
+        """Adjust the built band once: cover the viewport, then build or release by margin.
+
+        This is the only place the band changes. It is called from the stage's scroll
+        watcher (through ``schedule_transcript_window``), after a turn ends, and after
+        a restore, so a scroll step itself never pays for window work.
+        """
+        stage = self._stage()
+        if stage is None or not self._window_enabled():
+            return
+        if not self.is_running:
+            # A slice can be scheduled just as the app unmounts; the widgets are gone.
+            return
+        turns = self._built_turns()
+        if not turns:
+            return
+        if not self._band:
+            self._band = list(turns)
+        # Undo and new sessions drop turns; the band must stay contiguous over the
+        # turns that still exist.
+        self._band = [tid for tid in self._band if tid in self._turn_widgets]
+        if not self._band:
+            self._band = list(turns)
+        self._record_band_heights(self._band)
+        anchor = self._window_anchor(stage, turns)
+        changed = self._cover_viewport(stage, turns)
+        changed = self._band_thresholds(stage, turns) or changed
+        above, below = self._band_sums(turns, self._band)
+        stage.set_band_rows(above, below)
+        self._window_syncs += 1
+        if changed:
+            # Heights can differ from the recorded ones on a restore (a resize, a
+            # reflow), so measure after the layout that this slice caused and put the
+            # same row back under the reader.
+            self.call_after_refresh(lambda: self._settle_window(stage, anchor))
+
+    def _window_anchor(self, stage, turns):
+        """Return ``(turn_id, delta)`` for the row at the top of the viewport, or None.
+
+        ``delta`` is how far into that turn the viewport starts. Rebuilding the band
+        changes how much content sits above the viewport, so the settle pass puts the
+        anchor's start back at ``scroll_y - delta`` to keep the reader's row still.
+        """
+        above, _below = self._band_sums(turns, self._band)
+        offsets = turn_offsets(self._band, self._turn_heights, above)
+        scroll_y = int(stage.scroll_y)
+        fallback = None
+        for tid in self._band:
+            start, end = offsets[tid]
+            if start <= scroll_y < end:
+                return tid, scroll_y - start
+            if start <= scroll_y:
+                fallback = (tid, scroll_y - start)
+        return fallback
+
+    def _cover_viewport(self, stage, turns):
+        """Restore turns until neither spacer overlaps the visible rows.
+
+        A spacer in view means the reader is looking at rows that stand in for real
+        turns. Restoring them is the only acceptable answer, and it must happen before
+        any threshold work, or a fast scroll would leave a blank band on screen.
+        """
+        changed = False
+        viewport = max(int(stage.size.height or 0), 1)
+        for _ in range(len(turns)):
+            above, below = self._band_sums(turns, self._band)
+            if int(stage.scroll_y) < above and self._band[0] > turns[0]:
+                self._restore_turn(self._band[0] - 1, at_top=True)
+                changed = True
+                continue
+            band_bottom = above + sum(self._turn_heights.get(tid, 0) for tid in self._band)
+            if int(stage.scroll_y) + viewport > band_bottom and self._band[-1] < turns[-1]:
+                self._restore_turn(self._band[-1] + 1, at_top=False)
+                changed = True
+                continue
+            break
+        return changed
+
+    def _band_thresholds(self, stage, turns):
+        """Build toward the reader and release far behind, one turn per step.
+
+        The band settles between half a buffer and one and a half buffers of built
+        content on each side. Returns True when anything moved.
+        """
+        buffer_lines = self._window_buffer()
+        viewport = max(int(stage.size.height or 0), 1)
+        changed = False
+        for _ in range(self.WINDOW_STEPS_PER_SLICE):
+            above, below = self._band_sums(turns, self._band)
+            offsets = turn_offsets(self._band, self._turn_heights, above)
+            built_above, built_below = built_margins(offsets, stage.scroll_y, viewport)
+            action = next_action(
+                built_above,
+                built_below,
+                buffer_lines,
+                release_above_height=self._turn_heights.get(self._band[0], 0),
+                release_below_height=self._turn_heights.get(self._band[-1], 0),
+                can_restore_above=self._band[0] > turns[0],
+                can_restore_below=self._band[-1] < turns[-1],
+                can_release_above=len(self._band) > 1 and not self._turn_is_protected(self._band[0]),
+                can_release_below=len(self._band) > 1 and not self._turn_is_protected(self._band[-1]),
+            )
+            if action == "restore_above":
+                self._restore_turn(self._band[0] - 1, at_top=True)
+            elif action == "restore_below":
+                self._restore_turn(self._band[-1] + 1, at_top=False)
+            elif action == "release_above":
+                self._release_turn(self._band[0], at_top=True)
+            elif action == "release_below":
+                self._release_turn(self._band[-1], at_top=False)
+            else:
+                break
+            changed = True
+        return changed
+
+    def _restore_turn(self, tid, at_top):
+        """Show a released turn again and put it back at that end of the band."""
+        self._set_turn_built(tid, True)
+        if at_top:
+            self._band.insert(0, tid)
+        else:
+            self._band.append(tid)
+
+    def _release_turn(self, tid, at_top):
+        """Record a turn's height, then hide it and drop it from that end of the band."""
+        height = self._turn_heights.get(tid, 0) or self._measure_turn(tid)
+        if height <= 0:
+            # A zero-height turn cannot be stood in for; hiding it would only cost
+            # the reader a row without buying any memory back.
+            return
+        self._turn_heights[tid] = height
+        self._set_turn_built(tid, False)
+        if at_top:
+            self._band.pop(0)
+        else:
+            self._band.pop()
+
+    def _settle_window(self, stage, anchor):
+        """Measure the band after a slice, restate the spacers, and keep the reader's row.
+
+        A restored turn lays out at its real height, which can differ from the height
+        recorded before it was released (a resize, or a translation reflow). The
+        spacers are restated from the measured heights, and the scroll position is
+        moved by exactly the difference so the row under the reader does not jump.
+        """
+        turns = self._built_turns()
+        if not turns:
+            return
+        self._band = [tid for tid in self._band if tid in self._turn_widgets]
+        if not self._band:
+            self._band = list(turns)
+        self._record_band_heights(self._band)
+        above, below = self._band_sums(turns, self._band)
+        stage.set_band_rows(above, below)
+        if anchor is None:
+            return
+        anchor_tid, delta = anchor
+        if anchor_tid not in self._band:
+            return
+        offsets = turn_offsets(self._band, self._turn_heights, above)
+        start, _end = offsets[anchor_tid]
+        target = max(start + delta, 0)
+        if round(stage.scroll_y) != round(target):
+            stage.scroll_to(y=target, animate=False)
+
     def _ensure_live_row(self):
         """Return the running turn's ``TurnLiveRow``, mounting it as the pipe's live row if needed.
 
@@ -1711,6 +1986,7 @@ class NeoV7App(App):
         self._turn_widgets = {}
         self._turn_prompts = {}
         self._turn_replies = {}
+        self._reset_window_state()
         self._reset_transcript_model()
         self.query_one("#neo-stage", TranscriptScroll).clear_entries()
         self._mount_welcome()
@@ -1889,6 +2165,8 @@ class NeoV7App(App):
             self._turn_replies.pop(gone, None)
         self._clear_live_segment_maps()
         self._turn_counter = tid - 1
+        # Undo removes turns outright, so the band starts whole again over what is left.
+        self._reset_window_state()
         self._state["turns"] = self._turn_counter
         del self._state["cost_history"][self._turn_counter:]
         self._state["cost_total"] = sum(self._state["cost_history"])
@@ -2565,6 +2843,9 @@ class NeoV7App(App):
             self._sync_chips()
             self._sync_rail()
             self._log("turn", "Turn %d finished (%s)" % (tid, ev["status"]))
+            # The finished turn may have grown past a buffer, so hand the band one
+            # slice after this event is fully handled.
+            self.schedule_transcript_window()
         elif kind == "mode_changed":
             self._refresh_from_engine()
             self._sync_chips()

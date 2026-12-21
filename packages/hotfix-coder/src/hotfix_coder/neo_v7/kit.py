@@ -679,6 +679,37 @@ class TailSpacer(Static):
         self.styles.height = int(rows)
 
 
+class BandSpacer(Static):
+    """Blank rows standing in for released turns above or below the built band.
+
+    The transcript window keeps one contiguous run of turns built and hides the rest.
+    A hidden widget takes no room in layout, so the scrollbar would shrink and the
+    reader would see the conversation jump. Each spacer is exactly as tall as the
+    turns it stands in for, so the total height never changes and the scrollbar still
+    covers the whole conversation.
+
+    A zero-height spacer is hidden rather than kept as an empty box, so it costs no
+    layout pass while nothing has been released.
+    """
+
+    def __init__(self, spacer_id, **kwargs):
+        """Start empty and hidden."""
+        super().__init__("", id=spacer_id, **kwargs)
+        self._rows = 0
+        self.styles.height = 0
+        self.display = False
+
+    def set_rows(self, rows):
+        """Set the stand-in height and hide the spacer again at zero."""
+        self._rows = max(int(rows), 0)
+        self.styles.height = self._rows
+        self.display = self._rows > 0
+
+    def rows(self):
+        """Return the height this spacer is standing in for."""
+        return self._rows
+
+
 # Rows moved per mouse-wheel or trackpad scroll event (Textual's
 # ``App.scroll_sensitivity_y``, default 2). One row per event halves the jump per notch;
 # fast flicks still travel far because terminals send more events the faster you scroll.
@@ -720,24 +751,64 @@ class TranscriptScroll(VerticalScroll):
         self.follow = True
         self._on_follow_change = on_follow_change
         self._spacer = TailSpacer(self.TAIL_PAD)
+        # The two stand-ins for released turns, one at each end of the built band.
+        self.band_above = BandSpacer("neo-band-above")
+        self.band_below = BandSpacer("neo-band-below")
+        # Called after the reader scrolls. The app sets this to schedule one window
+        # slice; the watcher never does window work inline, so a scroll step stays
+        # cheap no matter how long the conversation is.
+        self.on_scroll = None
 
     def on_mount(self):
-        """Append the tail spacer after any composed children."""
+        """Append the two band spacers and the tail spacer after any composed children."""
+        self.mount(self.band_above)
+        self.mount(self.band_below)
         self.mount(self._spacer)
 
+    def watch_scroll_y(self, old_value, new_value):
+        """Repaint the scrollbar, then hand the new position to the app's window hook."""
+        super().watch_scroll_y(old_value, new_value)
+        if round(old_value) == round(new_value):
+            return
+        if callable(self.on_scroll):
+            self.on_scroll()
+
     def mount_entry(self, widget):
-        """Mount ``widget`` as the newest transcript entry (just above the tail spacer)."""
-        if self._spacer.parent is self:
+        """Mount ``widget`` as the newest transcript entry (just above the lower band spacer)."""
+        if self.band_below.parent is self:
+            self.mount(widget, before=self.band_below)
+        elif self._spacer.parent is self:
             self.mount(widget, before=self._spacer)
         else:
             self.mount(widget)
         return widget
 
+    def band_turns(self):
+        """Return the turn widgets the window is currently keeping, in transcript order."""
+        skip = (self.band_above, self.band_below, self._spacer)
+        return [child for child in self.children if child not in skip]
+
+    def set_band_rows(self, above, below):
+        """Set both stand-in heights from the released turns on each side."""
+        self.band_above.set_rows(above)
+        self.band_below.set_rows(below)
+
     def clear_entries(self):
-        """Remove every transcript entry but keep the tail spacer."""
+        """Remove every transcript entry but keep the band and tail spacers."""
+        skip = (self.band_above, self.band_below, self._spacer)
         for child in list(self.children):
-            if child is not self._spacer:
+            if child not in skip:
                 child.remove()
+
+    def mount_entry(self, widget):
+        """Mount ``widget`` as the newest transcript entry (just above the lower band spacer)."""
+        if self.band_below.parent is self:
+            self.mount(widget, before=self.band_below)
+        elif self._spacer.parent is self:
+            self.mount(widget, before=self._spacer)
+        else:
+            self.mount(widget)
+        return widget
 
     def set_tail_pad(self, visible):
         """Show or hide the tail spacer (hidden under the welcome card, which has no tail)."""

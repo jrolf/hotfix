@@ -388,6 +388,11 @@ DEFAULT_SETTINGS = {
     "motion": "full",
     "welcome_style": "forge",
     "language": None,
+    # The transcript window keeps one contiguous band of turns built around the
+    # reader and stands in for the rest with two spacers (see ``neo_v7/window.py``).
+    # ``transcript_window`` off builds every turn, which is the pre-0.16 behavior.
+    "transcript_window": True,
+    "transcript_buffer_lines": 2000,
 }
 
 
