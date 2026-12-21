@@ -219,10 +219,12 @@ class EngineBridge:
             self._emit_ui(
                 {
                     "type": "question",
-                    "request_id": event.get("request_id"),
+                    "request_id": event.get("request_id") or event.get("id"),
                     "prompt": str(event.get("title") or event.get("prompt") or "Question"),
                     "options": list(event.get("options") or []),
-                    "is_plan": bool(event.get("is_plan")),
+                    "choices": list(event.get("choices") or []),
+                    "kind": str(event.get("kind") or "question"),
+                    "is_plan": bool(event.get("is_plan") or event.get("kind") == "plan_approval"),
                     "decline_text": str(event.get("decline_text") or "Not now. Keep going with what I asked."),
                 }
             )
@@ -258,12 +260,16 @@ class EngineBridge:
             ok = not bool(err) and not bool(event.get("aborted"))
             status = "Stopped" if event.get("aborted") else ("Error" if err else "Done")
             turn_cost = float(event.get("cost_usd") or sum(self._agent_costs.values()))
+            turn_known = event.get("turn_cost_known")
+            session_known = event.get("session_cost_known")
             self._emit_ui(
                 {
                     "type": "turn_end",
                     "status": status,
                     "duration": elapsed,
                     "turn_cost": turn_cost,
+                    "turn_cost_known": True if turn_known is None else bool(turn_known),
+                    "session_cost_known": True if session_known is None else bool(session_known),
                     "trace_id": str(event.get("event_id") or event.get("trace_id") or event.get("run_id") or ""),
                     "ok": ok,
                     "reply": str(event.get("reply") or ""),
@@ -279,6 +285,7 @@ class EngineBridge:
             "hotfix_verifier_gate",
             "hotfix_artifact",
             "hotfix_next_steps",
+            "hotfix_notice",
             "mode_changed",
             "model_changed",
             "thinking_level_changed",

@@ -433,6 +433,9 @@ def build_engine(scenario, world):
         overrides["default_provider"] = agent["provider"]
     if agent.get("model"):
         overrides["default_model"] = agent["model"]
+    from hotfix_coder.skills.capabilities import client_session_settings
+
+    overrides.update(client_session_settings())
     config = load_config(cwd=world["workspace"], overrides=overrides)
     session = build_session(
         cwd=world["workspace"],

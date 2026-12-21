@@ -31,6 +31,8 @@ KNOWN_CREDENTIAL_SLOTS = [
     {"name": "ANTHROPIC_API_KEY", "label": "Anthropic", "category": "Models", "purpose": "Claude models through the native Anthropic Messages API."},
     {"name": "GEMINI_API_KEY", "label": "Google Gemini", "category": "Models", "purpose": "Gemini models through the native Gemini API. GOOGLE_API_KEY also works."},
     {"name": "OPENAI_API_KEY", "label": "OpenAI", "category": "Models", "purpose": "OpenAI models through api.openai.com."},
+    {"name": "CEREBRAS_API_KEY", "label": "Cerebras", "category": "Models", "purpose": "Cerebras models through api.cerebras.ai."},
+    {"name": "GROQ_API_KEY", "label": "Groq", "category": "Models", "purpose": "Groq models through api.groq.com."},
     {"name": "DEEPSEEK_API_KEY", "label": "DeepSeek", "category": "Models", "purpose": "DeepSeek models through api.deepseek.com."},
     {"name": "AI_SERVER_API_KEY", "label": "AI-SERVER-01 (this Mac)", "category": "Models", "purpose": "Local MLX model server."},
     {"name": "AI_SERVER_MBP_API_KEY", "label": "AI-SERVER-MBP (Tailscale)", "category": "Models", "purpose": "MLX server on the other Mac."},
@@ -98,13 +100,17 @@ def _masked_hint(value):
     return "set"
 
 
-def describe_credentials(cwd=None, trusted=False, home_dir=None, env=None):
+def describe_credentials(cwd=None, trusted=False, home_dir=None, env=None, extra_slots=None):
     """Return redacted status rows for every credential slot, grouped-sortable by ``category``.
 
     Each row: ``name``, ``label``, ``category``, ``purpose``, ``configured`` (bool), ``source``
     (``secrets.json`` / ``environment`` / ``workspace .env`` / ``Keychain`` / ``AI-SERVER helper``
     / ``not set``), and ``masked_hint``. ``in_file`` says whether the value is in secrets.json
     (the only place the TUI can clear).
+
+    ``extra_slots`` is a list of slot dicts a client adds (``name``, and optionally
+    ``label``, ``category``, ``purpose``). A name that is already built in is left
+    alone, so Brave and Jina keep their existing rows.
 
     Example::
 
@@ -114,6 +120,19 @@ def describe_credentials(cwd=None, trusted=False, home_dir=None, env=None):
     """
     slots = [dict(slot) for slot in KNOWN_CREDENTIAL_SLOTS]
     known = {slot["name"] for slot in slots}
+    for slot in extra_slots or []:
+        if not isinstance(slot, dict):
+            continue
+        name = str(slot.get("name") or "").strip()
+        if not name or name in known:
+            continue
+        slots.append({
+            "name": name,
+            "label": str(slot.get("label") or name),
+            "category": str(slot.get("category") or "Integrations"),
+            "purpose": str(slot.get("purpose") or ""),
+        })
+        known.add(name)
     for name, server in sorted(discover_mcp_slots(cwd=cwd, trusted=trusted, home_dir=home_dir).items()):
         if name not in known:
             slots.append({"name": name, "label": name, "category": "MCP servers", "purpose": "Used by MCP server %s." % server})
@@ -158,11 +177,11 @@ def clear_credential(name, home_dir=None):
     return delete_secret(name, home_dir=home_dir)
 
 
-def credentials_help_text(cwd=None, trusted=False, home_dir=None):
+def credentials_help_text(cwd=None, trusted=False, home_dir=None, extra_slots=None):
     """Plain-text status table plus every way to set a key (used by ``/keys`` outside the TUI)."""
     lines = ["API credentials (values are never shown):"]
     category = None
-    for row in describe_credentials(cwd=cwd, trusted=trusted, home_dir=home_dir):
+    for row in describe_credentials(cwd=cwd, trusted=trusted, home_dir=home_dir, extra_slots=extra_slots):
         if row["category"] != category:
             category = row["category"]
             lines.append("  %s" % category)
@@ -170,7 +189,7 @@ def credentials_help_text(cwd=None, trusted=False, home_dir=None):
         lines.append("    %-24s %s" % (row["name"], state))
     path = secrets_file_path(home_dir)
     lines.extend([
-        "Set one: press Ctrl+K in the full-screen interface, or run: hotfix secrets set <NAME>",
+        "Set one: open Settings, Keys, or type /keys, or run: hotfix secrets set <NAME>",
         "Or edit %s (mode 0600) as JSON: {\"BRAVE_API_KEY\": \"...\"}" % path,
         "MCP servers read keys through $NAME placeholders in %s." % os.path.join(home_dir or hotfix_home(), "mcp.json"),
         web_stack_readiness_line(cwd=cwd, trusted=trusted, home_dir=home_dir),
@@ -192,7 +211,7 @@ def web_stack_readiness(cwd=None, trusted=False, home_dir=None, env=None):
     search = str(pick_search_provider(home_dir=home_dir, env=env).get("provider") or "none")
     fetch = "jina" if get_secret("JINA_API_KEY", env=env, home_dir=home_dir, check_keychain=False) else "jina-keyless"
     if search == "none":
-        line = "Web: search needs BRAVE_API_KEY (add it with Ctrl+K); fetch works keyless through Jina Reader."
+        line = "Web: search needs BRAVE_API_KEY (add it in Settings, Keys, or /keys); fetch works keyless through Jina Reader."
     else:
         line = "Web: search via %s; fetch via %s." % (search, fetch)
     return {"search": search, "fetch": fetch, "line": line}

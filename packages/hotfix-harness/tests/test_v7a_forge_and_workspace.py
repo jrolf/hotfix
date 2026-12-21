@@ -509,7 +509,10 @@ class SuspensionTranscriptTests(unittest.TestCase):
             )
             suspension = session.memory.get_suspension() or {}
             self.assertEqual(suspension.get("reason"), 'Which name should change: "add" or "RATE"?')
-            self.assertEqual((suspension.get("pending") or {}).get("choices"), ['"add"', '"RATE"'])
+            self.assertEqual(
+                (suspension.get("pending") or {}).get("choices"),
+                [{"id": '"add"', "label": '"add"'}, {"id": '"RATE"', "label": '"RATE"'}],
+            )
 
 
 class SessionWorkspaceSwitchTests(unittest.TestCase):

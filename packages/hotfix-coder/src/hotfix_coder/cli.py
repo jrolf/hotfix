@@ -310,6 +310,11 @@ def main(argv=None):
     overrides = {}
     if args.profile == "interactive":
         overrides.update(INTERACTIVE_CONFIG)
+        # Client skills and key slots ride on the session config. Eval stays
+        # untouched because this branch is interactive only.
+        from hotfix_coder.skills.capabilities import client_session_settings
+
+        overrides.update(client_session_settings())
     else:
         overrides["profile"] = "eval"
     if args.session_mode:
@@ -378,7 +383,11 @@ def main(argv=None):
     if emitter is not None:
         engine.add_listener(emitter)
     if args.resume:
-        target = resolve_resume_target(engine, args.resume)
+        try:
+            target = resolve_resume_target(engine, args.resume)
+        except ValueError as exc:
+            sys.stderr.write("hotfix: %s\n" % exc)
+            return 1
         if not target:
             sys.stderr.write("hotfix: no saved session to resume for %s\n" % cwd)
             return 1

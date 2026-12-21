@@ -40,9 +40,14 @@ from hotfix_harness.conversation.modes import (
 from hotfix_harness.conversation.turns import (
     DEFAULT_MODE,
     MUTATING_TOOLS,
+    MODE_STAY_ID,
+    MODE_SWITCH_ID,
+    MODE_SWITCH_KIND,
     PLAN_APPROVAL_KIND,
     PLAN_BUILD_CHOICE,
+    PLAN_BUILD_ID,
     PLAN_REVISE_CHOICE,
+    PLAN_REVISE_ID,
     add_control_record,
     build_conversation_brief,
     is_control_message,
@@ -2339,6 +2344,10 @@ class StrategistSession:
             "peak_tokens": 0,
             "cost_usd": 0.0,
         }
+        # Shared across MMUAgent shallow config copies so every hop can mark an
+        # unpriced call. The engine reads this when a turn ends.
+        if not isinstance(self.config.get("_cost_knowledge"), dict):
+            self.config["_cost_knowledge"] = {"calls": 0, "unknown": 0}
         self._last_tools = []
         self._last_execution_route = "hop0"
         self._last_verifier_tier = "none"
@@ -2464,7 +2473,12 @@ class StrategistSession:
                         "Error [MODE_READ_ONLY]: The session is in %s mode, so mutating specialists (%s) "
                         "cannot run and no file may change. Tell the person what you would change and that "
                         "switching to Coder or Executor mode is the one action that clears this. ask_user does not "
-                        "grant it." % (self.mode, ", ".join(sorted(set(blocked))))
+                        "grant it.%s" % (
+                            self.mode,
+                            ", ".join(sorted(set(blocked))),
+                            " Call offer_mode_switch with mode coder so the person can allow the change."
+                            if self.profile == "interactive" else "",
+                        )
                     )
 
             # Interactive profile: the harness attaches the recent conversation to every
@@ -2570,6 +2584,25 @@ class StrategistSession:
             )
             return out[:1400]
 
+        def _choice_rows(choices, kind):
+            """Return ``[{id, label}]`` for ``choices``, using stable ids for plan and mode cards."""
+            rows = []
+            labels = list(choices or [])
+            for index, label in enumerate(labels):
+                text = str(label)
+                if kind == PLAN_APPROVAL_KIND and index == 0:
+                    choice_id = PLAN_BUILD_ID
+                elif kind == PLAN_APPROVAL_KIND and index == 1:
+                    choice_id = PLAN_REVISE_ID
+                elif kind == MODE_SWITCH_KIND and index == 0:
+                    choice_id = MODE_SWITCH_ID
+                elif kind == MODE_SWITCH_KIND and index == 1:
+                    choice_id = MODE_STAY_ID
+                else:
+                    choice_id = text
+                rows.append({"id": choice_id, "label": text})
+            return rows
+
         def _suspend_for_answer(question, choices=None, extra=None):
             """Suspend memory on a question and emit the answerable ``extension_ui_request``.
 
@@ -2582,8 +2615,13 @@ class StrategistSession:
                 question = scrub(question)
                 if choices:
                     choices = [scrub(choice) for choice in choices]
-            schema = {"choices": list(choices)} if choices else {"type": "string"}
+            kind = str((extra or {}).get("kind") or "question")
+            choice_rows = _choice_rows(choices, kind)
+            # ``choices`` carries ids so a click can answer without depending on the
+            # drawn language. ``options`` stays a list of labels for older clients.
+            schema = {"choices": choice_rows} if choice_rows else {"type": "string"}
             schema.update(extra or {})
+            schema["kind"] = kind
             self.memory.suspend(reason=question, pending=schema)
             # V4b: the request carries the suspension id so a client can answer it with
             # ``extension_ui_response {id, value}`` (Pi's dialog protocol requires an id).
@@ -2595,8 +2633,12 @@ class StrategistSession:
                     "method": "select" if choices else "input",
                     "title": question,
                     "options": list(choices or []),
+                    "choices": choice_rows,
+                    "kind": kind,
                 }
                 event.update(extra or {})
+                event["kind"] = kind
+                event["choices"] = choice_rows
                 self.emit_event(event)
 
         def _clean_question_text(text):
@@ -2696,7 +2738,11 @@ class StrategistSession:
             _suspend_for_answer(
                 question,
                 [PLAN_BUILD_CHOICE, PLAN_REVISE_CHOICE],
-                extra={"kind": PLAN_APPROVAL_KIND, "plan_path": rel_path},
+                extra={
+                    "kind": PLAN_APPROVAL_KIND,
+                    "plan_path": rel_path,
+                    "choice_ids": [PLAN_BUILD_ID, PLAN_REVISE_ID],
+                },
             )
             return (
                 "Plan saved to %s and shown to the person, who will answer '%s' or '%s' (or give "
@@ -2920,22 +2966,53 @@ class StrategistSession:
             tools.append(make_manage_workspace_trust_tool(self, suspend_fn=_suspend_for_answer))
             tools.append(self._make_set_workspace_tool())
 
+            from hotfix_harness.tools.secret_tools import (
+                make_request_secret_tool,
+                make_store_secret_tool,
+                make_verify_integration_tool,
+            )
+
+            tools.append(make_store_secret_tool(self))
+            tools.append(make_verify_integration_tool(self))
+            tools.append(make_request_secret_tool(self, _suspend_for_answer))
+            from hotfix_harness.tools.service_request import make_service_request_tool
+
+            tools.append(make_service_request_tool(self, _suspend_for_answer))
+
             def _offer_mode_switch(mode, reason=""):
                 target = normalize_mode(mode, profile=self.profile)
                 target_spec = get_mode_spec(target)
                 cur_spec = get_mode_spec(self.mode)
+                # One offer per turn, and none while a plan is waiting for approval.
+                if int(getattr(self, "_mode_offers_this_turn", 0) or 0) >= 1:
+                    return "Error: this turn already offered a mode switch. Do not offer another."
+                pending = {}
+                if self.memory.is_suspended():
+                    pending = (self.memory.get_suspension() or {}).get("pending") or {}
+                if pending.get("kind") == PLAN_APPROVAL_KIND:
+                    return "Error: a plan is waiting for approval. Do not offer a mode switch."
+                declined = list(self.config.get("_declined_mode_targets") or [])
+                if target in declined:
+                    return (
+                        "Error: the user already declined switching to %s in this session. "
+                        "Do the work in the current mode." % target_spec["label"]
+                    )
                 switch_choice = "Switch to %s" % target_spec["label"]
                 stay_choice = "Stay in %s" % cur_spec["label"]
                 prompt = str(reason or "").strip() or (
                     "Switch from %s to %s?" % (cur_spec["label"], target_spec["label"])
                 )
+                self._mode_offers_this_turn = int(getattr(self, "_mode_offers_this_turn", 0) or 0) + 1
                 _suspend_for_answer(
                     prompt,
                     [switch_choice, stay_choice],
                     extra={
-                        "kind": "mode_switch",
+                        "kind": MODE_SWITCH_KIND,
                         "target_mode": target,
                         "switch_choice": switch_choice,
+                        "stay_choice": stay_choice,
+                        "choice_ids": [MODE_SWITCH_ID, MODE_STAY_ID],
+                        "prompting_request": str(getattr(self, "_turn_user_task", "") or ""),
                     },
                 )
                 return "Session suspended awaiting user confirmation to switch to %s." % target_spec["label"]
@@ -3183,6 +3260,7 @@ class StrategistSession:
                 bare=False,
                 inline_skills=self._inline_skills,
                 hermetic=self.hermetic_team,
+                skill_dirs=self.config.get("skill_dirs"),
                 interactive=(self.profile == "interactive"),
             )
             if skill_cat:
@@ -3716,8 +3794,10 @@ class StrategistSession:
                 self.memory.resolve_suspension(decision={"cancelled": True})
                 return scrubbed
             from hotfix_harness.sovereignty.secrets import set_secret
+            from hotfix_harness.sovereignty.vault import resolve_refs as vault_resolve
 
-            set_secret(sec_name, text, home_dir=self.home_dir)
+            # A key pasted into the composer arrives as a vault reference; save the value.
+            set_secret(sec_name, vault_resolve(text), home_dir=self.home_dir)
             conn_note = ""
             # An add that suspended on a missing secret resumes here: now that the secret
             # exists, verify the handshake and only then write the entry to mcp.json.
@@ -3774,6 +3854,16 @@ class StrategistSession:
                     res["summary"]["skipped_count"],
                     json.dumps([item["dest_path"] for item in res["imported"]]),
                 )
+            return text
+
+        if kind == "host_approval":
+            host = str(pending.get("host") or "").strip().lower()
+            if host and text.lower() == "allow":
+                if not isinstance(getattr(self, "approved_hosts", None), set):
+                    self.approved_hosts = set()
+                self.approved_hosts.add(host)
+                self.memory.resolve_suspension(decision={"approved_host": host})
+                return "%s [Harness approved host %s for this session]" % (text, host)
             return text
 
         if kind == "workspace_trust_approval":
@@ -3833,6 +3923,7 @@ class StrategistSession:
             bare=bare_flag,
             inline_skills=self._inline_skills,
             hermetic=self.hermetic_team,
+            skill_dirs=self.config.get("skill_dirs"),
             interactive=(self.profile == "interactive"),
         )
         return {
@@ -3870,7 +3961,7 @@ class StrategistSession:
         return items
 
     def _make_suggest_next_steps_tool(self):
-        """Build ``suggest_next_steps``: 2 or 3 inferred next moves shown as clickable chips.
+        """Build ``suggest_next_steps``: 2 to 5 inferred next moves shown as clickable chips.
 
         Unlike ``ask_user`` and ``offer_mode_switch`` this never suspends the session. The
         steps go out as one ``hotfix_next_steps`` event, and the client renders chips under
@@ -3881,27 +3972,43 @@ class StrategistSession:
         Registered only for interactive sessions in modes whose spec has
         ``next_steps=True`` (see ``conversation/modes.py``) and only when the attached
         client declared the ``"next_steps"`` capability, so the chips are real wherever the
-        tool exists.
+        tool exists. Eval sessions never mount this tool, so changing its text does not
+        change eval-profile prompts.
 
         The call belongs at the end of the reply, in the same message as the reply text.
         ``MMUAgent._process_calls`` then ends the turn right there with that text as the
         reply (no second model call, so no filler line about the chips). Called alone, the
         result asks for the reply and forbids mentioning the chips: the person sees them
         below the turn, and prose that points at them ("the chips above") is noise.
+
+        One step is rejected: a single chip is not a choice. Two to five are kept, usually
+        three; four or five only when the choices are genuinely distinct.
         """
 
         def _suggest_next_steps(steps):
             clean = []
+            seen = []
             for step in list(steps or []):
-                label = " ".join(str(step or "").split())
+                mode = ""
+                if isinstance(step, dict):
+                    label = " ".join(str(step.get("label") or step.get("text") or "").split())
+                    mode = str(step.get("mode") or "").strip()
+                else:
+                    label = " ".join(str(step or "").split())
                 # Chip labels are the whole sentence the person reads.
                 if self.profile == "interactive":
                     label = scrub(label)
-                if label and label not in clean:
-                    clean.append(label[:80])
-            clean = clean[:3]
-            if not clean:
-                return "Error: give 2 or 3 short, concrete next steps."
+                if not label or label in seen:
+                    continue
+                seen.append(label)
+                row = label[:80]
+                if mode:
+                    clean.append({"label": row, "mode": normalize_mode(mode, profile=self.profile)})
+                else:
+                    clean.append(row)
+            clean = clean[:5]
+            if len(clean) < 2:
+                return "Error: give 2 to 5 short, concrete next steps (usually 3)."
             if callable(self.emit_event):
                 self.emit_event({"type": "hotfix_next_steps", "steps": clean})
             return (
@@ -3914,19 +4021,36 @@ class StrategistSession:
             name="suggest_next_steps",
             description=(
                 "Progressive disclosure: after a meaningful answer or milestone, offer the person 2 "
-                "or 3 short, concrete next moves as clickable chips, including the deeper detail you "
-                "deliberately left out of your reply (each label is sent as their next message if "
-                "clicked). Use instead of listing next steps or offering more detail in prose. Call "
-                "it last, in the same message as your full reply; that ends the turn. Never refer to "
-                "the chips in your reply. Skip after trivial lookups. Does not pause the conversation."
+                "to 5 short, concrete next moves as clickable chips (usually 3; use 4 or 5 only when "
+                "the choices are genuinely distinct), including the deeper detail you deliberately "
+                "left out of your reply (each label is sent as their next message if clicked). Use "
+                "instead of listing next steps or offering more detail in prose. Call it last, in "
+                "the same message as your full reply; that ends the turn. Never refer to the chips "
+                "in your reply. Skip after trivial lookups. Does not pause the conversation."
             ),
             parameters={
                 "type": "object",
                 "properties": {
                     "steps": {
                         "type": "array",
-                        "items": {"type": "string"},
-                        "description": "2 or 3 imperative labels under 60 characters, e.g. 'Run the full test suite'.",
+                        "items": {
+                            "anyOf": [
+                                {"type": "string"},
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": {"type": "string"},
+                                        "mode": {"type": "string"},
+                                    },
+                                    "required": ["label"],
+                                },
+                            ]
+                        },
+                        "description": (
+                            "2 to 5 imperative labels under 60 characters, usually 3; use 4 or 5 "
+                            "only when the choices are genuinely distinct, e.g. 'Run the full test suite'. "
+                            "A step may be an object with label and mode; clicking it switches to that mode, then sends the label."
+                        ),
                     },
                 },
                 "required": ["steps"],
@@ -4016,6 +4140,7 @@ class StrategistSession:
             bare=bool(self.config.get("bare")),
             inline_skills=self._inline_skills,
             hermetic=self.hermetic_team,
+            skill_dirs=self.config.get("skill_dirs"),
             interactive=(self.profile == "interactive"),
         )
         prompt_text = slash_inv["expanded_prompt"] if slash_inv is not None else raw_text
@@ -4027,6 +4152,8 @@ class StrategistSession:
 
         self._turn_start_monotonic = time.monotonic()
         self._turn_user_task = prompt_text
+        # At most one mode-switch offer may be raised during this turn.
+        self._mode_offers_this_turn = 0
         self.work_graph.append_user_spec(prompt_text)
         runs_before = len(self.gateway.completed_runs)
         tier1_before = len(self.work_graph.state.get("runs") or [])
@@ -4260,6 +4387,7 @@ class StrategistSession:
             bare=bare,
             inline_skills=self._inline_skills,
             hermetic=self.hermetic_team,
+            skill_dirs=self.config.get("skill_dirs"),
             interactive=(self.profile == "interactive"),
         )
         if slash_inv is not None:

@@ -260,6 +260,22 @@ class NeoMarkdown(Markdown):
     _starts = None
     _feed_pending = None
     _feeding = False
+    # True while Textual's ``append`` is applying a chunk.  For a list or any non-paragraph
+    # last block, ``append`` removes the block and mounts a new one, so the document is
+    # briefly shorter; an etch tick in that gap would forget what had settled and re-etch
+    # the whole list.  Ticks therefore wait out an append.
+    _appending = False
+    # Furthest forward index that has fully settled.  A cell below it is never stamped
+    # again, whatever the document length transiently reads.
+    _etch_settled_to = 0
+
+    async def append(self, markdown):
+        """Append ``markdown`` in place, flagging the gap in which the document is partial."""
+        self._appending = True
+        try:
+            return await super().append(markdown)
+        finally:
+            self._appending = False
 
     def feed(self, chunk):
         """Append ``chunk`` through Textual's in-place ``append``, one call at a time.
@@ -334,6 +350,9 @@ class NeoMarkdown(Markdown):
         once everything has settled (the tints are cleared then).
         """
         now = time.monotonic() if now is None else now
+        if self._appending and self._etch_stamps is not None:
+            # The document is mid-replacement; keep the state as it was and try next tick.
+            return True
         total = self.etch_total()
         if self._etch_stamps is None:
             # Cells already on screen when an etch starts are settled text.
@@ -348,9 +367,18 @@ class NeoMarkdown(Markdown):
             self._etch_stamps = clamped
             self._etch_watermark = total
         elif total > self._etch_watermark:
-            self._etch_stamps.append([self._etch_watermark, total, now])
+            start = self._etch_watermark
+            if start < self._etch_settled_to <= total:
+                start = self._etch_settled_to
+            self._etch_stamps.append([start, total, now])
             self._etch_watermark = total
-        self._etch_stamps = [band for band in self._etch_stamps if (now - band[2]) < ETCH_SECONDS]
+        alive = []
+        for band in self._etch_stamps:
+            if (now - band[2]) < ETCH_SECONDS:
+                alive.append(band)
+            else:
+                self._etch_settled_to = max(self._etch_settled_to, band[1])
+        self._etch_stamps = alive
         if not self._etch_stamps and not self.feeding():
             self.clear_etch()
             return False
@@ -374,6 +402,7 @@ class NeoMarkdown(Markdown):
         """Remove every tint so the document is exactly its plain render."""
         state = self.etch_state
         self._etch_stamps = None
+        self._etch_settled_to = 0
         if state is None:
             return
         self.etch_state = None

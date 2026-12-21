@@ -3,6 +3,8 @@
 import re
 import threading
 
+from hotfix_harness.sovereignty import vault as _vault
+
 
 REDACTIONS = {}
 _REDACTION_LOCK = threading.Lock()
@@ -50,6 +52,9 @@ def redact_text(text):
     """Replace every registered secret value in ``text`` with ``[redacted: NAME]``."""
     if not isinstance(text, str):
         return text
+    # Interactive sessions hold pasted keys in the vault; each value becomes its reference.
+    # The vault is empty in eval runs, so this line changes nothing there.
+    text = _vault.replace_values(text)
     with _REDACTION_LOCK:
         if not REDACTIONS:
             return text
@@ -65,7 +70,7 @@ def redact_text(text):
 def redact_object(value):
     """Recursively copy plain dicts/lists and scrub every string leaf via ``redact_text``."""
     with _REDACTION_LOCK:
-        if not REDACTIONS:
+        if not REDACTIONS and not _vault.has_items():
             return value
     return _walk_redact(value)
 

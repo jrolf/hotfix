@@ -37,6 +37,12 @@ from hotfix_harness.onboarding import (
     provider_readiness_map,
     check_model_readiness,
     verify_provider_connection,
+    filter_chat_models,
+    register_detected_models,
+    apply_detected_models,
+    probe_model,
+    refresh_detected_models,
+    maybe_refresh_detected_models,
     save_custom_local_provider,
     _extract_clean_error_message,
     classify_turn_failure,
@@ -65,8 +71,10 @@ CLI_CLOUD_PROVIDERS = (
     ("anthropic", "Anthropic Claude"),
     ("google", "Google Gemini"),
     ("openai", "OpenAI GPT"),
+    ("cerebras", "Cerebras"),
+    ("groq", "Groq"),
     ("deepseek", "DeepSeek"),
-    ("custom", "Custom OpenAI-compatible endpoint (Z.ai, Groq, ...)"),
+    ("custom", "Custom OpenAI-compatible endpoint (Z.ai, a company gateway, ...)"),
 )
 
 # How many model ids the wizard numbers on screen; any other id can be typed.

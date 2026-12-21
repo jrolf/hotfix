@@ -26,7 +26,6 @@ import hashlib
 import json
 import os
 import time
-import uuid
 
 from thoughtflow import MEMORY
 
@@ -64,9 +63,12 @@ def workspace_key(cwd):
 
 
 def new_session_id():
-    """Return a sortable, unique session id such as ``20261203-142501-ab12cd``."""
-    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
-    return "%s-%s" % (stamp, uuid.uuid4().hex[:6])
+    """Return a 16-character session id from the same stamp used for trace events.
+
+    The stamp sorts by wall-clock time as a plain string. Older dated ids such as
+    ``20261203-142501-ab12cd`` keep loading because records are found by file name.
+    """
+    return new_event_stamp({"kind": "session"})
 
 
 def _workspace_dir(sessions_dir, cwd):
@@ -87,20 +89,25 @@ def session_record_path(sessions_dir, cwd, session_id):
     return _record_path(sessions_dir, cwd, session_id)
 
 
-def save_session(sessions_dir, cwd, session_id, memory, title="", mode="auto", turns=0, created_at=None):
+def save_session(sessions_dir, cwd, session_id, memory, title="", mode="auto", turns=0, created_at=None, name=None):
     """Write one session record atomically and return its metadata (without memory).
 
     ``memory`` is the live ThoughtFlow ``MEMORY``; it is stored as the parsed object of
-    ``memory.to_json()`` so the file is plain, diffable JSON.
+    ``memory.to_json()`` so the file is plain, diffable JSON. ``name`` is the person's
+    label, up to 60 characters. ``None`` keeps the name already on disk, so a turn save
+    cannot wipe a rename.
     """
     folder = _workspace_dir(sessions_dir, cwd)
     os.makedirs(folder, exist_ok=True)
     now = time.time()
+    if name is None:
+        name = _existing_name(sessions_dir, cwd, session_id)
     record = {
         "format": RECORD_FORMAT,
         "session_id": str(session_id),
         "cwd": os.path.abspath(cwd),
         "title": str(title or ""),
+        "name": _clean_name(name),
         "mode": str(mode or "auto"),
         "created_at": float(created_at or now),
         "updated_at": now,
@@ -143,12 +150,59 @@ def list_sessions(sessions_dir, cwd, limit=50):
     return found[: int(limit)]
 
 
+def _clean_name(name):
+    """Return ``name`` stripped and cut to 60 characters."""
+    return str(name or "").strip()[:60]
+
+
+def _existing_name(sessions_dir, cwd, session_id):
+    """Return the name already saved for ``session_id``, or ``""``."""
+    path = _record_path(sessions_dir, cwd, session_id)
+    if not os.path.isfile(path):
+        return ""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            record = json.load(handle)
+    except (OSError, ValueError):
+        return ""
+    return record.get("name") or ""
+
+
+def resolve_session_ref(sessions, ref):
+    """Resolve ``ref`` to one session id, or describe why it cannot.
+
+    ``ref`` may be a name, an id, or a unique prefix of either. Returns
+    ``{"session_id": id}``, ``{"ambiguous": [rows]}``, or ``{"missing": True}``.
+    """
+    needle = str(ref or "").strip()
+    rows = list(sessions or [])
+    if not needle:
+        return {"missing": True}
+    exact = []
+    prefix = []
+    lowered = needle.lower()
+    for row in rows:
+        sid = str(row.get("session_id") or "")
+        name = str(row.get("name") or "")
+        if sid == needle or (name and name.lower() == lowered):
+            exact.append(row)
+        elif sid.startswith(needle) or (name and name.lower().startswith(lowered)):
+            prefix.append(row)
+    hits = exact or prefix
+    if len(hits) == 1:
+        return {"session_id": hits[0]["session_id"]}
+    if len(hits) > 1:
+        return {"ambiguous": hits}
+    return {"missing": True}
+
+
 def _summary(record):
     """Return the listing view of a record: everything except the memory payload."""
     return {
         "session_id": record.get("session_id") or "",
         "cwd": record.get("cwd") or "",
         "title": record.get("title") or "",
+        "name": record.get("name") or "",
         "mode": record.get("mode") or "auto",
         "created_at": float(record.get("created_at") or 0.0),
         "updated_at": float(record.get("updated_at") or 0.0),

@@ -1093,6 +1093,13 @@ def make_bash_scoped_tool(runtime_ctx):
                 return "Error: command must be non-empty."
             cwd = runtime_ctx["cwd"]
             cfg = runtime_ctx.get("config") or {}
+            from hotfix_harness.sovereignty import vault as _vault
+
+            if _vault.find_refs(str(command)):
+                return (
+                    "Error: a secret reference cannot be used in a shell command. "
+                    "Call request_secret so the harness handles the key."
+                )
             clean_cmd = strip_noop_leading_cd(command, cwd=cwd)
             refusal = calibrate_bash_command(clean_cmd, cwd, config=cfg)
             if refusal:

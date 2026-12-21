@@ -202,7 +202,11 @@ def main(argv=None):
     if emitter is not None:
         engine.add_listener(emitter)
     if args.resume:
-        target = resolve_resume_target(engine, args.resume)
+        try:
+            target = resolve_resume_target(engine, args.resume)
+        except ValueError as exc:
+            sys.stderr.write("hotfix-harness: %s\n" % exc)
+            return 1
         if not target:
             sys.stderr.write("hotfix-harness: no saved session to resume for %s\n" % cwd)
             return 1
@@ -226,6 +230,7 @@ def main(argv=None):
             print(out.get("reply") or "")
         return 0
     finally:
+        engine.close()
         if getattr(session, "mcp_manager", None) is not None:
             session.mcp_manager.close_all()
 

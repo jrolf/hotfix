@@ -27,7 +27,9 @@ from hotfix_harness.llm_factory import (
     StageDeadlineReached,
     TurnCancelled,
     ceiling_policy_from_config,
+    note_cost_knowledge,
     price_usage,
+    usage_cost_known,
     reduced_thinking_params,
 )
 from hotfix_harness.mmu.compiler import compile_four_zone_frame, prepare_wire_messages
@@ -486,6 +488,12 @@ class _MMUChatProxy:
     def chat(self, messages, tools=None, params=None, stream=False, cancel=None):
         """Execute ``chat()`` with byte-frozen ``tools``, dual-axis stage guards, and telemetry."""
         agent = self._agent
+        # Pasted keys live in the vault; no outgoing request body carries a value. The vault
+        # is empty unless an interactive client pasted a key, so eval requests are untouched.
+        from hotfix_harness.sovereignty import vault as _vault
+
+        if _vault.has_items():
+            messages = _vault.mask_object(messages)
         cancel_ev = cancel or agent.cancel_event
         use_stream = bool(stream or (agent.stream_events and hasattr(self._base, "chat")))
 
@@ -1547,8 +1555,10 @@ class MMUAgent(AGENT):
         self.stats["cached_tokens"] += cached_toks
         if step_total > self.stats["peak_tokens"]:
             self.stats["peak_tokens"] = step_total
+        call_cost = price_usage(usage, self.model_spec)
+        note_cost_knowledge(self.config, usage_cost_known(usage, self.model_spec))
         self.stats["cost_usd"] = round(
-            self.stats["cost_usd"] + price_usage(usage, self.model_spec),
+            self.stats["cost_usd"] + call_cost,
             6,
         )
 
@@ -1953,7 +1963,9 @@ class MMUAgent(AGENT):
         self.stats["prompt_tokens"] += int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
         self.stats["completion_tokens"] += int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
         self.stats["cached_tokens"] += int(usage.get("cached_tokens") or 0)
-        self.stats["cost_usd"] = round(self.stats["cost_usd"] + price_usage(usage, self.model_spec), 6)
+        call_cost = price_usage(usage, self.model_spec)
+        note_cost_knowledge(self.config, usage_cost_known(usage, self.model_spec))
+        self.stats["cost_usd"] = round(self.stats["cost_usd"] + call_cost, 6)
 
     def _recalled_tool_result(self, gateway, recalled_runs, completed_before):
         """Close the recalled lanes and return the tool result that tells the strategist what stopped.
