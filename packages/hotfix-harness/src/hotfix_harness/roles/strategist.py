@@ -3855,6 +3855,16 @@ class StrategistSession:
                 )
             return text
 
+        if kind == "host_approval":
+            host = str(pending.get("host") or "").strip().lower()
+            if host and text.lower() == "allow":
+                if not isinstance(getattr(self, "approved_hosts", None), set):
+                    self.approved_hosts = set()
+                self.approved_hosts.add(host)
+                self.memory.resolve_suspension(decision={"approved_host": host})
+                return "%s [Harness approved host %s for this session]" % (text, host)
+            return text
+
         if kind == "workspace_trust_approval":
             if text.lower() == "trust this workspace" or self.capability_manager.mint_human_turn_token(text):
                 self.grant_workspace_trust()
