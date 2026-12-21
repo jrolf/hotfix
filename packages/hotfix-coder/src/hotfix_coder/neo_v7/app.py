@@ -616,7 +616,9 @@ class NeoV7App(App):
         if callable(setter):
             setter(self._settings["language"])
 
-        self.query_one("#neo-composer", NeoComposer).focus()
+        composer = self.query_one("#neo-composer", NeoComposer)
+        composer.mask_fn = getattr(self._engine, "mask_secrets", None)
+        composer.focus()
         # From here the screen is usable, so later errors are contained, not fatal.
         self._ui_ready = True
 
@@ -650,6 +652,9 @@ class NeoV7App(App):
         """Detach engine listener cleanly."""
         if self._bridge is not None:
             self._bridge.detach()
+        closer = getattr(self._engine, "close", None)
+        if callable(closer):
+            closer()
 
     def _needs_onboarding(self):
         """Return True when the live session has no ready model connection."""

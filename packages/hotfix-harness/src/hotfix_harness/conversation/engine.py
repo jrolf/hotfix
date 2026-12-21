@@ -1286,6 +1286,13 @@ class SessionEngine:
         except Exception as exc:  # pragma: no cover - defensive
             self._dispatch({"type": "workspace_changed", "cwd": self.session.cwd, "error": str(exc)})
 
+    def close(self):
+        """End the session: in the interactive profile, drop every unsaved key reference."""
+        if getattr(self.session, "profile", "") == "interactive":
+            from hotfix_harness.sovereignty.vault import clear_vault
+
+            clear_vault()
+
     def new_session(self):
         """Start a fresh conversation (same workspace, same mode) and return its id."""
         self._require_idle()

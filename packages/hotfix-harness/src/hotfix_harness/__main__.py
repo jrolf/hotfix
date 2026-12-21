@@ -230,6 +230,7 @@ def main(argv=None):
             print(out.get("reply") or "")
         return 0
     finally:
+        engine.close()
         if getattr(session, "mcp_manager", None) is not None:
             session.mcp_manager.close_all()
 

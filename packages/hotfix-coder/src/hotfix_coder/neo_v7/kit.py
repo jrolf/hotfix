@@ -964,7 +964,7 @@ class NeoComposer(TextArea):
         """Mask pasted keys through the engine before the text is inserted."""
         if callable(self.mask_fn):
             event.text = self.mask_fn(event.text)
-        await super()._on_paste(event)
+        # Textual then runs ``TextArea._on_paste`` itself; calling super() here would insert twice.
 
     def record_sent(self, text):
         """Remember a sent prompt for Up/Down history recall."""
