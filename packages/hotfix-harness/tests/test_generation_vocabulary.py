@@ -18,7 +18,7 @@ import unittest
 # Spelled in pieces so this file does not contain the retired spelling.
 _RETIRED = "snap" + "shot"
 
-_SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache", "vendor"}
+_SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache", "vendor", "playtest-cache"}
 _TEXT_SUFFIXES = (".py", ".md", ".js", ".json", ".txt", ".toml")
 
 

@@ -58,7 +58,7 @@ class InputRecorder:
             }
         )
 
-    def snapshot(self):
+    def events(self):
         """Return the remembered events, oldest first."""
         return list(self._events)
 

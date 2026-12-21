@@ -94,7 +94,7 @@ from hotfix_harness.llm_factory import (
     load_models_catalog,
     provider_base_url,
     providers_available_to_session,
-    cost_knowledge_snapshot,
+    cost_knowledge_counts,
     resolve_model_spec,
     resolve_thinking,
 )
@@ -488,7 +488,7 @@ class SessionEngine:
         if hasattr(self.session, "intercept_pending_answer"):
             message = self.session.intercept_pending_answer(message)
         cost_before = self.session.aggregate_metrics()["total_cost_usd"]
-        knowledge_before = cost_knowledge_snapshot(self.session.config)
+        knowledge_before = cost_knowledge_counts(self.session.config)
         started_at = time.monotonic()
         # Every event of this turn reports the same 1-based ``turn_index``, from the person's
         # message through the turn result, so one number identifies the turn in the log.
@@ -509,7 +509,7 @@ class SessionEngine:
         result["error"] = error
         result["aborted"] = bool(self.session.cancel_event.is_set())
         result["turn_cost_usd"] = max(0.0, float(cost_after) - float(cost_before))
-        knowledge_after = cost_knowledge_snapshot(self.session.config)
+        knowledge_after = cost_knowledge_counts(self.session.config)
         result["turn_cost_known"] = knowledge_after["unknown"] == knowledge_before["unknown"]
         result["session_cost_known"] = knowledge_after["unknown"] == 0
         if knowledge_after["calls"] == 0:
@@ -1521,7 +1521,7 @@ class SessionEngine:
         Before the first call, this follows the active model's price table so
         an unpriced custom connection does not open on ``$0.0000``.
         """
-        snap = cost_knowledge_snapshot(self.session.config)
+        snap = cost_knowledge_counts(self.session.config)
         if snap["unknown"] > 0:
             return False
         if snap["calls"] > 0:

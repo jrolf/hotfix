@@ -3,7 +3,7 @@
 import unittest
 
 from hotfix_harness.llm_factory import (
-    cost_knowledge_snapshot,
+    cost_knowledge_counts,
     note_cost_knowledge,
     price_usage,
     usage_cost_known,
@@ -41,7 +41,7 @@ class PriceUsageKnownTests(unittest.TestCase):
         config = {}
         note_cost_knowledge(config, True)
         note_cost_knowledge(config, False)
-        snap = cost_knowledge_snapshot(config)
+        snap = cost_knowledge_counts(config)
         self.assertEqual(snap["calls"], 2)
         self.assertEqual(snap["unknown"], 1)
 

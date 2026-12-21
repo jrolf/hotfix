@@ -988,7 +988,7 @@ class NeoV7App(App):
     def note_stray_selection(self, widgets):
         """Log the recent input events when something outside content was selected."""
         names = ", ".join(type(w).__name__ + "#" + str(w.id) for w in widgets[:5])
-        self._log("selection", "dropped selection of %s; recent input: %s" % (names, self._input_recorder.snapshot()[-20:]))
+        self._log("selection", "dropped selection of %s; recent input: %s" % (names, self._input_recorder.events()[-20:]))
 
     def _handle_exception(self, error):
         """Contain an unhandled widget, timer, or handler error instead of exiting.

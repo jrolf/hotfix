@@ -1505,7 +1505,7 @@ def note_cost_knowledge(config, known):
         box["unknown"] = int(box.get("unknown") or 0) + 1
 
 
-def cost_knowledge_snapshot(config):
+def cost_knowledge_counts(config):
     """Return ``{"calls", "unknown"}`` from ``config``, or zeros."""
     box = (config or {}).get("_cost_knowledge") if isinstance(config, dict) else None
     if not isinstance(box, dict):
