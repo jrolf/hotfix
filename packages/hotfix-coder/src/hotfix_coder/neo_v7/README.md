@@ -16,6 +16,10 @@ See [`prompt/identity/README.md`](../../../../hotfix-harness/src/hotfix_harness/
 
 ## What changed from V6
 
+### Spilled command output (`LaneSpillStep`, `ToolRow`)
+
+When a tool result is too long to keep inline, the harness writes the full text to an observation file and emits `hotfix_artifact`. Neo V7 hangs that spill on the command that produced it: a specialist lane step, or a hop-0 `ToolRow`. The collapsed row stays one line and adds the size, for example `bash_scoped pytest ...  393 lines`. Clicking the row opens the first 40 lines under it, plus Copy Text for the full file. Clicking again closes the preview. The artifact path is no longer drawn as its own chat card. A contract or other non-observation artifact still uses `ArtifactCard`. The spill is stored on the lane or tool segment, so a resumed session restores the line count and the preview. An older trace whose artifact event has no agent id attaches to the latest step whose text starts with that tool name.
+
 ### Next-step chips (`NextStepChips` in `transcript.py`)
 
 After a meaningful milestone the agent may call `suggest_next_steps` with 2 to 5 short next moves (usually 3; 4 or 5 only when the choices are genuinely distinct). The harness emits `hotfix_next_steps {steps}` without pausing the conversation. Neo V7 handles it like this:

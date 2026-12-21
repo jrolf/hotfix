@@ -1,6 +1,7 @@
 """Transcript widgets for Neo V7: left-aligned nested trees, streamed code/diffs, slim footer."""
 
 from datetime import datetime
+import os
 import time
 
 from rich.cells import cell_len
@@ -648,6 +649,9 @@ class LaneCard(PipeFrame):
         self._clock = None
         self._text_block = None
         self._text_buffer = ""
+        # Each entry is ``{text, toolCallId, toolName, widget, spill}`` so a later
+        # observation spill can find the command that produced it.
+        self._steps = []
 
     def on_mount(self):
         """Attach buffered children, apply fold state, and start the live clock."""
@@ -697,15 +701,59 @@ class LaneCard(PipeFrame):
         self.paint_head()
 
     def add_step(self, text):
-        """Append one tool-call row; later specialist text starts a fresh text block."""
+        """Append one tool-call row; later specialist text starts a fresh text block.
+
+        ``text`` may be a plain string (live steps and older traces) or a dict
+        with ``text``, ``toolCallId``, ``toolName``, and an optional ``spill``.
+        A step that already carries a spill is drawn as an expandable row so a
+        resumed session restores the line count and the preview.
+        """
         self.actions += 1
         self._text_block = None
         self._text_buffer = ""
-        pal = get_palette(self._palette_name)
-        line = Text(no_wrap=True, overflow="ellipsis")
-        line.append(GLYPHS["dot"] + " ", style=role_color(self.role))
-        line.append(str(text or ""), style=pal["muted"])
-        self.mount_block(Static(line, classes="neo-lane-step"))
+        record = _lane_step_record(text)
+        widget = _lane_step_widget(record, self.role, self._palette_name)
+        record["widget"] = widget
+        self._steps.append(record)
+        self.mount_block(widget)
+
+    def attach_spill(self, spill, tool_call_id="", tool_name=""):
+        """Attach a spilled observation to the matching command row.
+
+        Prefer ``tool_call_id`` when the event named one. Older traces without
+        that id attach to the latest step whose text starts with ``tool_name``.
+        Returns the updated step record, or ``None`` when no step can take it.
+        """
+        step = self._match_step(tool_call_id, tool_name)
+        if step is None:
+            return None
+        step["spill"] = dict(spill or {})
+        old = step.get("widget")
+        new = _lane_step_widget(step, self.role, self._palette_name)
+        step["widget"] = new
+        if old is not None and old.parent is not None:
+            old.parent.mount(new, after=old)
+            old.remove()
+        elif old is not None and old in self._pending:
+            self._pending[self._pending.index(old)] = new
+        else:
+            self.mount_block(new)
+        return step
+
+    def _match_step(self, tool_call_id, tool_name):
+        """Return the latest step that belongs to this tool call, or ``None``."""
+        wanted_id = str(tool_call_id or "")
+        if wanted_id:
+            for step in reversed(self._steps):
+                if str(step.get("toolCallId") or "") == wanted_id:
+                    return step
+        prefix = str(tool_name or "").strip()
+        if prefix:
+            for step in reversed(self._steps):
+                text = str(step.get("text") or "")
+                if text == prefix or text.startswith(prefix + " ") or text.startswith("FAIL " + prefix):
+                    return step
+        return None
 
     def append_text(self, delta):
         """Stream the specialist's own words into one dim, wrapping text block."""
@@ -1233,6 +1281,161 @@ class NextStepChips(Vertical):
             self._on_pick(step)
 
 
+def read_spill_preview(path, limit=40):
+    """Return the first ``limit`` lines of a spilled observation file.
+
+    A missing or unreadable path returns an empty string so the preview can
+    still open and Copy Text can report the miss.
+    """
+    target = str(path or "")
+    if not target or not os.path.isfile(target):
+        return ""
+    lines = []
+    try:
+        with open(target, "r", encoding="utf-8", errors="replace") as handle:
+            for index, line in enumerate(handle):
+                if index >= int(limit or 40):
+                    break
+                lines.append(line.rstrip("\n"))
+    except OSError:
+        return ""
+    return "\n".join(lines)
+
+
+def read_spill_text(path):
+    """Return the full spilled file text, or an empty string when unreadable."""
+    target = str(path or "")
+    if not target or not os.path.isfile(target):
+        return ""
+    try:
+        with open(target, "r", encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+    except OSError:
+        return ""
+
+
+def spill_size_label(line_count):
+    """Return the short size suffix drawn on a command row, for example ``393 lines``."""
+    try:
+        count = int(line_count or 0)
+    except (TypeError, ValueError):
+        count = 0
+    return t("%(count)d lines", count=count)
+
+
+def _lane_step_record(text):
+    """Normalize a lane step argument into a mutable record dict."""
+    if isinstance(text, dict):
+        record = {
+            "text": str(text.get("text") or ""),
+            "toolCallId": str(text.get("toolCallId") or ""),
+            "toolName": str(text.get("toolName") or ""),
+            "spill": dict(text.get("spill") or {}) if text.get("spill") else None,
+            "widget": None,
+        }
+        return record
+    return {
+        "text": str(text or ""),
+        "toolCallId": "",
+        "toolName": "",
+        "spill": None,
+        "widget": None,
+    }
+
+
+def _lane_step_line(text, role, palette_name, spill=None):
+    """Paint one muted lane-step line, adding the spill size when present."""
+    pal = get_palette(palette_name)
+    line = Text(no_wrap=True, overflow="ellipsis")
+    line.append(GLYPHS["dot"] + " ", style=role_color(role))
+    line.append(str(text or ""), style=pal["muted"])
+    if spill:
+        line.append("  " + spill_size_label(spill.get("line_count")), style=pal["faint"])
+    return line
+
+
+def _lane_step_widget(record, role, palette_name):
+    """Build the widget for one lane step: a plain line, or an expandable spill row."""
+    spill = record.get("spill")
+    if spill:
+        return LaneSpillStep(
+            record.get("text") or "",
+            spill,
+            role=role,
+            palette_name=palette_name,
+        )
+    return Static(
+        _lane_step_line(record.get("text") or "", role, palette_name),
+        classes="neo-lane-step",
+    )
+
+
+class SpillPreview(Vertical):
+    """First 40 lines of a spilled command result, plus Copy Text for the full file."""
+
+    def __init__(self, path, **kwargs):
+        """Remember the saved file; the body is filled on mount."""
+        super().__init__(classes="neo-spill-preview", **kwargs)
+        self._path = str(path or "")
+
+    def compose(self):
+        """Compose the preview body and the Copy Text action."""
+        preview = read_spill_preview(self._path, limit=40)
+        if not preview and not os.path.isfile(self._path):
+            preview = t("Saved output is no longer on disk.")
+        with Horizontal(classes="neo-msg-head neo-quiet"):
+            yield Static(t("Output"), classes="neo-time")
+            yield Button(t("Copy Text"), classes="neo-inline-btn neo-copy-spill")
+        yield Static(preview, classes="neo-spill-preview-body")
+
+    def on_button_pressed(self, event):
+        """Copy the full saved file, not just the 40-line preview."""
+        if event.button.has_class("neo-copy-spill"):
+            event.stop()
+            self.app.copy_text_with_toast(read_spill_text(self._path), t("Output copied"))
+
+
+class LaneSpillStep(Vertical):
+    """One specialist command whose long output spilled; click opens the preview.
+
+    The collapsed row stays one line: the command text plus the line count.
+    Clicking the head opens the first 40 lines under it. Clicking again closes it.
+    """
+
+    def __init__(self, text, spill, role="builder", palette_name="crimson", **kwargs):
+        """Store the command text and the spill metadata used by the preview."""
+        super().__init__(classes="neo-lane-spill", **kwargs)
+        self._text = str(text or "")
+        self._spill = dict(spill or {})
+        self._role = role
+        self._palette_name = palette_name
+        self._open = False
+
+    def compose(self):
+        """Compose the one-line head; the preview mounts on the first click."""
+        yield Static(
+            _lane_step_line(self._text, self._role, self._palette_name, spill=self._spill),
+            classes="neo-lane-step neo-lane-spill-head",
+        )
+
+    def on_click(self, event):
+        """Toggle the preview under this command."""
+        if isinstance(event.widget, Button):
+            return
+        event.stop()
+        self.toggle()
+
+    def toggle(self):
+        """Open or close the preview under the command line."""
+        existing = list(self.query(SpillPreview))
+        if existing:
+            existing[0].remove()
+            self._open = False
+            return
+        self.mount(SpillPreview(self._spill.get("path") or ""))
+        self._open = True
+
+
 class ToolRow(Static):
     """Single-line top-level tool execution indicator that updates on completion."""
 
@@ -1245,6 +1448,8 @@ class ToolRow(Static):
         self._palette_name = palette_name
         self._status = "running"
         self._summary = ""
+        self._spill = None
+        self._preview = None
 
     def on_mount(self):
         """Render initial running state and join the animation registry."""
@@ -1287,7 +1492,29 @@ class ToolRow(Static):
             line.append("  " + self._detail, style=pal["muted"])
         if self._summary and self._status != "running":
             line.append("  " + GLYPHS["dot"] + "  " + self._summary, style=pal["faint"])
+        if self._spill:
+            line.append("  " + spill_size_label(self._spill.get("line_count")), style=pal["faint"])
         self.update(line)
+
+    def attach_spill(self, spill):
+        """Remember a spilled observation and add its line count to this row."""
+        self._spill = dict(spill or {})
+        self._paint()
+
+    def on_click(self):
+        """Open or close the spilled-output preview under this row."""
+        if not self._spill:
+            return
+        parent = self.parent
+        if parent is None:
+            return
+        if self._preview is not None and self._preview.parent is parent:
+            self._preview.remove()
+            self._preview = None
+            return
+        preview = SpillPreview(self._spill.get("path") or "")
+        parent.mount(preview, after=self)
+        self._preview = preview
 
 
 class NoticeLine(Static):

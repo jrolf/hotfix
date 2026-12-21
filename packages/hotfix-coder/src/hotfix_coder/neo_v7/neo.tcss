@@ -732,6 +732,20 @@ Screen.narrow.rail-slideover #neo-rail {
     color: $neo-muted;
 }
 
+.neo-lane-spill {
+    height: auto;
+}
+
+.neo-spill-preview {
+    height: auto;
+    margin: 0 0 0 2;
+}
+
+.neo-spill-preview-body {
+    height: auto;
+    color: $neo-muted;
+}
+
 .neo-lane-text {
     height: auto;
     color: $neo-muted;

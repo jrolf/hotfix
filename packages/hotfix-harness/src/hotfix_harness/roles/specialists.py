@@ -11,6 +11,7 @@ import sys
 from thoughtflow import MEMORY, THOUGHT
 from thoughtflow._util import extract_balanced_json
 
+from hotfix_harness.graph.artifacts import hotfix_artifact_event
 from hotfix_harness.llm_factory import note_cost_knowledge, price_usage, usage_cost_known
 from hotfix_harness.mmu.tokens import default_calibrator
 from hotfix_harness.prompt import (
@@ -825,7 +826,11 @@ def execute_specialist_loop(
             hermetic=bool(hermetic_team),
         ),
         "on_artifact": (
-            (lambda rec: emit_event({"type": "hotfix_artifact", **rec}))
+            (
+                lambda rec: emit_event(
+                    hotfix_artifact_event(rec, runtime_ctx=runtime_ctx, agent_id=run_id)
+                )
+            )
             if callable(emit_event)
             else None
         ),
@@ -960,6 +965,9 @@ def execute_specialist_loop(
         stage_deadline_monotonic=stage_deadline_monotonic,
         stage_token_limit=stage_token_limit,
     )
+    # Tools close over ``runtime_ctx``. Binding it here lets ``_execute_tool``
+    # stamp the current call id before a long result spills.
+    agent.tool_runtime_ctx = runtime_ctx
 
     ephemeral_memory = agent(ephemeral_memory)
 

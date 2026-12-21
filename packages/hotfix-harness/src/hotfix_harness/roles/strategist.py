@@ -32,6 +32,7 @@ from hotfix_harness.roles.handoffs import (
     rewrite_scratchpad,
     verify_recipe_from_test_command,
 )
+from hotfix_harness.graph.artifacts import hotfix_artifact_event
 from hotfix_harness.speech import scrub
 from hotfix_harness.conversation.modes import (
     get_mode_spec,
@@ -2237,6 +2238,9 @@ class StrategistSession:
 
         bind_config_holder(self.llm_builder, self.config, home_dir=self.home_dir, cwd=self.cwd)
         self.emit_event = emit_event
+        # Hop-0 tools close over this dict. ``_make_hop0_agent`` binds it onto the
+        # agent so a spilled observation can name the command that produced it.
+        self._tool_runtime_ctx = None
         self.cancel_event = cancel_event
         self.stream_events = bool(stream_events)
         # What the attached interface can actually show, declared by the client through
@@ -2451,7 +2455,9 @@ class StrategistSession:
                     inline_rules=self._inline_rules,
                     hermetic=self.hermetic_team,
                 ),
+                "on_artifact": self._emit_tool_artifact,
             }
+            self._tool_runtime_ctx = runtime_ctx
             return build_monolithic_workspace_tools(runtime_ctx, mcp_servers=self.mcp_servers)
 
         def _delegate_task(assignments, concurrency="auto", verified_workflow=False):
@@ -3159,7 +3165,9 @@ class StrategistSession:
             # prompt the MCP tools use, so a first-time user registers Brave once and the
             # query continues in the same conversation.
             "suspend_fn": suspend_fn,
+            "on_artifact": self._emit_tool_artifact,
         }
+        self._tool_runtime_ctx = runtime_ctx
 
         def _connected_server_lookup():
             """Return the currently connected servers as ``{name: server record}``.
@@ -4075,9 +4083,21 @@ class StrategistSession:
             )
         return tail
 
+    def _emit_tool_artifact(self, record):
+        """Emit ``hotfix_artifact`` for a hop-0 tool, naming the strategist and the call."""
+        if not callable(self.emit_event):
+            return
+        self.emit_event(
+            hotfix_artifact_event(
+                record,
+                runtime_ctx=self._tool_runtime_ctx,
+                agent_id="strategist_hop0",
+            )
+        )
+
     def _make_hop0_agent(self, llm, model_spec, tools, role_spec, zone2_text, max_iters):
         """Build the ``Hop 0`` Strategist ``MMUAgent`` shared by both turn loops."""
-        return MMUAgent(
+        agent = MMUAgent(
             llm=llm,
             tools=tools,
             role_spec=role_spec,
@@ -4103,6 +4123,8 @@ class StrategistSession:
             # (``MMUAgent._run_listening``); eval profiles never listen.
             gateway=self.gateway,
         )
+        agent.tool_runtime_ctx = self._tool_runtime_ctx
+        return agent
 
     def _fold_strategist_stats(self, agent):
         """Add one Strategist agent's token and cost stats into the session totals."""
