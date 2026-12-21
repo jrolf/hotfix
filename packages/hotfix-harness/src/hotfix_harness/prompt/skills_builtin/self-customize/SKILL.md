@@ -39,7 +39,7 @@ Use this for harness internals, prompts shipped with the product, the terminal i
 5. `activate` only after the person agrees. Activation saves the pin, exits, and resumes the same conversation on the new build.
 6. `revert` returns to the previous build.
 
-Constitutional frozen paths stay frozen even inside a forge. A Homebrew install may lack a full test tree; report the test verdict honestly.
+Constitutional frozen paths stay frozen even inside a forge. A Homebrew install may lack a full test tree; report the test verdict directly.
 
 `/self` and Settings -> Customize show the running build. They do not mutate it.
 
