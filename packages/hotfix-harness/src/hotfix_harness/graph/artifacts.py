@@ -18,7 +18,7 @@ def push_tool_stamp(runtime_ctx, call_id, tool_name):
     """Record the tool call running on this thread so a spill can name it.
 
     Parallel read-only tools share one ``runtime_ctx``. The stamp is keyed by
-    thread id so two ``bash_scoped`` calls in the same specialist cannot steal
+    thread id so two ``bash_scoped`` calls in the same specialist cannot take
     each other's artifact event.
 
     Example:
