@@ -143,7 +143,7 @@ def exec_launch_build(requested, launch_args):
         if requested:
             sys.stderr.write("hotfix: %s\n" % choice["error"])
             return 2
-        sys.stderr.write("hotfix: %s Starting the default harness.\n" % choice["error"])
+        sys.stderr.write("hotfix: %s Starting the installed harness.\n" % choice["error"])
         return None
     build = choice["build"]
     if build is None:
@@ -295,7 +295,7 @@ def main(argv=None):
     args = parser.parse_args(raw_args)
 
     # Session launches only: setup, doctor, update, and management commands above
-    # always run in the built-in install, so `hotfix generation use hfx-v7a` can
+    # always run in the built-in install, so `hotfix generation use hfx-v7c` can
     # undo a pin even when the pinned build is broken. ``--version`` comes after
     # this on purpose, so it names the generation that would actually run.
     rc = exec_launch_build(args.harness, launch_args)
@@ -310,6 +310,11 @@ def main(argv=None):
     overrides = {}
     if args.profile == "interactive":
         overrides.update(INTERACTIVE_CONFIG)
+        # Client skills and key slots ride on the session config. Eval stays
+        # untouched because this branch is interactive only.
+        from hotfix_coder.skills.capabilities import client_session_settings
+
+        overrides.update(client_session_settings())
     else:
         overrides["profile"] = "eval"
     if args.session_mode:
@@ -378,7 +383,11 @@ def main(argv=None):
     if emitter is not None:
         engine.add_listener(emitter)
     if args.resume:
-        target = resolve_resume_target(engine, args.resume)
+        try:
+            target = resolve_resume_target(engine, args.resume)
+        except ValueError as exc:
+            sys.stderr.write("hotfix: %s\n" % exc)
+            return 1
         if not target:
             sys.stderr.write("hotfix: no saved session to resume for %s\n" % cwd)
             return 1

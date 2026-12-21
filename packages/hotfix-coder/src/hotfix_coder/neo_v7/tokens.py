@@ -59,7 +59,7 @@ GLYPHS = {
 }
 
 from rich.text import Text
-from hotfix_coder.neo_v7.i18n import mark
+from hotfix_coder.neo_v7.i18n import mark, t
 from hotfix_harness.conversation.modes import MODE_SPECS, public_mode_catalog
 
 _PROMISE_BY_ID = {spec["id"]: spec.get("promise", "") for spec in MODE_SPECS}
@@ -124,14 +124,18 @@ THINK_LEVELS = [
 # ``custom_api`` is a provider in the harness catalog (``hotfix_harness/data/models.json``)
 # with a working chat path: OpenRouter, OpenAI, and DeepSeek speak OpenAI chat-completions;
 # Anthropic and Gemini go through the harness's native adapters. ``custom_api`` is any other
-# OpenAI-compatible endpoint (Z.ai, Groq, Together, a company gateway) saved under its host.
+# OpenAI-compatible endpoint (Z.ai, Together, a company gateway) saved under its host.
+# The setup list is one line per row: the name, then "key saved" or "no key". Descriptions
+# used to sit under each name; they were dropped so the key status lines up in one column.
 API_PROVIDERS = [
-    {"id": "openrouter", "label": "OpenRouter (Recommended)", "hint": mark("One key for DeepSeek V4.1 and frontier models"), "fast": True},
-    {"id": "anthropic", "label": "Anthropic Claude", "hint": mark("Anthropic API key, Claude models direct"), "fast": False},
-    {"id": "google", "label": "Google Gemini", "hint": mark("Google AI Studio API key, Gemini models direct"), "fast": False},
-    {"id": "openai", "label": "OpenAI GPT", "hint": mark("OpenAI API key, GPT models direct"), "fast": False},
-    {"id": "deepseek", "label": "DeepSeek", "hint": mark("DeepSeek API key, DeepSeek models direct"), "fast": False},
-    {"id": "custom_api", "label": "Custom (OpenAI-compatible)", "hint": mark("Z.ai, Groq, or any OpenAI-compatible URL and key"), "fast": False},
+    {"id": "openrouter", "label": "OpenRouter", "fast": True},
+    {"id": "anthropic", "label": "Anthropic Claude", "fast": False},
+    {"id": "google", "label": "Google Gemini", "fast": False},
+    {"id": "openai", "label": "OpenAI GPT", "fast": False},
+    {"id": "cerebras", "label": "Cerebras", "fast": True},
+    {"id": "groq", "label": "Groq", "fast": True},
+    {"id": "deepseek", "label": "DeepSeek", "fast": False},
+    {"id": "custom_api", "label": "Custom (OpenAI-compatible)", "fast": False},
 ]
 
 LOCAL_PROVIDERS = [
@@ -220,6 +224,8 @@ PALETTES = {
         "diff_del_bg": "#2c1519",
         "diff_del_fg": "#fca5a5",
         "heat": ["#b91c1c", "#dc2626", "#ef4444", "#f87171", "#fecaca"],
+        # Five colors the thinking animation glides through (ember, amber, green, ice, violet).
+        "pulse": ["#ef4444", "#f59e0b", "#63e2a2", "#67c8ff", "#a78bfa"],
     },
     "slate-neon": {
         "label": "Slate & Warm Paper",
@@ -375,11 +381,18 @@ PALETTES = {
 
 DEFAULT_SETTINGS = {
     "palette": "crimson",
-    "rail": "left",
+    # A new install starts with the sidebar closed. After that, ``neo_rail`` in
+    # settings.json remembers whatever the person last left it as.
+    "rail": "hidden",
     "density": "live",
     "motion": "full",
     "welcome_style": "forge",
     "language": None,
+    # The transcript window keeps one contiguous band of turns built around the
+    # reader and stands in for the rest with two spacers (see ``neo_v7/window.py``).
+    # ``transcript_window`` off builds every turn, which is the pre-0.16 behavior.
+    "transcript_window": True,
+    "transcript_buffer_lines": 2000,
 }
 
 
@@ -389,6 +402,29 @@ def short_model_name(model_id):
     if "/" in raw:
         return raw.rsplit("/", 1)[1]
     return raw
+
+
+def think_chip_label(state):
+    """Return the Think chip text for the resolved level on ``state``.
+
+    The chip, the rail, and Settings all call this so they cannot disagree with
+    the level the next request will send. A model with no thinking modes reads
+    ``Think: none``. A model that cannot turn thinking off appends that fact.
+
+    Example::
+
+        >>> think_chip_label({"thinking": "medium"})
+        'Think: medium'
+        >>> think_chip_label({"thinking": "none"})
+        'Think: none'
+    """
+    level = str(state.get("thinking") or "none")
+    if level == "none":
+        return t("Think: none")
+    levels = list(state.get("thinking_levels") or [])
+    if levels and "off" not in levels:
+        return t("Think: %(level)s (cannot be off)", level=level)
+    return t("Think: %(level)s", level=level)
 
 
 def model_chip_label(state):

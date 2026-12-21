@@ -1,10 +1,31 @@
 # Changelog (`hotfix-harness`)
 
+## [0.16.0] - 2026-12-20
+
+### Added
+
+- **Cerebras and Groq catalog providers (`data/models.json`)**: OpenAI chat format, `CEREBRAS_API_KEY` and `GROQ_API_KEY`, `shortName` on every provider, and `thinkingLevels` on every model. Cerebras prices were read from `https://api.cerebras.ai/public/v1/models`. Call params for these routes send `reasoning_effort`, `reasoning_format: parsed`, and `max_completion_tokens`.
+- **Model detection (`onboarding.py`)**: `filter_chat_models`, `register_detected_models`, `probe_model`, and a once-a-day refresh. A saved custom Cerebras or Groq host resolves as the first-class provider. A dropped model is marked `unavailable` and is not deleted.
+- **Thinking per model (`llm_factory.py`)**: interactive sessions resolve thinking with `resolve_thinking` and remember the choice in `model_thinking`. Off is sent as an explicit disable. Unknown model ids have their levels detected. Eval request bodies are unchanged.
+- **`usage_cost_known` (`llm_factory.py`)**: a call is known when a price table or a provider-reported cost existed. A stated price of 0 counts as known. Turn results carry `turn_cost_known` and `session_cost_known`.
+- **Session names and 16-character ids (`conversation/store.py`)**: new sessions use the same stamp as trace events. A session can be named, and `--resume` accepts a name, an id, or a unique prefix.
+- **Mode-switch answers by id (`conversation/engine.py`)**: question events carry `kind` and choice ids. A short typed yes approves a plan. Accepting an offer carries out the request that prompted it. Declining is remembered for the session. Executor returns to Coder when an approved plan finishes.
+- **Client skill roots and key slots (`prompt/skills.py`, `sovereignty/credentials.py`)**: session config may pass `skill_dirs` and `credential_slots`. The harness never imports the coder.
+- **Interactive key masking and host-bound service calls (`sovereignty/`, `tools/credentials.py`, `tools/service_request.py`)**: pasted API keys are detected, stored in the vault, and redacted before transcripts or prompts; interactive sessions expose `store_credential`, `verify_credential`, `request_credential`, and `service_request` bound to registered service hosts, with approved hosts preserved across session resume.
+- **Three customization speeds (`prompt/skills_builtin/self-customize/`, `conversation/engine.py`)**: `/self` and `/customize` plus interactive-only skill filtering (`interactive_only: true`).
+
+### Changed
+
+- **`suggest_next_steps` accepts 2 to 5 steps**: one step is rejected. The tool text says usually 3, and 4 or 5 only when the choices are genuinely distinct. Eval sessions still never mount the tool.
+- **The installed harness is V7C**: `HARNESS_ID` is `hfx-v7c`, and a new install runs this tree. The registry lists `hfx-v7a` through `hfx-v7h` and `hfx-v8a` through `hfx-v8d`. Pinning any id other than `hfx-v7c` runs that frozen folder. `scripts/release.py` packs every registered generation that is not the installed identity.
+- **A model is connected only after it answers (`probe_model`)**: the wake check sends `This is a simple test to see if you are awake. Answer this question with only your numeric response: 5 + 7 =` and passes only when the model's text contains `12`. A reachable URL or a 2xx with no such text is not enough, and nothing is registered on failure.
+- **A spilled observation names the tool call that produced it (`graph/artifacts.py`)**: `hotfix_artifact` now carries `agent_id`, `toolCallId`, and `toolName` when known, stamped per thread so parallel tools cannot steal each other's event. Older traces without those fields still render.
+
 ## [0.15.1] - 2026-12-17
 
 ### Added
 
-- **Frozen generation folders (`generations/`, `ext/version_forge.py`, `scripts/snapshot_generation.py`)**: each scored generation keeps a full copy of its source and a `GENERATION.json` with the recorded `source_hash`. `read_generation_folder` verifies a folder and `forge_from_generation_folder` builds a side-by-side build from it, so old generations run without a rollback. `tests/test_generation_snapshots.py` holds every committed folder to its hash and to the no-private-paths rule.
+- **Frozen generation folders (`generations/`, `ext/version_forge.py`, `scripts/freeze_generation.py`)**: each scored generation keeps a full copy of its source and a `GENERATION.json` with the recorded `source_hash`. `read_generation_folder` verifies a folder and `forge_from_generation_folder` builds a side-by-side build from it, so old generations run without a rollback. `tests/test_frozen_generations.py` holds every committed folder to its hash and to the no-private-paths rule.
 
 ### Fixed
 

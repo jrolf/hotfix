@@ -15,7 +15,7 @@ import stat
 import subprocess
 import sys
 
-from hotfix_harness.config import hotfix_home, load_config, save_user_settings
+from hotfix_harness.config import DEFAULT_OPENROUTER_MODEL, hotfix_home, load_config, save_user_settings
 from hotfix_harness.sovereignty.credentials import save_credential, secrets_file_path
 
 # Re-export the shared handshake. Callers and tests import these names from
@@ -37,6 +37,12 @@ from hotfix_harness.onboarding import (
     provider_readiness_map,
     check_model_readiness,
     verify_provider_connection,
+    filter_chat_models,
+    register_detected_models,
+    apply_detected_models,
+    probe_model,
+    refresh_detected_models,
+    maybe_refresh_detected_models,
     save_custom_local_provider,
     _extract_clean_error_message,
     classify_turn_failure,
@@ -65,8 +71,10 @@ CLI_CLOUD_PROVIDERS = (
     ("anthropic", "Anthropic Claude"),
     ("google", "Google Gemini"),
     ("openai", "OpenAI GPT"),
+    ("cerebras", "Cerebras"),
+    ("groq", "Groq"),
     ("deepseek", "DeepSeek"),
-    ("custom", "Custom OpenAI-compatible endpoint (Z.ai, Groq, ...)"),
+    ("custom", "Custom OpenAI-compatible endpoint (Z.ai, a company gateway, ...)"),
 )
 
 # How many model ids the wizard numbers on screen; any other id can be typed.
@@ -98,7 +106,19 @@ def _run_cli_openrouter_paste(engine, config, home_dir, getpass_fn, emit):
     else:
         emit("  %s" % check["message"])
 
+    model_id = DEFAULT_OPENROUTER_MODEL
+    if engine is not None and getattr(engine, "session", None) is not None:
+        current_prov = str(engine.session.config.get("default_provider") or "openrouter")
+        current_mod = str(engine.session.config.get("default_model") or "")
+        if current_prov == "openrouter" and current_mod and current_mod != "default":
+            model_id = current_mod
+    if not check.get("network_error"):
+        if not _cli_wake_check("openrouter", model_id, emit, api_key=raw_key, home_dir=home_dir, config=config):
+            return {"configured": False, "provider": "", "model": "", "message": "The model did not answer."}
     result = activate_openrouter_key(raw_key, engine=engine, config=config, home_dir=home_dir)
+    if check.get("network_error"):
+        emit("  Saved OPENROUTER_API_KEY. The model was not checked because OpenRouter did not answer.")
+        return result
     emit("  Saved OPENROUTER_API_KEY and active model %s/%s." % (result["provider"], result["model"]))
     return result
 
@@ -194,7 +214,11 @@ def run_cli_setup_wizard(
             emit("  %s" % result.get("message", "Sign-in was not completed."))
             emit("  You can retry, or choose [2] to paste a key manually.")
         else:
-            emit("  Connected OpenRouter as %s/%s." % (result["provider"], result["model"]))
+            model_id = result.get("model") or DEFAULT_OPENROUTER_MODEL
+            provider_id = result.get("provider") or "openrouter"
+            if not _cli_wake_check(provider_id, model_id, emit, home_dir=home_dir, config=cfg):
+                return {"configured": False, "provider": "", "model": "", "message": "The model did not answer."}
+            emit("  Connected OpenRouter as %s/%s." % (provider_id, model_id))
         return result
 
     return _run_cli_openrouter_paste(
@@ -236,6 +260,15 @@ def _run_cli_local_branch(engine, config, local_opts, home_dir, input_fn, getpas
             probe_res = probe_local_endpoint(base_url, timeout=1.5)
             suggested = probe_res["models"][0] if probe_res["models"] else "default"
             model_id = str(input_fn("  Model ID (default %s): " % suggested) or suggested).strip()
+            if not _cli_wake_check(
+                "local-custom",
+                model_id,
+                emit,
+                base_url=base_url,
+                home_dir=home_dir,
+                config=config,
+            ):
+                return {"configured": False, "provider": "", "model": ""}
             saved = save_custom_local_provider(
                 "local-custom",
                 base_url=base_url,
@@ -272,8 +305,39 @@ def _run_cli_local_branch(engine, config, local_opts, home_dir, input_fn, getpas
                 "  Note: %s is not currently responding at %s. Saved selection so it is ready once started."
                 % (chosen["name"], chosen["base_url"])
             )
+        elif not _cli_wake_check(
+            chosen_prov,
+            chosen_mod,
+            emit,
+            base_url=chosen.get("base_url") or "",
+            home_dir=home_dir,
+            config=config,
+        ):
+            return {"configured": False, "provider": "", "model": ""}
 
     return _activate_cli_model(engine, config, home_dir, chosen_prov, chosen_mod, emit)
+
+
+def _cli_wake_check(provider_id, model_id, emit, api_key="", base_url="", home_dir=None, config=None):
+    """Return True only when ``model_id`` answers the wake check with 12.
+
+    Setup must not print a saved or connected line before this passes. The
+    provider URL check is not enough: a wrong model id can still sit behind a
+    reachable endpoint.
+    """
+    emit("  Checking that %s answers..." % model_id)
+    result = probe_model(
+        provider_id,
+        model_id,
+        api_key=api_key,
+        base_url=base_url,
+        home_dir=home_dir,
+        config=config,
+    )
+    if result.get("ok"):
+        return True
+    emit("  ! %s" % (result.get("message") or "The model did not answer."))
+    return False
 
 
 def _activate_cli_model(engine, config, home_dir, provider_id, model_id, emit):
@@ -401,6 +465,18 @@ def _run_cli_cloud_branch(engine, config, home_dir, input_fn, getpass_fn, emit):
         model_id = answer
     if not model_id:
         emit("  No model chosen; setup cancelled.")
+        return cancelled
+
+    # The URL check only proved the endpoint. The model itself has to answer before anything is saved.
+    if not _cli_wake_check(
+        provider_id,
+        model_id,
+        emit,
+        api_key=use_key,
+        base_url=base_url,
+        home_dir=home_dir,
+        config=config,
+    ):
         return cancelled
 
     # The connection is written before the key, so a refused connection leaves no orphan key.

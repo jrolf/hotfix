@@ -256,7 +256,7 @@ class StudioRPCServer:
                 "isStreaming": engine_state["running"],
                 "suspended": engine_state["suspended"],
                 "model": {"provider": spec["provider"], "id": spec["model"], "name": spec["name"]},
-                "thinkingLevel": self.session.config.get("default_thinking_level") or "medium",
+                "thinkingLevel": self.engine.thinking_view()["thinking_effective"],
                 "sessionName": self.session_name,
                 "autoCompactionEnabled": True,
                 "steeringMode": "one-at-a-time",
@@ -299,13 +299,17 @@ class StudioRPCServer:
 
         if kind == "set_thinking_level":
             lvl = str(command.get("level") or "medium")
-            self.session.config["default_thinking_level"] = lvl
-            self.emit({"type": "thinking_level_changed", "level": lvl})
-            self.respond(command, {"thinkingLevel": lvl})
+            try:
+                saved = self.engine.set_thinking_level(lvl)
+            except ValueError as exc:
+                self.respond(command, success=False, error=str(exc))
+                return
+            self.respond(command, {"thinkingLevel": saved})
             return
 
         if kind == "get_available_thinking_levels":
-            self.respond(command, {"levels": list(THINKING_LEVELS)})
+            levels = self.engine.thinking_view()["thinking_levels"] or list(THINKING_LEVELS)
+            self.respond(command, {"levels": list(levels)})
             return
 
         if kind == "set_session_name":
@@ -333,7 +337,7 @@ class StudioRPCServer:
 
         # ---------------- Layer 2 Studio Protocol v2 RPC Commands ----------------
         if kind == "get_work_graph":
-            self.respond(command, {"graph": self.session.work_graph.snapshot()})
+            self.respond(command, {"graph": self.session.work_graph.record()})
             return
 
         if kind == "list_harnesses":
@@ -434,8 +438,8 @@ class StudioRPCServer:
             return
 
         if kind == "get_extensions":
-            snapshot = self.session.introspect_extensions() if hasattr(self.session, "introspect_extensions") else {}
-            self.respond(command, snapshot)
+            record = self.session.introspect_extensions() if hasattr(self.session, "introspect_extensions") else {}
+            self.respond(command, record)
             return
 
         if kind == "approve_capability":
@@ -519,7 +523,10 @@ def run_stdio_rpc_server(
     if resume:
         from hotfix_harness.session_factory import resolve_resume_target
 
-        target = resolve_resume_target(server.engine, resume)
+        try:
+            target = resolve_resume_target(server.engine, resume)
+        except ValueError:
+            target = ""
         if target:
             server.engine.load_session(target)
 

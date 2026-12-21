@@ -2,11 +2,29 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [0.16.0] - 2026-12-21
+
+### Added
+
+- **Cerebras and Groq, with live model detection (`hotfix-harness`, `hotfix-coder`)**: both providers appear in setup and in the catalog. After a passing check, seven or fewer chat models are registered and the picking step is skipped. The two-pane picker lists providers on the left and that provider's models on the right.
+- **Thinking remembered per model (`hotfix-harness`, `hotfix-coder`)**: the Think chip, rail, and picker show the level the next request will send. A model with no levels shows `Think: none`.
+- **Session names, mode offers, and a transcript model (`hotfix-coder`)**: clicking the date renames the session. Plan approval clicks send the choice id. Copy Msg, Undo, Fork, and quoting read the transcript segment list.
+- **Transcript window (`hotfix-coder`)**: a long conversation keeps one contiguous band of turns around the reader, so memory stays flat over thousands of turns. `transcript_window` turns it off.
+- **Service registry, key masking, and customization speeds (`hotfix-harness`, `hotfix-coder`)**: 21 services with guides, vault-backed key storage, and `/self` plus `/customize` for the three customization speeds.
+
+### Changed
+
+- **The installed harness is V7C (`hotfix-harness`, `hotfix-coder`)**: a plain launch reports `HFX-V7C`. The picker also offers every other 7-series and 8-series generation, each from its frozen folder.
+- **Connected means the model answered (`hotfix-harness`, `hotfix-coder`)**: setup says a model is ready only after the wake check returns text containing `12`. A custom URL that answers, with a mistyped model id, stays on the setup step and saves nothing.
+- **Long command output stays on the command (`hotfix-harness`, `hotfix-coder`)**: a spilled observation names the agent and tool call that produced it, and Neo V7 hangs that spill on the specialist step or tool row. Click the row to preview the first 40 lines. The artifact path is no longer a chat card.
+- **Cost text only when the price is known (`hotfix-harness`, `hotfix-coder`)**: dollar amounts are omitted when a call had no price table and no provider-reported cost. A stated price of 0 still shows.
+- **Setup and transcript polish (`hotfix-coder`)**: the cloud provider list is one line per row, the sidebar starts closed, mode names drop READ ONLY / PLAN ONLY, and next-step chips are one full-width row each.
+
 ## [0.15.1] - 2026-12-17
 
 ### Added
 
-- **Frozen generation folders (`generations/`, `ext/version_forge.py`, `scripts/snapshot_generation.py`)**: each scored generation keeps a full copy of its source and a `GENERATION.json` with the recorded `source_hash`. `read_generation_folder` verifies a folder and `forge_from_generation_folder` builds a side-by-side build from it, so old generations run without a rollback. `tests/test_generation_snapshots.py` holds every committed folder to its hash and to the no-private-paths rule.
+- **Frozen generation folders (`generations/`, `ext/version_forge.py`, `scripts/freeze_generation.py`)**: each scored generation keeps a full copy of its source and a `GENERATION.json` with the recorded `source_hash`. `read_generation_folder` verifies a folder and `forge_from_generation_folder` builds a side-by-side build from it, so old generations run without a rollback. `tests/test_frozen_generations.py` holds every committed folder to its hash and to the no-private-paths rule.
 
 ### Fixed
 
@@ -17,7 +35,7 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 ### Added
 
-- **Every release ships every harness generation, with one pinned**: PyPI installs now carry V7A (the default), V7B, and V7C. `default_harness` holds a generation id, and a plain `hotfix` runs it. New installs and upgrades run `HFX-V7A` unless someone chose another, and an explicit choice survives upgrades. V7B and V7C run from their own folders, unpacked from bundles that the release built and tested from their branches, so they can be evaluated against V7A on equal terms. See [Harness generations](docs/README.md#harness-generations).
+- **Every release ships every harness generation, with one pinned**: PyPI installs now carry V7A (the default), V7B, and V7C. `default_harness` holds a generation id, and a plain `hotfix` runs it. New installs and upgrades run `HFX-V7A` unless someone chose another, and an explicit choice survives upgrades. V7B and V7C run from their own folders, unpacked from bundles that the release built and tested from `generations/<id>/`, so they can be evaluated against V7A on equal terms. See [Harness generations](docs/README.md#harness-generations).
 - **Harness picker in Neo V7 (`hotfix-coder`)**: bare `/harness` or Settings > Model > Switch harness... lists every generation with the running one and the pin marked. Choosing one pins it for the next launch and, when it differs, resumes the conversation in it right away.
 - **`hotfix generation [list | use | forge | test]` and `hotfix --harness <hfx-id>`**: list and pin generations from the shell, launch one once without changing the pin, or build and test a generation from a git branch (how a new V7D starts).
 

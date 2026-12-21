@@ -11,9 +11,10 @@ import traceback
 
 from rich.cells import cell_len
 from rich.text import Text
+from textual import events
 from textual.app import App
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen, Screen
 from textual.widget import Widget
 from textual.widgets import Button, Static
@@ -35,9 +36,13 @@ from hotfix_coder.neo_v7.kit import (
     HeatLine,
     LogsModal,
     NeoComposer,
+    NeoInput,
     OptionPickerModal,
+    service_picker_items,
     SettingsModal,
     ShortcutsModal,
+    MODEL_PICKER_CLOUD_ORDER,
+    ModelPickerModal,
     TablePickerModal,
     TerminalInputGuard,
     ThinkingPulse,
@@ -56,6 +61,22 @@ from hotfix_coder.neo_v7.onboarding import (
     WelcomeForge,
 )
 from hotfix_coder.neo_v7.rail import NeoRail
+from hotfix_coder.neo_v7.model import (
+    append_segment,
+    copy_chat_from_model,
+    drop_turns_from,
+    extend_segment_text,
+    has_turn,
+    prose_text_for_segment,
+    quote_from_model,
+    replace_segment_with_blocks,
+    reply_text_for_turn,
+    segment_by_id,
+    set_segment_expanded,
+    turns_at_or_after,
+    user_text_for_segment,
+)
+from hotfix_coder.neo_v7.selection import InputRecorder, NeoScreen
 from hotfix_coder.neo_v7.script import SCENARIOS, ScriptReplayer
 from hotfix_coder.neo_v7.streamer import RevealQueue
 from hotfix_coder.neo_v7.tokens import (
@@ -74,6 +95,7 @@ from hotfix_coder.neo_v7.tokens import (
     palette_css_variables,
     model_chip_label,
     short_model_name,
+    think_chip_label,
 )
 from hotfix_coder.neo_v7.transcript import (
     ArtifactCard,
@@ -82,6 +104,7 @@ from hotfix_coder.neo_v7.transcript import (
     DiffCard,
     LaneCard,
     NextStepChips,
+    ModeSwitchCard,
     NoticeLine,
     PipeFrame,
     PlanCard,
@@ -96,6 +119,7 @@ from hotfix_coder.neo_v7.transcript import (
     UserMessage,
     local_hhmmss_cc,
 )
+from hotfix_coder.neo_v7.window import built_margins, next_action, turn_offsets
 
 
 def _format_header_clock(dt=None):
@@ -103,6 +127,21 @@ def _format_header_clock(dt=None):
     now = dt or datetime.now()
     text = now.strftime("%a %b %d ~ %H:%M:%S")
     return text.replace(" Sep ", " Sept ")
+
+
+def _format_header_date(dt=None):
+    """Format the clickable header date as ``Mon Sept 03``."""
+    now = dt or datetime.now()
+    text = now.strftime("%a %b %d")
+    return text.replace(" Sep ", " Sept ")
+
+
+def _format_header_time(dt=None, seconds=True):
+    """Format the live header clock, with seconds unless width forced them off."""
+    now = dt or datetime.now()
+    if seconds:
+        return now.strftime("%H:%M:%S")
+    return now.strftime("%H:%M")
 
 
 def _model_row_id(provider, model):
@@ -159,6 +198,11 @@ def _model_picker_row(item, live=False):
         "provider": provider,
         "model": model_id,
         "cells": [name, route, model_id, price, context_label],
+        "name": name,
+        "price_in": ("$%.2f" % float(cost["input"])) if cost.get("input") is not None else "",
+        "price_out": ("$%.2f" % float(cost["output"])) if cost.get("output") is not None else "",
+        "context": context_label if context else "",
+        "shortName": str(item.get("shortName") or item.get("provider_name") or provider),
     }
 
 
@@ -215,7 +259,7 @@ class NeoV7App(App):
         "lane_step", "lane_close", "parallel_fold", "prose_delta", "prose_end",
         "code_open", "code_delta", "code_end", "diff_open", "diff_line", "diff_end",
         "question", "hotfix_plan", "hotfix_decision", "hotfix_verifier_gate",
-        "hotfix_artifact", "hotfix_next_steps",
+        "hotfix_artifact", "observation_spill", "hotfix_next_steps",
         "steer_open", "steer_received", "steer_delta", "steer_reply_end",
     )
 
@@ -279,6 +323,11 @@ class NeoV7App(App):
                 if theme in PALETTES:
                     self._settings["palette"] = theme
                     break
+            # ``neo_rail`` is the last open/closed state of the sidebar. Missing means a
+            # new install, which keeps DEFAULT_SETTINGS["rail"] ("hidden").
+            saved_rail = str(cfg.get("neo_rail") or "").strip().lower()
+            if saved_rail in ("left", "hidden"):
+                self._settings["rail"] = saved_rail
         if settings:
             self._settings.update(settings)
         active_lang = normalize_language(self._settings.get("language")) or self._saved_language or "en"
@@ -322,6 +371,15 @@ class NeoV7App(App):
         self.user_border_phase = 0.0
         # Monotonic time until which the header clock shows a flashed message instead.
         self._clock_flash_until = 0.0
+        # Widgets the animation clock repaints. The clock iterates this set and
+        # never walks the tree.
+        self._animated = set()
+        self._anim_timer = None
+        self._stage_widget = None
+        self._header_name_btn = None
+        self._header_clock = None
+        self._header_rename = None
+        self._rail = None
         # Textual scrolls ``scroll_sensitivity_y`` rows per wheel event (default 2);
         # terminals that send two events per notch were jumping 4 rows, which reads as
         # flashing. One row per event keeps the text trackable (see ``WHEEL_LINES``).
@@ -337,16 +395,44 @@ class NeoV7App(App):
         self._turn_widgets = {}
         self._turn_replies = {}
         self._turn_prompts = {}
+        # The conversation as segment dicts. Copy, Undo, Fork, and quote read this
+        # list; widgets are only the current rendering of it.
+        self._segments = []
+        self._segment_seq = [0]
+        self._active_prose_id = None
+        self._active_thought_id = None
+        self._lane_thought_ids = {}
+        self._lane_text_ids = {}
+        self._code_segment_ids = {}
+        self._diff_segment_ids = {}
+        self._tool_segment_ids = {}
+        self._lane_segment_ids = {}
+        self._group_segment_ids = {}
+        self._steer_segment_id = None
         # Steps from ``hotfix_next_steps`` wait here until ``turn_end`` mounts them as
         # ``NextStepChips``; the mounted row is kept so the next message can remove it.
         self._pending_next_steps = []
         self._next_step_chips = None
+        # The open mode-switch card, if any. Esc and a new composer message stay.
+        self._mode_switch_card = None
         self._selected_text = ""
         self._last_prompt = ""
+        # Transcript window (see ``window.py`` and ``sync_transcript_window``). ``band``
+        # is the contiguous run of turns that is built, ``heights`` remembers the
+        # measured height of every turn so a released one can be stood in for, and the
+        # two sums are the released heights on each side of the band.
+        self._band = []
+        self._turn_heights = {}
+        self._released_turns = set()
+        self._band_above_rows = 0
+        self._band_below_rows = 0
+        self._window_slice_scheduled = False
+        self._window_syncs = 0
         self._logs = [
             {"time": local_hhmmss_cc(), "kind": "boot", "message": "Session initialized (hotfix_coder.neo_v7)"},
         ]
         self._state = self._initial_state()
+        self._input_recorder = InputRecorder()
 
     def _engine_current_model(self):
         """Return the engine's ``current_model()`` dict, or one derived from session config.
@@ -384,6 +470,12 @@ class NeoV7App(App):
         self._state["model"] = str(current.get("model") or "")
         self._state["model_name"] = str(current.get("name") or current.get("model") or "")
         self._state["is_local"] = bool(current.get("is_local"))
+        if "thinking_effective" in current:
+            self._state["thinking"] = str(current.get("thinking_effective") or "none")
+        if "thinking_levels" in current:
+            self._state["thinking_levels"] = list(current.get("thinking_levels") or [])
+        if "thinking_reason" in current:
+            self._state["thinking_reason"] = str(current.get("thinking_reason") or "")
 
     def _initial_state(self):
         """Build initial state dict from ``self._engine`` when present."""
@@ -397,13 +489,16 @@ class NeoV7App(App):
                 "model_name": str(current.get("name") or current.get("model") or ""),
                 "is_local": bool(current.get("is_local")),
                 "mode": canonical_mode(getattr(sess, "mode", None) or "coder"),
-                "thinking": str(cfg.get("default_thinking_level") or "medium"),
+                "thinking": str(current.get("thinking_effective") or cfg.get("default_thinking_level") or "medium"),
+                "thinking_levels": list(current.get("thinking_levels") or []),
+                "thinking_reason": str(current.get("thinking_reason") or ""),
                 "cwd": str(getattr(sess, "cwd", None) or "."),
                 "session_id": str(getattr(sess, "session_id", None) or ""),
                 "tokens_used": 0,
                 "tokens_limit": 128000,
                 "cost_total": 0.0,
                 "cost_history": [],
+                "session_cost_known": bool(self._engine.session_cost_known()) if hasattr(self._engine, "session_cost_known") else True,
                 "turns": 0,
                 "session_elapsed": "00:00",
                 "running": False,
@@ -417,12 +512,15 @@ class NeoV7App(App):
             "is_local": False,
             "mode": "coder",
             "thinking": "medium",
+            "thinking_levels": [],
+            "thinking_reason": "",
             "cwd": ".",
             "session_id": "fixture",
             "tokens_used": 0,
             "tokens_limit": 128000,
             "cost_total": 0.0,
             "cost_history": [],
+            "session_cost_known": True,
             "turns": 0,
             "session_elapsed": "00:00",
             "running": False,
@@ -450,7 +548,9 @@ class NeoV7App(App):
         with Horizontal(id="neo-header"):
             yield Button(GLYPHS["panel"], id="neo-rail-btn")
             yield _BrandLink("", id="neo-brand")
-            yield Static(_format_header_clock(), id="neo-header-clock")
+            yield Button(_format_header_date(), id="neo-header-name")
+            yield Static(_format_header_time(), id="neo-header-clock")
+            yield NeoInput(id="neo-header-rename", classes="neo-header-rename")
             yield localized(Button("", id="neo-shortcuts-btn", classes="neo-hdr-btn"), "Shortcuts", prefix=GLYPHS["bolt"] + " ")
             yield localized(Button("", id="neo-copy-chat-btn", classes="neo-hdr-btn"), "Copy Chat", prefix=GLYPHS["copy"] + " ")
             yield localized(Button("", id="neo-logs-btn", classes="neo-hdr-btn"), "View Logs", prefix=GLYPHS["logs"] + " ")
@@ -506,11 +606,19 @@ class NeoV7App(App):
         self._sync_rail()
         self._sync_responsive()
         # The welcome card has no "end of chat" to mark, so the tail pad starts hidden.
-        self.query_one("#neo-stage", TranscriptScroll).set_tail_pad(not list(self.query("#neo-empty")))
+        self._stage_widget = self.query_one("#neo-stage", TranscriptScroll)
+        self._stage_widget.on_scroll = self.schedule_transcript_window
+        self._header_name_btn = self.query_one("#neo-header-name", Button)
+        self._header_clock = self.query_one("#neo-header-clock", Static)
+        self._header_rename = self.query_one("#neo-header-rename", NeoInput)
+        self._rail = self.query_one("#neo-rail")
+        self._stage_widget.set_tail_pad(not list(self.query("#neo-empty")))
         self._tick_clock()
+        self._paint_header_identity()
         self.set_interval(1.0, self._tick_clock)
         self.set_interval(0.5, self._check_stream_idle)
-        self.set_interval(1.0 / self.BORDER_FPS, self._tick_animations)
+        self._anim_timer = self.set_interval(1.0 / self.BORDER_FPS, self._tick_animations)
+        self._pause_animation_clock_if_idle()
 
         if self._bridge is not None:
             self._bridge.attach()
@@ -521,7 +629,9 @@ class NeoV7App(App):
         if callable(setter):
             setter(self._settings["language"])
 
-        self.query_one("#neo-composer", NeoComposer).focus()
+        composer = self.query_one("#neo-composer", NeoComposer)
+        composer.mask_fn = getattr(self._engine, "mask_secrets", None)
+        composer.focus()
         # From here the screen is usable, so later errors are contained, not fatal.
         self._ui_ready = True
 
@@ -555,6 +665,9 @@ class NeoV7App(App):
         """Detach engine listener cleanly."""
         if self._bridge is not None:
             self._bridge.detach()
+        closer = getattr(self._engine, "close", None)
+        if callable(closer):
+            closer()
 
     def _needs_onboarding(self):
         """Return True when the live session has no ready model connection."""
@@ -586,6 +699,8 @@ class NeoV7App(App):
         self._turn_widgets = {}
         self._turn_prompts = {}
         self._turn_replies = {}
+        self._reset_window_state()
+        self._reset_transcript_model()
         tid = 0
         for msg in messages:
             role = str(msg.get("role") or "")
@@ -593,11 +708,14 @@ class NeoV7App(App):
             if role == "user":
                 tid += 1
                 self._turn_prompts[tid] = content
-                self._mount_to_stage(UserMessage(content, turn_id=tid, allow_undo=True), turn_id=tid)
+                user = UserMessage(content, turn_id=tid, allow_undo=True)
+                self._bind_segment(user, self._record_segment("user", {"text": content, "stamp": user._stamp}, turn=tid))
+                self._mount_to_stage(user, turn_id=tid)
             elif role == "assistant" and content and tid:
                 pipe = TurnPipe(turn_id=tid, palette_name=self._settings["palette"])
                 self._mount_to_stage(pipe, turn_id=tid)
                 pb = ProseBlock(turn_id=tid)
+                self._bind_segment(pb, self._record_segment("prose", {"text": content}, turn=tid))
                 pipe.mount_block(pb)
                 pb.append_delta(content)
                 pb.finish()
@@ -611,10 +729,8 @@ class NeoV7App(App):
         """Update the centered live date/time clock and session elapsed timer."""
         if not self.is_running or not getattr(self, "_screen_stack", None):
             return
-        now = _format_header_clock()
         if time.monotonic() >= self._clock_flash_until:
-            for clk in self.query("#neo-header-clock"):
-                clk.update(now)
+            self._paint_header_identity()
         secs = max(int(time.monotonic() - self._boot_ts), 0)
         self._state["session_elapsed"] = "%02d:%02d" % (secs // 60, secs % 60)
 
@@ -734,11 +850,84 @@ class NeoV7App(App):
         self._flash_header(t("Theme: %(name)s", name=label))
         self._log("settings", "Theme -> %s" % following)
 
+    def _header_renaming(self):
+        """Return True while the header name field is open."""
+        field = self._header_rename
+        if field is None:
+            return False
+        return bool(field.display)
+
+    def _header_label(self):
+        """Return the session name, or today's date when the session is unnamed."""
+        name = str(self._state.get("session_name") or "").strip()
+        if name:
+            return name
+        return _format_header_date()
+
+    def _paint_header_identity(self):
+        """Draw the name or date, then the clock, shrinking the name before the clock.
+
+        The name shortens with ``...`` down to 8 characters. Only then does the clock
+        drop its seconds. The four header buttons keep their full labels.
+        """
+        if not self.is_running or self._header_renaming():
+            return
+        button = self._header_name_btn
+        clock = self._header_clock
+        if button is None or clock is None:
+            return
+        label = self._header_label()
+        width = int(self.size.width or 80)
+        # Leave room for the rail button, brand, clock, and the four header buttons.
+        reserved = 62
+        room = max(8, width - reserved)
+        shown = label
+        seconds = True
+        if len(shown) > room:
+            keep = max(8, room - 3)
+            shown = shown[:keep] + "..."
+        if len(shown) + 10 > width - 52:
+            seconds = False
+        button.label = shown
+        clock.update(_format_header_time(seconds=seconds))
+
+    def _begin_header_rename(self):
+        """Swap the header label for an inline field."""
+        button = self._header_name_btn
+        field = self._header_rename
+        button.display = False
+        field.display = True
+        field.value = str(self._state.get("session_name") or "")
+        field.focus()
+
+    def _cancel_header_rename(self):
+        """Close the rename field and restore the label."""
+        field = self._header_rename
+        button = self._header_name_btn
+        field.display = False
+        button.display = True
+        self._paint_header_identity()
+
+    def _commit_header_rename(self, value):
+        """Save the typed name. An empty value clears the name."""
+        name = str(value or "").strip()[:60]
+        if self._engine is not None and hasattr(self._engine, "set_name"):
+            name = self._engine.set_name(name)
+        self._state["session_name"] = name
+        self._cancel_header_rename()
+
+    def on_input_submitted(self, event):
+        """Enter in the header rename field saves the name."""
+        if getattr(event.input, "id", "") != "neo-header-rename":
+            return
+        event.stop()
+        self._commit_header_rename(event.value)
+
     def _flash_header(self, text, seconds=1.5):
         """Show ``text`` in the header clock slot for ``seconds``, then resume the clock."""
         self._clock_flash_until = time.monotonic() + seconds
-        for clk in self.query("#neo-header-clock"):
-            clk.update(text)
+        if self._header_clock is not None:
+            self._header_clock.update(text)
         self.set_timer(seconds + 0.05, self._tick_clock)
 
     def _preview_palette(self, name):
@@ -753,6 +942,53 @@ class NeoV7App(App):
     def _log(self, kind, msg):
         """Append a structured log entry."""
         self._logs.append({"time": local_hhmmss_cc(), "kind": kind, "message": msg})
+
+    def get_default_screen(self):
+        """Use ``NeoScreen`` so only conversation content can ever be highlighted."""
+        return NeoScreen(id="_default")
+
+    def reset_selection_everywhere(self):
+        """Clear highlights and half-finished presses on every open screen.
+
+        Called on every transition (a pop-up opening or closing, the window regaining
+        focus) so no screen stays armed by a press whose release went elsewhere.
+        """
+        for screen in list(self._screen_stack):
+            resetter = getattr(screen, "reset_selection_state", None)
+            if callable(resetter):
+                resetter()
+            else:
+                screen.clear_selection()
+                screen._selecting = False
+                screen._mouse_down_offset = None
+
+    def push_screen(self, screen, *args, **kwargs):
+        """Open a screen after resetting selection state on the ones beneath it."""
+        self.reset_selection_everywhere()
+        return super().push_screen(screen, *args, **kwargs)
+
+    def pop_screen(self):
+        """Close the top screen, then reset selection state on those that remain."""
+        result = super().pop_screen()
+        self.reset_selection_everywhere()
+        return result
+
+    def on_app_focus(self, _event):
+        """The window regained focus: a release may have been lost while it was away."""
+        self.reset_selection_everywhere()
+
+    async def on_event(self, event):
+        """Record mouse input for diagnosis; end a selection when no button is held."""
+        if isinstance(event, events.MouseEvent) and not event.is_forwarded:
+            self._input_recorder.note(event, type(self.screen).__name__)
+            if isinstance(event, events.MouseMove) and event.button == 0 and getattr(self.screen, "_selecting", False):
+                self.reset_selection_everywhere()
+        await super().on_event(event)
+
+    def note_stray_selection(self, widgets):
+        """Log the recent input events when something outside content was selected."""
+        names = ", ".join(type(w).__name__ + "#" + str(w.id) for w in widgets[:5])
+        self._log("selection", "dropped selection of %s; recent input: %s" % (names, self._input_recorder.events()[-20:]))
 
     def _handle_exception(self, error):
         """Contain an unhandled widget, timer, or handler error instead of exiting.
@@ -834,9 +1070,42 @@ class NeoV7App(App):
             pinned = ", ".join(str(x) for x in pinned if x)
         self._state["openrouter_provider"] = str(pinned or "")
         self._state["mode"] = canonical_mode(getattr(sess, "mode", None) or self._state.get("mode") or "coder")
-        self._state["thinking"] = str(cfg.get("default_thinking_level") or self._state.get("thinking") or "medium")
+        thinking = None
+        if hasattr(self._engine, "state"):
+            try:
+                engine_state = self._engine.state()
+            except Exception:
+                engine_state = None
+            if isinstance(engine_state, dict) and engine_state.get("thinking_effective"):
+                thinking = str(engine_state.get("thinking_effective"))
+                self._state["thinking_levels"] = list(engine_state.get("thinking_levels") or [])
+                self._state["thinking_reason"] = str(engine_state.get("thinking_reason") or "")
+        if thinking is None:
+            current = self._engine_current_model() or {}
+            thinking = str(current.get("thinking_effective") or cfg.get("default_thinking_level") or self._state.get("thinking") or "medium")
+        self._state["thinking"] = thinking
         self._state["cwd"] = str(getattr(sess, "cwd", None) or ".")
         self._state["session_id"] = str(getattr(sess, "session_id", None) or "")
+        name = ""
+        if hasattr(self._engine, "state"):
+            try:
+                name = str((self._engine.state() or {}).get("name") or "")
+            except Exception:
+                name = str(getattr(self._engine, "session_name", "") or "")
+        self._state["session_name"] = name
+        self._paint_header_identity()
+        if hasattr(self._engine, "session_cost_known"):
+            try:
+                self._state["session_cost_known"] = bool(self._engine.session_cost_known())
+            except Exception:
+                pass
+        elif hasattr(self._engine, "state"):
+            try:
+                engine_state = self._engine.state()
+            except Exception:
+                engine_state = None
+            if isinstance(engine_state, dict) and "session_cost_known" in engine_state:
+                self._state["session_cost_known"] = bool(engine_state.get("session_cost_known"))
 
     def _apply_settings(self):
         """Apply theme, rail visibility, density, and motion across all widgets."""
@@ -921,7 +1190,11 @@ class NeoV7App(App):
 
     def _fit_session_cost(self, row, free):
         """Show the session cost only when it fits whole; return the cells still free."""
+        known = bool(self._state.get("session_cost_known", True))
         for cost in self.query("#neo-session-cost"):
+            if not known:
+                cost.display = False
+                continue
             padding = cost.styles.padding
             need = cell_len(str(cost.render())) + padding.left + padding.right
             fits = need <= free
@@ -983,12 +1256,14 @@ class NeoV7App(App):
         credit_widget.display = False
 
     def _mode_label(self, mode_id):
-        """Return display label (plus badge when guarded) for a mode ID."""
+        """Return the display label for a mode ID, without the READ ONLY / PLAN ONLY badge.
+
+        The guard itself is unchanged. The mode picker still explains it in the Promise
+        column; the chip and the picker row just show the mode name.
+        """
         cid = canonical_mode(mode_id)
         for m in MODES:
             if m["id"] == cid:
-                if m.get("badge"):
-                    return "%s  %s" % (m["label"], m["badge"])
                 return m["label"]
         return cid.capitalize()
 
@@ -1001,9 +1276,15 @@ class NeoV7App(App):
             prov = str(self._state.get("provider") or "openrouter")
             btn.tooltip = "%s / %s" % (prov, self._state["model"])
         for btn in self.query("#neo-think-btn"):
-            btn.label = t("Think: %(level)s", level=self._state["thinking"]) + " " + GLYPHS["caret"]
+            btn.label = think_chip_label(self._state) + " " + GLYPHS["caret"]
+        known = bool(self._state.get("session_cost_known", True))
         for sc in self.query("#neo-session-cost"):
-            sc.update(t("Session: %(amount)s", amount="$%.4f" % float(self._state["cost_total"])))
+            if known:
+                sc.update(t("Session: %(amount)s", amount="$%.4f" % float(self._state["cost_total"])))
+                sc.display = True
+            else:
+                sc.update("")
+                sc.display = False
         for wf in self.query(WelcomeForge):
             wf.refresh_status(
                 cwd=self._state.get("cwd"),
@@ -1034,6 +1315,7 @@ class NeoV7App(App):
         """Update responsive rail and measured credit layout when terminal width changes."""
         self._sync_responsive()
         self._paint_credit()
+        self._paint_header_identity()
 
     def _on_follow_change(self, follow):
         """Show the Jump to latest pill exactly when the transcript stops following."""
@@ -1045,6 +1327,8 @@ class NeoV7App(App):
 
     def _stage(self):
         """Return the ``TranscriptScroll`` stage, or None before compose."""
+        if self._stage_widget is not None:
+            return self._stage_widget
         stages = list(self.query("#neo-stage"))
         return stages[0] if stages else None
 
@@ -1059,6 +1343,646 @@ class NeoV7App(App):
         stage = self._stage()
         if stage is not None:
             stage.resume_follow()
+
+    # ---- transcript window -------------------------------------------------
+    # A long conversation keeps one contiguous band of turns built around the
+    # reader and stands in for the rest with two spacers (see ``window.py``).
+    # Nothing here runs inside a scroll call: the stage's scroll watcher only
+    # asks for a slice, and a slice does one round of work after input is done.
+
+    # One slice gets at most this many threshold steps before it yields, so a
+    # keypress or a paint is never held up by a long band adjustment.
+    WINDOW_STEPS_PER_SLICE = 8
+
+    def _window_enabled(self):
+        """Return True when the band window should run: setting on and a usable buffer."""
+        if not self._settings.get("transcript_window", True):
+            return False
+        return self._window_buffer() > 0
+
+    def _window_buffer(self):
+        """Return the band size in transcript lines, or 0 when the setting is unusable."""
+        try:
+            return max(int(self._settings.get("transcript_buffer_lines") or 0), 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def _built_turns(self):
+        """Return every turn id that still has widgets, in transcript order.
+
+        A far-released turn keeps its id (its segments are still in the model) but has
+        no widgets, so it is not built and must not re-enter the band.
+        """
+        return sorted(
+            tid
+            for tid in self._turn_widgets.keys()
+            if tid not in self._released_turns
+        )
+
+    def _all_turns(self):
+        """Return every turn id the model still has, built or far-released."""
+        return sorted(self._turn_widgets.keys())
+
+    def _measure_turn(self, tid):
+        """Return the laid-out height of a turn, its margins included.
+
+        A hidden turn lays out at zero, so callers that need a released turn's
+        height read the recorded value from ``_turn_heights`` instead.
+        """
+        total = 0
+        for widget in self._turn_widgets.get(tid) or []:
+            if not widget.display:
+                continue
+            margin = widget.styles.margin
+            total += widget.outer_size.height + margin.top + margin.bottom
+        return total
+
+    def _set_turn_built(self, tid, built):
+        """Show or hide every widget of a turn. The widgets themselves are kept."""
+        for widget in self._turn_widgets.get(tid) or []:
+            widget.display = bool(built)
+
+    def _turn_is_protected(self, tid):
+        """Return True when releasing ``tid`` would lose state the reader is using.
+
+        The running turn, any turn while a selection is live, and a turn whose card
+        is still awaiting an answer are never released. A released card would take
+        its pending question off screen with it. Protection applies only while a run
+        is in flight: once the turn is finished, its content is ordinary transcript.
+        """
+        if self._selected_text:
+            return True
+        if self._state.get("running") and self._active_turn_id and tid == self._active_turn_id:
+            return True
+        for widget in self._turn_widgets.get(tid) or []:
+            if isinstance(widget, (QuestionCard, ModeSwitchCard)):
+                if any(not button.disabled for button in widget.query(Button)):
+                    return True
+        return False
+
+    def _turns_with_footer(self):
+        """Return the set of turn ids that have a recorded footer segment.
+
+        Built once per slice. ``_turn_is_settled`` is asked about every turn in the
+        band on every slice, so scanning the whole segment list per turn would make a
+        slice quadratic in conversation length.
+        """
+        turns = set()
+        for segment in self._segments:
+            if segment.get("kind") == "footer":
+                turns.add(int(segment.get("turn") or 0))
+        return turns
+
+    def _turn_is_settled(self, tid, footed=None):
+        """Return True when ``tid`` has finished and its reply is fully laid out.
+
+        A turn is only ever released after its footer exists and its prose has split
+        into block widgets. Releasing a turn mid-stream would record the height of a
+        half-written reply, and the spacer standing in for it would then be wrong for
+        the rest of the session, which is the one thing the scrollbar must never do.
+
+        ``footed`` is the result of ``_turns_with_footer`` when a caller already has it;
+        passing it keeps a whole-band check linear instead of quadratic.
+        """
+        if self._state.get("running") and self._active_turn_id and tid == self._active_turn_id:
+            return False
+        if footed is None:
+            footed = self._turns_with_footer()
+        if int(tid) not in footed:
+            return False
+        for widget in self._turn_widgets.get(tid) or []:
+            bodies = [widget] if isinstance(widget, ProseBlock) else []
+            if isinstance(widget, TurnPipe):
+                bodies.extend(widget.query(ProseBlock))
+            for body in bodies:
+                if not body.is_settled():
+                    return False
+        return True
+
+    def _fill_missing_heights(self, band, footed=None):
+        """Record heights for settled turns that have none yet.
+
+        A missing height means the turn has never been released, so nothing depends on
+        the value. Existing records are left alone: overwriting them from a layout that
+        is still settling (a block split in flight) is what would leave a spacer wrong.
+        """
+        if footed is None:
+            footed = self._turns_with_footer()
+        for tid in band:
+            if self._turn_heights.get(tid):
+                continue
+            if not self._turn_is_settled(tid, footed):
+                continue
+            height = self._measure_turn(tid)
+            if height > 0:
+                self._turn_heights[tid] = height
+
+    def _remeasure_turns(self, band, footed=None):
+        """Overwrite the recorded height of every settled, built turn in ``band``.
+
+        Used after a restore: a restored turn lays out at its real height, which can
+        differ from the height recorded before it was released (a resize, a reflow), and
+        that difference is exactly what the correction pass has to absorb.
+        """
+        if footed is None:
+            footed = self._turns_with_footer()
+        for tid in band:
+            if not self._turn_is_settled(tid, footed):
+                continue
+            height = self._measure_turn(tid)
+            if height > 0:
+                self._turn_heights[tid] = height
+
+    def _band_sums(self, turns, band):
+        """Return ``(above, below)``: recorded heights of released turns on each side."""
+        if not band:
+            return 0, 0
+        above = sum(self._turn_heights.get(tid, 0) for tid in turns if tid < band[0])
+        below = sum(self._turn_heights.get(tid, 0) for tid in turns if tid > band[-1])
+        return above, below
+
+    def _reset_window_state(self):
+        """Forget the band: a new session, a rewind, or a restored history starts whole."""
+        self._band = []
+        self._turn_heights = {}
+        self._released_turns = set()
+        self._window_slice_scheduled = False
+
+    def schedule_transcript_window(self):
+        """Ask for one window slice after the current input is handled."""
+        if self._window_slice_scheduled or not self._window_enabled():
+            return
+        self._window_slice_scheduled = True
+        self.call_after_refresh(self._run_window_slice)
+
+    def _run_window_slice(self):
+        """Run the scheduled slice and clear the pending flag first."""
+        self._window_slice_scheduled = False
+        self.sync_transcript_window()
+
+    def sync_transcript_window(self):
+        """Adjust the built band once: cover the viewport, then build or release by margin.
+
+        This is the only place the band changes. It is called from the stage's scroll
+        watcher (through ``schedule_transcript_window``), after a turn ends, and after
+        a restore, so a scroll step itself never pays for window work.
+        """
+        stage = self._stage()
+        if stage is None or not self._window_enabled():
+            return
+        if not self.is_running:
+            # A slice can be scheduled just as the app unmounts; the widgets are gone.
+            return
+        turns = self._all_turns()
+        if not turns:
+            return
+        built = self._built_turns()
+        if not self._band:
+            self._band = list(built or turns)
+        # Undo and new sessions drop turns; the band must stay contiguous over the
+        # turns that still exist and are still built.
+        self._band = [tid for tid in self._band if tid in built]
+        if not self._band:
+            self._band = list(built or turns)
+        footed = self._turns_with_footer()
+        self._fill_missing_heights(self._band, footed)
+        anchor = self._window_anchor(stage, turns)
+        changed = self._cover_viewport(stage, turns)
+        changed = self._band_thresholds(stage, turns, footed) or changed
+        above, below = self._band_sums(turns, self._band)
+        stage.set_band_rows(above, below)
+        self._window_syncs += 1
+        if changed:
+            # Heights can differ from the recorded ones on a restore (a resize, a
+            # reflow), so measure after the layout that this slice caused and put the
+            # same row back under the reader.
+            self.call_after_refresh(lambda: self._settle_window(stage, anchor))
+
+    def _window_anchor(self, stage, turns):
+        """Return ``(turn_id, delta)`` for the row at the top of the viewport, or None.
+
+        ``delta`` is how far into that turn the viewport starts. Rebuilding the band
+        changes how much content sits above the viewport, so the settle pass puts the
+        anchor's start back at ``scroll_y - delta`` to keep the reader's row still.
+        """
+        above, _below = self._band_sums(turns, self._band)
+        offsets = turn_offsets(self._band, self._turn_heights, above)
+        scroll_y = int(stage.scroll_y)
+        fallback = None
+        for tid in self._band:
+            start, end = offsets[tid]
+            if start <= scroll_y < end:
+                return tid, scroll_y - start
+            if start <= scroll_y:
+                fallback = (tid, scroll_y - start)
+        return fallback
+
+    def _cover_viewport(self, stage, turns):
+        """Restore turns until neither spacer overlaps the visible rows.
+
+        A spacer in view means the reader is looking at rows that stand in for real
+        turns. Restoring them is the only acceptable answer, and it must happen before
+        any threshold work, or a fast scroll would leave a blank band on screen.
+        """
+        changed = False
+        viewport = max(int(stage.size.height or 0), 1)
+        for _ in range(len(turns)):
+            above, below = self._band_sums(turns, self._band)
+            if int(stage.scroll_y) < above and self._band[0] > turns[0]:
+                self._restore_turn(self._band[0] - 1, at_top=True)
+                changed = True
+                continue
+            band_bottom = above + sum(self._turn_heights.get(tid, 0) for tid in self._band)
+            if int(stage.scroll_y) + viewport > band_bottom and self._band[-1] < turns[-1]:
+                self._restore_turn(self._band[-1] + 1, at_top=False)
+                changed = True
+                continue
+            break
+        return changed
+
+    def _band_thresholds(self, stage, turns, footed=None):
+        """Build toward the reader and release far behind, one turn per step.
+
+        The band settles between half a buffer and one and a half buffers of built
+        content on each side. Returns True when anything moved.
+        """
+        buffer_lines = self._window_buffer()
+        viewport = max(int(stage.size.height or 0), 1)
+        if footed is None:
+            footed = self._turns_with_footer()
+        changed = False
+        for _ in range(self.WINDOW_STEPS_PER_SLICE):
+            above, below = self._band_sums(turns, self._band)
+            offsets = turn_offsets(self._band, self._turn_heights, above)
+            built_above, built_below = built_margins(offsets, stage.scroll_y, viewport)
+            action = next_action(
+                built_above,
+                built_below,
+                buffer_lines,
+                release_above_height=self._turn_heights.get(self._band[0], 0),
+                release_below_height=self._turn_heights.get(self._band[-1], 0),
+                can_restore_above=self._band[0] > turns[0],
+                can_restore_below=self._band[-1] < turns[-1],
+                can_release_above=len(self._band) > 1
+                and self._turn_is_settled(self._band[0], footed)
+                and not self._turn_is_protected(self._band[0]),
+                can_release_below=len(self._band) > 1
+                and self._turn_is_settled(self._band[-1], footed)
+                and not self._turn_is_protected(self._band[-1]),
+            )
+            if action == "restore_above":
+                self._restore_turn(self._band[0] - 1, at_top=True)
+            elif action == "restore_below":
+                self._restore_turn(self._band[-1] + 1, at_top=False)
+            elif action == "release_above":
+                self._release_turn(self._band[0], at_top=True, margin=built_above)
+            elif action == "release_below":
+                self._release_turn(self._band[-1], at_top=False, margin=built_below)
+            else:
+                break
+            changed = True
+        return changed
+
+    def _restore_turn(self, tid, at_top):
+        """Show a released turn again and put it back at that end of the band."""
+        if tid in self._released_turns:
+            self._rebuild_turn(tid, at_top)
+        else:
+            self._set_turn_built(tid, True)
+        if at_top:
+            self._band.insert(0, tid)
+        else:
+            self._band.append(tid)
+
+    def _release_turn(self, tid, at_top, margin=0):
+        """Record a turn's height, then release it and drop it from that end of the band.
+
+        Two tiers, both driven by the same band. Near the reader a release only hides
+        the widgets, so a restore is a flag flip and nothing can replay the etch. Past
+        the far threshold (four buffers) the widgets are removed and the turn is
+        rebuilt from the model on the way back, which is what keeps memory flat on a
+        conversation with thousands of turns.
+        """
+        height = self._turn_heights.get(tid, 0) or self._measure_turn(tid)
+        if height <= 0:
+            # A zero-height turn cannot be stood in for; hiding it would only cost
+            # the reader a row without buying any memory back.
+            return
+        self._turn_heights[tid] = height
+        if margin > self._window_buffer() * 4:
+            self._drop_turn_widgets(tid)
+        else:
+            self._set_turn_built(tid, False)
+        if at_top:
+            self._band.pop(0)
+        else:
+            self._band.pop()
+
+    def _drop_turn_widgets(self, tid):
+        """Remove a turn's widgets outright and remember that it needs rebuilding."""
+        for widget in self._turn_widgets.get(tid) or []:
+            if widget.parent is not None:
+                widget.remove()
+        self._turn_widgets[tid] = []
+        self._released_turns.add(tid)
+
+    def _rebuild_turn(self, tid, at_top):
+        """Build a far-released turn from the model and mount it in transcript order.
+
+        The rebuilt widgets are settled: no typing reveal and no etch. Fold state comes
+        from each segment's ``expanded`` flag, so a lane the person had opened comes
+        back open.
+        """
+        stage = self._stage()
+        if stage is None:
+            return
+        built = self._widgets_for_turn(tid)
+        self._turn_widgets[tid] = []
+        self._released_turns.discard(tid)
+        anchor = self._mount_anchor(stage, tid, at_top)
+        for widget in built:
+            # A turn that was released near the reader still has its widgets, and those
+            # were hidden rather than removed. A rebuilt turn always comes back shown.
+            widget.display = True
+            if anchor is not None:
+                stage.mount(widget, before=anchor)
+            else:
+                stage.mount_entry(widget)
+            self._turn_widgets[tid].append(widget)
+
+    def _mount_anchor(self, stage, tid, at_top):
+        """Return the widget a rebuilt turn should mount before, or None to append.
+
+        The stage keeps its children in transcript order with the two band spacers
+        around the band. A turn restored at the top mounts before its next neighbour
+        so it lands above the band; a turn restored at the bottom mounts before the
+        lower spacer so it lands at the tail.
+        """
+        if at_top:
+            later = [other for other in self._band if other > tid]
+            if later:
+                widgets = self._turn_widgets.get(min(later)) or []
+                if widgets:
+                    return widgets[0]
+        if stage.band_below.parent is stage:
+            return stage.band_below
+        return None
+
+    def _widgets_for_turn(self, turn_id):
+        """Build the stage widgets for ``turn_id`` from the model.
+
+        Used by the far tier of the window, where a released turn's widgets are gone
+        and the turn has to come back from ``self._segments``. Rebuilt widgets are
+        settled: no typing reveal and no etch. Fold state comes from each segment's
+        ``expanded`` flag, so a lane or diff the person had opened comes back open.
+
+        The order matches a live turn: a user card first, then one ``TurnPipe`` holding
+        the tools, lanes, cards, and prose, closed with the recorded footer.
+        """
+        tid = int(turn_id or 0)
+        pal = self._settings["palette"]
+        den = self._settings["density"]
+        mot = self._settings["motion"]
+        widgets = []
+        pipe = None
+        groups = {}
+        lanes = {}
+        footer = None
+        chips = None
+        chips_id = None
+        # Split replies are several prose segments that share one ``run``, so only the
+        # first of them builds a block. This remembers the run just built.
+        prose_run_built = None
+
+        def ensure_pipe():
+            """Return this turn's pipe, creating it on first use."""
+            nonlocal pipe
+            if pipe is None:
+                pipe = TurnPipe(turn_id=tid, palette_name=pal)
+                widgets.append(pipe)
+            return pipe
+
+        for segment in self._segments:
+            if int(segment.get("turn") or 0) != tid:
+                continue
+            kind = segment.get("kind")
+            data = segment.get("data") or {}
+            if kind == "user":
+                user = UserMessage(
+                    data.get("text") or "",
+                    turn_id=tid,
+                    stamp=data.get("stamp") or "",
+                    allow_undo=not str(data.get("text") or "").startswith("Selected:"),
+                )
+                user.segment_id = segment["id"]
+                widgets.append(user)
+            elif kind == "thought":
+                block = ThoughtBlock(
+                    role=data.get("role") or "strategist",
+                    hop=int(data.get("hop") or 0),
+                    palette_name=pal,
+                    turn_id=tid,
+                )
+                block.segment_id = segment["id"]
+                block.append_delta(str(data.get("text") or ""))
+                host = lanes.get(data.get("agent_id"))
+                if host is not None:
+                    host.mount_child(block)
+                else:
+                    ensure_pipe().mount_block(block)
+                if segment.get("expanded"):
+                    block._collapsed = False
+            elif kind == "prose":
+                # A split reply is several prose segments sharing one ``run``. Only the
+                # first one builds a block; the rest are that block's Markdown pieces,
+                # which ``restore_finished`` renders from the run text.
+                run = str(data.get("run") or data.get("text") or "")
+                if run and run == prose_run_built:
+                    continue
+                body = ProseBlock(turn_id=tid)
+                body.segment_id = segment["id"]
+                body.restore_finished(run)
+                ensure_pipe().mount_block(body)
+                prose_run_built = run
+            elif kind == "tool":
+                row = ToolRow(
+                    data.get("id") or data.get("name") or "tool",
+                    data.get("name") or "tool",
+                    data.get("detail") or "",
+                    palette_name=pal,
+                    motion=mot,
+                )
+                row.segment_id = segment["id"]
+                row.finish(data.get("summary") or "", ok=bool(data.get("ok", True)))
+                if data.get("spill"):
+                    row.attach_spill(data.get("spill"))
+                ensure_pipe().mount_block(row)
+            elif kind == "group":
+                group = DelegationGroup(data.get("id"), label=data.get("label") or "", palette_name=pal, turn_id=tid)
+                group.segment_id = segment["id"]
+                groups[data.get("id")] = group
+                ensure_pipe().mount_block(group)
+            elif kind == "lane":
+                lane = LaneCard(
+                    data.get("id"),
+                    data.get("role"),
+                    data.get("label"),
+                    palette_name=pal,
+                    density=den,
+                    motion=mot,
+                    turn_id=tid,
+                )
+                lane.segment_id = segment["id"]
+                lanes[data.get("id")] = lane
+                parent = lanes.get(data.get("parent"))
+                group = groups.get(data.get("group"))
+                if parent is not None:
+                    parent.mount_child(lane)
+                elif group is not None:
+                    group.add_lane(lane)
+                else:
+                    ensure_pipe().mount_block(lane)
+                for step in data.get("steps") or []:
+                    lane.add_step(step)
+            elif kind == "lane_text":
+                lane = lanes.get(data.get("agent_id"))
+                if lane is not None:
+                    lane.append_text(data.get("text") or "")
+            elif kind == "code":
+                card = CodeBlockCard(data.get("lang") or "text", data.get("text") or "", turn_id=tid)
+                card.segment_id = segment["id"]
+                ensure_pipe().mount_block(card)
+            elif kind == "diff":
+                card = DiffCard(
+                    data.get("path"),
+                    data.get("added") or 0,
+                    data.get("removed") or 0,
+                    list(data.get("lines") or []),
+                    palette_name=pal,
+                    turn_id=tid,
+                )
+                card.segment_id = segment["id"]
+                if segment.get("expanded"):
+                    card._expanded = True
+                ensure_pipe().mount_block(card)
+            elif kind == "notice":
+                notice = NoticeLine(data.get("text") or "")
+                notice.segment_id = segment["id"]
+                ensure_pipe().mount_block(notice)
+            elif kind == "artifact":
+                card = ArtifactCard(data.get("title"), data.get("content"), turn_id=tid)
+                card.segment_id = segment["id"]
+                ensure_pipe().mount_block(card)
+            elif kind == "plan":
+                card = PlanCard(data.get("path"), data.get("markdown"), palette_name=pal, turn_id=tid)
+                card.segment_id = segment["id"]
+                ensure_pipe().mount_block(card)
+            elif kind == "steer":
+                card = SteerCard(data.get("text") or "", turn_id=tid)
+                card.segment_id = segment["id"]
+                ensure_pipe().mount_block(card)
+            elif kind == "question":
+                options = data.get("choices") or data.get("options") or []
+                card = QuestionCard(
+                    data.get("prompt"),
+                    options,
+                    lambda ans, rid=data.get("request_id"): self._on_question_answered(ans, rid),
+                    turn_id=tid,
+                    answer_with_id=(data.get("kind") == "plan_approval"),
+                )
+                card.segment_id = segment["id"]
+                ensure_pipe().mount_block(card)
+            elif kind == "mode_switch":
+                choices = data.get("choices") or []
+                switch_label = t("Switch")
+                stay_label = t("Stay")
+                if len(choices) >= 2:
+                    switch_label = str(choices[0].get("label") or switch_label)
+                    stay_label = str(choices[1].get("label") or stay_label)
+                card = ModeSwitchCard(
+                    data.get("prompt"),
+                    switch_label,
+                    stay_label,
+                    lambda ans, rid=data.get("request_id"): self._on_question_answered(ans, rid),
+                    turn_id=tid,
+                )
+                card.segment_id = segment["id"]
+                ensure_pipe().mount_block(card)
+            elif kind == "footer":
+                footer = data
+            elif kind == "next_steps":
+                chips = data.get("steps") or []
+                chips_id = segment["id"]
+        if pipe is not None:
+            for lane in lanes.values():
+                if not lane.closed and (lane.summary or footer is not None):
+                    recorded = None
+                    for segment in self._segments:
+                        if segment.get("kind") == "lane" and (segment.get("data") or {}).get("id") == lane.lane_id:
+                            recorded = segment
+                            break
+                    data = (recorded or {}).get("data") or {}
+                    lane.finish_lane(
+                        summary=data.get("summary") or "done",
+                        duration=data.get("duration"),
+                        actions=data.get("actions"),
+                        ok=bool(data.get("ok", True)),
+                    )
+                    if recorded is not None and recorded.get("expanded"):
+                        lane.set_folded(False)
+            for group in groups.values():
+                group.finish_group()
+            if isinstance(footer, dict):
+                tail = TurnFooter(
+                    status=footer.get("status") or "Done",
+                    duration=int(footer.get("duration") or 0),
+                    turn_cost=float(footer.get("turn_cost") or 0.0),
+                    session_cost=float(footer.get("session_cost") or 0.0),
+                    trace_id=footer.get("trace_id") or "",
+                    ok=bool(footer.get("ok", True)),
+                    palette_name=pal,
+                    turn_id=tid,
+                    allow_fork=self._engine is not None and hasattr(self._engine, "fork"),
+                    turn_cost_known=bool(footer.get("turn_cost_known", True)),
+                    session_cost_known=bool(footer.get("session_cost_known", True)),
+                )
+                pipe.close_turn(footer.get("status") or "Done", ok=bool(footer.get("ok", True)), footer=tail)
+            else:
+                pipe.close_turn("Done", ok=True)
+        if chips:
+            row = NextStepChips(chips, self._pick_next_step, turn_id=tid)
+            if chips_id:
+                row.segment_id = chips_id
+            widgets.append(row)
+        return widgets
+
+    def _settle_window(self, stage, anchor):
+        """Measure the band after a slice, restate the spacers, and keep the reader's row.
+
+        A restored turn lays out at its real height, which can differ from the height
+        recorded before it was released (a resize, or a translation reflow). The
+        spacers are restated from the measured heights, and the scroll position is
+        moved by exactly the difference so the row under the reader does not jump.
+        """
+        turns = self._all_turns()
+        if not turns:
+            return
+        self._band = [tid for tid in self._band if tid in self._turn_widgets]
+        if not self._band:
+            self._band = list(self._built_turns() or turns)
+        self._remeasure_turns(self._band)
+        above, below = self._band_sums(turns, self._band)
+        stage.set_band_rows(above, below)
+        if anchor is None:
+            return
+        anchor_tid, delta = anchor
+        if anchor_tid not in self._band:
+            return
+        offsets = turn_offsets(self._band, self._turn_heights, above)
+        start, _end = offsets[anchor_tid]
+        target = max(start + delta, 0)
+        if round(stage.scroll_y) != round(target):
+            stage.scroll_to(y=target, animate=False)
 
     def _ensure_live_row(self):
         """Return the running turn's ``TurnLiveRow``, mounting it as the pipe's live row if needed.
@@ -1163,6 +2087,27 @@ class NeoV7App(App):
         accents = accent_roles(self._settings["palette"])
         return (accents["brass"], accents["ember_deep"], accents["brass_deep"])
 
+    def register_animated(self, widget):
+        """Track ``widget`` for the shared animation clock and resume that clock."""
+        self._animated.add(widget)
+        timer = self._anim_timer
+        if timer is not None:
+            timer.resume()
+
+    def unregister_animated(self, widget):
+        """Stop tracking ``widget`` and pause the clock when nothing still moves."""
+        self._animated.discard(widget)
+        self._pause_animation_clock_if_idle()
+
+    def _pause_animation_clock_if_idle(self):
+        """Pause the animation interval when no registered widget needs a frame."""
+        timer = self._anim_timer
+        if timer is None:
+            return
+        if self._animated:
+            return
+        timer.pause()
+
     def _tick_animations(self):
         """One shared clock for the transcript's ambient motion (``BORDER_FPS``).
 
@@ -1170,23 +2115,22 @@ class NeoV7App(App):
         lanes, running tool rows, the rail TEAM list). Only widgets inside the stage's
         viewport repaint, and nothing repaints when nothing moves.
         """
-        stages = list(self.query("#neo-stage"))
-        if not stages:
+        stage = self._stage()
+        if stage is None:
             return
-        window = stages[0].content_region
+        window = stage.content_region
         self._advance_user_border(window)
         if self._settings.get("motion") == "off":
             return
-        for lane in self.query(LaneCard):
-            if not lane.closed and lane.region.overlaps(window):
-                lane.paint_head()
-        for row in self.query(ToolRow):
-            if row.running() and row.region.overlaps(window):
-                row.refresh_spinner()
+        for widget in list(self._animated):
+            if isinstance(widget, LaneCard) and not widget.closed and widget.region.overlaps(window):
+                widget.paint_head()
+            elif isinstance(widget, ToolRow) and widget.running() and widget.region.overlaps(window):
+                widget.refresh_spinner()
         if any(not member["done"] for member in self._state["team"]):
-            for rail in self.query(NeoRail):
-                if rail.display:
-                    rail.paint_team(self._state, self._settings["palette"], self._settings["motion"])
+            rail = self._rail
+            if rail is not None and rail.display:
+                rail.paint_team(self._state, self._settings["palette"], self._settings["motion"])
 
     def _advance_user_border(self, window):
         """Step the border phase and repaint only the user cards inside ``window``."""
@@ -1194,12 +2138,13 @@ class NeoV7App(App):
         if loop is None:
             if self.user_border_phase:
                 self.user_border_phase = 0.0
-                for card in self.query(UserMessage):
-                    card.refresh()
+                for card in list(self._animated):
+                    if isinstance(card, UserMessage):
+                        card.refresh()
             return
         self.user_border_phase = (self.user_border_phase + 1.0 / (loop * self.BORDER_FPS)) % 1.0
-        for card in self.query(UserMessage):
-            if card.region.overlaps(window):
+        for card in list(self._animated):
+            if isinstance(card, UserMessage) and card.region.overlaps(window):
                 card.refresh()
 
     def _prose_pending(self):
@@ -1247,6 +2192,181 @@ class NeoV7App(App):
             empty.remove()
         for stage in self.query("#neo-stage"):
             stage.set_tail_pad(True)
+
+    def _reset_transcript_model(self):
+        """Drop every recorded segment and the maps that point at the live ones."""
+        self._segments = []
+        self._segment_seq = [0]
+        self._clear_live_segment_maps()
+
+    def _clear_live_segment_maps(self):
+        """Forget which segments the current turn is still writing into."""
+        self._active_prose_id = None
+        self._active_thought_id = None
+        self._lane_thought_ids = {}
+        self._lane_text_ids = {}
+        self._code_segment_ids = {}
+        self._diff_segment_ids = {}
+        self._tool_segment_ids = {}
+        self._lane_segment_ids = {}
+        self._group_segment_ids = {}
+        self._steer_segment_id = None
+
+    def _record_segment(self, kind, data=None, turn=None, expanded=True):
+        """Append one segment for a widget this event just mounted, and return it."""
+        tid = self._active_turn_id if turn is None else turn
+        return append_segment(self._segments, self._segment_seq, tid or 0, kind, data=data, expanded=expanded)
+
+    def _spill_payload(self, ev):
+        """Return the spill fields stored on a lane step or tool row."""
+        return {
+            "line_count": ev.get("line_count") or 0,
+            "path": str(ev.get("path") or ""),
+            "artifact_id": str(ev.get("artifact_id") or ""),
+        }
+
+    def _spill_tool_name(self, ev):
+        """Return the tool name used to match an older spill that has no call id."""
+        name = str(ev.get("toolName") or "").strip()
+        if name:
+            return name
+        source = str(ev.get("source") or "").strip()
+        if source and "/" not in source and "\\" not in source:
+            return source
+        summary = str(ev.get("summary") or "")
+        if " output (" in summary:
+            return summary.split(" output (")[0].strip()
+        if summary.startswith("raw file "):
+            return "read_slice"
+        return ""
+
+    def _persist_lane_steps(self, lane):
+        """Rewrite the lane segment from the live step records, including spills."""
+        recorded = segment_by_id(
+            self._segments,
+            self._lane_segment_ids.get(getattr(lane, "lane_id", None)) or getattr(lane, "segment_id", None),
+        )
+        if recorded is None:
+            return
+        stored = []
+        for step in getattr(lane, "_steps", []) or []:
+            item = {
+                "text": str(step.get("text") or ""),
+                "toolCallId": str(step.get("toolCallId") or ""),
+                "toolName": str(step.get("toolName") or ""),
+            }
+            if step.get("spill"):
+                item["spill"] = dict(step.get("spill") or {})
+            stored.append(item)
+        recorded["data"]["steps"] = stored
+
+    def _attach_observation_spill(self, ev):
+        """Hang a spilled observation on the command that produced it.
+
+        A specialist spill updates that lane's matching step. A hop-0 spill
+        updates the matching ``ToolRow``. An older event with no agent id
+        attaches to the latest step whose text starts with the tool name.
+        Observation spills never become path cards.
+        """
+        spill = self._spill_payload(ev)
+        agent_id = str(ev.get("agent_id") or "")
+        tool_call_id = str(ev.get("toolCallId") or "")
+        tool_name = self._spill_tool_name(ev)
+
+        lane = self._active_lanes.get(agent_id) if agent_id else None
+        if lane is None and not agent_id:
+            lane = self._lane_for_legacy_spill(tool_name)
+        if lane is not None:
+            step = lane.attach_spill(spill, tool_call_id=tool_call_id, tool_name=tool_name)
+            if step is not None:
+                self._persist_lane_steps(lane)
+                self._scroll_bottom()
+            return
+
+        # A named specialist with no open lane should not land on a hop-0 row.
+        if agent_id and agent_id != "strategist_hop0":
+            return
+
+        row = self._tool_row_for_spill(tool_call_id, tool_name)
+        if row is None:
+            return
+        row.attach_spill(spill)
+        recorded = segment_by_id(
+            self._segments,
+            self._tool_segment_ids.get(row.tool_id) or getattr(row, "segment_id", None),
+        )
+        if recorded is not None:
+            recorded["data"]["spill"] = spill
+        self._scroll_bottom()
+
+    def _lane_for_legacy_spill(self, tool_name):
+        """Return the open lane whose latest matching step starts with ``tool_name``."""
+        prefix = str(tool_name or "").strip()
+        chosen = None
+        for lane in self._active_lanes.values():
+            steps = getattr(lane, "_steps", []) or []
+            if not prefix:
+                if steps:
+                    chosen = lane
+                continue
+            for step in reversed(steps):
+                text = str(step.get("text") or "")
+                if text == prefix or text.startswith(prefix + " ") or text.startswith("FAIL " + prefix):
+                    chosen = lane
+                    break
+        return chosen
+
+    def _tool_row_for_spill(self, tool_call_id, tool_name):
+        """Return the hop-0 tool row that should own this spill."""
+        wanted_id = str(tool_call_id or "")
+        if wanted_id:
+            row = self._active_tools.get(wanted_id)
+            if row is not None:
+                return row
+            for candidate in self.query(ToolRow):
+                if str(getattr(candidate, "tool_id", "") or "") == wanted_id:
+                    return candidate
+        prefix = str(tool_name or "").strip()
+        matched = None
+        for candidate in self.query(ToolRow):
+            name = str(getattr(candidate, "_name", "") or "")
+            if not prefix or name == prefix:
+                matched = candidate
+        return matched
+
+    def _bind_segment(self, widget, segment):
+        """Remember which model segment a mounted widget is drawing."""
+        if widget is not None and segment is not None:
+            widget.segment_id = segment["id"]
+        return widget
+
+    def note_segment_expanded(self, segment_id, expanded):
+        """Record a fold or expand so a later rebuild can restore it."""
+        set_segment_expanded(self._segments, segment_id, expanded)
+        if expanded:
+            self.split_finished_thought(segment_id)
+
+    def split_finished_prose(self, segment_id, text=None):
+        """Split a finished reply into one model segment per Markdown block."""
+        segment = segment_by_id(self._segments, segment_id)
+        if segment is None:
+            return
+        if text is not None:
+            segment["data"]["text"] = str(text)
+        replace_segment_with_blocks(self._segments, segment_id, "prose")
+
+    def split_finished_thought(self, segment_id):
+        """Split a thought into one model segment per Markdown block."""
+        replace_segment_with_blocks(self._segments, segment_id, "thought")
+
+    def _split_open_thoughts(self):
+        """Split every thought segment that is still one run of source text."""
+        for segment in list(self._segments):
+            if segment.get("kind") != "thought":
+                continue
+            if segment.get("data", {}).get("run"):
+                continue
+            self.split_finished_thought(segment["id"])
 
     def _mount_to_stage(self, widget, turn_id=None):
         """Mount ``widget`` into ``#neo-stage`` and track it under its turn (for Undo) if ``turn_id`` is set."""
@@ -1362,6 +2482,8 @@ class NeoV7App(App):
         self._turn_widgets = {}
         self._turn_prompts = {}
         self._turn_replies = {}
+        self._reset_window_state()
+        self._reset_transcript_model()
         self.query_one("#neo-stage", TranscriptScroll).clear_entries()
         self._mount_welcome()
         self._sync_chips()
@@ -1406,20 +2528,34 @@ class NeoV7App(App):
         if text.lower() == "/harness" and self._engine is not None and hasattr(self._engine, "switch_harness"):
             self.open_harness_modal()
             return
+        if text.lower() == "/self":
+            from hotfix_coder.neo_v7.kit import format_self_report
+
+            self._mount_to_stage(NoticeLine(format_self_report(self._engine)))
+            return
+        if text.lower() == "/customize":
+            self.open_settings_modal(initial_tab="tab-customize")
+            return
 
         if text.startswith("/") and self._engine is not None and hasattr(self._engine, "handle_slash"):
             try:
                 res = self._engine.handle_slash(text)
-                # ``SessionEngine.handle_slash`` returns ``{"output": str, "quit": bool}``.
-                msg = res.get("output") if isinstance(res, dict) else str(res or "")
-                if msg:
-                    self._mount_to_stage(NoticeLine(msg))
-                self._refresh_from_engine()
-                self._sync_chips()
-                self._sync_rail()
+                # ``None`` means this is not a built-in: skill commands such as
+                # ``/review`` must fall through to the Strategist, as classic does.
+                if res is not None:
+                    msg = res.get("output") if isinstance(res, dict) else str(res or "")
+                    if msg:
+                        self._mount_to_stage(NoticeLine(msg))
+                    if isinstance(res, dict) and res.get("quit"):
+                        self.exit()
+                        return
+                    self._refresh_from_engine()
+                    self._sync_chips()
+                    self._sync_rail()
+                    return
             except Exception as exc:
                 self._mount_to_stage(NoticeLine(t("Slash error: %(detail)s", detail=exc)))
-            return
+                return
 
         if self._engine is None:
             self._begin_fixture_turn(text)
@@ -1457,6 +2593,8 @@ class NeoV7App(App):
         ``SteerCard`` in the running turn (via the bridge), which then tracks delivery
         and the strategist's side reply.
         """
+        # A new message while a mode offer is open counts as staying.
+        self._stay_on_mode_switch()
         result = self._engine.submit(text)
         if isinstance(result, dict):
             if result.get("queued"):
@@ -1527,12 +2665,18 @@ class NeoV7App(App):
         self._clear_live_row()
         self._set_running(False)
         self._clear_next_steps()
-        for gone in [t for t in list(self._turn_widgets) if t >= tid]:
+        # Which turns disappear is decided by the model, not by walking widgets.
+        gone_turns = turns_at_or_after(self._segments, tid)
+        self._segments = drop_turns_from(self._segments, tid)
+        for gone in gone_turns:
             for widget in self._turn_widgets.pop(gone, []):
                 widget.remove()
             self._turn_prompts.pop(gone, None)
             self._turn_replies.pop(gone, None)
+        self._clear_live_segment_maps()
         self._turn_counter = tid - 1
+        # Undo removes turns outright, so the band starts whole again over what is left.
+        self._reset_window_state()
         self._state["turns"] = self._turn_counter
         del self._state["cost_history"][self._turn_counter:]
         self._state["cost_total"] = sum(self._state["cost_history"])
@@ -1637,10 +2781,17 @@ class NeoV7App(App):
             self._turn_replies[tid] = ""
             self._turn_prompts[tid] = str(ev.get("text") or "")
             self._state["team"] = []
-            self._mount_to_stage(
-                UserMessage(ev.get("text") or "", turn_id=tid, stamp=ev.get("stamp") or "", allow_undo=True),
-                turn_id=tid,
+            self._clear_live_segment_maps()
+            user = UserMessage(ev.get("text") or "", turn_id=tid, stamp=ev.get("stamp") or "", allow_undo=True)
+            self._bind_segment(
+                user,
+                self._record_segment(
+                    "user",
+                    {"text": str(ev.get("text") or ""), "stamp": user._stamp},
+                    turn=tid,
+                ),
             )
+            self._mount_to_stage(user, turn_id=tid)
             self._set_running(True)
             self._ensure_live_row()
             self._show_thinking_pulse()
@@ -1661,15 +2812,32 @@ class NeoV7App(App):
                 if hop == 0:
                     if self._active_thought is None:
                         self._active_thought = ThoughtBlock(role="strategist", hop=0, palette_name=pal, turn_id=tid)
+                        thought = self._record_segment(
+                            "thought",
+                            {"text": "", "role": "strategist", "hop": 0, "agent_id": aid},
+                            turn=tid,
+                            expanded=False,
+                        )
+                        self._active_thought_id = thought["id"]
+                        self._bind_segment(self._active_thought, thought)
                         self._mount_to_turn(self._active_thought, turn_id=tid)
                         self._thought_queues[("hop0", 0)] = RevealQueue(self._active_thought.append_delta, app=self)
                     q = self._thought_queues.get(("hop0", 0))
                     if q is not None:
                         q.feed(chunk)
+                    extend_segment_text(self._segments, self._active_thought_id, chunk)
                 else:
                     tb = self._lane_thoughts.get(aid)
                     if tb is None:
                         tb = ThoughtBlock(role=role, hop=hop, palette_name=pal, turn_id=tid)
+                        thought = self._record_segment(
+                            "thought",
+                            {"text": "", "role": role, "hop": hop, "agent_id": aid},
+                            turn=tid,
+                            expanded=False,
+                        )
+                        self._lane_thought_ids[aid] = thought["id"]
+                        self._bind_segment(tb, thought)
                         self._lane_thoughts[aid] = tb
                         self._thought_queues[("lane", aid)] = RevealQueue(tb.append_delta, app=self)
                         lane = self._active_lanes.get(aid)
@@ -1680,6 +2848,7 @@ class NeoV7App(App):
                     q = self._thought_queues.get(("lane", aid))
                     if q is not None:
                         q.feed(chunk)
+                    extend_segment_text(self._segments, self._lane_thought_ids.get(aid), chunk)
                 self._scroll_bottom()
             return
 
@@ -1695,7 +2864,10 @@ class NeoV7App(App):
                 if q is None:
                     q = RevealQueue(lane.append_text, app=self)
                     self._thought_queues[("lane_text", aid)] = q
+                    text_seg = self._record_segment("lane_text", {"text": "", "agent_id": aid}, turn=tid)
+                    self._lane_text_ids[aid] = text_seg["id"]
                 q.feed(chunk)
+                extend_segment_text(self._segments, self._lane_text_ids.get(aid), chunk)
                 self._scroll_bottom()
             return
 
@@ -1705,6 +2877,9 @@ class NeoV7App(App):
             parallel = str(ev.get("concurrency") or "") in ("parallel", "worktree_parallel")
             if parallel and int(ev.get("count") or 0) > 1:
                 group = DelegationGroup(ev["id"], palette_name=pal, turn_id=tid)
+                recorded = self._record_segment("group", {"id": ev["id"], "count": ev.get("count")}, turn=tid)
+                self._group_segment_ids[ev["id"]] = recorded["id"]
+                self._bind_segment(group, recorded)
                 self._active_groups[ev["id"]] = group
                 self._open_group_id = ev["id"]
                 self._mount_to_turn(group, turn_id=tid)
@@ -1721,27 +2896,51 @@ class NeoV7App(App):
         if kind == "tool_start":
             self._active_thought = None
             row = ToolRow(ev["id"], ev["name"], ev.get("detail") or "", palette_name=pal, motion=self._settings["motion"])
+            recorded = self._record_segment(
+                "tool",
+                {"id": ev["id"], "name": ev["name"], "detail": ev.get("detail") or "", "summary": "", "ok": True},
+                turn=tid,
+            )
+            self._tool_segment_ids[ev["id"]] = recorded["id"]
+            self._bind_segment(row, recorded)
             self._active_tools[ev["id"]] = row
             self._mount_to_turn(row, turn_id=tid)
         elif kind == "tool_end":
             row = self._active_tools.pop(ev.get("id"), None)
             if row is not None:
                 row.finish(ev.get("summary") or "", ok=True)
+            recorded = segment_by_id(self._segments, self._tool_segment_ids.get(ev.get("id")))
+            if recorded is not None:
+                recorded["data"]["summary"] = str(ev.get("summary") or "")
+                recorded["data"]["ok"] = True
         elif kind == "tool_error":
-            self._mount_to_turn(
-                ToolRow(
-                    ev.get("name") or "tool",
-                    ev.get("name") or "tool",
-                    ev.get("error") or "failed",
-                    palette_name=pal,
-                    motion=self._settings["motion"],
-                ),
-                turn_id=tid,
+            row = ToolRow(
+                ev.get("name") or "tool",
+                ev.get("name") or "tool",
+                ev.get("error") or "failed",
+                palette_name=pal,
+                motion=self._settings["motion"],
             )
-            for row in list(self._active_tools.values())[-1:]:
-                row.finish(ev.get("error") or "failed", ok=False)
+            recorded = self._record_segment(
+                "tool",
+                {
+                    "id": ev.get("name") or "tool",
+                    "name": ev.get("name") or "tool",
+                    "detail": ev.get("error") or "failed",
+                    "summary": ev.get("error") or "failed",
+                    "ok": False,
+                },
+                turn=tid,
+            )
+            self._bind_segment(row, recorded)
+            self._mount_to_turn(row, turn_id=tid)
+            for open_row in list(self._active_tools.values())[-1:]:
+                open_row.finish(ev.get("error") or "failed", ok=False)
         elif kind == "parallel_open":
             group = DelegationGroup(ev["group"], label=ev.get("label") or "", palette_name=pal, turn_id=tid)
+            recorded = self._record_segment("group", {"id": ev["group"], "label": ev.get("label") or ""}, turn=tid)
+            self._group_segment_ids[ev["group"]] = recorded["id"]
+            self._bind_segment(group, recorded)
             self._active_groups[ev["group"]] = group
             self._open_group_id = ev["group"]
             self._mount_to_turn(group, turn_id=tid)
@@ -1761,6 +2960,14 @@ class NeoV7App(App):
                 turn_id=tid,
             )
             self._active_lanes[ev["id"]] = lane
+            recorded = self._record_segment(
+                "lane",
+                {"id": ev["id"], "role": ev["role"], "label": ev["label"], "steps": [], "summary": ""},
+                turn=tid,
+                expanded=den == "expanded",
+            )
+            self._lane_segment_ids[ev["id"]] = recorded["id"]
+            self._bind_segment(lane, recorded)
             # A lane nests inside its parent lane, else inside its (or the open) group,
             # else directly in the strategist pipe. Each container is a PipeFrame, so
             # the gutter columns line up by construction at every depth.
@@ -1778,10 +2985,22 @@ class NeoV7App(App):
         elif kind == "lane_step":
             lane = self._active_lanes.get(ev["id"])
             if lane is not None:
-                lane.add_step(ev["text"])
+                step = {
+                    "text": str(ev.get("text") or ""),
+                    "toolCallId": str(ev.get("toolCallId") or ""),
+                    "toolName": str(ev.get("toolName") or ""),
+                }
+                lane.add_step(step)
+                recorded = segment_by_id(self._segments, self._lane_segment_ids.get(ev["id"]))
+                if recorded is not None:
+                    recorded["data"].setdefault("steps", []).append(step)
                 self._scroll_bottom()
         elif kind == "lane_close":
             lane = self._active_lanes.get(ev["id"])
+            recorded = segment_by_id(self._segments, self._lane_segment_ids.get(ev["id"]))
+            if recorded is not None:
+                recorded["data"]["summary"] = str(ev.get("summary") or "")
+                recorded["data"]["ok"] = bool(ev.get("ok", True))
             if lane is not None:
                 q = self._thought_queues.pop(("lane_text", ev["id"]), None)
                 if q is not None:
@@ -1816,10 +3035,14 @@ class NeoV7App(App):
             chunk = ev.get("delta") or ev.get("text") or ""
             if self._active_prose is None:
                 self._active_prose = ProseBlock(turn_id=tid)
+                recorded = self._record_segment("prose", {"text": ""}, turn=tid)
+                self._active_prose_id = recorded["id"]
+                self._bind_segment(self._active_prose, recorded)
                 self._mount_to_turn(self._active_prose, turn_id=tid)
                 self._prose_queue = self._new_prose_queue(self._active_prose)
             if self._prose_queue is not None:
                 self._prose_queue.feed(chunk)
+            extend_segment_text(self._segments, self._active_prose_id, chunk)
             self._turn_replies[tid] = self._turn_replies.get(tid, "") + chunk
             self._scroll_bottom()
         elif kind == "prose_end":
@@ -1829,17 +3052,23 @@ class NeoV7App(App):
             if self._active_prose is not None:
                 self._active_prose.finish()
                 self._active_prose = None
+            self._active_prose_id = None
         elif kind == "code_open":
             if self._active_prose is not None:
                 self._active_prose.finish()
                 self._active_prose = None
+            self._active_prose_id = None
             card = CodeBlockCard(ev["lang"], "", turn_id=tid)
+            recorded = self._record_segment("code", {"id": ev["id"], "lang": ev["lang"], "text": ""}, turn=tid)
+            self._code_segment_ids[ev["id"]] = recorded["id"]
+            self._bind_segment(card, recorded)
             self._active_codes[ev["id"]] = card
             self._mount_to_turn(card, turn_id=tid)
         elif kind == "code_delta":
             card = self._active_codes.get(ev["id"])
             if card is not None:
                 card.append_delta(ev["delta"])
+                extend_segment_text(self._segments, self._code_segment_ids.get(ev["id"]), ev.get("delta"))
                 self._scroll_bottom()
         elif kind == "code_end":
             card = self._active_codes.get(ev["id"])
@@ -1849,6 +3078,14 @@ class NeoV7App(App):
             diff_item = {"path": ev["path"], "added": ev["added"], "removed": ev["removed"], "hunks": []}
             self._turn_diffs.append(diff_item)
             card = DiffCard(ev["path"], ev["added"], ev["removed"], [], palette_name=pal, turn_id=tid)
+            recorded = self._record_segment(
+                "diff",
+                {"id": ev["id"], "path": ev["path"], "added": ev["added"], "removed": ev["removed"], "lines": []},
+                turn=tid,
+                expanded=False,
+            )
+            self._diff_segment_ids[ev["id"]] = recorded["id"]
+            self._bind_segment(card, recorded)
             self._active_diffs[ev["id"]] = (card, diff_item)
             self._mount_to_turn(card, turn_id=tid)
         elif kind == "diff_line":
@@ -1857,6 +3094,9 @@ class NeoV7App(App):
                 card, diff_item = pair
                 card.append_line(ev["line"])
                 diff_item["hunks"].append(ev["line"])
+                recorded = segment_by_id(self._segments, self._diff_segment_ids.get(ev["id"]))
+                if recorded is not None:
+                    recorded["data"].setdefault("lines", []).append(ev["line"])
                 self._scroll_bottom()
         elif kind == "diff_end":
             pair = self._active_diffs.get(ev["id"])
@@ -1895,42 +3135,110 @@ class NeoV7App(App):
                 self._active_prose.finish()
                 self._active_prose = None
             req_id = ev.get("request_id")
-            self._mount_to_turn(
-                QuestionCard(
+            qkind = str(ev.get("kind") or "question")
+            choices = list(ev.get("choices") or [])
+            if qkind == "mode_switch":
+                switch_label = t("Switch")
+                stay_label = t("Stay")
+                if len(choices) >= 2:
+                    switch_label = str(choices[0].get("label") or switch_label)
+                    stay_label = str(choices[1].get("label") or stay_label)
+                elif len(ev.get("options") or []) >= 2:
+                    switch_label = str(ev["options"][0])
+                    stay_label = str(ev["options"][1])
+                card = ModeSwitchCard(
                     ev["prompt"],
-                    ev["options"],
+                    switch_label,
+                    stay_label,
                     lambda ans, rid=req_id: self._on_question_answered(ans, rid),
                     turn_id=tid,
-                ),
-                turn_id=tid,
-            )
+                )
+                recorded = self._record_segment(
+                    "mode_switch",
+                    {"prompt": ev["prompt"], "kind": qkind, "choices": choices, "request_id": req_id},
+                    turn=tid,
+                )
+                self._bind_segment(card, recorded)
+                self._mode_switch_card = card
+                self._mount_to_turn(card, turn_id=tid)
+            else:
+                options = choices or ev["options"]
+                card = QuestionCard(
+                    ev["prompt"],
+                    options,
+                    lambda ans, rid=req_id: self._on_question_answered(ans, rid),
+                    turn_id=tid,
+                    answer_with_id=(qkind == "plan_approval"),
+                )
+                recorded = self._record_segment(
+                    "question",
+                    {"prompt": ev["prompt"], "kind": qkind, "choices": choices, "options": ev.get("options"), "request_id": req_id},
+                    turn=tid,
+                )
+                self._bind_segment(card, recorded)
+                self._mount_to_turn(card, turn_id=tid)
         elif kind == "hotfix_plan":
-            self._mount_to_turn(
-                PlanCard(ev.get("path"), ev.get("markdown"), palette_name=pal, turn_id=tid),
-                turn_id=tid,
+            card = PlanCard(ev.get("path"), ev.get("markdown"), palette_name=pal, turn_id=tid)
+            recorded = self._record_segment(
+                "plan",
+                {"path": ev.get("path"), "markdown": ev.get("markdown")},
+                turn=tid,
             )
+            self._bind_segment(card, recorded)
+            self._mount_to_turn(card, turn_id=tid)
         elif kind == "hotfix_decision":
             choice = str(ev.get("choice") or "decision")
             reason = str(ev.get("reason") or "")
             body = choice if not reason else "%s: %s" % (choice, reason)
             body = " ".join(body.split())[:200]
-            self._mount_to_turn(NoticeLine(t("Decision: %(body)s", body=body)), turn_id=tid)
+            notice = NoticeLine(t("Decision: %(body)s", body=body))
+            self._bind_segment(notice, self._record_segment("notice", {"text": t("Decision: %(body)s", body=body)}, turn=tid))
+            self._mount_to_turn(notice, turn_id=tid)
         elif kind == "hotfix_verifier_gate":
             status = str(ev.get("status") or ("passed" if ev.get("passed") else "failed"))
             defects = int(ev.get("defect_count") or len(ev.get("defects") or []))
-            self._mount_to_turn(
-                NoticeLine(t("Verifier %(status)s (%(count)d defects)", status=status, count=defects)),
-                turn_id=tid,
-            )
+            text = t("Verifier %(status)s (%(count)d defects)", status=status, count=defects)
+            notice = NoticeLine(text)
+            self._bind_segment(notice, self._record_segment("notice", {"text": text}, turn=tid))
+            self._mount_to_turn(notice, turn_id=tid)
+        elif kind == "hotfix_notice":
+            notice = str(ev.get("text") or "")
+            if notice == "Plan finished. Switched to Coder.":
+                notice = t("Plan finished. Switched to Coder.")
+            elif notice:
+                notice = t(notice)
+            line = NoticeLine(notice)
+            self._bind_segment(line, self._record_segment("notice", {"text": notice}, turn=tid or 0))
+            self._mount_to_stage(line)
+        elif kind == "observation_spill":
+            self._attach_observation_spill(ev)
         elif kind == "hotfix_artifact":
+            artifact_kind = str(ev.get("kind") or "")
+            artifact_id = str(ev.get("artifact_id") or "")
+            if artifact_kind == "observation" or artifact_id.startswith("obs_"):
+                # Direct UI feeds (smoke, older bridges) still send the raw event.
+                self._attach_observation_spill(ev)
+                return
             title = str(ev.get("title") or ev.get("path") or t("Artifact"))
             content = str(ev.get("content") or ev.get("summary") or "")
-            self._mount_to_turn(ArtifactCard(title, content, turn_id=tid), turn_id=tid)
+            card = ArtifactCard(title, content, turn_id=tid)
+            self._bind_segment(card, self._record_segment("artifact", {"title": title, "content": content}, turn=tid))
+            self._mount_to_turn(card, turn_id=tid)
         elif kind == "hotfix_next_steps":
-            self._pending_next_steps = [str(s) for s in (ev.get("steps") or []) if str(s).strip()]
+            kept = []
+            for step in ev.get("steps") or []:
+                if isinstance(step, dict):
+                    if str(step.get("label") or "").strip():
+                        kept.append(step)
+                elif str(step).strip():
+                    kept.append(str(step))
+            self._pending_next_steps = kept
         elif kind == "steer_open":
             running = [lane.role for lane in self._active_lanes.values() if not lane.closed]
             card = SteerCard(ev.get("text") or "", running_roles=running, turn_id=tid)
+            recorded = self._record_segment("steer", {"text": ev.get("text") or "", "reply": ""}, turn=tid)
+            self._steer_segment_id = recorded["id"]
+            self._bind_segment(card, recorded)
             self._steer_cards.append(card)
             self._mount_to_turn(card, turn_id=tid)
         elif kind == "steer_received":
@@ -1948,6 +3256,9 @@ class NeoV7App(App):
                     q = RevealQueue(card.reply_block().append_delta, app=self)
                     self._thought_queues[key] = q
                 q.feed(chunk)
+                card = self._steer_reply_card()
+                steer_id = getattr(card, "segment_id", None) if card is not None else self._steer_segment_id
+                extend_segment_text(self._segments, steer_id, chunk, key="reply")
                 self._scroll_bottom()
         elif kind == "steer_reply_end":
             card = self._steer_reply_card()
@@ -1966,10 +3277,14 @@ class NeoV7App(App):
             if missing:
                 if self._active_prose is None:
                     self._active_prose = ProseBlock(turn_id=tid)
+                    recorded = self._record_segment("prose", {"text": ""}, turn=tid)
+                    self._active_prose_id = recorded["id"]
+                    self._bind_segment(self._active_prose, recorded)
                     self._mount_to_turn(self._active_prose, turn_id=tid)
                     self._prose_queue = self._new_prose_queue(self._active_prose)
                 self._hide_thinking_pulse()
                 self._prose_queue.feed(missing)
+                extend_segment_text(self._segments, self._active_prose_id, missing)
                 self._turn_replies[tid] = self._turn_replies.get(tid, "") + missing
                 self._ui_backlog.insert(0, dict(ev, _reply_fed=True))
                 return
@@ -1978,12 +3293,19 @@ class NeoV7App(App):
             self._thought_queues = {}
             self._clear_live_row()
             self._active_thought = None
+            self._split_open_thoughts()
             if self._active_prose is not None:
                 self._active_prose.finish()
                 self._active_prose = None
+            self._active_prose_id = None
             if ev.get("error"):
-                self._mount_to_turn(NoticeLine(t("Error: %(detail)s", detail=str(ev["error"]))), turn_id=tid)
+                text = t("Error: %(detail)s", detail=str(ev["error"]))
+                notice = NoticeLine(text)
+                self._bind_segment(notice, self._record_segment("notice", {"text": text}, turn=tid))
+                self._mount_to_turn(notice, turn_id=tid)
             turn_cost = float(ev.get("turn_cost", 0.0))
+            if "session_cost_known" in ev:
+                self._state["session_cost_known"] = bool(ev.get("session_cost_known"))
             if turn_cost and (len(self._state["cost_history"]) < tid):
                 self._state["cost_history"].append(turn_cost)
                 self._state["cost_total"] = sum(self._state["cost_history"])
@@ -2012,36 +3334,68 @@ class NeoV7App(App):
                 palette_name=pal,
                 turn_id=tid,
                 allow_fork=self._engine is not None and hasattr(self._engine, "fork"),
+                turn_cost_known=bool(ev.get("turn_cost_known", True)),
+                session_cost_known=bool(ev.get("session_cost_known", self._state.get("session_cost_known", True))),
             )
             # The footer is the strategist pipe's tail row, so the curve closes on it.
             pipe = self._ensure_turn_pipe(turn_id=tid)
+            self._bind_segment(
+                footer,
+                self._record_segment(
+                    "footer",
+                    {
+                        "status": ev.get("status") or "Done",
+                        "duration": ev.get("duration"),
+                        "turn_cost": turn_cost,
+                        "session_cost": self._state["cost_total"],
+                        "trace_id": ev.get("trace_id") or "",
+                        "ok": bool(ev.get("ok", True)),
+                        "turn_cost_known": bool(ev.get("turn_cost_known", True)),
+                        "session_cost_known": bool(ev.get("session_cost_known", self._state.get("session_cost_known", True))),
+                    },
+                    turn=tid,
+                ),
+            )
             pipe.close_turn(ev.get("status") or "Done", ok=bool(ev.get("ok", True)), footer=footer)
             self._active_turn_pipe = None
             steps = self._pending_next_steps
             self._pending_next_steps = []
             # A turn still waiting on a question card is not finished, so it gets no chips.
             if steps and ev.get("ok", True) and not ev.get("suspended"):
-                chips = self._mount_to_stage(
-                    NextStepChips(steps, self._submit_prompt, turn_id=tid),
-                    turn_id=tid,
-                )
+                chips = NextStepChips(steps, self._pick_next_step, turn_id=tid)
+                self._bind_segment(chips, self._record_segment("next_steps", {"steps": list(steps)}, turn=tid))
+                chips = self._mount_to_stage(chips, turn_id=tid)
                 self._next_step_chips = chips
                 self.call_after_refresh(lambda: self._report_chips_shown(chips, steps))
             self._sync_chips()
             self._sync_rail()
             self._log("turn", "Turn %d finished (%s)" % (tid, ev["status"]))
+            # The finished turn may have grown past a buffer, so hand the band one
+            # slice after this event is fully handled.
+            self.schedule_transcript_window()
         elif kind == "mode_changed":
             self._refresh_from_engine()
             self._sync_chips()
             self._sync_rail()
             spec = get_mode_spec(ev.get("mode") or self._state["mode"])
-            self._mount_to_stage(NoticeLine(t("Mode: %(label)s - %(summary)s", label=spec["label"], summary=t(spec["summary"]))))
+            text = t("Mode: %(label)s - %(summary)s", label=spec["label"], summary=t(spec["summary"]))
+            line = NoticeLine(text)
+            self._bind_segment(line, self._record_segment("notice", {"text": text}, turn=0))
+            self._mount_to_stage(line)
         elif kind in ("model_changed", "thinking_level_changed", "workspace_changed"):
+            previous_thinking = str(self._state.get("thinking") or "")
             self._refresh_from_engine()
             if kind == "model_changed" and isinstance(ev.get("current"), dict):
                 self._apply_current_model(ev["current"])
             self._sync_chips()
             self._sync_rail()
+            if kind == "model_changed":
+                moved = str(self._state.get("thinking") or "")
+                if previous_thinking and moved and moved != previous_thinking:
+                    text = t("Thinking is now %(level)s on this model.", level=moved)
+                    line = NoticeLine(text)
+                    self._bind_segment(line, self._record_segment("notice", {"text": text}, turn=0))
+                    self._mount_to_stage(line)
         elif kind == "theme_changed":
             # The sender already saved its choice; only follow it here.
             self._set_palette(ev.get("theme"), persist=False)
@@ -2102,9 +3456,41 @@ class NeoV7App(App):
             return ""
         return text
 
+    def _pick_next_step(self, step):
+        """Switch mode when the chip names one, then send the chip label."""
+        label = step
+        mode = ""
+        if isinstance(step, dict):
+            label = str(step.get("label") or "")
+            mode = str(step.get("mode") or "")
+        if mode and self._engine is not None and hasattr(self._engine, "set_mode"):
+            self._engine.set_mode(mode)
+        self._submit_prompt(label)
+
+    def _stay_on_mode_switch(self):
+        """Close an open mode offer because the person typed a new message.
+
+        The typed message itself is the stay: the engine treats any answer other
+        than the switch id as declining, and that message is what the agent reads.
+        """
+        card = self._mode_switch_card
+        self._mode_switch_card = None
+        if card is None or not card.is_attached or card._answered:
+            return
+        card._answered = True
+        for button in card.query(Button):
+            button.disabled = True
+
     def _on_question_answered(self, answer, request_id=None):
         """Forward question/approval answer to ``SessionEngine`` or fixture."""
-        self._mount_to_stage(UserMessage("Selected: " + answer, turn_id=self._active_turn_id), turn_id=self._active_turn_id)
+        self._mode_switch_card = None
+        text = "Selected: " + answer
+        user = UserMessage(text, turn_id=self._active_turn_id)
+        self._bind_segment(
+            user,
+            self._record_segment("user", {"text": text, "stamp": user._stamp}, turn=self._active_turn_id),
+        )
+        self._mount_to_stage(user, turn_id=self._active_turn_id)
         self._log("question", "Answered: " + answer)
         if self._engine is not None and hasattr(self._engine, "answer"):
             self._engine.answer(answer, request_id=request_id)
@@ -2138,6 +3524,9 @@ class NeoV7App(App):
         if self._engine is None or not hasattr(self._engine, "fork"):
             self.notify(t("Forking needs a live session."), severity="warning")
             return
+        if not has_turn(self._segments, turn_id):
+            self.notify(t("Fork failed: %(detail)s", detail="turn is not in this chat"), severity="error")
+            return
         try:
             result = self._engine.fork(int(turn_id))
         except Exception as exc:
@@ -2158,15 +3547,40 @@ class NeoV7App(App):
         return open_terminal_window(argv, cwd)
 
     def copy_turn_reply(self, turn_id):
-        """Copy the agent prose for ``turn_id``."""
-        reply = self._turn_replies.get(turn_id, "").strip()
+        """Copy the agent prose for ``turn_id`` from the transcript model."""
+        reply = reply_text_for_turn(self._segments, turn_id).strip()
         if reply:
             self.copy_text_with_toast(reply, t("Reply copied"))
         else:
             self.notify(t("Nothing to copy for this turn"))
 
+    def copy_user_message(self, segment_id):
+        """Copy one user segment from the transcript model.
+
+        ``segment_id`` names the card that was clicked. A turn can hold the opening
+        message and a later ``Selected:`` answer, so the turn number is not enough.
+        """
+        text = user_text_for_segment(self._segments, segment_id)
+        if text:
+            self.copy_text_with_toast(text, t("Message copied"))
+        else:
+            self.notify(t("Nothing to copy for this turn"))
+
+    def copy_prose_segment(self, segment_id):
+        """Copy one prose segment from the transcript model."""
+        text = prose_text_for_segment(self._segments, segment_id)
+        if text:
+            self.copy_text_with_toast(text, t("Reply copied"))
+        else:
+            self.notify(t("Nothing to copy for this turn"))
+
     def copy_full_chat(self):
-        """Copy the full conversation transcript (from ``engine.transcript_markdown()`` when live)."""
+        """Copy the full conversation.
+
+        A live engine still supplies ``transcript_markdown()``, so Copy Chat stays
+        byte-identical to the previous live path. Without that transcript, the text
+        is built from the model, never from widgets.
+        """
         if self._engine is not None and hasattr(self._engine, "transcript_markdown"):
             try:
                 md = str(self._engine.transcript_markdown() or "").strip()
@@ -2175,18 +3589,11 @@ class NeoV7App(App):
                     return
             except Exception:
                 pass
-        chunks = []
-        for widget in self.query_one("#neo-stage", VerticalScroll).children:
-            if isinstance(widget, UserMessage):
-                chunks.append("YOU (%s):\n%s" % (widget._stamp, widget._text))
-            elif isinstance(widget, ProseBlock):
-                text = widget.plain_text().strip()
-                if text:
-                    chunks.append("AGENT:\n" + text)
-        if not chunks:
+        text = copy_chat_from_model(self._segments)
+        if not text:
             self.notify(t("Chat is empty"))
             return
-        self.copy_text_with_toast("\n\n".join(chunks), t("Full chat copied"))
+        self.copy_text_with_toast(text, t("Full chat copied"))
 
     def quote_into_composer(self, text):
         """Insert a markdown blockquote of ``text`` into the composer."""
@@ -2217,12 +3624,12 @@ class NeoV7App(App):
         """Open the Mode picker as a navigable table: Mode, Promise, and Current columns.
 
         Up/Down moves the row cursor, Enter (or a click) switches mode, and typing filters.
-        The same ``TablePickerModal`` backs the model picker, so both pickers behave alike.
+        ``TablePickerModal`` stays the mode, session, and harness picker. The model picker is ``ModelPickerModal``.
         """
         active = canonical_mode(self._state["mode"])
         rows = []
         for m in MODES:
-            label = ("%s  %s" % (m["label"], m["badge"])) if m.get("badge") else m["label"]
+            label = m["label"]
             promise = t(m.get("promise") or m.get("hint") or "")
             current = t("Current").lower() if m["id"] == active else ""
             rows.append({"id": m["id"], "cells": [label, promise, current]})
@@ -2245,19 +3652,81 @@ class NeoV7App(App):
         nxt = ids[(idx + 1) % len(ids)]
         self._set_mode(nxt)
 
+    def _model_picker_maps(self, catalog):
+        """Build the provider list and per-provider model rows for ``ModelPickerModal``.
+
+        Named cloud providers keep the setup order. Local servers and custom
+        providers follow, each by short name. The current route is always present.
+        """
+        short_names = {}
+        try:
+            from hotfix_harness.llm_factory import load_models_catalog
+
+            cwd = None
+            home_dir = None
+            if self._engine is not None and getattr(self._engine, "session", None) is not None:
+                cwd = getattr(self._engine.session, "cwd", None)
+                home_dir = getattr(self._engine.session, "home_dir", None)
+            packed = load_models_catalog(home_dir=home_dir, cwd=cwd)
+            for provider_id, entry in packed.items():
+                short_names[str(provider_id)] = str(entry.get("shortName") or entry.get("name") or provider_id)
+        except Exception:
+            short_names = {}
+
+        models = {}
+        meta = {}
+        for item in catalog or []:
+            row = _model_picker_row(item)
+            if row is None:
+                continue
+            provider_id = row["provider"]
+            models.setdefault(provider_id, []).append(row)
+            if provider_id not in meta:
+                meta[provider_id] = {
+                    "id": provider_id,
+                    "shortName": short_names.get(provider_id) or row.get("shortName") or provider_id,
+                    "is_local": bool(item.get("is_local")),
+                }
+        current = (str(self._state.get("provider") or "openrouter"), str(self._state.get("model") or ""))
+        if current[1] and current[0] not in models:
+            models[current[0]] = []
+            meta[current[0]] = {
+                "id": current[0],
+                "shortName": short_names.get(current[0]) or current[0],
+                "is_local": bool(self._state.get("is_local")),
+            }
+        current_id = _model_row_id(current[0], current[1])
+        if current[1] and current_id not in set(row["id"] for row in models.get(current[0]) or []):
+            extra = _model_picker_row({
+                "provider": current[0],
+                "id": current[1],
+                "name": self._state.get("model_name") or current[1],
+                "is_local": self._state.get("is_local"),
+            })
+            models.setdefault(current[0], []).insert(0, extra)
+
+        providers = []
+        seen = set()
+        for provider_id in MODEL_PICKER_CLOUD_ORDER:
+            if provider_id in meta:
+                providers.append(meta[provider_id])
+                seen.add(provider_id)
+        rest = [meta[pid] for pid in meta if pid not in seen]
+        rest.sort(key=lambda item: (0 if item.get("is_local") else 1, str(item.get("shortName") or "")))
+        providers.extend(rest)
+        return providers, models
+
     def open_model_modal(self, cursor_route=None):
-        """Open the Model picker: every catalog and live local model, with the current one focused.
+        """Open the two-pane Model picker on the provider and model in use.
 
-        Rows come from ``engine.list_models()`` (already filtered by the serving policy) and
-        show name, route (``OpenRouter``, ``Anthropic``, ``Local :8741``...), id, price, and
-        context. The model in use is always a row, bulleted, with the cursor on it, even
-        when the catalog does not list it. Typing an id the list does not have offers a
-        ``Use: <route> - <id>`` row that commits it through ``engine.parse_model_target``.
-        Local servers are probed on a worker thread and their mounted models are added as
-        rows when the probe answers, so opening the picker never waits on the network.
-        Enter on the row already in use writes nothing.
+        Left: connected providers by short name, then local servers and custom
+        providers, then Refresh and Add provider. Right: that provider's models
+        with Model, ID, price in and out, and Context. The filter is focused on
+        open. A typed id that matches nothing offers ``Use: <provider>, <id>``
+        and runs ``probe_model`` before anything is saved. Local servers are
+        probed on a worker thread so opening never waits on the network.
 
-        ``cursor_route`` (``(provider, model)``) starts the cursor on that row instead; the
+        ``cursor_route`` (``(provider, model)``) starts on that row instead; the
         add flow uses it so the picker reopens on the model that was just added.
         """
         catalog = []
@@ -2267,27 +3736,7 @@ class NeoV7App(App):
             except Exception:
                 catalog = []
         current = (str(self._state.get("provider") or "openrouter"), str(self._state.get("model") or ""))
-        rows = []
-        provider_names = {}
-        for item in catalog:
-            row = _model_picker_row(item)
-            if row is not None:
-                rows.append(row)
-            if item.get("provider") and item.get("provider_name"):
-                provider_names[str(item["provider"])] = str(item["provider_name"])
-        current_id = _model_row_id(current[0], current[1])
-        if current[1] and current_id not in set(row["id"] for row in rows):
-            rows.insert(
-                0,
-                _model_picker_row(
-                    {
-                        "provider": current[0],
-                        "id": current[1],
-                        "name": self._state.get("model_name") or current[1],
-                        "is_local": self._state.get("is_local"),
-                    }
-                ),
-            )
+        providers, models = self._model_picker_maps(catalog)
 
         def _on_pick(row):
             route = (row["provider"], row["model"])
@@ -2295,21 +3744,86 @@ class NeoV7App(App):
                 return
             self._set_model(row["provider"], row["model"])
 
-        picker = TablePickerModal(
-            t("Select Model"),
-            [t("Model"), t("Route"), t("ID"), t("$ in / out per M"), t("Context")],
-            rows,
-            active_id=current_id,
+        picker = ModelPickerModal(
+            providers,
+            models,
+            current,
             on_select=_on_pick,
-            add_label=t("+ Add Model"),
             on_add=self.open_add_connection,
+            on_refresh=self._refresh_picker_provider,
+            on_probe=self._probe_picker_model,
             motion=self._settings["motion"],
-            focus_filter=True,
-            custom_row_for=lambda text: self._typed_model_row(text, provider_names),
-            cursor_id=_model_row_id(*cursor_route) if cursor_route else None,
+            cursor_route=cursor_route,
         )
         self.push_screen(picker)
         self._probe_local_rows(picker)
+        self._refresh_detected_on_open()
+
+    def _refresh_picker_provider(self, provider_id, picker):
+        """Refresh row: re-detect ``provider_id`` on a worker and reload the picker."""
+        engine = self._engine
+
+        def _run():
+            try:
+                from hotfix_harness.onboarding import refresh_detected_models
+
+                home_dir = None
+                config = None
+                if engine is not None and getattr(engine, "session", None) is not None:
+                    home_dir = getattr(engine.session, "home_dir", None)
+                    config = getattr(engine.session, "config", None)
+                refresh_detected_models(provider_id, home_dir=home_dir, config=config)
+            except Exception as exc:
+                try:
+                    self.call_from_thread(picker.set_status, str(exc))
+                except Exception:
+                    return
+                return
+            try:
+                catalog = list(engine.list_models() or []) if engine is not None and hasattr(engine, "list_models") else []
+                providers, models = self._model_picker_maps(catalog)
+                self.call_from_thread(picker.reload, providers, models)
+            except Exception:
+                return
+
+        self.run_worker(_run, thread=True, exclusive=True, group="model-picker-refresh")
+
+    def _probe_picker_model(self, provider_id, model_id, picker):
+        """Typed-id row: one small call; save and switch only when the provider answers."""
+        engine = self._engine
+
+        def _run():
+            try:
+                from hotfix_harness.onboarding import probe_model
+
+                home_dir = None
+                config = None
+                if engine is not None and getattr(engine, "session", None) is not None:
+                    home_dir = getattr(engine.session, "home_dir", None)
+                    config = getattr(engine.session, "config", None)
+                result = probe_model(provider_id, model_id, home_dir=home_dir, config=config)
+            except Exception as exc:
+                result = {"ok": False, "message": str(exc)}
+            if not result.get("ok"):
+                try:
+                    self.call_from_thread(picker.set_status, str(result.get("message") or "The provider refused that id."))
+                except Exception:
+                    return
+                return
+            try:
+                self.call_from_thread(self._accept_probed_model, picker, provider_id, model_id)
+            except Exception:
+                return
+
+        self.run_worker(_run, thread=True, exclusive=True, group="model-picker-probe-id")
+
+    def _accept_probed_model(self, picker, provider_id, model_id):
+        """Close the picker and switch to a model that just answered a probe."""
+        try:
+            picker.dismiss(provider_id + "::" + model_id)
+        except Exception:
+            pass
+        self._set_model(provider_id, model_id)
 
     def _typed_model_row(self, text, provider_names=None):
         """Build the ``Use: <route> - <id>`` commit row for typed ``text``, or ``None``.
@@ -2332,6 +3846,55 @@ class NeoV7App(App):
             "custom": True,
             "cells": [t("Use: %(route)s - %(model)s", route=route, model=model), route, model, "-", "-"],
         }
+
+    def _refresh_detected_on_open(self):
+        """Quietly re-detect cloud models at most once a day when the picker opens.
+
+        Each connected cloud provider is refreshed on a worker thread so opening
+        the picker never waits on the network. Local servers are left to the
+        live probe. Failures are ignored: the picker already has the saved list.
+        """
+        engine = self._engine
+        if engine is None or getattr(engine, "session", None) is None:
+            return
+
+        import threading
+
+        def _refresh():
+            try:
+                from hotfix_harness.config import is_local_provider
+                from hotfix_harness.llm_factory import (
+                    cloud_provider_has_key,
+                    load_models_catalog,
+                    provider_base_url,
+                    providers_available_to_session,
+                )
+                from hotfix_harness.onboarding import maybe_refresh_detected_models
+
+                # Imported here so a missing engine never pulls detection into startup.
+
+                config = getattr(engine.session, "config", None)
+                cwd = getattr(engine.session, "cwd", None)
+                home_dir = getattr(engine.session, "home_dir", None)
+                catalog = load_models_catalog(home_dir=home_dir, cwd=cwd)
+                allowed = providers_available_to_session(config, home_dir=home_dir, cwd=cwd)
+                for provider_id in sorted(allowed):
+                    entry = catalog.get(provider_id) or {}
+                    base_url = provider_base_url(provider_id, entry)
+                    if is_local_provider(provider_id, base_url):
+                        continue
+                    if not cloud_provider_has_key(provider_id, entry, home_dir=home_dir):
+                        continue
+                    maybe_refresh_detected_models(
+                        provider_id,
+                        home_dir=home_dir,
+                        config=config,
+                    )
+            except Exception:
+                return
+
+        worker = threading.Thread(target=_refresh, daemon=True)
+        worker.start()
 
     def _probe_local_rows(self, picker):
         """Probe policy-allowed local servers on a worker thread and add their models to ``picker``."""
@@ -2472,15 +4035,50 @@ class NeoV7App(App):
         )
 
     def open_think_modal(self):
-        """Open the keyboard-navigable Thinking depth picker."""
+        """Open the keyboard-navigable Thinking depth picker.
+
+        Only the active model's levels are listed. A model with no levels
+        shows a single ``none`` row and does not offer Off, Low, Medium, High.
+        """
+        levels = list(self._state.get("thinking_levels") or [])
+        if not levels and self._state.get("thinking") == "none":
+            items = [
+                {
+                    "id": "none",
+                    "label": t("none"),
+                    "hint": t("This model does not think."),
+                    "on_select": lambda picked: None,
+                }
+            ]
+            self.push_screen(OptionPickerModal(t("Thinking Depth"), items, active_id="none", motion=self._settings["motion"]))
+            return
+        catalog = {item["id"]: item for item in THINK_LEVELS}
+        # Extra high and max are offered when the model has them, even though
+        # THINK_LEVELS historically listed only off/low/medium/high.
+        extra = {
+            "minimal": {"id": "minimal", "label": mark("Minimal"), "hint": mark("The lightest thinking this model offers.")},
+            "xhigh": {"id": "xhigh", "label": mark("Extra high"), "hint": mark("Very deep reasoning. Remembered when you pick it.")},
+            "max": {"id": "max", "label": mark("Max"), "hint": mark("The model's highest thinking level.")},
+        }
+        if levels:
+            source = []
+            for level_id in levels:
+                if level_id in catalog:
+                    source.append(catalog[level_id])
+                elif level_id in extra:
+                    source.append(extra[level_id])
+                else:
+                    source.append({"id": level_id, "label": level_id, "hint": ""})
+        else:
+            source = list(THINK_LEVELS)
         items = [
             {
                 "id": item["id"],
-                "label": t(item["label"]),
-                "hint": t(item["hint"]),
+                "label": t(item["label"]) if item["label"] != item["id"] else item["label"],
+                "hint": t(item["hint"]) if item.get("hint") else "",
                 "on_select": lambda picked: self._set_thinking(picked["id"]),
             }
-            for item in THINK_LEVELS
+            for item in source
         ]
         self.push_screen(OptionPickerModal(t("Thinking Depth"), items, active_id=self._state["thinking"], motion=self._settings["motion"]))
 
@@ -2488,8 +4086,11 @@ class NeoV7App(App):
         """Open the static Shortcuts guide modal."""
         self.push_screen(ShortcutsModal(motion=self._settings["motion"]))
 
-    def open_settings_modal(self):
-        """Open the unified tabbed Settings modal."""
+    def open_settings_modal(self, initial_tab="tab-appearance"):
+        """Open the unified tabbed Settings modal.
+
+        ``initial_tab`` is a ``TabPane`` id. ``/customize`` opens ``tab-customize``.
+        """
         def _on_update(key, value):
             if key == "palette":
                 self._set_palette(value)
@@ -2497,6 +4098,8 @@ class NeoV7App(App):
                 self._set_language(value)
             else:
                 self._settings[key] = value
+                if key == "rail":
+                    self._persist_rail()
                 self._apply_settings()
             self._log("settings", "Updated %s -> %s" % (key, value))
 
@@ -2511,6 +4114,8 @@ class NeoV7App(App):
                 self.open_harness_modal()
             elif action in ("replay_onboarding", "add_model"):
                 self.open_add_connection()
+            elif action == "add_key":
+                self.open_add_key()
             elif action == "edit_credential":
                 def _on_cred_done(res):
                     if isinstance(res, dict) and res.get("action"):
@@ -2521,7 +4126,34 @@ class NeoV7App(App):
                     _on_cred_done,
                 )
 
-        self.push_screen(SettingsModal(self._state, self._settings, _on_update), _after_settings)
+        self.push_screen(
+            SettingsModal(
+                self._state,
+                self._settings,
+                _on_update,
+                engine=self._engine,
+                initial_tab=initial_tab,
+            ),
+            _after_settings,
+        )
+
+    def open_add_key(self):
+        """Offer registry services (name pre-filled, key page, Test) or a custom name."""
+        from hotfix_coder.skills.capabilities import load_services
+
+        def _on_pick(choice):
+            if not choice:
+                return
+            entry = next((e for e in load_services() if e["id"] == choice), None)
+            self.push_screen(
+                CredentialEditModal(cwd=self._state.get("cwd"), motion=self._settings["motion"], service=entry),
+                lambda res: isinstance(res, dict) and res.get("action") and self.notify("%s %s" % (res["name"], res["action"])),
+            )
+
+        self.push_screen(
+            OptionPickerModal(t("Add key"), service_picker_items(), motion=self._settings["motion"]),
+            _on_pick,
+        )
 
     def open_logs_modal(self):
         """Open the View Logs modal backed by ``engine.log_events()`` when live."""
@@ -2568,7 +4200,12 @@ class NeoV7App(App):
     def _set_thinking(self, level):
         """Persist thinking level through ``self._engine`` when live."""
         if self._engine is not None and hasattr(self._engine, "set_thinking_level"):
-            self._state["thinking"] = self._engine.set_thinking_level(level)
+            try:
+                self._engine.set_thinking_level(level)
+            except Exception as exc:
+                self.notify(str(exc), severity="error")
+                return
+            self._refresh_from_engine()
         else:
             self._state["thinking"] = level
         self._sync_chips()
@@ -2645,14 +4282,31 @@ class NeoV7App(App):
             clearer()
 
     def action_quote_selection(self):
-        """Ctrl+G shortcut to quote highlighted text into the composer."""
-        if self._selected_text:
-            self.quote_into_composer(self._selected_text)
+        """Ctrl+G shortcut to quote highlighted text into the composer.
+
+        The highlight chooses the range. The characters are taken only when that
+        string is present in the transcript model.
+        """
+        quoted = quote_from_model(self._segments, self._selected_text)
+        if quoted:
+            self.quote_into_composer(quoted)
             self.clear_selection()
 
     def action_jump_latest(self):
         """End shortcut to jump to the bottom of the transcript and resume following."""
         self._resume_follow()
+
+    def _persist_rail(self):
+        """Save the sidebar's open or closed state as ``neo_rail`` when a writer exists.
+
+        Tests and fixture runs pass no writer, so they never touch the real settings file.
+        """
+        if not callable(self._save_settings):
+            return
+        try:
+            self._save_settings({"neo_rail": self._settings["rail"]})
+        except Exception as exc:
+            self._log("settings", "Could not save sidebar: %s" % exc)
 
     def action_toggle_rail(self):
         """Toggle the left control rail (or slide-over when narrow)."""
@@ -2660,6 +4314,7 @@ class NeoV7App(App):
             self.screen.toggle_class("rail-slideover")
         else:
             self._settings["rail"] = "hidden" if self._settings["rail"] == "left" else "left"
+            self._persist_rail()
             self._apply_settings()
 
     def action_quit_app(self):
@@ -2672,6 +4327,13 @@ class NeoV7App(App):
         """Dismiss an open modal, or stop an active run."""
         if isinstance(self.screen, ModalScreen):
             self.screen.dismiss(None)
+            return
+        if self._header_renaming():
+            self._cancel_header_rename()
+            return
+        card = self._mode_switch_card
+        if card is not None and card.is_attached and not card._answered:
+            card.answer("stay")
             return
         self.stop_run()
 
@@ -2794,6 +4456,8 @@ class NeoV7App(App):
             self.open_shortcuts_modal()
         elif bid == "neo-settings-btn":
             self.open_settings_modal()
+        elif bid == "neo-header-name":
+            self._begin_header_rename()
         elif bid == "neo-sel-copy":
             if self._selected_text:
                 self.copy_text_with_toast(self._selected_text, t("Selection copied"))
@@ -2833,7 +4497,7 @@ def _parse_args(argv):
     parser = argparse.ArgumentParser(prog="hotfix neo-v7", description="Live Neo V7 interface")
     parser.add_argument("--skip-onboarding", action="store_true")
     parser.add_argument("--palette", choices=list(PALETTES.keys()), default="crimson")
-    parser.add_argument("--rail", choices=["left", "hidden"], default="left")
+    parser.add_argument("--rail", choices=["left", "hidden"], default="hidden")
     parser.add_argument("--density", choices=["live", "folded", "expanded"], default="live")
     parser.add_argument("--motion", choices=["full", "subtle", "off"], default="full")
     parser.add_argument("--speed", type=float, default=1.0)

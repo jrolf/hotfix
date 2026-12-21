@@ -8,7 +8,7 @@
   3. Failure-typed repair: Tier-1 / missing-caller failures continue the warm Builder, whereas
      behavioral `spec_deviations` or failing blind acceptance probes dispatch a fresh `debugger`.
   4. Repair rollback: any repair that lowers passing acceptance checks (or breaks Tier-1 after a
-     previously passing Tier-1 snapshot) is automatically rolled back (`hotfix_repair_outcome`).
+     previously passing Tier-1 record) is automatically rolled back (`hotfix_repair_outcome`).
 """
 
 import json
@@ -20,7 +20,7 @@ import unittest
 
 from hotfix_harness.config import load_config
 from hotfix_harness.graph.artifacts import ArtifactStore
-from hotfix_harness.graph.undo import snapshot_tree
+from hotfix_harness.graph.undo import capture_tree
 from hotfix_harness.roles.gateway import AdmissionGateway
 from hotfix_harness.roles.strategist import StrategistSession, plan_turn_stages, run_verify_repair_rounds
 
@@ -150,7 +150,7 @@ class TestV5cSlice5Verification(unittest.TestCase):
                     ),
                 },
             )
-            base_tree = snapshot_tree(ws)
+            base_tree = capture_tree(ws)
             # Simulate Builder's initial partial edit (passes test_basic.py, misses negative numbers).
             with open(os.path.join(ws, "calc.py"), "w", encoding="utf-8") as handle:
                 handle.write("# BUILDER_DIFF_MARKER\ndef clamp_pos(x):\n    return int(x)\n")

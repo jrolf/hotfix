@@ -187,7 +187,7 @@ def _missing_search_key_message(query):
     """Return the actionable text shown when no search provider is configured."""
     return (
         "Error [MISSING_KEY: BRAVE_API_KEY]: no search provider is configured, so this query did "
-        "not run. Register a Brave Search key (Ctrl+K in the full-screen interface, /keys, or "
+        "not run. Register a Brave Search key (Settings, Keys, or /keys, or "
         "`hotfix secrets set BRAVE_API_KEY`) and search again for %r. Do not try a different "
         "search engine and do not claim results you did not receive." % query
     )
@@ -242,8 +242,8 @@ def make_web_search_tool(runtime_ctx):
             rendered = render_search_results(text_query, provider, rows)
         except Exception as exc:
             rendered = (
-                "Web search error: %s. A search key can be registered with Ctrl+K in the full-screen "
-                "interface, /keys, or `hotfix secrets set BRAVE_API_KEY`." % exc
+                "Web search error: %s. A search key can be registered in Settings, Keys, or "
+                "/keys, or `hotfix secrets set BRAVE_API_KEY`." % exc
             )
         wrapped = _quarantine_wrap("web_search:%s" % text_query, rendered)
         return finalize_tool_output("web_search", wrapped, runtime_ctx)

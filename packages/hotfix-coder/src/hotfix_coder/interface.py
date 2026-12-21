@@ -85,6 +85,7 @@ from hotfix_coder.onboarding import (
     read_clipboard_text,
     recommended_openrouter_model,
     run_openrouter_oauth_flow,
+    probe_model,
     save_custom_local_provider,
     uses_runtime_llm_builder,
     verify_provider_connection,
@@ -273,7 +274,7 @@ def _resolve_version_tag():
     """Return the label shown beside the Hotfix brand in the top bar and welcome card.
 
     The generation badge is what a person reads and what the Strategist quotes
-    back, so it leads: ``HFX-V7A``. A forged build switched in via ``/harness``
+    back, so it leads: ``HFX-V7C``. A forged build switched in via ``/harness``
     shows its folder suffix instead. The package number is available from
     ``hotfix --version`` and ``/self``; putting it here as well made the top
     bar disagree with the agent.
@@ -1865,14 +1866,24 @@ class SetupModal(DismissibleModal):
                 self.query_one("#setup-or-key", Input).focus()
                 return
 
+        chosen_mod = self._selected_or_model()
+        woke = False
+        if check.get("ok"):
+            self._set_status("Checking that %s answers..." % chosen_mod, "muted")
+            probe = probe_model("openrouter", chosen_mod, api_key=raw_key)
+            if not probe.get("ok"):
+                self._set_status(probe.get("message") or "The model did not answer.", "err")
+                return
+            woke = True
+
         try:
             save_credential("OPENROUTER_API_KEY", raw_key)
-            chosen_mod = self._selected_or_model()
             self._engine.set_model("openrouter", chosen_mod)
         except ValueError as exc:
             self._set_status(str(exc), "err")
             return
-        self.dismiss({"configured": True, "provider": "openrouter", "model": chosen_mod})
+        # An offline key save stores the selection. It does not mean the model answered.
+        self.dismiss({"configured": woke, "provider": "openrouter", "model": chosen_mod})
 
     def _save_local(self):
         local_list = self.query_one("#setup-local-list", OptionList)
@@ -1926,6 +1937,21 @@ class SetupModal(DismissibleModal):
             )
             return
 
+        woke = False
+        if check.get("ok"):
+            self._set_status("Checking that %s answers..." % model_id, "muted")
+            probe = probe_model(
+                prov_id,
+                model_id,
+                api_key=raw_key,
+                base_url=base_url,
+                config=self._engine.session.config,
+            )
+            if not probe.get("ok"):
+                self._set_status(probe.get("message") or "The model did not answer.", "err")
+                return
+            woke = True
+
         try:
             if raw_key:
                 target_slot = slot or "AI_SERVER_API_KEY"
@@ -1944,7 +1970,8 @@ class SetupModal(DismissibleModal):
         except ValueError as exc:
             self._set_status(str(exc), "err")
             return
-        self.dismiss({"configured": True, "provider": prov_id, "model": model_id})
+        # Saving an unreachable server keeps the selection. It does not say the model is connected.
+        self.dismiss({"configured": woke, "provider": prov_id, "model": model_id})
 
     def _start_openrouter_oauth(self):
         """Open the browser PKCE flow without ever placing the API key in the transcript."""
@@ -1966,6 +1993,12 @@ class SetupModal(DismissibleModal):
             def _finish():
                 self._oauth_running = False
                 if result.get("configured"):
+                    model_id = result.get("model") or ""
+                    provider_id = result.get("provider") or "openrouter"
+                    probe = probe_model(provider_id, model_id)
+                    if not probe.get("ok"):
+                        self._set_status(probe.get("message") or "The model did not answer.", "err")
+                        return
                     self.dismiss(result)
                     return
                 self._set_status(result.get("message") or "OpenRouter sign-in was not completed.", "warn")
@@ -3266,7 +3299,7 @@ class InterfaceApp(App):
     # ------------------------------------------------------------------ chrome
 
     def _harness_badge(self):
-        """Return the harness generation badge and its package version, e.g. ``HFX-V7A (0.12.0)``.
+        """Return the harness generation badge and its package version, e.g. ``HFX-V7C (0.16.0)``.
 
         Read from the loaded harness module so the bar cannot disagree with the build that is
         actually running. A forged build switched in via ``/harness`` already changes
@@ -3300,8 +3333,8 @@ class InterfaceApp(App):
         set of facts the Settings Environment tab lists and the export bundle records, so the
         three can never disagree. It degrades in two steps, in this order:
 
-        1. full labels (``hotfix coder 0.7.0   .   harness HFX-V7A (0.12.0)`` and so on);
-        2. compact labels (``0.7.0   .   HFX-V7A (0.12.0)``), which is what keeps both version
+        1. full labels (``hotfix coder 0.16.0   .   harness HFX-V7C (0.16.0)`` and so on);
+        2. compact labels (``0.16.0   .   HFX-V7C (0.16.0)``), which is what keeps both version
            numbers on a phone-width terminal where the full labels alone would fill the row.
 
         The runtime facts (ThoughtFlow, Python) drop away before either version does, and a

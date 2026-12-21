@@ -1,6 +1,7 @@
 """Transcript widgets for Neo V7: left-aligned nested trees, streamed code/diffs, slim footer."""
 
 from datetime import datetime
+import os
 import time
 
 from rich.cells import cell_len
@@ -9,13 +10,15 @@ from rich.style import Style
 from rich.syntax import Syntax
 from rich.text import Text
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
 from textual.strip import Strip
 from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from hotfix_coder.neo_v7.i18n import mark, t
+from hotfix_coder.neo_v7.kit import NeoInput
 from hotfix_coder.neo_v7.markdown import NeoMarkdown
-from hotfix_coder.neo_v7.onboarding import pack_rows
+from hotfix_coder.neo_v7.model import split_markdown_blocks
 from hotfix_coder.neo_v7.tokens import (
     GLYPHS,
     OUTER_PIPE_COLOR_KEY,
@@ -57,6 +60,18 @@ class UserMessage(Vertical):
         self.turn_id = turn_id
         self._stamp = str(stamp or local_hhmmss_cc())
         self._allow_undo = bool(allow_undo)
+
+    def on_mount(self):
+        """Register this card so the border clock can find it without a tree query."""
+        register = getattr(self.app, "register_animated", None)
+        if callable(register):
+            register(self)
+
+    def on_unmount(self):
+        """Drop this card from the animation registry."""
+        unregister = getattr(self.app, "unregister_animated", None)
+        if callable(unregister):
+            unregister(self)
 
     @property
     def text(self):
@@ -122,7 +137,9 @@ class UserMessage(Vertical):
         """Handle Copy Msg and Undo buttons."""
         if event.button.has_class("neo-copy-msg"):
             event.stop()
-            self.app.copy_text_with_toast(self._text, t("Message copied"))
+            copy = getattr(self.app, "copy_user_message", None)
+            if callable(copy):
+                copy(getattr(self, "segment_id", ""))
         elif event.button.has_class("neo-undo-msg"):
             event.stop()
             undo = getattr(self.app, "undo_from", None)
@@ -149,6 +166,7 @@ class ProseBlock(Vertical):
         self._stream = None
         self._mounted = False
         self._finished = False
+        self._settled = False
         self._etch_timer = None
 
     def compose(self):
@@ -157,13 +175,20 @@ class ProseBlock(Vertical):
             yield Static("", classes="neo-time")
             with Horizontal(classes="neo-inline-actions"):
                 yield Button(t("Copy Msg"), classes="neo-inline-btn neo-copy-prose")
-        yield NeoMarkdown("", classes="neo-prose-md")
+        with Vertical(classes="neo-prose-blocks"):
+            yield NeoMarkdown("", classes="neo-prose-md")
+
+    def _markdown_blocks(self):
+        """Return this reply's Markdown widgets, streaming or finished."""
+        return list(self.query(NeoMarkdown))
 
     def on_mount(self):
         """Render any buffered markdown text on mount (without etching it)."""
         self._mounted = True
         if self._buffer:
-            self.query_one(NeoMarkdown).feed(self._buffer)
+            self._markdown_blocks()[0].feed(self._buffer)
+        if self._finished:
+            self.call_later(self._show_finished_blocks)
 
     def append_delta(self, delta):
         """Append streamed text to the Markdown widget and etch its newest cells."""
@@ -171,7 +196,7 @@ class ProseBlock(Vertical):
         self._buffer += chunk
         if not self._mounted or not chunk:
             return
-        md = self.query_one(NeoMarkdown)
+        md = self._markdown_blocks()[0]
         # ``feed`` only queues (the append runs on the event loop), so the tick below
         # still counts the cells already on screen: it fixes the watermark there, every
         # cell the append is about to mount renders at t = 0 (never white first), and
@@ -184,9 +209,72 @@ class ProseBlock(Vertical):
                 self._etch_timer = self.set_interval(STREAM_TICK_SECONDS, self._paint_etch)
 
     def finish(self):
-        """Stop the streaming rail (the etch settles on its own; nothing is remounted)."""
+        """Stop the streaming rail and show one Markdown widget per finished block.
+
+        Streaming stays one document so the etch can append in place. After the reply
+        is complete the settled text is split at Markdown block boundaries. Each block
+        is its own widget, built from the same source the model stores.
+        """
         self._finished = True
+        self._settled = False
         self.remove_class("streaming")
+        self.clear_etch()
+        self.call_later(self._show_finished_blocks)
+        split = getattr(self.app, "split_finished_prose", None)
+        if callable(split):
+            split(getattr(self, "segment_id", ""), self._buffer)
+
+    def is_settled(self):
+        """Return True when the finished blocks are mounted and the reply will not change.
+
+        The transcript window asks before it releases a turn: recording the height of a
+        reply that is still being split would leave its spacer wrong for the session.
+        A block with no split to do is settled as soon as ``finish`` runs.
+        """
+        if not self._finished:
+            return False
+        if len(split_markdown_blocks(self._buffer)) <= 1:
+            return True
+        return bool(self._settled)
+
+    def restore_finished(self, text):
+        """Show ``text`` as an already finished reply, for a turn the window rebuilt.
+
+        A rebuilt turn must not stream and must not etch, and it must not re-split the
+        model: the segments it was built from are the split blocks already. This sets
+        the buffer and the finished flag directly, so ``on_mount`` renders one Markdown
+        widget per block from the joined text, exactly as the live turn did.
+        """
+        self._buffer = str(text or "")
+        self._finished = True
+        self._settled = False
+        self.remove_class("streaming")
+        self.clear_etch()
+        if self._mounted:
+            self.call_later(self._show_finished_blocks)
+
+    async def _show_finished_blocks(self):
+        """Replace the streaming document with one settled Markdown widget per block."""
+        if not self._mounted or not self.is_attached:
+            return
+        blocks = split_markdown_blocks(self._buffer)
+        if len(blocks) <= 1:
+            self._settled = True
+            return
+        host = self.query_one(".neo-prose-blocks")
+        current = self._markdown_blocks()
+        if len(current) == len(blocks):
+            self._settled = True
+            return
+        # Wait out any append still in flight, then give the streaming widget the
+        # first block and mount the rest beside it.
+        md = current[0]
+        while md.feeding():
+            await md._drain_feed()
+        await md.update(blocks[0])
+        for block in blocks[1:]:
+            await host.mount(NeoMarkdown(block, classes="neo-prose-md"))
+        self._settled = True
 
     def _etch_colors(self):
         """Return ``(background, primary, text)`` from the app, or None (motion off)."""
@@ -196,7 +284,11 @@ class ProseBlock(Vertical):
     def _paint_etch(self):
         """Advance the etch one tick; stop the timer once everything has settled."""
         colors = self._etch_colors()
-        md = self.query_one(NeoMarkdown)
+        blocks = self._markdown_blocks()
+        if not blocks:
+            self.clear_etch()
+            return
+        md = blocks[0]
         if colors is None or not md.etch_tick(colors):
             self.clear_etch()
 
@@ -206,7 +298,8 @@ class ProseBlock(Vertical):
             self._etch_timer.stop()
             self._etch_timer = None
         if self._mounted:
-            self.query_one(NeoMarkdown).clear_etch()
+            for md in self._markdown_blocks():
+                md.clear_etch()
 
     def plain_text(self):
         """Return the accumulated markdown prose."""
@@ -216,7 +309,9 @@ class ProseBlock(Vertical):
         """Handle Copy Msg button."""
         if event.button.has_class("neo-copy-prose"):
             event.stop()
-            self.app.copy_text_with_toast(self._buffer, t("Reply copied"))
+            copy = getattr(self.app, "copy_prose_segment", None)
+            if callable(copy):
+                copy(getattr(self, "segment_id", ""))
 
 
 class PipeFrame(Vertical):
@@ -263,7 +358,12 @@ class PipeFrame(Vertical):
     def on_mount(self):
         """Attach buffered children, paint the head, and hide the tail until close."""
         self._mounted = True
-        body = self.pipe_body()
+        try:
+            body = self.pipe_body()
+        except NoMatches:
+            # The frame was removed between mount and this message, which the transcript
+            # window does when it releases a turn it had just restored. Nothing to attach.
+            return
         for widget in self._pending:
             body.mount(widget)
         self._pending = []
@@ -549,12 +649,24 @@ class LaneCard(PipeFrame):
         self._clock = None
         self._text_block = None
         self._text_buffer = ""
+        # Each entry is ``{text, toolCallId, toolName, widget, spill}`` so a later
+        # observation spill can find the command that produced it.
+        self._steps = []
 
     def on_mount(self):
         """Attach buffered children, apply fold state, and start the live clock."""
         super().on_mount()
         self.set_folded(self.closed if self._density == "live" else self._density == "folded")
         self._clock = self.set_interval(1.0, self._tick_clock)
+        register = getattr(self.app, "register_animated", None)
+        if callable(register) and not self.closed:
+            register(self)
+
+    def on_unmount(self):
+        """Stop the lane clock from tracking a card that left the tree."""
+        unregister = getattr(self.app, "unregister_animated", None)
+        if callable(unregister):
+            unregister(self)
 
     def pipe_color(self):
         """Each lane uses its role color."""
@@ -589,15 +701,59 @@ class LaneCard(PipeFrame):
         self.paint_head()
 
     def add_step(self, text):
-        """Append one tool-call row; later specialist text starts a fresh text block."""
+        """Append one tool-call row; later specialist text starts a fresh text block.
+
+        ``text`` may be a plain string (live steps and older traces) or a dict
+        with ``text``, ``toolCallId``, ``toolName``, and an optional ``spill``.
+        A step that already carries a spill is drawn as an expandable row so a
+        resumed session restores the line count and the preview.
+        """
         self.actions += 1
         self._text_block = None
         self._text_buffer = ""
-        pal = get_palette(self._palette_name)
-        line = Text(no_wrap=True, overflow="ellipsis")
-        line.append(GLYPHS["dot"] + " ", style=role_color(self.role))
-        line.append(str(text or ""), style=pal["muted"])
-        self.mount_block(Static(line, classes="neo-lane-step"))
+        record = _lane_step_record(text)
+        widget = _lane_step_widget(record, self.role, self._palette_name)
+        record["widget"] = widget
+        self._steps.append(record)
+        self.mount_block(widget)
+
+    def attach_spill(self, spill, tool_call_id="", tool_name=""):
+        """Attach a spilled observation to the matching command row.
+
+        Prefer ``tool_call_id`` when the event named one. Older traces without
+        that id attach to the latest step whose text starts with ``tool_name``.
+        Returns the updated step record, or ``None`` when no step can take it.
+        """
+        step = self._match_step(tool_call_id, tool_name)
+        if step is None:
+            return None
+        step["spill"] = dict(spill or {})
+        old = step.get("widget")
+        new = _lane_step_widget(step, self.role, self._palette_name)
+        step["widget"] = new
+        if old is not None and old.parent is not None:
+            old.parent.mount(new, after=old)
+            old.remove()
+        elif old is not None and old in self._pending:
+            self._pending[self._pending.index(old)] = new
+        else:
+            self.mount_block(new)
+        return step
+
+    def _match_step(self, tool_call_id, tool_name):
+        """Return the latest step that belongs to this tool call, or ``None``."""
+        wanted_id = str(tool_call_id or "")
+        if wanted_id:
+            for step in reversed(self._steps):
+                if str(step.get("toolCallId") or "") == wanted_id:
+                    return step
+        prefix = str(tool_name or "").strip()
+        if prefix:
+            for step in reversed(self._steps):
+                text = str(step.get("text") or "")
+                if text == prefix or text.startswith(prefix + " ") or text.startswith("FAIL " + prefix):
+                    return step
+        return None
 
     def append_text(self, delta):
         """Stream the specialist's own words into one dim, wrapping text block."""
@@ -627,6 +783,9 @@ class LaneCard(PipeFrame):
             self._clock.stop()
             self._clock = None
         self.closed = True
+        unregister = getattr(self.app, "unregister_animated", None)
+        if callable(unregister):
+            unregister(self)
         self.ok = bool(ok)
         if summary:
             self.summary = str(summary)
@@ -661,6 +820,9 @@ class LaneCard(PipeFrame):
         if not self._mounted:
             return
         self.pipe_body().display = not folded
+        note = getattr(self.app, "note_segment_expanded", None)
+        if callable(note):
+            note(getattr(self, "segment_id", ""), not folded)
 
     def set_density(self, density, palette_name):
         """Update display density and palette."""
@@ -747,6 +909,9 @@ class DiffCard(Vertical):
         if event.button.has_class("neo-diff-more"):
             event.stop()
             self._expanded = not self._expanded
+            note = getattr(self.app, "note_segment_expanded", None)
+            if callable(note):
+                note(getattr(self, "segment_id", ""), self._expanded)
             self.restyle(self._palette_name)
         elif event.button.has_class("neo-diff-open"):
             event.stop()
@@ -802,9 +967,10 @@ class CodeBlockCard(Vertical):
 class QuestionCard(Vertical):
     """Rounded multiple-choice question card backed by keyboard-navigable ``OptionList``."""
 
-    def __init__(self, prompt, options, on_answer, turn_id=0, **kwargs):
+    def __init__(self, prompt, options, on_answer, turn_id=0, answer_with_id=False, **kwargs):
         super().__init__(classes="neo-question-card", **kwargs)
         self._prompt = prompt
+        self._answer_with_id = bool(answer_with_id)
         norm = []
         for idx, opt in enumerate(options or []):
             if isinstance(opt, dict):
@@ -820,7 +986,7 @@ class QuestionCard(Vertical):
         """Compose prompt, ``OptionList``, and custom input."""
         yield Static(self._prompt, classes="neo-question-prompt")
         yield OptionList(classes="neo-question-list")
-        yield Input(placeholder=t("Or type a custom answer and press Enter..."), classes="neo-question-custom")
+        yield NeoInput(placeholder=t("Or type a custom answer and press Enter..."), classes="neo-question-custom")
 
     def on_mount(self):
         """Populate options and highlight the first one."""
@@ -839,7 +1005,8 @@ class QuestionCard(Vertical):
             idx = int(event.key) - 1
             if 0 <= idx < len(self._options):
                 event.stop()
-                self._finish_with(self._options[idx]["label"])
+                chosen = self._options[idx]
+                self._finish_with(chosen["id"] if self._answer_with_id else chosen["label"])
 
     def on_option_list_option_selected(self, event):
         """Submit the chosen option."""
@@ -847,7 +1014,10 @@ class QuestionCard(Vertical):
             return
         event.stop()
         opt = next((o for o in self._options if o["id"] == event.option.id), None)
-        self._finish_with(opt["label"] if opt else str(event.option.id))
+        if opt and self._answer_with_id:
+            self._finish_with(opt["id"])
+        else:
+            self._finish_with(opt["label"] if opt else str(event.option.id))
 
     def on_input_submitted(self, event):
         """Submit a custom answer from the text input."""
@@ -867,6 +1037,66 @@ class QuestionCard(Vertical):
             inp.disabled = True
         if callable(self._on_answer):
             self._on_answer(answer)
+
+
+class ModeSwitchCard(Vertical):
+    """One-sentence mode offer with two buttons and no text field.
+
+    Enter or 1 switches. Esc or 2 stays. A new message typed in the composer
+    also counts as staying; the app answers the card before sending that message.
+    The click sends the choice id (``switch`` or ``stay``), not the drawn label.
+    """
+
+    can_focus = True
+
+    def __init__(self, prompt, switch_label, stay_label, on_answer, turn_id=0, **kwargs):
+        super().__init__(classes="neo-mode-switch-card", **kwargs)
+        self._prompt = prompt
+        self._switch_label = switch_label
+        self._stay_label = stay_label
+        self._on_answer = on_answer
+        self.turn_id = turn_id
+        self._answered = False
+
+    def compose(self):
+        """Compose the sentence and the two buttons."""
+        yield Static(self._prompt, classes="neo-question-prompt")
+        with Horizontal(classes="neo-mode-switch-actions"):
+            yield Button(self._switch_label, id="mode-switch-yes", classes="neo-mode-switch-yes")
+            yield Button(self._stay_label, id="mode-switch-no", classes="neo-mode-switch-no")
+
+    def on_mount(self):
+        """Focus the switch button so Enter accepts."""
+        self.query_one("#mode-switch-yes", Button).focus()
+
+    def on_key(self, event):
+        """1 switches, 2 stays, Enter switches, Esc stays."""
+        if self._answered:
+            return
+        if event.key in ("1", "enter"):
+            event.stop()
+            self.answer("switch")
+        elif event.key in ("2", "escape"):
+            event.stop()
+            self.answer("stay")
+
+    def on_button_pressed(self, event):
+        """Switch or stay from the matching button."""
+        event.stop()
+        if event.button.id == "mode-switch-yes":
+            self.answer("switch")
+        elif event.button.id == "mode-switch-no":
+            self.answer("stay")
+
+    def answer(self, choice_id):
+        """Disable the buttons and report ``switch`` or ``stay`` once."""
+        if self._answered:
+            return
+        self._answered = True
+        for button in self.query(Button):
+            button.disabled = True
+        if callable(self._on_answer):
+            self._on_answer(choice_id)
 
 
 class TurnFooter(Horizontal):
@@ -891,6 +1121,8 @@ class TurnFooter(Horizontal):
         palette_name="crimson",
         turn_id=0,
         allow_fork=False,
+        turn_cost_known=True,
+        session_cost_known=True,
         **kwargs
     ):
         super().__init__(classes="neo-turn-footer", **kwargs)
@@ -899,6 +1131,8 @@ class TurnFooter(Horizontal):
         self._duration = int(duration)
         self._turn_cost = float(turn_cost)
         self._session_cost = float(session_cost)
+        self._turn_cost_known = bool(turn_cost_known)
+        self._session_cost_known = bool(session_cost_known)
         self._trace_id = trace_id
         self._ok = bool(ok)
         self._palette_name = palette_name
@@ -931,8 +1165,10 @@ class TurnFooter(Horizontal):
         meta = Text(no_wrap=True, overflow="ellipsis")
         meta.append(glyph + " ", style=color)
         meta.append("%s %ds" % (self._status, self._duration), style=pal["muted"])
-        meta.append(dot + "$%.4f" % self._turn_cost, style=pal["faint"])
-        meta.append(dot + "Session $%.4f" % self._session_cost, style=pal["faint"])
+        if self._turn_cost_known:
+            meta.append(dot + "$%.4f" % self._turn_cost, style=pal["faint"])
+        if self._session_cost_known:
+            meta.append(dot + "Session $%.4f" % self._session_cost, style=pal["faint"])
         meta.append(dot, style=pal["faint"])
         for m in self.query(".neo-footer-meta"):
             m.update(meta)
@@ -964,44 +1200,72 @@ class NextStepChips(Vertical):
     so ignored suggestions simply disappear ("silence means drop it" from the identity
     layer's ``SOUL.md``).
 
-    Chips are packed with ``pack_rows`` so each one wraps whole and is never cut off.
+    Each step is one full-width row. A label that does not fit the row is shown
+    truncated with ``...``; the click still sends the full original text.
     """
 
     def __init__(self, steps, on_pick, turn_id=0, **kwargs):
         super().__init__(classes="neo-next-steps", **kwargs)
-        self._steps = [str(step) for step in steps]
+        self._steps = list(steps or [])
         self._on_pick = on_pick
-        self._rows = None
+        self._drawn_width = None
         self._picked = False
         self.turn_id = turn_id
 
     def on_mount(self):
-        """Pack the chips into rows for the current width."""
+        """Draw one row per step for the current width."""
         self._layout_rows()
 
     def on_resize(self):
-        """Re-pack when the stage width changes."""
+        """Redraw truncated labels when the stage width changes."""
         self._layout_rows()
 
+    def _step_label(self, step):
+        """Return the chip label from a string step or a ``{label, mode}`` step."""
+        if isinstance(step, dict):
+            return str(step.get("label") or "")
+        return str(step)
+
+    def _visible_label(self, step, width):
+        """Return the on-screen chip text: chevron, space, then ``step`` or a ``...`` cut.
+
+        ``width`` is the row's cell count. The full ``step`` is what a click sends;
+        this string is only what the person sees.
+        """
+        step = self._step_label(step)
+        prefix = GLYPHS["chevron"] + " "
+        room = int(width) - cell_len(prefix)
+        if room < 1:
+            room = 1
+        if cell_len(step) <= room:
+            return prefix + step
+        # Keep as many cells of the label as fit beside the ellipsis.
+        ellipsis = "..."
+        keep = room - cell_len(ellipsis)
+        if keep < 1:
+            return prefix + ellipsis[:room]
+        clipped = ""
+        used = 0
+        for char in step:
+            next_used = used + cell_len(char)
+            if next_used > keep:
+                break
+            clipped += char
+            used = next_used
+        return prefix + clipped + ellipsis
+
     def _layout_rows(self):
-        """Rebuild the chip rows when the packing for the current width changes."""
+        """Rebuild one full-width button per step when the available width changes."""
         if not self.is_attached:
             return
-        # Chip cells: chevron, space, label, Button's 1-cell line-pad per side, and the
-        # 1-cell right margin from neo.tcss. Gap 0 because the margin already spaces them.
-        widths = [cell_len(step) + 5 for step in self._steps]
         available = int(self.content_size.width or self.size.width or 80)
-        rows = pack_rows(widths, available, gap=0)
-        if rows == self._rows:
+        if available == self._drawn_width and list(self.children):
             return
-        self._rows = rows
+        self._drawn_width = available
         self.remove_children()
-        for row in rows:
-            chips = []
-            for idx in row:
-                label = "%s %s" % (GLYPHS["chevron"], self._steps[idx])
-                chips.append(Button(label, name="next-%d" % idx, classes="neo-next-step"))
-            self.mount(Horizontal(*chips, classes="neo-next-row"))
+        for idx, step in enumerate(self._steps):
+            label = self._visible_label(step, available)
+            self.mount(Button(label, name="next-%d" % idx, classes="neo-next-step"))
 
     def on_button_pressed(self, event):
         """Send the clicked step once; later clicks are ignored."""
@@ -1017,6 +1281,161 @@ class NextStepChips(Vertical):
             self._on_pick(step)
 
 
+def read_spill_preview(path, limit=40):
+    """Return the first ``limit`` lines of a spilled observation file.
+
+    A missing or unreadable path returns an empty string so the preview can
+    still open and Copy Text can report the miss.
+    """
+    target = str(path or "")
+    if not target or not os.path.isfile(target):
+        return ""
+    lines = []
+    try:
+        with open(target, "r", encoding="utf-8", errors="replace") as handle:
+            for index, line in enumerate(handle):
+                if index >= int(limit or 40):
+                    break
+                lines.append(line.rstrip("\n"))
+    except OSError:
+        return ""
+    return "\n".join(lines)
+
+
+def read_spill_text(path):
+    """Return the full spilled file text, or an empty string when unreadable."""
+    target = str(path or "")
+    if not target or not os.path.isfile(target):
+        return ""
+    try:
+        with open(target, "r", encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+    except OSError:
+        return ""
+
+
+def spill_size_label(line_count):
+    """Return the short size suffix drawn on a command row, for example ``393 lines``."""
+    try:
+        count = int(line_count or 0)
+    except (TypeError, ValueError):
+        count = 0
+    return t("%(count)d lines", count=count)
+
+
+def _lane_step_record(text):
+    """Normalize a lane step argument into a mutable record dict."""
+    if isinstance(text, dict):
+        record = {
+            "text": str(text.get("text") or ""),
+            "toolCallId": str(text.get("toolCallId") or ""),
+            "toolName": str(text.get("toolName") or ""),
+            "spill": dict(text.get("spill") or {}) if text.get("spill") else None,
+            "widget": None,
+        }
+        return record
+    return {
+        "text": str(text or ""),
+        "toolCallId": "",
+        "toolName": "",
+        "spill": None,
+        "widget": None,
+    }
+
+
+def _lane_step_line(text, role, palette_name, spill=None):
+    """Paint one muted lane-step line, adding the spill size when present."""
+    pal = get_palette(palette_name)
+    line = Text(no_wrap=True, overflow="ellipsis")
+    line.append(GLYPHS["dot"] + " ", style=role_color(role))
+    line.append(str(text or ""), style=pal["muted"])
+    if spill:
+        line.append("  " + spill_size_label(spill.get("line_count")), style=pal["faint"])
+    return line
+
+
+def _lane_step_widget(record, role, palette_name):
+    """Build the widget for one lane step: a plain line, or an expandable spill row."""
+    spill = record.get("spill")
+    if spill:
+        return LaneSpillStep(
+            record.get("text") or "",
+            spill,
+            role=role,
+            palette_name=palette_name,
+        )
+    return Static(
+        _lane_step_line(record.get("text") or "", role, palette_name),
+        classes="neo-lane-step",
+    )
+
+
+class SpillPreview(Vertical):
+    """First 40 lines of a spilled command result, plus Copy Text for the full file."""
+
+    def __init__(self, path, **kwargs):
+        """Remember the saved file; the body is filled on mount."""
+        super().__init__(classes="neo-spill-preview", **kwargs)
+        self._path = str(path or "")
+
+    def compose(self):
+        """Compose the preview body and the Copy Text action."""
+        preview = read_spill_preview(self._path, limit=40)
+        if not preview and not os.path.isfile(self._path):
+            preview = t("Saved output is no longer on disk.")
+        with Horizontal(classes="neo-msg-head neo-quiet"):
+            yield Static(t("Output"), classes="neo-time")
+            yield Button(t("Copy Text"), classes="neo-inline-btn neo-copy-spill")
+        yield Static(preview, classes="neo-spill-preview-body")
+
+    def on_button_pressed(self, event):
+        """Copy the full saved file, not just the 40-line preview."""
+        if event.button.has_class("neo-copy-spill"):
+            event.stop()
+            self.app.copy_text_with_toast(read_spill_text(self._path), t("Output copied"))
+
+
+class LaneSpillStep(Vertical):
+    """One specialist command whose long output spilled; click opens the preview.
+
+    The collapsed row stays one line: the command text plus the line count.
+    Clicking the head opens the first 40 lines under it. Clicking again closes it.
+    """
+
+    def __init__(self, text, spill, role="builder", palette_name="crimson", **kwargs):
+        """Store the command text and the spill metadata used by the preview."""
+        super().__init__(classes="neo-lane-spill", **kwargs)
+        self._text = str(text or "")
+        self._spill = dict(spill or {})
+        self._role = role
+        self._palette_name = palette_name
+        self._open = False
+
+    def compose(self):
+        """Compose the one-line head; the preview mounts on the first click."""
+        yield Static(
+            _lane_step_line(self._text, self._role, self._palette_name, spill=self._spill),
+            classes="neo-lane-step neo-lane-spill-head",
+        )
+
+    def on_click(self, event):
+        """Toggle the preview under this command."""
+        if isinstance(event.widget, Button):
+            return
+        event.stop()
+        self.toggle()
+
+    def toggle(self):
+        """Open or close the preview under the command line."""
+        existing = list(self.query(SpillPreview))
+        if existing:
+            existing[0].remove()
+            self._open = False
+            return
+        self.mount(SpillPreview(self._spill.get("path") or ""))
+        self._open = True
+
+
 class ToolRow(Static):
     """Single-line top-level tool execution indicator that updates on completion."""
 
@@ -1029,10 +1448,21 @@ class ToolRow(Static):
         self._palette_name = palette_name
         self._status = "running"
         self._summary = ""
+        self._spill = None
+        self._preview = None
 
     def on_mount(self):
-        """Render initial running state."""
+        """Render initial running state and join the animation registry."""
         self._paint()
+        register = getattr(self.app, "register_animated", None)
+        if callable(register):
+            register(self)
+
+    def on_unmount(self):
+        """Leave the animation registry when the row is removed."""
+        unregister = getattr(self.app, "unregister_animated", None)
+        if callable(unregister):
+            unregister(self)
 
     def running(self):
         """Return True while the tool has not reported back (its spinner is turning)."""
@@ -1047,6 +1477,9 @@ class ToolRow(Static):
         self._status = "ok" if ok else "err"
         self._summary = str(summary or "")
         self._paint()
+        unregister = getattr(self.app, "unregister_animated", None)
+        if callable(unregister):
+            unregister(self)
 
     def _paint(self):
         """Draw the tool line with glyph, name, and detail or summary."""
@@ -1059,7 +1492,29 @@ class ToolRow(Static):
             line.append("  " + self._detail, style=pal["muted"])
         if self._summary and self._status != "running":
             line.append("  " + GLYPHS["dot"] + "  " + self._summary, style=pal["faint"])
+        if self._spill:
+            line.append("  " + spill_size_label(self._spill.get("line_count")), style=pal["faint"])
         self.update(line)
+
+    def attach_spill(self, spill):
+        """Remember a spilled observation and add its line count to this row."""
+        self._spill = dict(spill or {})
+        self._paint()
+
+    def on_click(self):
+        """Open or close the spilled-output preview under this row."""
+        if not self._spill:
+            return
+        parent = self.parent
+        if parent is None:
+            return
+        if self._preview is not None and self._preview.parent is parent:
+            self._preview.remove()
+            self._preview = None
+            return
+        preview = SpillPreview(self._spill.get("path") or "")
+        parent.mount(preview, after=self)
+        self._preview = preview
 
 
 class NoticeLine(Static):
@@ -1202,7 +1657,8 @@ class ThoughtBlock(Vertical):
         still sits visually below the answer. It is only parsed while expanded.
         """
         yield _ThoughtHead("", classes="neo-thought-head neo-quiet")
-        yield NeoMarkdown("", classes="neo-thought-body collapsed")
+        with Vertical(classes="neo-thought-blocks collapsed"):
+            yield NeoMarkdown("", classes="neo-thought-body collapsed")
 
     def on_mount(self):
         """Paint the header and any buffered text."""
@@ -1222,8 +1678,11 @@ class ThoughtBlock(Vertical):
     def toggle(self):
         """Expand or collapse the thought body."""
         self._collapsed = not self._collapsed
+        note = getattr(self.app, "note_segment_expanded", None)
+        if callable(note):
+            note(getattr(self, "segment_id", ""), not self._collapsed)
         if self._mounted:
-            for body in self.query(".neo-thought-body"):
+            for body in self.query(".neo-thought-body, .neo-thought-blocks"):
                 if self._collapsed:
                     body.add_class("collapsed")
                 else:
@@ -1255,8 +1714,38 @@ class ThoughtBlock(Vertical):
         if self._collapsed or self._rendered == self._buffer:
             return
         self._rendered = self._buffer
-        for body in self.query(".neo-thought-body"):
-            body.update(self._buffer)
+        self._show_thought_blocks()
+
+    def _show_thought_blocks(self):
+        """Render the thought as one Markdown widget per block.
+
+        Thoughts stay Markdown. A collapsed thought does not parse its body. An
+        expanded thought mounts one ``NeoMarkdown`` per block, from the same split
+        the model uses.
+        """
+        blocks = split_markdown_blocks(self._buffer) or [self._buffer]
+        host = self.query_one(".neo-thought-blocks")
+        current = list(host.query(NeoMarkdown))
+        if not current:
+            return
+        self.call_later(self._mount_thought_blocks, blocks)
+
+    async def _mount_thought_blocks(self, blocks):
+        """Await the thought block widgets into place."""
+        if not self._mounted or not self.is_attached:
+            return
+        host = self.query_one(".neo-thought-blocks")
+        current = list(host.query(NeoMarkdown))
+        if not current:
+            return
+        await current[0].update(blocks[0] if blocks else "")
+        for extra in current[1:]:
+            await extra.remove()
+        for block in blocks[1:]:
+            widget = NeoMarkdown(block, classes="neo-thought-body")
+            if self._collapsed:
+                widget.add_class("collapsed")
+            await host.mount(widget)
 
 
 class PlanCard(Vertical):

@@ -5,14 +5,16 @@ unit tests across `hotfix-harness`, `hotfix-coder`, and `hotfix-studio`, sdist +
 verification (`build_and_verify_pypi.py`), PyPI / TestPyPI publishing (`uv publish`),
 and annotated GitHub releases (`gh release create`).
 
-Every release also ships each registered harness generation that is not the default
-(`packages/hotfix-harness/src/hotfix_harness/data/generations.json`). For each one,
-`build_generation_bundles` checks that its branch already contains the release commit,
-runs that branch's three test suites, and packs its tree into
+Every release also ships each registered harness generation that is not the
+installed package (`HARNESS_ID` in `hotfix_harness/__init__.py`). The installed
+id is the product default and needs no bundle. For each other id,
+`build_generation_bundles` reads the frozen folder `generations/<id>/` on this checkout,
+verifies its `GENERATION.json` hash and identity, optionally runs that folder's three
+test suites, and packs its tree into
 `packages/hotfix-coder/src/hotfix_coder/generations/<id>.tar.gz` (gitignored, shipped as
 a hatch artifact). Installed Hotfix unpacks a bundle into its own folder the first time
-someone pins that generation. With `--tag`, each bundled branch commit is also tagged
-`gen/<id>/v<version>`, so every shipped generation can be checked out exactly.
+someone pins that generation. With `--tag`, each bundled generation is also tagged
+`gen/<id>/v<version>` on the release commit.
 """
 
 import argparse
@@ -85,13 +87,13 @@ def _requires_readme(rel_dir):
     """Return True when ``rel_dir`` is a source or package directory that must contain ``README.md``.
 
     Excludes test suites, playtest fixtures, built-in skill directories, and
-    the frozen ``generations/`` snapshots so automated releases do not fail
+    the frozen ``generations/`` folders so automated releases do not fail
     on leaf asset folders or on hash-verified copies.
     """
     parts = [part.lower() for part in rel_dir.parts]
     if any(part in ("tests", "playtests", "playtest", "skills", "skills_builtin", "skill") for part in parts):
         return False
-    # Frozen snapshots under generations/ are hash-verified copies. A missing
+    # Frozen folders under generations/ are hash-verified copies. A missing
     # README inside one is not a package we author, and adding files there
     # would change the recorded hash.
     if parts and parts[0] == "generations":
@@ -164,6 +166,19 @@ def _git(root, *args):
     return proc.stdout.strip()
 
 
+def _installed_harness_id(root):
+    """Return the ``HARNESS_ID`` declared by the installed harness on this checkout.
+
+    That id is the generation the wheel itself runs. It can differ from the
+    registry default, which is the generation a new install launches.
+    """
+    path = root / "packages" / "hotfix-harness" / "src" / "hotfix_harness" / "__init__.py"
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("HARNESS_ID"):
+            return line.split("=", 1)[1].strip().strip("\"'")
+    raise RuntimeError("HARNESS_ID is missing from %s" % path)
+
+
 def generation_bundles_dir(root):
     """Return the folder the release writes generation bundles into (inside ``hotfix_coder``)."""
     return root / "packages" / "hotfix-coder" / "src" / "hotfix_coder" / "generations"
@@ -179,16 +194,33 @@ BUNDLE_MEMBERS = (
 )
 
 
+def _read_frozen_generation(root, gen_id):
+    """Return the verified ``GENERATION.json`` for ``generations/<gen_id>``."""
+    harness_src = str(root / "packages" / "hotfix-harness" / "src")
+    if harness_src not in sys.path:
+        sys.path.insert(0, harness_src)
+    from hotfix_harness.ext.version_forge import read_generation_folder
+
+    folder = root / "generations" / gen_id
+    try:
+        return read_generation_folder(str(folder)), folder
+    except ValueError as exc:
+        raise RuntimeError("Frozen generation %s is not usable: %s" % (gen_id, exc))
+
+
 def build_generation_bundles(root, version_str, python_bin, run_tests=True):
-    """Test and pack every non-default generation for this release; return one row per bundle.
+    """Test and pack every registered generation that is not this install; return one row per bundle.
 
-    Refuses (raises ``RuntimeError``) when a generation's branch does not contain
-    the release commit (merge ``develop`` into it first), when its tree declares a
-    different version or ``HARNESS_ID``, when its suites fail, or when its tree
-    holds a forbidden personal token. Old bundles are removed first so a
-    generation dropped from the registry never ships by accident.
+    The installed generation is ``HARNESS_ID`` on this checkout, which can differ
+    from the registry default. Each other registry row is packed from
+    ``generations/<id>/``. Refuses (raises ``RuntimeError``) when that folder is missing, when
+    its bytes no longer match ``GENERATION.json``, when the tree declares a
+    different ``HARNESS_ID``, when its suites fail, or when its tree holds a
+    forbidden personal token. A frozen generation keeps the version it was frozen
+    with, so the release version is not required to match. Old bundles are
+    removed first so a generation dropped from the registry never ships by accident.
 
-    Each row: ``{"id", "branch", "commit", "tests", "path"}``.
+    Each row: ``{"id", "commit", "tests", "path"}``.
     """
     registry_path = root / "packages" / "hotfix-harness" / "src" / "hotfix_harness" / "data" / "generations.json"
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
@@ -198,29 +230,23 @@ def build_generation_bundles(root, version_str, python_bin, run_tests=True):
         stale.unlink()
 
     release_commit = _git(root, "rev-parse", "HEAD")
+    installed_id = _installed_harness_id(root)
     rows = []
     for entry in registry.get("generations") or []:
         gen_id = entry["id"]
-        if gen_id == registry.get("default"):
+        # The installed tree is the wheel itself. Every other registered
+        # generation, including the product default when it is not this tree,
+        # ships as a bundle packed from its frozen folder.
+        if gen_id == installed_id:
             continue
-        branch = entry.get("branch") or ""
-        commit = _git(root, "rev-parse", "--verify", "%s^{commit}" % branch)
-        contains = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", release_commit, commit])
-        if contains.returncode != 0:
-            raise RuntimeError(
-                "Branch %s (%s) does not contain the release commit %s; merge develop into it first."
-                % (branch, gen_id, release_commit[:12])
+        doc, folder = _read_frozen_generation(root, gen_id)
+        source = doc.get("source") or {}
+        commit = str(source.get("commit") or release_commit)
+        rows.append(
+            _test_and_pack_generation(
+                folder, gen_id, commit, version_str, python_bin, run_tests, out_dir
             )
-
-        with tempfile.TemporaryDirectory(prefix="hotfix-bundle-") as tmp:
-            # A detached worktree, not an archive: the suites read files outside
-            # ``packages`` and some resolve git tags and the build commit.
-            tree = Path(tmp) / "tree"
-            _git(root, "worktree", "add", "--detach", "-q", str(tree), commit)
-            try:
-                rows.append(_test_and_pack_generation(tree, gen_id, branch, commit, version_str, python_bin, run_tests, out_dir))
-            finally:
-                _git(root, "worktree", "remove", "--force", str(tree))
+        )
     return rows
 
 
@@ -232,17 +258,17 @@ def _skip_caches(info):
     return info
 
 
-def _test_and_pack_generation(tree, gen_id, branch, commit, version_str, python_bin, run_tests, out_dir):
-    """Check one generation tree's identity and tokens, run its suites, and write its bundle row."""
+def _test_and_pack_generation(tree, gen_id, commit, version_str, python_bin, run_tests, out_dir):
+    """Check one frozen generation folder's identity and tokens, run its suites, and write its bundle row.
+
+    The committed folder is never written. Suites run on a temporary copy, and
+    ``generation.json`` is staged beside the bundle rather than inside the folder.
+    """
     init_text = (tree / "packages" / "hotfix-harness" / "src" / "hotfix_harness" / "__init__.py").read_text(encoding="utf-8")
-    declared_version = re.search(r'(?m)^__version__\s*=\s*"([^"]*)"', init_text)
     declared_id = re.search(r'(?m)^HARNESS_ID\s*=\s*"([^"]*)"', init_text)
-    if not declared_version or declared_version.group(1) != version_str:
-        raise RuntimeError("Branch %s declares version %r, not %s." % (
-            branch, declared_version.group(1) if declared_version else None, version_str))
     if not declared_id or declared_id.group(1) != gen_id:
-        raise RuntimeError("Branch %s declares HARNESS_ID %r, not %s." % (
-            branch, declared_id.group(1) if declared_id else None, gen_id))
+        raise RuntimeError("Frozen generation %s declares HARNESS_ID %r." % (
+            gen_id, declared_id.group(1) if declared_id else None))
 
     for dirpath, _dirnames, filenames in os.walk(tree):
         for fn in filenames:
@@ -251,28 +277,44 @@ def _test_and_pack_generation(tree, gen_id, branch, commit, version_str, python_
             text = Path(dirpath, fn).read_text(encoding="utf-8", errors="ignore")
             for tok in FORBIDDEN_TOKENS:
                 if tok in text:
-                    raise RuntimeError("Forbidden token %r in %s on %s." % (tok, fn, branch))
+                    raise RuntimeError("Forbidden token %r in %s for %s." % (tok, fn, gen_id))
 
-    test_counts = run_all_unit_tests(tree, python_bin) if run_tests else {}
+    test_counts = {}
+    if run_tests:
+        # Suites write bytecode and may assume a full checkout. Run them on a
+        # copy so the hash-verified folder stays byte-identical.
+        with tempfile.TemporaryDirectory(prefix="hotfix-bundle-") as tmp:
+            work = Path(tmp) / "tree"
+            shutil.copytree(tree, work)
+            test_counts = run_all_unit_tests(work, python_bin)
 
-    metadata = {"id": gen_id, "release": version_str, "git_ref": branch, "git_commit": commit}
-    (tree / "generation.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    metadata = {
+        "id": gen_id,
+        "release": version_str,
+        "git_ref": "generations/%s" % gen_id,
+        "git_commit": commit,
+    }
     bundle_path = out_dir / ("%s.tar.gz" % gen_id)
-    with tarfile.open(bundle_path, "w:gz") as tar:
-        tar.add(tree / "generation.json", arcname="generation.json")
-        for member in BUNDLE_MEMBERS:
-            tar.add(tree / member, arcname=member, filter=_skip_caches)
-    (tree / "generation.json").unlink()
-    return {"id": gen_id, "branch": branch, "commit": commit, "tests": test_counts, "path": str(bundle_path)}
+    with tempfile.TemporaryDirectory(prefix="hotfix-bundle-meta-") as tmp:
+        meta_path = Path(tmp) / "generation.json"
+        meta_path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+        with tarfile.open(bundle_path, "w:gz") as tar:
+            tar.add(meta_path, arcname="generation.json")
+            for member in BUNDLE_MEMBERS:
+                member_path = tree / member
+                if member_path.exists():
+                    tar.add(member_path, arcname=member, filter=_skip_caches)
+    return {"id": gen_id, "commit": commit, "tests": test_counts, "path": str(bundle_path)}
 
 
 def _tag_generation_commits(root, version_str, bundles):
-    """Create ``gen/<id>/v<version>`` on each bundled branch commit; return the tag names."""
+    """Create ``gen/<id>/v<version>`` on the release commit; return the tag names."""
+    release_commit = _git(root, "rev-parse", "HEAD")
     tags = []
     for row in bundles:
         tag_name = "gen/%s/v%s" % (row["id"], version_str)
         if not _git(root, "tag", "-l", tag_name):
-            _git(root, "tag", "-a", tag_name, row["commit"], "-m", "%s as shipped in Hotfix v%s" % (row["id"], version_str))
+            _git(root, "tag", "-a", tag_name, release_commit, "-m", "%s as shipped in Hotfix v%s" % (row["id"], version_str))
         tags.append(tag_name)
     return tags
 

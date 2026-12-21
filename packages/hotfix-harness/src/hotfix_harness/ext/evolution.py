@@ -232,7 +232,7 @@ def promote_shadow_worktree(worktree_dir, engine_root, branch, summary="TFC V3 s
     stamp = _utc_stamp()
     backup_tag = "tfc-pre-evolve-%s" % stamp
     rc_prev, prev_sha, _ = _run_git(["rev-parse", "HEAD"], cwd=root)
-    _run_git(["tag", "-a", backup_tag, "-m", "Pre-evolution snapshot before %s" % summary], cwd=root)
+    _run_git(["tag", "-a", backup_tag, "-m", "Pre-evolution record before %s" % summary], cwd=root)
 
     # Fast-forward merge into live engine repo.
     rc_m, _mo, me = _run_git(["merge", "--ff-only", branch], cwd=root)

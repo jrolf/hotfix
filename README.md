@@ -45,6 +45,7 @@ Constant-model multi-language benchmark runs (`SAGE-50-V1` and `SAGE-100-V1`) li
 
 ## Documentation and Releases
 
+- [`docs/HARNESS_VERSIONING.md`](docs/HARNESS_VERSIONING.md) - Governing rule for harness generations: every preserved generation is a folder that can be summoned, tested, and switched from Hotfix Coder. Git branches are not generation homes.
 - [`docs/README.md`](docs/README.md), [`docs/HOTFIX_V5_MASTER_PLAN.md`](docs/HOTFIX_V5_MASTER_PLAN.md), [`docs/HOTFIX_V5C_MASTER_PLAN.md`](docs/HOTFIX_V5C_MASTER_PLAN.md), [`docs/HOTFIX_V5D_MASTER_PLAN.md`](docs/HOTFIX_V5D_MASTER_PLAN.md), and [`docs/HOTFIX_V6A_MASTER_PLAN.md`](docs/HOTFIX_V6A_MASTER_PLAN.md) - Architecture, `Hotfix V5` (`0.6.0`) through `Hotfix V5d` (`0.9.0`), and the `Hotfix V6a` (`0.10.0`) decision-spine plan. Also the `SAGE-50 v2` forensics, 4-Zone Context MMU, Stage Clock, Conversation Engine, and Qwen local inference guides.
 - [`packages/hotfix-studio/docs/IDE_VISION_AND_PRODUCT_STRATEGY.md`](packages/hotfix-studio/docs/IDE_VISION_AND_PRODUCT_STRATEGY.md) - Browser IDE architecture and product design.
 - [`CHANGELOG.md`](CHANGELOG.md) and [`scripts/README.md`](scripts/README.md) - Release history and pure-Python PyPI verification / publishing automation.
@@ -53,7 +54,7 @@ Constant-model multi-language benchmark runs (`SAGE-50-V1` and `SAGE-100-V1`) li
 
 - `main` is production. Every PyPI release is cut from `main`.
 - `develop` is staging. Work for the next release lands on `develop` first, is tested there, and reaches `main` in one merge when the release is ready.
-- `v7b` and `v7c` hold harness generations that are parked until they beat the built-in `HFX-V7A` on `SAGE-50-V1`. They do not merge into `develop` as edits to the shared harness. To run one locally beside V7A, `hotfix generation forge hfx-v7b`, then `hotfix generation test hfx-v7b`, then `hotfix --harness hfx-v7b`. See [Harness generations](docs/README.md#harness-generations).
+- Harness generations are not branches. The installed harness is V7C. Every other 7-series and 8-series generation lives as a frozen folder under `generations/<id>/` on `develop` and stays pinnable. To run one beside V7C, pin or launch it from Hotfix Coder, or `hotfix generation forge hfx-v7b`, then `hotfix generation test hfx-v7b`, then `hotfix --harness hfx-v7b`. See [`docs/HARNESS_VERSIONING.md`](docs/HARNESS_VERSIONING.md).
 
 ## License
 

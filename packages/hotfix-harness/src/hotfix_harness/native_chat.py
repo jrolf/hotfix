@@ -153,6 +153,33 @@ def requested_effort(wire_params):
     return effort
 
 
+def thinking_explicitly_off(wire_params):
+    """True when the caller sent an explicit Off, not merely omitted thinking.
+
+    Interactive Off uses ``reasoning: {"enabled": false}`` or
+    ``reasoning_effort`` of ``off`` / ``none``. Eval calls omit the field, so
+    this stays false and the adapters keep their current Off behavior.
+
+    Example::
+
+        >>> thinking_explicitly_off({"reasoning": {"enabled": False}})
+        True
+        >>> thinking_explicitly_off({"max_tokens": 10})
+        False
+    """
+    raw_reasoning = wire_params.get("reasoning")
+    if isinstance(raw_reasoning, dict) and raw_reasoning.get("enabled") is False:
+        return True
+    raw_effort = str(wire_params.get("reasoning_effort") or "").strip().lower()
+    if raw_effort in ("off", "none"):
+        return True
+    if isinstance(raw_reasoning, dict):
+        effort = str(raw_reasoning.get("effort") or "").strip().lower()
+        if effort in ("off", "none"):
+            return True
+    return False
+
+
 def _effort_level(effort):
     """Map Hotfix's seven thinking levels onto the providers' low / medium / high (/ max) scale."""
     if effort in ("minimal", "low"):
@@ -539,12 +566,14 @@ class AnthropicChatLLM(_NativeChatBase):
 
     def _build_request(self, messages, tools, wire, stream):
         """Build ``(url, headers, payload)`` for one Messages API call."""
+        # Read the Off flag before requested_effort pops the reasoning keys.
+        explicit_off = thinking_explicitly_off(wire)
         effort = requested_effort(wire)
         system_blocks, turns = self._translate_messages(messages)
         max_tokens = int(wire.get("max_tokens") or wire.get("max_completion_tokens") or 8192)
 
         payload = {"model": self.model, "max_tokens": max_tokens, "messages": turns}
-        thinking = self._thinking_fields(effort, max_tokens)
+        thinking = {} if explicit_off else self._thinking_fields(effort, max_tokens)
         if thinking.get("thinking", {}).get("type") == "enabled" and self._loop_lacks_thinking(turns):
             # Budget-mode Claude rejects a tool-loop continuation whose assistant turn has
             # no signed thinking block; that happens after a cache miss, so think-free it is.
@@ -841,8 +870,17 @@ class GeminiChatLLM(_NativeChatBase):
             contents.insert(0, {"role": "user", "parts": [{"text": "(continue)"}]})
         return "\n\n".join(system_texts), contents
 
-    def _thinking_config(self, effort):
-        """Return the ``thinkingConfig`` for ``effort`` on this model family, or ``None``."""
+    def _thinking_config(self, effort, explicit_off=False):
+        """Return the ``thinkingConfig`` for ``effort`` on this model family, or ``None``.
+
+        ``explicit_off`` is the interactive Off instruction. Gemini 2.x then
+        gets a zero budget. Later Gemini models omit thinkingConfig, which is
+        the same Off form Anthropic uses (no thinking block).
+        """
+        if explicit_off:
+            if self.model.startswith("gemini-2"):
+                return {"thinkingBudget": 0, "includeThoughts": False}
+            return None
         if not effort:
             return None
         if self.model.startswith("gemini-2"):
@@ -854,6 +892,7 @@ class GeminiChatLLM(_NativeChatBase):
 
     def _build_request(self, messages, tools, wire, stream):
         """Build ``(url, headers, payload)`` for one Gemini call."""
+        explicit_off = thinking_explicitly_off(wire)
         effort = requested_effort(wire)
         system_text, contents = self._translate_messages(messages)
         payload = {"contents": contents}
@@ -876,7 +915,7 @@ class GeminiChatLLM(_NativeChatBase):
         stops = wire.get("stop_sequences") or wire.get("stop")
         if stops:
             generation["stopSequences"] = [stops] if isinstance(stops, str) else list(stops)
-        thinking = self._thinking_config(effort)
+        thinking = self._thinking_config(effort, explicit_off=explicit_off)
         if thinking:
             generation["thinkingConfig"] = thinking
         if generation:
@@ -1060,6 +1099,7 @@ class OpenAIResponsesLLM(_NativeChatBase):
 
     def _build_request(self, messages, tools, wire, stream):
         """Build ``(url, headers, payload)`` for one Responses call."""
+        explicit_off = thinking_explicitly_off(wire)
         effort = requested_effort(wire)
         instructions, items = self._translate_messages(messages)
         payload = {"model": self.model, "input": items, "store": False}
@@ -1068,7 +1108,9 @@ class OpenAIResponsesLLM(_NativeChatBase):
         max_tokens = wire.get("max_completion_tokens") or wire.get("max_tokens")
         if max_tokens:
             payload["max_output_tokens"] = int(max_tokens)
-        if effort:
+        if explicit_off:
+            payload["reasoning"] = {"effort": "none"}
+        elif effort:
             level = _effort_level(effort)
             if level == "max":
                 level = "high"

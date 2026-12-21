@@ -11,7 +11,8 @@ import sys
 from thoughtflow import MEMORY, THOUGHT
 from thoughtflow._util import extract_balanced_json
 
-from hotfix_harness.llm_factory import price_usage
+from hotfix_harness.graph.artifacts import hotfix_artifact_event
+from hotfix_harness.llm_factory import note_cost_knowledge, price_usage, usage_cost_known
 from hotfix_harness.mmu.tokens import default_calibrator
 from hotfix_harness.prompt import (
     format_progressive_skill_catalog,
@@ -486,6 +487,8 @@ def _build_zone2_specialist_brief(
         bare=bare,
         inline_skills=inline_skills,
         hermetic=hermetic,
+        skill_dirs=(config or {}).get("skill_dirs"),
+        interactive=str((config or {}).get("profile") or "") == "interactive",
     )
     if extra_skills:
         sections.append(extra_skills)
@@ -792,7 +795,7 @@ def execute_specialist_loop(
 
     mutated_paths = []
     contracts_written = []
-    file_snapshots = {}
+    file_originals = {}
     resolved_model_id = (model_spec or {}).get("model")
 
     runtime_ctx = {
@@ -807,7 +810,7 @@ def execute_specialist_loop(
         "base_tree_hash": base_tree_hash,
         "mutated_paths": mutated_paths,
         "contracts_written": contracts_written,
-        "file_snapshots": file_snapshots,
+        "file_originals": file_originals,
         "model_id": resolved_model_id,
         "calibrator": calibrator,
         "cancel": cancel_event,
@@ -823,7 +826,11 @@ def execute_specialist_loop(
             hermetic=bool(hermetic_team),
         ),
         "on_artifact": (
-            (lambda rec: emit_event({"type": "hotfix_artifact", **rec}))
+            (
+                lambda rec: emit_event(
+                    hotfix_artifact_event(rec, runtime_ctx=runtime_ctx, agent_id=run_id)
+                )
+            )
             if callable(emit_event)
             else None
         ),
@@ -958,6 +965,9 @@ def execute_specialist_loop(
         stage_deadline_monotonic=stage_deadline_monotonic,
         stage_token_limit=stage_token_limit,
     )
+    # Tools close over ``runtime_ctx``. Binding it here lets ``_execute_tool``
+    # stamp the current call id before a long result spills.
+    agent.tool_runtime_ctx = runtime_ctx
 
     ephemeral_memory = agent(ephemeral_memory)
 
@@ -1041,8 +1051,10 @@ def execute_specialist_loop(
         combined_stats["cached_tokens"] += ca_tok
         if (p_tok + c_tok) > combined_stats["peak_tokens"]:
             combined_stats["peak_tokens"] = p_tok + c_tok
+        thought_cost = price_usage(thought_usage, model_spec)
+        note_cost_knowledge(config, usage_cost_known(thought_usage, model_spec))
         combined_stats["cost_usd"] = round(
-            combined_stats["cost_usd"] + price_usage(thought_usage, model_spec),
+            combined_stats["cost_usd"] + thought_cost,
             6,
         )
 
@@ -1053,7 +1065,7 @@ def execute_specialist_loop(
         "prose_reply": prose_reply,
         "mutated_paths": mutated_paths,
         "contracts_written": contracts_written,
-        "file_snapshots": file_snapshots,
+        "file_originals": file_originals,
         "stats": combined_stats,
         "telemetry_history": list(agent.telemetry_history),
         "tool_names": [t.name for t in tools],
@@ -1140,7 +1152,9 @@ def continue_warm_specialist_loop(
         delta_stats["cached_tokens"] += ca_tok
         if (p_tok + c_tok) > delta_stats["peak_tokens"]:
             delta_stats["peak_tokens"] = p_tok + c_tok
-        delta_stats["cost_usd"] = round(delta_stats["cost_usd"] + price_usage(thought_usage, model_spec), 6)
+        thought_cost = price_usage(thought_usage, model_spec)
+        note_cost_knowledge(config, usage_cost_known(thought_usage, model_spec))
+        delta_stats["cost_usd"] = round(delta_stats["cost_usd"] + thought_cost, 6)
 
     return {
         "agent": agent,

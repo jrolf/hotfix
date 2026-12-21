@@ -1,0 +1,16 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "hfx-v8b",
+  "id": "hfx-v8b",
+  "label": "HFX-V8B",
+  "signature_events": [
+    "hotfix_v8a_lane"
+  ],
+  "source": {
+    "kind": "folder",
+    "note": "V8A + V8C YOLO layer, three-way merge over hfx-v7c"
+  },
+  "source_hash": "1ecc6d1642f716019ea2ec9d6ebe70bfd307d722020f23581a4589c38de553f7",
+  "version": "0.15.1"
+}

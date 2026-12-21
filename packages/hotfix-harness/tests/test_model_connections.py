@@ -501,7 +501,7 @@ class NativeProtocolTests(unittest.TestCase):
 class _IsolatedHome(unittest.TestCase):
     """Point ``HOTFIX_HOME`` at a fresh temp dir and clear provider keys from the environment."""
 
-    KEY_NAMES = ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY")
+    KEY_NAMES = ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "CEREBRAS_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY")
 
     def setUp(self):
         self._home = tempfile.TemporaryDirectory()

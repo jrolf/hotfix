@@ -29,6 +29,7 @@ from hotfix_coder.neo_v7.tokens import (
     is_newline_key,
     lerp_hex,
     model_chip_label,
+    think_chip_label,
 )
 
 ENABLE_KEYS_SEQ = "\x1b[>4;2m"
@@ -422,35 +423,41 @@ class HeatLine(Static):
 
 # Thinking pulse motion, per motion setting. Glyphs churn quickly (the "busy" signal)
 # while color drifts slowly (the calm part): color is a pure function of cell position
-# and time, never random, so nothing strobes. The gradient spans two widths of cells,
-# so neighbouring cells differ by a small step and the loop glides past in 2.5 s.
+# and time, never random, so nothing strobes. The row spans one stop of the theme's
+# five-color loop, so it reads as one color leaning toward the next, and the whole loop
+# glides by so that one color's peak follows the previous one after PULSE_PEAK_SECONDS.
 PULSE_CELLS = 10
 PULSE_TICK_SECONDS = {"full": 0.05, "subtle": 0.12}
-PULSE_DRIFT_LOOPS_PER_SECOND = {"full": 0.4, "subtle": 0.2}
+PULSE_PEAK_SECONDS = {"full": 2.0, "subtle": 4.0}
 PULSE_BIRTH_SECONDS = 0.5
 
 
 def pulse_stops(palette_name):
-    """Return the pulse's closed-loop gradient stops: one hue family from the theme's heat ramp.
+    """Return the pulse's closed-loop gradient stops: five or more colors from the theme.
 
-    Example (Crimson): deep red, coral, pale rose. The secondary ``ice`` hue is never
-    mixed in, which is what made the old pulse read as a police light.
+    A theme lists them under ``pulse``. A theme without a list gets its deepest heat, warn,
+    ok, ice, and error colors, so every theme travels through five hues of its own.
     """
-    heat = get_palette(palette_name)["heat"]
-    return (heat[1], heat[3], heat[4])
+    pal = get_palette(palette_name)
+    listed = pal.get("pulse")
+    if listed:
+        return tuple(listed)
+    return (pal["heat"][0], pal["warn"], pal["ok"], pal["ice"], pal["error"])
 
 
 def pulse_colors(width, elapsed, palette_name, motion="full"):
     """Return the ``#rrggbb`` color of each of ``width`` pulse cells ``elapsed`` seconds in.
 
-    Pure and deterministic: cell ``x`` sits at ``x / (2 * width)`` along the loop, and
-    the whole pattern drifts right at ``PULSE_DRIFT_LOOPS_PER_SECOND``. Example: with
-    motion off the drift is 0, so every frame returns the same colors.
+    Pure and deterministic: cell ``x`` sits at ``x / (width * stops)`` along the loop (a
+    span of one stop), and the loop drifts right so a new color peaks every
+    ``PULSE_PEAK_SECONDS``. Example: with motion off the drift is 0, so every frame
+    returns the same colors.
     """
     stops = pulse_stops(palette_name)
-    drift = PULSE_DRIFT_LOOPS_PER_SECOND.get(motion, 0.0)
+    peak = PULSE_PEAK_SECONDS.get(motion)
+    drift = 0.0 if peak is None else 1.0 / (peak * len(stops))
     phase = float(elapsed) * drift
-    span = 2.0 * max(int(width), 1)
+    span = float(max(int(width), 1) * len(stops))
     colors = []
     for x in range(int(width)):
         colors.append(cyclic_gradient(x / span - phase, stops))
@@ -672,6 +679,37 @@ class TailSpacer(Static):
         self.styles.height = int(rows)
 
 
+class BandSpacer(Static):
+    """Blank rows standing in for released turns above or below the built band.
+
+    The transcript window keeps one contiguous run of turns built and hides the rest.
+    A hidden widget takes no room in layout, so the scrollbar would shrink and the
+    reader would see the conversation jump. Each spacer is exactly as tall as the
+    turns it stands in for, so the total height never changes and the scrollbar still
+    covers the whole conversation.
+
+    A zero-height spacer is hidden rather than kept as an empty box, so it costs no
+    layout pass while nothing has been released.
+    """
+
+    def __init__(self, spacer_id, **kwargs):
+        """Start empty and hidden."""
+        super().__init__("", id=spacer_id, **kwargs)
+        self._rows = 0
+        self.styles.height = 0
+        self.display = False
+
+    def set_rows(self, rows):
+        """Set the stand-in height and hide the spacer again at zero."""
+        self._rows = max(int(rows), 0)
+        self.styles.height = self._rows
+        self.display = self._rows > 0
+
+    def rows(self):
+        """Return the height this spacer is standing in for."""
+        return self._rows
+
+
 # Rows moved per mouse-wheel or trackpad scroll event (Textual's
 # ``App.scroll_sensitivity_y``, default 2). One row per event halves the jump per notch;
 # fast flicks still travel far because terminals send more events the faster you scroll.
@@ -713,24 +751,64 @@ class TranscriptScroll(VerticalScroll):
         self.follow = True
         self._on_follow_change = on_follow_change
         self._spacer = TailSpacer(self.TAIL_PAD)
+        # The two stand-ins for released turns, one at each end of the built band.
+        self.band_above = BandSpacer("neo-band-above")
+        self.band_below = BandSpacer("neo-band-below")
+        # Called after the reader scrolls. The app sets this to schedule one window
+        # slice; the watcher never does window work inline, so a scroll step stays
+        # cheap no matter how long the conversation is.
+        self.on_scroll = None
 
     def on_mount(self):
-        """Append the tail spacer after any composed children."""
+        """Append the two band spacers and the tail spacer after any composed children."""
+        self.mount(self.band_above)
+        self.mount(self.band_below)
         self.mount(self._spacer)
 
+    def watch_scroll_y(self, old_value, new_value):
+        """Repaint the scrollbar, then hand the new position to the app's window hook."""
+        super().watch_scroll_y(old_value, new_value)
+        if round(old_value) == round(new_value):
+            return
+        if callable(self.on_scroll):
+            self.on_scroll()
+
     def mount_entry(self, widget):
-        """Mount ``widget`` as the newest transcript entry (just above the tail spacer)."""
-        if self._spacer.parent is self:
+        """Mount ``widget`` as the newest transcript entry (just above the lower band spacer)."""
+        if self.band_below.parent is self:
+            self.mount(widget, before=self.band_below)
+        elif self._spacer.parent is self:
             self.mount(widget, before=self._spacer)
         else:
             self.mount(widget)
         return widget
 
+    def band_turns(self):
+        """Return the turn widgets the window is currently keeping, in transcript order."""
+        skip = (self.band_above, self.band_below, self._spacer)
+        return [child for child in self.children if child not in skip]
+
+    def set_band_rows(self, above, below):
+        """Set both stand-in heights from the released turns on each side."""
+        self.band_above.set_rows(above)
+        self.band_below.set_rows(below)
+
     def clear_entries(self):
-        """Remove every transcript entry but keep the tail spacer."""
+        """Remove every transcript entry but keep the band and tail spacers."""
+        skip = (self.band_above, self.band_below, self._spacer)
         for child in list(self.children):
-            if child is not self._spacer:
+            if child not in skip:
                 child.remove()
+
+    def mount_entry(self, widget):
+        """Mount ``widget`` as the newest transcript entry (just above the lower band spacer)."""
+        if self.band_below.parent is self:
+            self.mount(widget, before=self.band_below)
+        elif self._spacer.parent is self:
+            self.mount(widget, before=self._spacer)
+        else:
+            self.mount(widget)
+        return widget
 
     def set_tail_pad(self, visible):
         """Show or hide the tail spacer (hidden under the welcome card, which has no tail)."""
@@ -950,6 +1028,14 @@ class NeoComposer(TextArea):
         self._history = []
         self._cursor = None
         self._modifier_probe = modifier_probe or probe_macos_newline_modifier
+        # Set by the app to ``engine.mask_secrets`` so a pasted key never lands in the box.
+        self.mask_fn = None
+
+    async def _on_paste(self, event):
+        """Mask pasted keys through the engine before the text is inserted."""
+        if callable(self.mask_fn):
+            event.text = self.mask_fn(event.text)
+        # Textual then runs ``TextArea._on_paste`` itself; calling super() here would insert twice.
 
     def record_sent(self, text):
         """Remember a sent prompt for Up/Down history recall."""
@@ -1020,8 +1106,25 @@ class NeoComposer(TextArea):
             self.parent.parent.remove_class("focused")
 
 
+class NeoInput(Input):
+    """Text field that does not highlight its content when it receives focus.
+
+    Textual's ``Input`` selects everything on focus (``select_on_focus``), including
+    focus the app hands over when a page opens, which shows as a highlight nobody made.
+    """
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("select_on_focus", False)
+        super().__init__(*args, **kwargs)
+
+
 class CenteredModal(ModalScreen):
-    """Consistent centered, rounded modal base that closes on Escape or backdrop click."""
+    """Consistent centered, rounded modal base that closes on Escape or backdrop click.
+
+    Modals hold no conversation content, so text selection is off for the whole screen.
+    """
+
+    ALLOW_SELECT = False
 
     BINDINGS = [
         Binding("escape", "close_modal", "Close", priority=True),
@@ -1034,7 +1137,7 @@ class CenteredModal(ModalScreen):
     def on_mount(self):
         """Fade in gently in ``full`` motion."""
         if self._motion == "full":
-            for shell in self.query(".modal-shell-picker, .modal-shell-shortcuts, .modal-shell-settings, .modal-shell-logs"):
+            for shell in self.query(".modal-shell-picker, .modal-shell-models, .modal-shell-shortcuts, .modal-shell-settings, .modal-shell-logs"):
                 shell.styles.opacity = 0.0
                 shell.styles.animate("opacity", value=1.0, duration=EASE)
 
@@ -1102,7 +1205,7 @@ class OptionPickerModal(CenteredModal):
 def _harness_summary():
     """Return the Settings line for the harness: running generation, plus the pin when it differs.
 
-    Example: ``HFX-V7A`` or ``HFX-V7A (pinned: hfx-v7b)``. The pin is what the
+    Example: ``HFX-V7C`` or ``HFX-V7C (pinned: hfx-v7b)``. The pin is what the
     next plain ``hotfix`` launch runs, so the two differ right after a pick that
     only takes effect on restart, or when another window changed the pin.
     """
@@ -1116,6 +1219,126 @@ def _harness_summary():
     if pinned == HARNESS_ID:
         return HARNESS_GENERATION
     return "%s (%s: %s)" % (HARNESS_GENERATION, t("pinned"), pinned)
+
+
+def format_self_report(engine):
+    """Return the Neo V7 ``/self`` notice: running identity plus the customize footer.
+
+    Neo V7 must not import ``hotfix_coder.interface``, so this rebuilds the same
+    identity facts classic ``/self`` prints, then adds the three-speed map.
+    """
+    from hotfix_coder import __version__ as coder_version
+    from hotfix_harness import HARNESS_GENERATION, HARNESS_ID
+    from hotfix_harness.tools.common import coder_package_root, harness_package_root
+    from hotfix_harness.tools.introspect import build_self_introspection_report
+
+    session = getattr(engine, "session", None)
+    identity = {}
+    if session is not None:
+        try:
+            report = build_self_introspection_report(session, section="summary")
+            identity = report.get("identity") or {}
+        except Exception as exc:
+            identity = {"error": "%s: %s" % (type(exc).__name__, exc)}
+    engine_root = harness_package_root()
+    coder_root = coder_package_root() or ""
+    lines = [
+        "Harness %s (%s)" % (HARNESS_GENERATION, HARNESS_ID),
+        "hotfix-harness %s | hotfix-coder %s" % (identity.get("harness_version", "?"), coder_version),
+        "Engine %s" % engine_root,
+        "Interface %s" % coder_root,
+    ]
+    git_state = identity.get("git_state") or ""
+    if git_state:
+        dirty = " (uncommitted changes)" if identity.get("git_dirty") else ""
+        lines.append("Build %s%s" % (git_state, dirty))
+    if identity.get("error"):
+        lines.append("Identity unavailable: %s" % identity["error"])
+    lines.extend([
+        "",
+        t("Customize: /customize"),
+        t("Fast: skills, MCP, identity overlays, palettes. No relaunch."),
+        t("Relaunch: harness or interface through the Version Forge."),
+        t("Switch: named generations with /harness."),
+        t("Ask Hotfix to change this. The live install stays read-only."),
+    ])
+    return "\n".join(lines)
+
+
+def customize_inventory_rows(engine):
+    """Return read-only Customize-tab rows for the running session.
+
+    Each row is ``(label, value)``. Missing engine data becomes ``-`` rather
+    than raising, so Settings still opens on a fixture or a half-started app.
+    """
+    from hotfix_harness.generations import current_pin
+    from hotfix_harness.prompt.assemble import IDENTITY_REFERENCE_DOCS, identity_doc_source
+    from hotfix_harness.tools.introspect import build_self_introspection_report
+
+    session = getattr(engine, "session", None) if engine is not None else None
+    home_dir = getattr(session, "home_dir", None)
+    rows = []
+    identity = {}
+    extensions = {}
+    versions = {}
+    if session is not None:
+        try:
+            summary = build_self_introspection_report(session, section="summary")
+            identity = summary.get("identity") or {}
+            extensions = summary.get("extensions_summary") or {}
+        except Exception:
+            identity = {}
+            extensions = {}
+        try:
+            versions = build_self_introspection_report(session, section="versions")
+        except Exception:
+            versions = {}
+
+    rows.append((t("Harness"), _harness_summary()))
+    try:
+        pinned = current_pin(home_dir=home_dir) or "-"
+    except Exception:
+        pinned = "-"
+    rows.append((t("Pinned generation"), pinned))
+    rows.append((t("Engine source"), identity.get("active_build_source") or "-"))
+    rows.append((t("Interface source"), identity.get("coder_source_root") or "-"))
+
+    skill_names = []
+    for item in extensions.get("skills") or []:
+        if isinstance(item, dict) and item.get("name"):
+            skill_names.append(str(item["name"]))
+        elif item:
+            skill_names.append(str(item))
+    rows.append((t("Skills"), ", ".join(skill_names) if skill_names else t("none")))
+
+    mcp_names = [str(name) for name in (extensions.get("mcp_servers") or []) if name]
+    rows.append((t("MCP servers"), ", ".join(mcp_names) if mcp_names else t("none")))
+
+    overlay_bits = []
+    try:
+        soul_src = identity_doc_source("SOUL.md", home_dir=home_dir)
+        overlay_bits.append("SOUL.md:%s" % ("override" if soul_src and home_dir and str(soul_src).startswith(str(home_dir)) else "shipped"))
+        for name in IDENTITY_REFERENCE_DOCS:
+            src = identity_doc_source(name, home_dir=home_dir)
+            if src and home_dir and str(src).startswith(str(home_dir)):
+                overlay_bits.append("%s:override" % name)
+    except Exception:
+        overlay_bits = []
+    rows.append((t("Identity overlays"), ", ".join(overlay_bits) if overlay_bits else t("shipped")))
+
+    forge_ids = []
+    for item in versions.get("forged_versions") or []:
+        if isinstance(item, dict):
+            forge_ids.append(str(item.get("version") or item.get("id") or ""))
+        elif item:
+            forge_ids.append(str(item))
+    forge_ids = [fid for fid in forge_ids if fid]
+    rows.append((t("Forge builds"), ", ".join(forge_ids) if forge_ids else t("none")))
+    rows.append((t("Fast loop"), t("skills, MCP, identity overlays, palettes. No relaunch.")))
+    rows.append((t("Relaunch loop"), t("fork, edit @forge/<version>/, test, activate.")))
+    rows.append((t("Switch loop"), t("named generations with /harness.")))
+    rows.append((t("How to change"), t("Ask Hotfix. This tab is read-only.")))
+    return rows
 
 
 class TablePickerModal(CenteredModal):
@@ -1171,7 +1394,7 @@ class TablePickerModal(CenteredModal):
         """Compose title, filter input, ``DataTable``, key hints, and footer actions."""
         with Vertical(classes="modal-shell-picker"):
             yield Static(self._title, classes="modal-title")
-            yield Input(placeholder=t("Filter..."), id="tbl-filter", classes="modal-filter")
+            yield NeoInput(placeholder=t("Filter..."), id="tbl-filter", classes="modal-filter")
             yield DataTable(id="tbl-picker", classes="modal-table", cursor_type="row")
             yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
             with Horizontal(classes="modal-footer"):
@@ -1218,6 +1441,7 @@ class TablePickerModal(CenteredModal):
                 candidates.append(custom)
         for row in self._rows:
             hay = " ".join(str(v) for v in row["cells"]).lower()
+            hay = hay + " " + str(row.get("search") or row.get("id") or "").lower()
             if needle and needle not in hay:
                 continue
             candidates.append(row)
@@ -1290,20 +1514,382 @@ class TablePickerModal(CenteredModal):
             self.dismiss(None)
 
 
+# Named cloud providers appear in this order on the left of the model picker.
+# Local servers and custom providers follow, then Add provider.
+MODEL_PICKER_CLOUD_ORDER = (
+    "openrouter",
+    "anthropic",
+    "google",
+    "openai",
+    "cerebras",
+    "groq",
+    "deepseek",
+)
+
+
+class ModelPickerModal(CenteredModal):
+    """Two-pane model picker: providers on the left, that provider's models on the right.
+
+    ``providers`` is a list of dicts with ``id``, ``shortName``, and optional
+    ``is_local``. ``models_by_provider`` maps a provider id to row dicts with
+    ``id``, ``provider``, ``model``, ``name``, ``price_in``, ``price_out``, and
+    ``context``. The current route opens highlighted. The filter is focused on
+    open and narrows models; while it is non-empty each provider shows its match
+    count. A typed id that matches nothing becomes ``Use: <provider>, <id>`` and
+    is handed to ``on_probe``. A Refresh row re-runs detection for the highlighted
+    provider.     Below 90 columns the left pane narrows and the right pane keeps
+    Model and price.
+    """
+
+    BINDINGS = [
+        Binding("escape", "close_modal", "Close", priority=True),
+        Binding("left", "pane_left", "Providers", priority=True, show=False),
+        Binding("right", "pane_right", "Models", priority=True, show=False),
+        Binding("tab", "pane_toggle", "Switch pane", priority=True, show=False),
+    ]
+
+    def __init__(
+        self,
+        providers,
+        models_by_provider,
+        current,
+        on_select=None,
+        on_add=None,
+        on_refresh=None,
+        on_probe=None,
+        motion="full",
+        cursor_route=None,
+    ):
+        super().__init__(motion=motion)
+        self._providers = list(providers or [])
+        self._models = {}
+        for provider_id, rows in (models_by_provider or {}).items():
+            self._models[str(provider_id)] = list(rows or [])
+        self._current = tuple(current or ("", ""))
+        self._on_select = on_select
+        self._on_add = on_add
+        self._on_refresh = on_refresh
+        self._on_probe = on_probe
+        self._cursor_route = tuple(cursor_route) if cursor_route else None
+        self._provider_id = str(self._current[0] or "")
+        if self._cursor_route:
+            self._provider_id = str(self._cursor_route[0] or self._provider_id)
+        self._visible_rows = []
+        self._filter = ""
+        self._status = ""
+
+    def compose(self):
+        """Compose title, filter, provider list, model table, status, and footer."""
+        with Vertical(classes="modal-shell-models"):
+            yield Static(t("Select Model"), classes="modal-title")
+            yield NeoInput(placeholder=t("Filter..."), id="mdl-filter", classes="modal-filter")
+            with Horizontal(id="mdl-panes", classes="model-picker-panes"):
+                yield OptionList(id="mdl-providers", classes="model-picker-left")
+                yield DataTable(id="mdl-models", classes="model-picker-right", cursor_type="row")
+            yield Static("", id="mdl-status", classes="modal-hints")
+            yield Static(
+                t("Left/Right switch") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
+                classes="modal-hints",
+            )
+            with Horizontal(classes="modal-footer"):
+                yield Button(t("Close"), id="mdl-close", classes="modal-close-btn")
+
+    def on_mount(self):
+        """Fill both panes, focus the filter, and apply the narrow layout if needed."""
+        super().on_mount()
+        table = self.query_one("#mdl-models", DataTable)
+        table.add_column(t("Model"), key="model")
+        table.add_column(t("ID"), key="id")
+        table.add_column(t("$ in"), key="price_in")
+        table.add_column(t("$ out"), key="price_out")
+        table.add_column(t("Context"), key="context")
+        self._apply_width()
+        self._paint_providers()
+        self._paint_models()
+        self.query_one("#mdl-filter", NeoInput).focus()
+
+    def on_resize(self, event):
+        """Narrow the left pane below 90 columns."""
+        self._apply_width()
+
+    def add_rows(self, rows):
+        """Append live local rows after open, adding a provider pane when needed."""
+        added = False
+        known_providers = set(item["id"] for item in self._providers)
+        for row in rows or []:
+            provider_id = str(row.get("provider") or "")
+            model_id = str(row.get("model") or "")
+            if not provider_id or not model_id:
+                continue
+            bucket = self._models.setdefault(provider_id, [])
+            row_id = str(row.get("id") or "")
+            if row_id and row_id in set(item.get("id") for item in bucket):
+                continue
+            bucket.append(row)
+            added = True
+            if provider_id not in known_providers:
+                self._providers.append({
+                    "id": provider_id,
+                    "shortName": str(row.get("shortName") or provider_id),
+                    "is_local": True,
+                })
+                known_providers.add(provider_id)
+        if added and self.is_mounted:
+            self._paint_providers()
+            self._paint_models()
+
+    def set_status(self, message):
+        """Show ``message`` under the panes (probe errors, refresh notes)."""
+        self._status = str(message or "")
+        for node in self.query("#mdl-status"):
+            node.update(self._status)
+
+    def reload(self, providers, models_by_provider):
+        """Replace the provider and model maps after a refresh."""
+        self._providers = list(providers or [])
+        self._models = {}
+        for provider_id, rows in (models_by_provider or {}).items():
+            self._models[str(provider_id)] = list(rows or [])
+        if self.is_mounted:
+            self._paint_providers()
+            self._paint_models()
+
+    def _apply_width(self):
+        """Toggle the narrow class from the modal width."""
+        narrow = bool(self.size.width) and self.size.width < 90
+        for pane in self.query("#mdl-providers"):
+            pane.set_class(narrow, "-narrow")
+        table = self.query_one("#mdl-models", DataTable)
+        # Below 90 columns the right side keeps Model and price only.
+        try:
+            table.ordered_columns  # touch to ensure columns exist
+        except Exception:
+            return
+        show_extra = not narrow
+        for key in ("id", "context"):
+            try:
+                column = table.columns.get(key)
+            except Exception:
+                column = None
+            if column is not None:
+                column.width = None if show_extra else 0
+
+    def _match_count(self, provider_id, needle):
+        """How many of ``provider_id``'s models match ``needle``."""
+        count = 0
+        for row in self._models.get(provider_id) or []:
+            hay = ("%s %s" % (row.get("name") or "", row.get("model") or "")).lower()
+            if not needle or needle in hay:
+                count += 1
+        return count
+
+    def _paint_providers(self):
+        """Repaint the left list, with match counts while filtering."""
+        listing = self.query_one("#mdl-providers", OptionList)
+        listing.clear_options()
+        needle = self._filter.strip().lower()
+        highlight = 0
+        for index, item in enumerate(self._providers):
+            label = str(item.get("shortName") or item.get("id") or "")
+            if needle:
+                label = "%s  %d" % (label, self._match_count(item["id"], needle))
+            listing.add_option(Option(label, id="p:" + str(item["id"])))
+            if item["id"] == self._provider_id:
+                highlight = index
+        listing.add_option(Option(t("Refresh"), id="__refresh__"))
+        listing.add_option(Option(t("Add provider"), id="__add__"))
+        if listing.option_count:
+            listing.highlighted = highlight
+
+    def _paint_models(self):
+        """Repaint the right table for the highlighted provider and filter."""
+        table = self.query_one("#mdl-models", DataTable)
+        table.clear(columns=False)
+        needle = self._filter.strip()
+        lowered = needle.lower()
+        rows = []
+        known_ids = set()
+        for row in self._models.get(self._provider_id) or []:
+            hay = ("%s %s" % (row.get("name") or "", row.get("model") or "")).lower()
+            if lowered and lowered not in hay:
+                continue
+            rows.append(row)
+            known_ids.add(str(row.get("model") or ""))
+        if needle and needle not in known_ids:
+            short = self._provider_id
+            for item in self._providers:
+                if item["id"] == self._provider_id:
+                    short = str(item.get("shortName") or short)
+                    break
+            rows.insert(0, {
+                "id": "typed::%s::%s" % (self._provider_id, needle),
+                "provider": self._provider_id,
+                "model": needle,
+                "name": t("Use: %(provider)s, %(model)s", provider=short, model=needle),
+                "price_in": "",
+                "price_out": "",
+                "context": "",
+                "probe": True,
+            })
+        self._visible_rows = rows
+        active_row = 0
+        cursor_row = None
+        current_id = "%s::%s" % (self._current[0], self._current[1])
+        want_cursor = None
+        if self._cursor_route:
+            want_cursor = "%s::%s" % (self._cursor_route[0], self._cursor_route[1])
+        narrow = bool(self.size.width) and self.size.width < 90
+        for index, row in enumerate(rows):
+            name = str(row.get("name") or row.get("model") or "")
+            row_id = str(row.get("id") or "")
+            if row_id == current_id:
+                name = GLYPHS["bullet_done"] + " " + name
+                active_row = index
+            if want_cursor and row_id == want_cursor:
+                cursor_row = index
+            if narrow:
+                table.add_row(name, "", str(row.get("price_in") or ""), str(row.get("price_out") or ""), "", key=row_id)
+            else:
+                table.add_row(
+                    name,
+                    str(row.get("model") or ""),
+                    str(row.get("price_in") or ""),
+                    str(row.get("price_out") or ""),
+                    str(row.get("context") or ""),
+                    key=row_id,
+                )
+        if rows:
+            table.move_cursor(row=active_row if cursor_row is None else cursor_row)
+
+    def _highlight_provider(self, provider_id):
+        """Show ``provider_id`` on the right."""
+        self._provider_id = str(provider_id or "")
+        self._paint_models()
+
+    def _pick_visible(self, row):
+        """Select a model row, or probe a typed id."""
+        if row.get("probe"):
+            if callable(self._on_probe):
+                self._on_probe(row["provider"], row["model"], self)
+            return
+        route = (row.get("provider"), row.get("model"))
+        self.dismiss(row.get("id"))
+        if route == self._current:
+            return
+        if callable(self._on_select):
+            self._on_select(row)
+
+    def on_option_list_option_highlighted(self, event):
+        """Moving the left cursor switches the right pane."""
+        if event.option_list.id != "mdl-providers":
+            return
+        option_id = str(event.option.id or "")
+        if option_id.startswith("p:"):
+            self._highlight_provider(option_id[2:])
+
+    def on_option_list_option_selected(self, event):
+        """Enter on Refresh or Add provider."""
+        if event.option_list.id != "mdl-providers":
+            return
+        option_id = str(event.option.id or "")
+        if option_id == "__add__":
+            self.dismiss("__add__")
+            if callable(self._on_add):
+                self._on_add()
+        elif option_id == "__refresh__":
+            if callable(self._on_refresh):
+                self._on_refresh(self._provider_id, self)
+
+    def on_input_changed(self, event):
+        """Filter models live and update provider match counts."""
+        if event.input.id != "mdl-filter":
+            return
+        self._filter = str(event.value or "")
+        self._paint_providers()
+        self._paint_models()
+
+    def on_input_submitted(self, event):
+        """Enter in the filter picks the typed-id row or the highlighted model."""
+        if event.input.id != "mdl-filter" or not self._visible_rows:
+            return
+        event.stop()
+        first = self._visible_rows[0]
+        if first.get("probe"):
+            self._pick_visible(first)
+            return
+        table = self.query_one("#mdl-models", DataTable)
+        index = min(max(table.cursor_row, 0), len(self._visible_rows) - 1)
+        self._pick_visible(self._visible_rows[index])
+
+    def on_data_table_row_selected(self, event):
+        """Enter or click on a model row."""
+        row_id = str(event.row_key.value)
+        row = next((item for item in self._visible_rows if item.get("id") == row_id), None)
+        if row is not None:
+            self._pick_visible(row)
+
+    def _filter_is_editing(self):
+        """True when the filter has text, so Left/Right should move the caret."""
+        try:
+            focused = self.focused
+            filt = self.query_one("#mdl-filter", NeoInput)
+        except Exception:
+            return False
+        return focused is filt and bool(str(filt.value or ""))
+
+    def action_pane_left(self):
+        """Move focus to the provider list, unless the filter caret is moving."""
+        if self._filter_is_editing():
+            return
+        self.query_one("#mdl-providers", OptionList).focus()
+
+    def action_pane_right(self):
+        """Move focus to the model table, unless the filter caret is moving."""
+        if self._filter_is_editing():
+            return
+        self.query_one("#mdl-models", DataTable).focus()
+
+    def action_pane_toggle(self):
+        """Tab switches between the provider list and the model table."""
+        focused = self.focused
+        if isinstance(focused, DataTable):
+            self.query_one("#mdl-providers", OptionList).focus()
+        else:
+            self.query_one("#mdl-models", DataTable).focus()
+
+    def on_key(self, event):
+        """Down from the filter enters the table; Up at row 0 returns to the filter."""
+        focused = self.focused
+        if event.key == "down" and isinstance(focused, Input):
+            event.stop()
+            self.query_one("#mdl-models", DataTable).focus()
+        elif event.key == "up" and isinstance(focused, DataTable):
+            if focused.cursor_row == 0:
+                event.stop()
+                self.query_one("#mdl-filter", NeoInput).focus()
+
+    def on_button_pressed(self, event):
+        """Close the picker."""
+        if event.button.id == "mdl-close":
+            self.dismiss(None)
+
+
 class SettingsModal(CenteredModal):
     """Unified keyboard-navigable tabbed settings hub."""
 
-    def __init__(self, state, settings, on_update):
+    def __init__(self, state, settings, on_update, engine=None, initial_tab="tab-appearance"):
         super().__init__(motion=settings.get("motion", "full"))
         self._state = state
         self._settings = settings
         self._on_update = on_update
+        self._engine = engine
+        self._initial_tab = initial_tab or "tab-appearance"
 
     def compose(self):
         """Compose ``TabbedContent`` with Appearance, Model, Keys, and Environment."""
         with Vertical(classes="modal-shell-settings"):
             yield localized(Static("", classes="modal-title"), "Settings", prefix=GLYPHS["gear"] + " ")
-            with TabbedContent(initial="tab-appearance", classes="settings-tabs"):
+            with TabbedContent(initial=self._initial_tab, classes="settings-tabs"):
                 with TabPane(t("1 Appearance"), id="tab-appearance"):
                     with VerticalScroll(classes="settings-pane"):
                         yield localized(Static("", classes="settings-label"), "LANGUAGE")
@@ -1329,6 +1915,10 @@ class SettingsModal(CenteredModal):
                 with TabPane(t("4 Environment"), id="tab-env"):
                     with VerticalScroll(classes="settings-pane"):
                         yield DataTable(id="set-env-kv", classes="settings-kv", show_header=False)
+                with TabPane(t("5 Customize"), id="tab-customize"):
+                    with VerticalScroll(classes="settings-pane"):
+                        yield localized(Static("", classes="settings-label"), "CUSTOMIZE")
+                        yield DataTable(id="set-customize-kv", classes="settings-kv", show_header=False)
             yield Static(
                 t("Left/Right switch tabs") + "  " + GLYPHS["dot"] + "  " + t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
                 classes="modal-hints",
@@ -1337,13 +1927,17 @@ class SettingsModal(CenteredModal):
                 yield localized(Button("", id="set-close", classes="modal-close-btn"), "Close")
 
     def on_mount(self):
-        """Populate all 4 tabs and focus the palette list."""
+        """Populate all tabs and focus the first control of the opening tab."""
         super().on_mount()
         self._populate_appearance()
         self._populate_model()
         self._populate_keys()
         self._populate_env()
-        self.query_one("#set-language-list", OptionList).focus()
+        self._populate_customize()
+        if self._initial_tab == "tab-customize":
+            self.query_one("#set-customize-kv", DataTable).focus()
+        else:
+            self.query_one("#set-language-list", OptionList).focus()
 
     def _fill_radio_list(self, list_id, options, current):
         """Fill an ``OptionList`` with radio-marked choices."""
@@ -1403,7 +1997,7 @@ class SettingsModal(CenteredModal):
         tbl.add_row(t("Active model"), model_chip_label(self._state))
         tbl.add_row(t("Model route"), route)
         tbl.add_row(t("Mode"), get_mode_spec(self._state["mode"])["label"])
-        tbl.add_row(t("Thinking depth"), self._state["thinking"])
+        tbl.add_row(t("Thinking depth"), think_chip_label(self._state))
         tbl.add_row(t("Harness"), _harness_summary())
         acts = self.query_one("#set-model-actions", OptionList)
         acts.clear_options()
@@ -1417,19 +2011,25 @@ class SettingsModal(CenteredModal):
         """Fill Keys table from real ``describe_credentials`` status."""
         tbl = self.query_one("#set-keys-table", DataTable)
         tbl.clear(columns=True)
-        tbl.add_columns(t("Credential"), t("Status"), t("Source"))
+        tbl.add_columns(t("Group"), t("Credential"), t("Status"), t("Source"))
         try:
+            from hotfix_coder.skills.capabilities import client_credential_slots
             from hotfix_harness.sovereignty.credentials import describe_credentials
 
-            rows = describe_credentials(cwd=self._state.get("cwd"))
+            rows = describe_credentials(cwd=self._state.get("cwd"), extra_slots=client_credential_slots())
+            # Models, Web, and Integrations come first, in that order; anything else follows.
+            order = {"Models": 0, "Web": 1, "Integrations": 2}
+            rows = sorted(rows, key=lambda row: order.get(row.get("category"), 3))
             for row in rows:
                 status = (t("Set") + " (" + row["hint"] + ")") if row.get("configured") and row.get("hint") else (t("Set") if row.get("configured") else t("Missing"))
-                tbl.add_row(str(row.get("name") or ""), status, str(row.get("source") or "-"))
+                group = {"Models": t("Models"), "Web": t("Web"), "Integrations": t("Integrations")}.get(row.get("category"), str(row.get("category") or "-"))
+                tbl.add_row(group, str(row.get("name") or ""), status, str(row.get("source") or "-"))
         except Exception:
-            tbl.add_row("OPENROUTER_API_KEY", t("Unknown"), "-")
+            tbl.add_row(t("Models"), "OPENROUTER_API_KEY", t("Unknown"), "-")
         acts = self.query_one("#set-keys-actions", OptionList)
         acts.clear_options()
         acts.add_option(Option(t("Add or test model connection..."), id="replay_onboarding"))
+        acts.add_option(Option(t("Add key..."), id="add_key"))
         acts.add_option(Option(t("Edit / clear stored credential..."), id="edit_credential"))
 
     def _populate_env(self):
@@ -1443,6 +2043,14 @@ class SettingsModal(CenteredModal):
         tbl.add_row(t("Enter / Newline"), active_enter_layer_summary())
         tbl.add_row(t("Reading width"), t("140 columns max"))
 
+    def _populate_customize(self):
+        """Fill the read-only Customize inventory from the live session."""
+        tbl = self.query_one("#set-customize-kv", DataTable)
+        tbl.clear(columns=True)
+        tbl.add_columns(t("Item"), t("Value"))
+        for label, value in customize_inventory_rows(self._engine):
+            tbl.add_row(label, value)
+
     def on_option_list_option_selected(self, event):
         """Handle radio changes and action selections."""
         lid = event.option_list.id
@@ -1454,6 +2062,7 @@ class SettingsModal(CenteredModal):
             self._populate_model()
             self._populate_keys()
             self._populate_env()
+            self._populate_customize()
         elif lid == "set-palette-list":
             self._on_update("palette", oid)
             self._populate_appearance()
@@ -1469,7 +2078,7 @@ class SettingsModal(CenteredModal):
         elif lid in ("set-model-actions", "set-keys-actions"):
             self.dismiss("replay_onboarding" if oid.startswith("replay_onboarding") else oid)
 
-    TAB_ORDER = ("tab-appearance", "tab-model", "tab-keys", "tab-env")
+    TAB_ORDER = ("tab-appearance", "tab-model", "tab-keys", "tab-env", "tab-customize")
 
     def on_key(self, event):
         """Left/Right move between tabs, as the hint line promises, unless a text field has focus."""
@@ -1510,7 +2119,7 @@ class LogsModal(CenteredModal):
         """Compose filter input, ``DataTable``, detail box, and Close button."""
         with Vertical(classes="modal-shell-logs"):
             yield Static(GLYPHS["logs"] + " " + t("View Logs"), classes="modal-title")
-            yield Input(placeholder=t("Filter events..."), id="logs-filter", classes="modal-filter")
+            yield NeoInput(placeholder=t("Filter events..."), id="logs-filter", classes="modal-filter")
             yield DataTable(id="logs-table", classes="modal-table", cursor_type="row")
             yield Static("", id="logs-detail", classes="modal-detail")
             yield Static(t("Up/Down inspect") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
@@ -1600,22 +2209,28 @@ class ShortcutsModal(CenteredModal):
 class CredentialEditModal(CenteredModal):
     """Masked credential editor backed by ``save_credential`` and ``clear_credential``."""
 
-    def __init__(self, cwd=None, motion="full"):
-        """Initialize the credential editor modal."""
+    def __init__(self, cwd=None, motion="full", service=None):
+        """Initialize the credential editor modal; ``service`` is an optional registry entry that pre-fills the name."""
         super().__init__(motion=motion)
         self._cwd = cwd
+        self._service = service
 
     def compose(self):
         """Compose key-name input, masked secret input, and Save / Clear / Cancel buttons."""
         with Vertical(classes="modal-shell-picker"):
             yield Static(t("Edit Stored Credential"), classes="modal-title")
             yield Static(t("ENV VAR NAME"), classes="settings-label")
-            yield Input(value="OPENROUTER_API_KEY", id="cred-name", classes="onb-input")
+            first = ((self._service or {}).get("secrets") or ["OPENROUTER_API_KEY"])[0]
+            yield NeoInput(value=first, id="cred-name", classes="onb-input")
             yield Static(t("SECRET VALUE (LEAVE BLANK TO KEEP)"), classes="settings-label")
-            yield Input(placeholder=t("Paste API key (sk-...)"), password=True, id="cred-value", classes="onb-input")
+            yield NeoInput(placeholder=t("Paste API key (sk-...)"), password=True, id="cred-value", classes="onb-input")
+            if self._service:
+                yield Static(t("Key page: %(url)s", url=self._service.get("key_url") or "-"), id="cred-link", classes="rail-muted")
             yield Static("", id="cred-status", classes="rail-muted")
             with Horizontal(classes="modal-footer"):
                 yield Button(t("Save"), id="cred-save", classes="modal-add-btn")
+                if self._service:
+                    yield Button(t("Test"), id="cred-test", classes="modal-add-btn")
                 yield Button(t("Clear Key"), id="cred-clear", classes="modal-close-btn")
                 yield Button(t("Close"), id="cred-close", classes="modal-close-btn")
 
@@ -1631,6 +2246,9 @@ class CredentialEditModal(CenteredModal):
             self.dismiss(None)
             return
         name = self.query_one("#cred-name", Input).value.strip() or "OPENROUTER_API_KEY"
+        if bid == "cred-test":
+            self._run_test()
+            return
         if bid == "cred-save":
             val = self.query_one("#cred-value", Input).value.strip()
             if not val:
@@ -1651,3 +2269,32 @@ class CredentialEditModal(CenteredModal):
                 self.dismiss({"action": "cleared", "name": name})
             except Exception as exc:
                 self.query_one("#cred-status", Static).update(t("Error: %(detail)s", detail=exc))
+
+    def _run_test(self):
+        """Run the registry verify call with the typed value, or the stored values when the box is blank."""
+        status = self.query_one("#cred-status", Static)
+        try:
+            from hotfix_harness.sovereignty.secrets import get_secret
+            from hotfix_harness.tools.secret_tools import verify_call
+
+            typed = self.query_one("#cred-value", Input).value.strip()
+            names = self._service.get("secrets") or []
+            values = {n: get_secret(n) or "" for n in names}
+            if typed and names:
+                values[self.query_one("#cred-name", Input).value.strip() or names[0]] = typed
+            if not any(values.values()):
+                status.update(t("Enter a key value to save."))
+                return
+            ok, code, detail = verify_call(self._service, values)
+            status.update(t("Test passed.") if ok else t("Test failed (status %(code)s).", code=code))
+        except Exception as exc:
+            status.update(t("Error: %(detail)s", detail=exc))
+
+
+def service_picker_items():
+    """Return ``OptionPickerModal`` items: every registry service, then a custom-name entry."""
+    from hotfix_coder.skills.capabilities import load_services
+
+    items = [{"id": e["id"], "label": e["name"], "hint": e.get("purpose") or ""} for e in load_services()]
+    items.append({"id": "custom", "label": t("Custom name..."), "hint": ""})
+    return items

@@ -1,7 +1,7 @@
 """First-class harness self-awareness (`<harness_identity>`), `introspect_self`, and `manage_harness_version`.
 
-One identity, stated once. The generation badge (``HFX-V7A``), the slug
-(``hfx-v7a``), and both package versions all come from
+One identity, stated once. The generation badge (``HFX-V7C``), the slug
+(``hfx-v7c``), and both package versions all come from
 ``hotfix_harness.__init__`` and the installed ``hotfix_coder`` package, never
 from a constant restated here. That is what stops the Zone 2 greeting from
 claiming a version the running process is not.
@@ -71,7 +71,7 @@ def _active_git_state(package_root):
     """Return ``(branch@short-sha, dirty)`` for the checkout holding the running package.
 
     Empty when the tree is not a git checkout, which is normal for a frozen
-    eval snapshot. Read-only subprocess calls with a short timeout; this
+    eval build. Read-only subprocess calls with a short timeout; this
     block is built on every turn, so it must never block or raise.
     """
     state = ""
@@ -435,7 +435,7 @@ def _zero_diff_refusal(action, version, row):
     A fork is a byte-for-byte copy of its baseline until someone edits it. Testing that
     copy passes every check and proves nothing about a fix; activating it replaces a
     working harness with an identical one. Both are refused here, in the agent-facing
-    tool, so the Version Forge library keeps its frozen-snapshot semantics.
+    tool, so the Version Forge library keeps its frozen-build semantics.
 
     ``action`` is ``"test"`` or ``"activate"``. ``row`` is the ``list_forged_versions``
     row, or ``None`` when no such build exists (a missing fork keeps its own error).

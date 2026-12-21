@@ -8,7 +8,7 @@ Enforces Rules 4 and 5 of the TFC V2 70/30 priority law:
   - Crossing the ``80%`` soft watermark triggers a Three-Step Epoch Rollover:
       1. Archive closing-epoch turns to ``.tfc/epochs/<agent_id>_epoch_<N>.jsonl`` and index
          them into ``VectorIndex``.
-      2. Snapshot durable ``MEMORY.upsert`` beliefs for the next Zone 2 freeze.
+      2. Record durable ``MEMORY.upsert`` beliefs for the next Zone 2 freeze.
       3. Run ``THOUGHT(..., output_schema=EPOCH_CHECKPOINT_SCHEMA, hold_msg=True)`` compressing
          older turns into six structured plain-dict fields while keeping a bounded recent tail.
 """
@@ -265,7 +265,7 @@ def run_epoch_rollover(
     # Keep Zone 2 frozen across epoch rollovers by default so Zone 1 + Zone 2 prefix bytes
     # remain warm in provider KV cache while new beliefs live inside _mmu_epoch_checkpoint.
     if not bool(config.get("freeze_zone2_across_epochs", True)):
-        memory.set_var("_mmu_zone2_frozen", None, desc="Epoch-pinned Zone 2 snapshot")
+        memory.set_var("_mmu_zone2_frozen", None, desc="Epoch-pinned Zone 2 record")
     return checkpoint_dict
 
 

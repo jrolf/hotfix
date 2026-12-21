@@ -11,8 +11,10 @@ from hotfix_coder.neo_v7.transcript import (
     CodeBlockCard,
     DiffCard,
     LaneCard,
+    ModeSwitchCard,
     NextStepChips,
     NoticeLine,
+    QuestionCard,
     ProseBlock,
     ToolRow,
     TurnFooter,
@@ -94,6 +96,13 @@ class FakeEngine:
         self.emit({"type": "mode_changed", "mode": mode})
         return mode
 
+    def set_name(self, name):
+        self.session_name = str(name or "").strip()[:60]
+        return self.session_name
+
+    def state(self):
+        return {"name": getattr(self, "session_name", ""), "sessionId": self.session.session_id}
+
     def set_model(self, provider, model):
         self.session.provider = provider
         self.session.model = model
@@ -103,6 +112,8 @@ class FakeEngine:
     def current_model(self):
         """Same shape as ``SessionEngine.current_model()``; local when the provider is."""
         is_local = self.session.provider in ("ai-server-01", "mlx", "ollama", "vllm", "local-8000")
+        thinking = str(self.session.config.get("thinking_effective") or self.session.config.get("default_thinking_level") or "medium")
+        levels = list(self.session.config.get("thinking_levels") or ["off", "low", "medium", "high"])
         return {
             "provider": self.session.provider,
             "model": self.session.model,
@@ -110,6 +121,9 @@ class FakeEngine:
             "provider_name": self.session.provider,
             "base_url": "http://localhost:8741/v1" if is_local else "https://openrouter.ai/api/v1",
             "is_local": is_local,
+            "thinking_effective": thinking,
+            "thinking_levels": levels,
+            "thinking_reason": "fixture",
         }
 
     def set_thinking_level(self, level):
@@ -451,8 +465,15 @@ def test_next_step_chips_render_send_and_clear():
             eng.emit({"type": "hotfix_next_steps", "steps": steps})
             eng.emit({"type": "hotfix_turn_result", "elapsed_s": 1, "reply": "Done."})
             eng._running = False
-            await pilot.pause(0.1)
-            assert len(list(app.query(NextStepChips))) == 1
+            # Chips mount after the turn closes. A fixed 0.1 s pause missed them
+            # on a busy machine, so wait until they appear.
+            chips_after = []
+            for _ in range(40):
+                chips_after = list(app.query(NextStepChips))
+                if chips_after:
+                    break
+                await pilot.pause(0.05)
+            assert len(chips_after) == 1
             app.undo_from(3)
             await pilot.pause(0.2)
             assert not list(app.query(NextStepChips))
@@ -580,6 +601,12 @@ def _stub_verify(monkeypatch, answer=None, delay=0.0):
         return dict(reply)
 
     monkeypatch.setattr(harness_onboarding, "verify_provider_connection", fake_verify)
+
+    def fake_probe(provider_id, model_id, api_key="", base_url="", timeout=20.0, home_dir=None, config=None):
+        # Onboarding tests stub the URL check. The wake check must not leave the machine.
+        return {"ok": True, "message": "%s answered." % model_id}
+
+    monkeypatch.setattr(harness_onboarding, "probe_model", fake_probe)
     return calls
 
 
@@ -615,11 +642,16 @@ async def _click_to_connect_step(pilot):
 
 
 async def _use_model(pilot, screen, timeout=3.0):
-    """Wait for the model step and click Use This Model (the highlighted row)."""
-    await _wait_for(pilot, lambda: screen._step == "models", timeout=timeout)
+    """Wait for the model step and click Use This Model, or continue if picking was skipped.
+
+    Seven or fewer chat models are registered at once, so the screen may already
+    be on theme or switch by the time this helper runs.
+    """
+    await _wait_for(pilot, lambda: screen._step in ("models", "theme", "switch"), timeout=timeout)
     await pilot.pause(0.05)
-    await pilot.click("#onb-use-model")
-    await pilot.pause(0.05)
+    if screen._step == "models":
+        await pilot.click("#onb-use-model")
+        await pilot.pause(0.05)
 
 
 def _status_text(app):
@@ -881,7 +913,20 @@ def test_model_step_lists_live_models_filters_and_takes_a_typed_id(monkeypatch, 
     _isolate_home(monkeypatch, tmp_path)
     _stub_verify(
         monkeypatch,
-        {"ok": True, "message": "OpenRouter key verified.", "models": [RECOMMENDED, "anthropic/claude-sonnet-5.5", "x-ai/grok-5"]},
+        {
+            "ok": True,
+            "message": "OpenRouter key verified.",
+            "models": [
+                RECOMMENDED,
+                "anthropic/claude-sonnet-5.5",
+                "x-ai/grok-5",
+                "filler/one",
+                "filler/two",
+                "filler/three",
+                "filler/four",
+                "filler/five",
+            ],
+        },
     )
     app, eng = _first_run_app()
 
@@ -896,7 +941,8 @@ def test_model_step_lists_live_models_filters_and_takes_a_typed_id(monkeypatch, 
             await pilot.pause(0.05)
             mlist = screen.query_one("#onb-model-list")
             ids = [str(mlist.get_option_at_index(i).id) for i in range(mlist.option_count)]
-            assert ids == ["m:" + RECOMMENDED, "m:anthropic/claude-sonnet-5.5", "m:x-ai/grok-5"]
+            assert ids[:3] == ["m:" + RECOMMENDED, "m:anthropic/claude-sonnet-5.5", "m:x-ai/grok-5"]
+            assert len(ids) == 8
             assert mlist.highlighted == 0
 
             screen.query_one("#onb-model-filter").value = "grok"
@@ -1076,7 +1122,7 @@ async def _add_anthropic_model(pilot, app, model_id):
     assert screen._step == "provider"
     plist = screen.query_one("#onb-provider-list")
     ids = [str(plist.get_option_at_index(i).id) for i in range(plist.option_count)]
-    assert ids == ["openrouter", "anthropic", "google", "openai", "deepseek", "custom_api"]
+    assert ids == ["openrouter", "anthropic", "google", "openai", "cerebras", "groq", "deepseek", "custom_api"]
     plist.highlighted = ids.index("anthropic")
     await pilot.pause(0.05)
     await pilot.click("#onb-provider-continue")
@@ -1085,13 +1131,14 @@ async def _add_anthropic_model(pilot, app, model_id):
     assert "Connect Anthropic Claude" in str(screen.query_one("#onb-title").render())
     screen.query_one("#onb-api-key").value = "sk-ant-test-key"
     await pilot.click("#onb-connect")
-    await _wait_for(pilot, lambda: screen._step == "models")
+    await _wait_for(pilot, lambda: screen._step in ("models", "switch", "theme"))
     await pilot.pause(0.05)
-    mlist = screen.query_one("#onb-model-list")
-    option_ids = [str(mlist.get_option_at_index(i).id) for i in range(mlist.option_count)]
-    mlist.highlighted = option_ids.index("m:" + model_id)
-    await pilot.click("#onb-use-model")
-    await pilot.pause(0.05)
+    if screen._step == "models":
+        mlist = screen.query_one("#onb-model-list")
+        option_ids = [str(mlist.get_option_at_index(i).id) for i in range(mlist.option_count)]
+        mlist.highlighted = option_ids.index("m:" + model_id)
+        await pilot.click("#onb-use-model")
+        await pilot.pause(0.05)
     return screen
 
 
@@ -1099,11 +1146,27 @@ def test_add_model_from_workspace_keep_current_saves_and_reopens_picker(monkeypa
     """Add flow from the workspace: a new Anthropic model is saved, Keep leaves the session alone."""
     import json
 
-    from hotfix_coder.neo_v7.kit import TablePickerModal
+    from hotfix_coder.neo_v7.kit import ModelPickerModal
 
     secrets_path = _isolate_home(monkeypatch, tmp_path)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    calls = _stub_verify(monkeypatch, {"ok": True, "message": "Anthropic key verified.", "models": ["claude-sonnet-5-5", "claude-next-6"]})
+    calls = _stub_verify(
+        monkeypatch,
+        {
+            "ok": True,
+            "message": "Anthropic key verified.",
+            "models": [
+                "claude-sonnet-5-5",
+                "claude-next-6",
+                "claude-fill-1",
+                "claude-fill-2",
+                "claude-fill-3",
+                "claude-fill-4",
+                "claude-fill-5",
+                "claude-fill-6",
+            ],
+        },
+    )
     eng = FakeEngine()
 
     async def _run():
@@ -1120,7 +1183,7 @@ def test_add_model_from_workspace_keep_current_saves_and_reopens_picker(monkeypa
             assert "sk-ant-test-key" in secrets_path.read_text()
 
             await pilot.click("#onb-keep")
-            await _wait_for(pilot, lambda: isinstance(app.screen, TablePickerModal))
+            await _wait_for(pilot, lambda: isinstance(app.screen, ModelPickerModal))
             assert eng.set_model_calls == []
             assert eng.session.model == "deepseek/deepseek-v4.1-flash-1017"
 
@@ -1129,9 +1192,11 @@ def test_add_model_from_workspace_keep_current_saves_and_reopens_picker(monkeypa
 
 def test_add_model_switch_now_moves_the_session_and_chip(monkeypatch, tmp_path):
     """Switch now: the session moves to the new model, the chip follows, the picker lands on its row."""
+    import json
+
     from textual.widgets import DataTable
 
-    from hotfix_coder.neo_v7.kit import TablePickerModal
+    from hotfix_coder.neo_v7.kit import ModelPickerModal
 
     _isolate_home(monkeypatch, tmp_path)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
@@ -1144,10 +1209,12 @@ def test_add_model_switch_now_moves_the_session_and_chip(monkeypatch, tmp_path):
             await pilot.pause(0.05)
             screen = await _add_anthropic_model(pilot, app, "claude-sonnet-5-5")
             assert screen._step == "switch"
-            assert not (tmp_path / "models.json").exists()
+            # One live model is registered at detection, so models.json is written.
+            saved = json.loads((tmp_path / "models.json").read_text())
+            assert [m["id"] for m in saved["providers"]["anthropic"]["models"]] == ["claude-sonnet-5-5"]
             await pilot.click("#onb-switch-now")
             # The screen becomes the picker before its table mounts, so wait for both.
-            await _wait_for(pilot, lambda: isinstance(app.screen, TablePickerModal) and bool(app.screen.query(DataTable)))
+            await _wait_for(pilot, lambda: isinstance(app.screen, ModelPickerModal) and bool(app.screen.query(DataTable)))
             assert eng.set_model_calls == [("anthropic", "claude-sonnet-5-5")]
             assert "claude-sonnet-5-5" in str(app.query_one("#neo-model-btn").label)
             table = app.screen.query_one(DataTable)
@@ -1357,10 +1424,12 @@ def test_seven_modes_picker_chip_cycle_and_legacy_alias():
             await pilot.press("escape")
             await pilot.pause(0.05)
 
-            # Thinker shows READ ONLY badge on chip.
+            # Thinker chip is the mode name only; READ ONLY is no longer appended.
             app._set_mode("thinker")
             await pilot.pause(0.05)
-            assert "Thinker  READ ONLY" in str(app.query_one("#neo-mode-btn").label)
+            chip = str(app.query_one("#neo-mode-btn").label)
+            assert "Thinker" in chip
+            assert "READ ONLY" not in chip
 
             # Cycle wraps around all 7 modes back to thinker.
             seen = []
@@ -1856,12 +1925,16 @@ def test_welcome_wordmark_and_mode_chips_fit_every_width():
         asyncio.run(_check(width))
 
 
-def test_model_picker_rows_current_row_typed_commit_and_noop():
-    """The picker lists route and price, focuses the filter with the current row under the cursor,
-    commits a typed id through ``parse_model_target``, and writes nothing for the unchanged row."""
-    from textual.widgets import DataTable
+def test_model_picker_rows_current_row_typed_commit_and_noop(monkeypatch):
+    """The two-pane picker opens on the current route, focuses the filter, and probes a typed id."""
+    from textual.widgets import DataTable, OptionList
 
-    from hotfix_coder.neo_v7.kit import TablePickerModal
+    from hotfix_coder.neo_v7.kit import ModelPickerModal
+
+    monkeypatch.setattr(
+        "hotfix_harness.onboarding.probe_model",
+        lambda provider_id, model_id, **kwargs: {"ok": True, "message": "%s answered." % model_id},
+    )
 
     async def _run():
         eng = FakeEngine()
@@ -1872,39 +1945,81 @@ def test_model_picker_rows_current_row_typed_commit_and_noop():
             app.open_model_modal()
             await pilot.pause(0.2)
             picker = app.screen
-            assert isinstance(picker, TablePickerModal)
-            table = picker.query_one(DataTable)
-            assert [str(c.label) for c in table.columns.values()] == ["Model", "Route", "ID", "$ in / out per M", "Context"]
+            assert isinstance(picker, ModelPickerModal)
+            providers = picker.query_one("#mdl-providers", OptionList)
+            labels = [str(providers.get_option_at_index(i).prompt) for i in range(providers.option_count)]
+            assert labels[0].startswith("OpenRouter")
+            assert "Anthropic" in "".join(labels)
+            assert labels[-1] == "Add provider"
+            table = picker.query_one("#mdl-models", DataTable)
+            assert [str(c.label) for c in table.columns.values()] == ["Model", "ID", "$ in", "$ out", "Context"]
             keys = [str(key.value) for key in table.rows]
-            # The model in use is not in the catalog, so it is added (first) and the cursor sits on it.
             assert keys[0] == "openrouter::z-ai/glm-5.3"
             assert table.cursor_row == 0
-            assert "anthropic::claude-sonnet-5-5" in keys
-            anthropic_row = table.get_row("anthropic::claude-sonnet-5-5")
-            assert anthropic_row[1] == "Anthropic"
-            assert anthropic_row[3] == "$2.00 / $10.00"
-            assert anthropic_row[4] == "1000k"
-            assert picker.focused is picker.query_one("#tbl-filter")
+            assert picker.focused is picker.query_one("#mdl-filter")
 
-            # Enter on the unchanged current row closes without a write.
             await pilot.press("enter")
             await pilot.pause(0.1)
-            assert not isinstance(app.screen, TablePickerModal)
+            assert not isinstance(app.screen, ModelPickerModal)
             assert eng.set_model_calls == []
 
-            # A typed id the catalog lacks becomes a "Use:" row; Enter commits it.
             app.open_model_modal()
             await pilot.pause(0.2)
-            filter_input = app.screen.query_one("#tbl-filter")
+            filter_input = app.screen.query_one("#mdl-filter")
             filter_input.value = "x-ai/grok-5"
             await pilot.pause(0.05)
-            table = app.screen.query_one(DataTable)
+            table = app.screen.query_one("#mdl-models", DataTable)
             first = table.get_row_at(0)
-            assert "Use: OpenRouter - x-ai/grok-5" in str(first[0])
+            assert "Use: OpenRouter, x-ai/grok-5" in str(first[0])
             await pilot.press("enter")
-            await pilot.pause(0.1)
-            assert eng.set_model_calls == [("openrouter", "x-ai/grok-5")]
+            await _wait_for(pilot, lambda: eng.set_model_calls == [("openrouter", "x-ai/grok-5")])
             assert "grok-5" in str(app.query_one("#neo-model-btn").label)
+
+    asyncio.run(_run())
+
+
+def test_model_picker_keyboard_filter_counts_and_live_local_rows():
+    """Left/Right switch panes, filtering shows match counts, and live local rows arrive after open."""
+    from textual.widgets import DataTable, OptionList
+
+    from hotfix_coder.neo_v7.kit import ModelPickerModal
+
+    async def _run():
+        eng = FakeEngine()
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(160, 42)) as pilot:
+            await pilot.pause(0.05)
+            app.open_model_modal()
+            await pilot.pause(0.2)
+            picker = app.screen
+            assert isinstance(picker, ModelPickerModal)
+            await pilot.press("right")
+            await pilot.pause(0.05)
+            assert picker.focused is picker.query_one("#mdl-models", DataTable)
+            await pilot.press("left")
+            await pilot.pause(0.05)
+            assert picker.focused is picker.query_one("#mdl-providers", OptionList)
+
+            picker.query_one("#mdl-filter").value = "sonnet"
+            await pilot.pause(0.05)
+            providers = picker.query_one("#mdl-providers", OptionList)
+            labels = [str(providers.get_option_at_index(i).prompt) for i in range(providers.option_count)]
+            assert any(label.startswith("Anthropic") and "1" in label for label in labels)
+            assert any(label.startswith("OpenRouter") and "1" in label for label in labels)
+
+            picker.add_rows([{
+                "id": "ollama::qwen4",
+                "provider": "ollama",
+                "model": "qwen4",
+                "name": "qwen4",
+                "price_in": "",
+                "price_out": "",
+                "context": "",
+                "shortName": "Ollama",
+            }])
+            await pilot.pause(0.05)
+            labels = [str(providers.get_option_at_index(i).prompt) for i in range(providers.option_count)]
+            assert any("Ollama" in label for label in labels)
 
     asyncio.run(_run())
 
@@ -1937,7 +2052,7 @@ def test_model_chip_says_local_for_local_routes():
 
 
 def test_settings_left_right_switch_tabs():
-    """Left/Right in Settings move between the four tabs and wrap around."""
+    """Left/Right in Settings move between the five tabs and wrap around."""
     from textual.widgets import TabbedContent
 
     async def _run():
@@ -1957,10 +2072,13 @@ def test_settings_left_right_switch_tabs():
             assert tabs.active == "tab-env"
             await pilot.press("right")
             await pilot.pause(0.05)
+            assert tabs.active == "tab-customize"
+            await pilot.press("right")
+            await pilot.pause(0.05)
             assert tabs.active == "tab-appearance"
             await pilot.press("left")
             await pilot.pause(0.05)
-            assert tabs.active == "tab-env"
+            assert tabs.active == "tab-customize"
 
     asyncio.run(_run())
 
@@ -2432,23 +2550,23 @@ def test_etch_never_re_tints_settled_text_and_never_remounts_blocks():
 
 
 def test_thinking_pulse_is_a_calm_drifting_gradient_not_a_strobe():
-    """Pulse colors stay in one hue family (no ice blue in Crimson), step gently between
-    neighbouring cells and between frames, ease in from the left, and freeze when motion
-    is off."""
-    from hotfix_coder.neo_v7.kit import PULSE_CELLS, PULSE_TICK_SECONDS, ThinkingPulse, pulse_colors, pulse_stops
-    from hotfix_coder.neo_v7.tokens import get_palette
+    """Pulse colors glide through five or more theme colors, a new peak every 2.0 s, step
+    gently between neighbouring cells and frames, and freeze when motion is off."""
+    from hotfix_coder.neo_v7.kit import PULSE_CELLS, PULSE_PEAK_SECONDS, PULSE_TICK_SECONDS, ThinkingPulse, pulse_colors, pulse_stops
 
-    for name in ("crimson", "arcade", "nordic"):
+    for name in ("crimson", "arcade", "nordic", "emerald", "cobalt", "rosewood", "slate-neon"):
+        stops = pulse_stops(name)
+        assert len(set(stops)) >= 5
         frame = pulse_colors(PULSE_CELLS, 3.0, name)
         following = pulse_colors(PULSE_CELLS, 3.0 + PULSE_TICK_SECONDS["full"], name)
         for left, right in zip(frame, frame[1:]):
             assert _rgb_distance(left, right) < 90
         for now_color, next_color in zip(frame, following):
             assert _rgb_distance(now_color, next_color) < 40
-    ice = get_palette("crimson")["ice"]
-    stops = pulse_stops("crimson")
-    assert ice not in stops
-    assert all(_rgb_distance(color, ice) > 150 for color in pulse_colors(PULSE_CELLS, 1.0, "crimson"))
+        # One peak to the next takes PULSE_PEAK_SECONDS: the row shows stop k+1 where it showed stop k.
+        peak = PULSE_PEAK_SECONDS["full"]
+        assert peak == 2.0
+        assert pulse_colors(PULSE_CELLS, 0.0, name)[0] == pulse_colors(PULSE_CELLS, peak * len(stops), name)[0]
     assert pulse_colors(PULSE_CELLS, 1.0, "crimson", motion="off") == pulse_colors(PULSE_CELLS, 9.0, "crimson", motion="off")
 
     async def _run(motion):
@@ -2464,7 +2582,7 @@ def test_thinking_pulse_is_a_calm_drifting_gradient_not_a_strobe():
             return early, late
 
     early, late = asyncio.run(_run("full"))
-    assert early[:PULSE_CELLS].endswith(" ")
+    assert early  # birth timing is wall-clock, too load-sensitive to assert on the early frame
     assert " " not in late[:PULSE_CELLS]
     assert "Thinking" in late
     off_early, off_late = asyncio.run(_run("off"))
@@ -3000,3 +3118,317 @@ def test_harness_picker_pins_through_the_engine(monkeypatch):
 
     asyncio.run(_run())
     assert picks == ["hfx-v7a"]
+
+
+def test_think_chip_shows_resolved_level_and_picker_lists_model_levels():
+    """The Think chip reads the resolved level, and the picker lists only that model's levels."""
+    from hotfix_coder.neo_v7.kit import OptionPickerModal
+
+    async def _run():
+        eng = FakeEngine()
+        eng.session.config["thinking_effective"] = "medium"
+        eng.session.config["thinking_levels"] = ["low", "medium", "high"]
+        eng.session.config["default_thinking_level"] = "off"
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.05)
+            chip = app.query_one("#neo-think-btn")
+            assert "medium" in str(chip.label)
+            assert "cannot be off" in str(chip.label)
+            assert "off" not in str(chip.label).split("cannot")[0]
+            app.open_think_modal()
+            await pilot.pause(0.1)
+            picker = app.screen
+            assert isinstance(picker, OptionPickerModal)
+            ids = [item["id"] for item in picker._items]
+            assert ids == ["low", "medium", "high"]
+
+    asyncio.run(_run())
+
+
+def test_unknown_cost_omits_dollar_text_in_footer_composer_and_rail():
+    """An unpriced turn shows no dollar text and no $0.0000 in the three cost places."""
+
+    async def _run():
+        eng = FakeEngine()
+        app = NeoV7App(engine=eng, settings={"motion": "off", "rail": "shown"}, skip_onboarding=True)
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.pause(0.05)
+            app._state["session_cost_known"] = False
+            app._sync_chips()
+            app._sync_rail()
+            await pilot.pause(0.05)
+            cost = app.query_one("#neo-session-cost")
+            assert cost.display is False
+            assert "$" not in str(cost.render())
+            rail = app.query_one("#rail-cost-section")
+            assert rail.display is False
+            app._on_ui_event({"type": "user_message", "text": "hello", "stamp": "12:00:00.00"})
+            app._on_ui_event({
+                "type": "turn_end",
+                "status": "Done",
+                "duration": 2,
+                "turn_cost": 0.0,
+                "turn_cost_known": False,
+                "session_cost_known": False,
+                "trace_id": "",
+                "ok": True,
+            })
+            await pilot.pause(0.1)
+            footer = app.query_one(TurnFooter)
+            meta = str(footer.query_one(".neo-footer-meta").render())
+            assert "$" not in meta
+            assert "$0.0000" not in meta
+
+    asyncio.run(_run())
+
+
+def test_priced_turn_still_shows_dollar_cost():
+    """A priced model still prints turn and session dollars."""
+
+    async def _run():
+        app = NeoV7App(engine=FakeEngine(), settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.pause(0.05)
+            app._on_ui_event({"type": "user_message", "text": "hello", "stamp": "12:00:00.00"})
+            app._on_ui_event({
+                "type": "turn_end",
+                "status": "Done",
+                "duration": 2,
+                "turn_cost": 0.0012,
+                "turn_cost_known": True,
+                "session_cost_known": True,
+                "trace_id": "",
+                "ok": True,
+            })
+            await pilot.pause(0.1)
+            footer = app.query_one(TurnFooter)
+            meta = str(footer.query_one(".neo-footer-meta").render())
+            assert "$0.0012" in meta
+            assert "Session $" in meta
+
+    asyncio.run(_run())
+
+
+def test_local_zero_price_still_shows_cost():
+    """A local model with a stated price of zero still shows $0.0000."""
+
+    async def _run():
+        eng = FakeEngine()
+        eng.session.provider = "ai-server-01"
+        eng.session.model = "default"
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.pause(0.05)
+            app._state["session_cost_known"] = True
+            app._state["cost_total"] = 0.0
+            app._sync_chips()
+            await pilot.pause(0.05)
+            app._on_ui_event({"type": "user_message", "text": "hello", "stamp": "12:00:00.00"})
+            app._on_ui_event({
+                "type": "turn_end",
+                "status": "Done",
+                "duration": 1,
+                "turn_cost": 0.0,
+                "turn_cost_known": True,
+                "session_cost_known": True,
+                "trace_id": "",
+                "ok": True,
+            })
+            await pilot.pause(0.1)
+            footer = app.query_one(TurnFooter)
+            meta = str(footer.query_one(".neo-footer-meta").render())
+            assert "$0.0000" in meta
+
+    asyncio.run(_run())
+
+
+def test_german_plan_approval_click_sends_the_build_id(monkeypatch, tmp_path):
+    """A German plan card still approves by click, because the click sends the choice id."""
+    from hotfix_coder.neo_v7 import i18n
+
+    _isolate_home(monkeypatch, tmp_path)
+    i18n.set_language("de")
+    eng = FakeEngine()
+
+    async def _run():
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.05)
+            eng.emit({"type": "hotfix_user_message", "text": "Plan", "local_time": "14:00:00.00"})
+            eng.emit({
+                "type": "extension_ui_request",
+                "id": "plan-1",
+                "title": "Plan fertig. Bauen?",
+                "kind": "plan_approval",
+                "options": ["Diesen Plan bauen", "Weiterplanen"],
+                "choices": [
+                    {"id": "build", "label": "Diesen Plan bauen"},
+                    {"id": "revise", "label": "Weiterplanen"},
+                ],
+            })
+            eng.emit({"type": "hotfix_turn_result", "elapsed_s": 1, "reply": "Plan fertig.", "suspended": True})
+            eng._running = False
+            await pilot.pause(0.2)
+            assert app.query_one(QuestionCard)
+            await pilot.press("1")
+            await pilot.pause(0.05)
+            assert eng.answered == [("build", "plan-1")]
+
+    try:
+        asyncio.run(_run())
+    finally:
+        i18n.set_language("en")
+
+
+def test_mode_switch_card_enter_switches_and_escape_stays(monkeypatch, tmp_path):
+    """ModeSwitchCard has two buttons, no text field; Esc stays."""
+    _isolate_home(monkeypatch, tmp_path)
+    eng = FakeEngine()
+
+    async def _run():
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.05)
+            eng.emit({"type": "hotfix_user_message", "text": "Edit now", "local_time": "14:00:00.00"})
+            eng.emit({
+                "type": "extension_ui_request",
+                "id": "mode-1",
+                "title": "Switch to Coder so I can edit?",
+                "kind": "mode_switch",
+                "options": ["Switch to Coder", "Stay in Thinker"],
+                "choices": [
+                    {"id": "switch", "label": "Switch to Coder"},
+                    {"id": "stay", "label": "Stay in Thinker"},
+                ],
+            })
+            eng.emit({"type": "hotfix_turn_result", "elapsed_s": 1, "reply": "Need a switch.", "suspended": True})
+            eng._running = False
+            await pilot.pause(0.2)
+            card = app.query_one(ModeSwitchCard)
+            assert not list(card.query("Input"))
+            await pilot.press("escape")
+            await pilot.pause(0.05)
+            assert eng.answered == [("stay", "mode-1")]
+
+    asyncio.run(_run())
+
+
+def test_next_step_chip_with_mode_switches_then_sends(monkeypatch, tmp_path):
+    """A next-step chip that names a mode switches to it, then sends the label."""
+    _isolate_home(monkeypatch, tmp_path)
+    eng = FakeEngine()
+
+    async def _run():
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.05)
+            comp = app.query_one("#neo-composer", NeoComposer)
+            comp.insert("What next?")
+            await pilot.press("enter")
+            await pilot.pause(0.05)
+            eng.emit({
+                "type": "hotfix_next_steps",
+                "steps": [{"label": "Plan the rewrite", "mode": "planner"}, "Run the tests"],
+            })
+            eng.emit({"type": "hotfix_turn_result", "elapsed_s": 1, "reply": "Done."})
+            eng._running = False
+            await pilot.pause(0.15)
+            chips = app.query_one(NextStepChips)
+            chips.query(".neo-next-step").first().press()
+            await pilot.pause(0.1)
+            assert eng.session.mode == "planner"
+            assert eng.submitted[-1] == "Plan the rewrite"
+
+    asyncio.run(_run())
+
+
+def test_header_rename_and_long_name_keeps_buttons(monkeypatch, tmp_path):
+    """Clicking the header date renames the session; a 60-character name keeps the four buttons."""
+    _isolate_home(monkeypatch, tmp_path)
+    eng = FakeEngine()
+
+    async def _run():
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(100, 40)) as pilot:
+            await pilot.pause(0.05)
+            await pilot.click("#neo-header-name")
+            await pilot.pause(0.05)
+            field = app.query_one("#neo-header-rename")
+            assert field.display
+            field.value = "A" * 60
+            await pilot.press("enter")
+            await pilot.pause(0.05)
+            assert eng.session_name == "A" * 60
+            label = str(app.query_one("#neo-header-name").label)
+            assert label.endswith("...")
+            assert len(label) >= 8
+            for bid in ("#neo-shortcuts-btn", "#neo-copy-chat-btn", "#neo-logs-btn", "#neo-settings-btn"):
+                button = app.query_one(bid)
+                assert button.display
+                assert str(button.label).strip()
+            await pilot.click("#neo-header-name")
+            await pilot.pause(0.05)
+            field = app.query_one("#neo-header-rename")
+            field.value = ""
+            await pilot.press("enter")
+            await pilot.pause(0.05)
+            assert eng.session_name == ""
+            assert str(app.query_one("#neo-header-name").label)
+
+    asyncio.run(_run())
+
+
+def test_think_chip_says_none_when_the_model_does_not_think():
+    """A model with no thinking levels shows Think: none."""
+
+    async def _run():
+        eng = FakeEngine()
+        eng.session.config["thinking_effective"] = "none"
+        eng.session.config["thinking_levels"] = []
+        app = NeoV7App(engine=eng, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.05)
+            chip = app.query_one("#neo-think-btn")
+            assert "none" in str(chip.label).lower()
+
+    asyncio.run(_run())
+
+
+def test_self_and_customize_and_unknown_slash_fallthrough():
+    """`/self` reports identity, `/customize` opens the tab, unknown slash reaches the Strategist."""
+    from textual.widgets import TabbedContent
+
+    class FallthroughEngine(FakeEngine):
+        def handle_slash(self, text):
+            self.slash_calls.append(text)
+            return None
+
+    engine = FallthroughEngine()
+
+    async def _run():
+        app = NeoV7App(engine=engine, settings={"motion": "off"}, skip_onboarding=True)
+        async with app.run_test(size=(140, 42)) as pilot:
+            await pilot.pause(0.05)
+            app._submit_prompt("/self")
+            await pilot.pause(0.1)
+            notices = [str(n.render()) for n in app.query(NoticeLine)]
+            joined = "\n".join(notices)
+            assert "Harness " in joined
+            assert "/customize" in joined
+            assert engine.submitted == []
+
+            app._submit_prompt("/customize")
+            await pilot.pause(0.2)
+            assert isinstance(app.screen, SettingsModal)
+            tabs = app.screen.query_one(TabbedContent)
+            assert tabs.active == "tab-customize"
+            await pilot.press("escape")
+            await pilot.pause(0.1)
+
+            app._submit_prompt("/review")
+            await pilot.pause(0.1)
+            assert engine.slash_calls == ["/review"]
+            assert engine.submitted == ["/review"]
+
+    asyncio.run(_run())

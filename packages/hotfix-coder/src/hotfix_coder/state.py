@@ -2,7 +2,7 @@
 
 
 def make_initial_workbench_state(cap_tokens=50000):
-    """Create a fresh plain-dict workbench state snapshot."""
+    """Create a fresh plain-dict workbench state record."""
     return {
         "busy": False,
         "text_buffer": "",

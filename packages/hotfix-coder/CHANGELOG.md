@@ -1,5 +1,34 @@
 # Changelog (`hotfix-coder`)
 
+## [0.16.0] - 2026-12-20
+
+### Added
+
+- **Cerebras and Groq in setup (`neo_v7`)**: both appear under OpenAI in the cloud provider list, with key-page links. `hotfix setup` offers them too.
+- **Models detected at key setup (`neo_v7/onboarding.py`)**: after a passing check, seven or fewer chat models are registered and the picking step is skipped. A longer list still opens the picker.
+- **Two-pane model picker (`neo_v7/kit.py`)**: providers on the left, that provider's models on the right. A typed id is probed before it is saved. Refresh re-runs detection for the highlighted provider.
+- **Thinking remembered per model (`neo_v7`)**: the Think chip, rail, and picker show the level the next request will send. The picker lists only that model's levels. A model with no levels shows `Think: none`.
+- **Session names in the header (`neo_v7`)**: clicking the date renames the session in place. The resume list gains a Name column.
+- **Mode offers (`neo_v7/transcript.py`)**: `ModeSwitchCard` is one sentence and two buttons. Plan approval clicks send the choice id. A next-step chip that names a mode switches, then sends.
+- **Transcript model (`neo_v7/model.py`)**: every mounted transcript event is also a segment dict. Copy Msg, Undo, Fork, and quoting read that list. Live Copy Chat still uses the engine transcript.
+- **Replies and thoughts split by Markdown block (`neo_v7`)**: a finished reply and an expanded thought render as one Markdown widget per block. Streaming still uses one document so the etch can append in place.
+- **Service registry and capabilities guides (`skills/capabilities/`)**: 21 services in `services.json`, each with a secret name, key shape, key page, verify call, and guide under `skills/capabilities/services/`. Interactive sessions pass `skill_dirs` and `credential_slots` to the harness.
+- **Key masking and grouped Keys screen (`neo_v7`)**: pasted API keys are masked in the composer and stored via the vault; Settings > Keys groups credentials by service category, and `/keys` help points to Settings > Keys.
+- **Transcript window (`neo_v7/window.py`)**: a long conversation keeps one contiguous band of turns built around the reader and stands in for the rest with two spacers, so the scrollbar still covers the whole chat. Past four buffers a release removes the widgets and a restore rebuilds them from the model, so memory stays flat over thousands of turns. `transcript_window` turns it off; `transcript_buffer_lines` starts at 2,000.
+
+### Changed
+
+- **Long command output stays on the command (`neo_v7`)**: a spilled observation adds its line count to the specialist step or tool row that produced it. Click the row to preview the first 40 lines, and Copy Text copies the full saved file. The artifact path is no longer a chat card. A contract or other non-observation artifact still uses the existing card.
+- **Plain launch runs V7C**: the installed package reports `HFX-V7C`. The picker also offers every other 7-series and 8-series generation, each from its frozen folder.
+- **Connected means the model answered**: setup, `hotfix setup`, and the classic setup modal say a model is ready only after the wake check returns text containing `12`. A custom URL that answers, with a mistyped model id, stays on the setup step and saves nothing.
+- **Cost text only when the price is known (`neo_v7`)**: the turn footer, the Session chip, and the rail cost block omit dollar amounts when a call had no price table and no provider-reported cost. A stated price of 0 still shows.
+
+- **Cloud provider list is one line per row (`neo_v7/onboarding.py`)**: descriptions and "(Recommended)" are gone. Each named provider shows `key saved` in green or `no key` in red, starting at the same column. Custom shows no status.
+- **Cloud and Local cards share one height (`neo_v7/neo.tcss`)**: both cards take the taller height and the button sits on the bottom row. The Cloud copy is shortened so translations wrap less.
+- **Sidebar starts closed and is remembered (`neo_v7`)**: a new install hides the rail. Ctrl+B and Settings persist `neo_rail`, and the next launch restores it.
+- **Mode names without READ ONLY / PLAN ONLY (`neo_v7`)**: the chip, welcome card, and mode picker show the mode name only. Guards are unchanged; the picker Promise column still explains them.
+- **Next-step chips, one per line (`neo_v7/transcript.py`)**: each option is a full-width row. A long label ends in `...` on screen; the click still sends the full text.
+
 ## [0.15.1] - 2026-12-17
 
 ### Fixed

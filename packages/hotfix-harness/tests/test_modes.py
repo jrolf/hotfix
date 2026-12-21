@@ -406,7 +406,7 @@ class PlannerToExecutorHandoffTests(unittest.TestCase):
             self.assertTrue(plan_path)
             engine.submit("Build it")
             engine.wait_idle(30)
-            self.assertEqual(sess.mode, "executor")
+            self.assertEqual(sess.mode, "coder")
             approved = [
                 m for m in sess.memory.get_msgs()
                 if (m.get("metadata") or {}).get("control") == "plan_approved"

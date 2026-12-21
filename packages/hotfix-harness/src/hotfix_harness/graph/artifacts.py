@@ -13,6 +13,82 @@ import os
 import tempfile
 import threading
 
+
+def push_tool_stamp(runtime_ctx, call_id, tool_name):
+    """Record the tool call running on this thread so a spill can name it.
+
+    Parallel read-only tools share one ``runtime_ctx``. The stamp is keyed by
+    thread id so two ``bash_scoped`` calls in the same specialist cannot steal
+    each other's artifact event.
+
+    Example:
+        push_tool_stamp(runtime_ctx, "call_12", "bash_scoped")
+    """
+    if not isinstance(runtime_ctx, dict):
+        return
+    stamps = runtime_ctx.get("_tool_stamp_by_thread")
+    if not isinstance(stamps, dict):
+        stamps = {}
+        runtime_ctx["_tool_stamp_by_thread"] = stamps
+    stamps[threading.get_ident()] = {
+        "toolCallId": str(call_id or ""),
+        "toolName": str(tool_name or ""),
+    }
+
+
+def pop_tool_stamp(runtime_ctx):
+    """Drop this thread's tool-call stamp after the tool returns."""
+    if not isinstance(runtime_ctx, dict):
+        return
+    stamps = runtime_ctx.get("_tool_stamp_by_thread")
+    if isinstance(stamps, dict):
+        stamps.pop(threading.get_ident(), None)
+
+
+def current_tool_stamp(runtime_ctx):
+    """Return ``{toolCallId, toolName}`` for the tool running on this thread.
+
+    Missing stamps return empty strings so an artifact written outside a tool
+    call still emits a readable record.
+    """
+    empty = {"toolCallId": "", "toolName": ""}
+    if not isinstance(runtime_ctx, dict):
+        return empty
+    stamps = runtime_ctx.get("_tool_stamp_by_thread")
+    if not isinstance(stamps, dict):
+        return empty
+    current = stamps.get(threading.get_ident())
+    if not isinstance(current, dict):
+        return empty
+    return {
+        "toolCallId": str(current.get("toolCallId") or ""),
+        "toolName": str(current.get("toolName") or ""),
+    }
+
+
+def hotfix_artifact_event(record, runtime_ctx=None, agent_id=""):
+    """Build a ``hotfix_artifact`` event that names the agent and tool call.
+
+    Existing record fields stay in place so logs remain readable. ``agent_id``
+    and ``toolCallId`` are added when known. Older traces without those fields
+    still render; the chat falls back to the latest step whose text starts with
+    the tool name.
+
+    Example:
+        emit_event(hotfix_artifact_event(record, runtime_ctx, agent_id=run_id))
+    """
+    event = {"type": "hotfix_artifact"}
+    if isinstance(record, dict):
+        event.update(record)
+    if agent_id:
+        event["agent_id"] = str(agent_id)
+    stamp = current_tool_stamp(runtime_ctx)
+    if stamp["toolCallId"]:
+        event["toolCallId"] = stamp["toolCallId"]
+    if stamp["toolName"]:
+        event["toolName"] = stamp["toolName"]
+    return event
+
 from hotfix_harness.sovereignty.redact import redact_text
 
 

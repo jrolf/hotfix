@@ -205,7 +205,7 @@ class ZeroDiffGuardTests(unittest.TestCase):
             "allowed_paths": ["@forge/0.12.9-zero/**"],
             "home_dir": self.home,
             "mutated_paths": [],
-            "file_snapshots": {},
+            "file_originals": {},
         }
         builder_tools = {tool.name: tool for tool in build_specialist_tools("builder", runtime_ctx)}
         written = builder_tools["write"].fn(
@@ -509,7 +509,10 @@ class SuspensionTranscriptTests(unittest.TestCase):
             )
             suspension = session.memory.get_suspension() or {}
             self.assertEqual(suspension.get("reason"), 'Which name should change: "add" or "RATE"?')
-            self.assertEqual((suspension.get("pending") or {}).get("choices"), ['"add"', '"RATE"'])
+            self.assertEqual(
+                (suspension.get("pending") or {}).get("choices"),
+                [{"id": '"add"', "label": '"add"'}, {"id": '"RATE"', "label": '"RATE"'}],
+            )
 
 
 class SessionWorkspaceSwitchTests(unittest.TestCase):

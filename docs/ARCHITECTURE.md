@@ -114,9 +114,9 @@ All keys live in `DEFAULT_CONFIG` section 9 of `hotfix_harness/config.py` and ca
 | `max_verify_rounds` | 2 | Verify-repair rounds per turn |
 | `min_verifier_seconds` | 30 | Skip the verifier below this |
 | `per_call_ceiling_enabled` | True | Slice B master switch |
-| `call_ceiling_fraction` | 0.3333 | Share of stage time per call |
-| `call_ceiling_draft_s` | 45 | Cap before first write |
-| `call_ceiling_working_s` | 90 | Cap after first write |
+| `call_ceiling_fraction` | 0.75 | Share of stage time per call, used only while the stage still has more time than the call cap |
+| `call_ceiling_draft_s` | 75 | Floor before first write. Scales up to 3x observed call latency on a slower model |
+| `call_ceiling_working_s` | 150 | Floor after first write. Scales up to 4x observed call latency on a slower model |
 | `call_ceiling_floor_s` | 15 | Minimum ceiling |
 | `max_ceiling_recoveries` | 3 | Write-now re-entries |
 | `require_green_closure` | True | Slice D handoff rule |

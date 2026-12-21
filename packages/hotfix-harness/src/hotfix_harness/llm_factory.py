@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 
 from thoughtflow import DM, EMBED, LLM, OpenAICompatibleLLM, OpenRouterLLM
 
@@ -31,6 +32,22 @@ from hotfix_harness.config import (
 
 
 THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+
+# Lowest to highest. Used when a retry may lower thinking and must never raise it.
+THINKING_RANK = {
+    "none": 0,
+    "off": 0,
+    "minimal": 1,
+    "low": 2,
+    "medium": 3,
+    "high": 4,
+    "xhigh": 5,
+    "max": 6,
+}
+
+# Default ladder for a model the person has never set. Extra high and max stay
+# off this list on purpose: they can burn tokens and send the agent on side quests.
+THINKING_LADDER = ("medium", "high", "low")
 
 
 class CallCeilingExceeded(TimeoutError):
@@ -823,6 +840,10 @@ def list_catalog_models(home_dir=None, config=None, cwd=None):
             model_id = str(model.get("id") or "").strip()
             if not model_id:
                 continue
+            # A model the provider dropped stays in models.json so a later refresh
+            # can bring it back, but the picker must not offer a dead id.
+            if model.get("unavailable"):
+                continue
             try:
                 assert_policy_safe_provider(provider_id, base_url=base_url, model_id=model_id, config=config)
             except ValueError:
@@ -945,6 +966,50 @@ def save_model_connection(
     return path
 
 
+# Custom endpoints saved before Cerebras and Groq were named providers still
+# point at these hosts. Resolution treats them as the first-class catalog ids.
+_FIRST_CLASS_HOSTS = {
+    "api.cerebras.ai": "cerebras",
+    "api.groq.com": "groq",
+}
+
+
+def adopt_saved_cloud_provider(provider_id, catalog):
+    """Map a saved custom Cerebras or Groq host onto the first-class provider.
+
+    Returns ``(provider_id, entry)``. When the saved provider's base URL host is
+    ``api.cerebras.ai`` or ``api.groq.com``, the first-class catalog entry is
+    used for compat, API, and packaged models, while the saved key slot and any
+    models already registered on the custom entry are kept.
+
+    Example::
+
+        >>> adopt_saved_cloud_provider("cerebras-ai", catalog)  # doctest: +SKIP
+        ('cerebras', {'name': 'Cerebras (api.cerebras.ai)', ...})
+    """
+    pid = str(provider_id or "").strip()
+    catalog = catalog if isinstance(catalog, dict) else {}
+    entry = dict(catalog.get(pid) or {})
+    if pid in ("cerebras", "groq"):
+        return pid, entry
+    base = provider_base_url(pid, entry)
+    host = ""
+    try:
+        host = (urllib.parse.urlparse(str(base or "")).hostname or "").lower()
+    except ValueError:
+        host = ""
+    adopted = _FIRST_CLASS_HOSTS.get(host)
+    if not adopted:
+        return pid, entry
+    first = dict(catalog.get(adopted) or {})
+    merged = merge_provider_entry(first, {"models": list(entry.get("models") or [])})
+    if entry.get("apiKey"):
+        merged["apiKey"] = entry["apiKey"]
+    if entry.get("baseUrl") or entry.get("base_url"):
+        merged["baseUrl"] = entry.get("baseUrl") or entry.get("base_url")
+    return adopted, merged
+
+
 def resolve_model_spec(config, role=None, provider=None, model=None, thinking=None, home_dir=None, cwd=None):
     """Resolve the concrete provider/model/compat/cost/cap dictionary for ``role`` or explicit args.
 
@@ -960,7 +1025,7 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
       4. OpenRouter and ``DEFAULT_OPENROUTER_MODEL`` (DeepSeek V4.1 Flash) when the
          config names neither.
 
-    Precedence for reasoning effort:
+    Precedence for reasoning effort on the eval profile:
 
       1. Explicit ``thinking`` caller override (such as CLI ``--thinking high``)
       2. Role-specific ``role_models[role]['thinking']``
@@ -968,6 +1033,10 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
          ``config['thinking_explicit']`` is True, or any non-``'off'`` level)
       4. Role-scoped ``role_reasoning_effort[role]`` (defaults to ``'low'`` in V2a so
          reasoning models never fall back to unbounded default CoT)
+
+    On the interactive profile, ``resolve_thinking`` picks the level from the
+    model's ``thinkingLevels`` and the per-model ``model_thinking`` map. The
+    eval precedence above is left unchanged.
     """
     role_override = {}
     if role and isinstance(config.get("role_models"), dict):
@@ -990,6 +1059,9 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
     chosen_provider = provider or role_override.get("provider") or config.get("default_provider") or "openrouter"
     chosen_model = model or role_override.get("model") or config.get("default_model") or DEFAULT_OPENROUTER_MODEL
 
+    # Eval keeps the V2a precedence below. Interactive overwrites ``chosen_thinking``
+    # after the catalog row is known, because the ladder needs that model's levels.
+    interactive = str(config.get("profile") or "eval") == "interactive"
     cfg_default_thinking = config.get("default_thinking_level") or "off"
     explicit_thinking = thinking or role_override.get("thinking")
     if not explicit_thinking and (cfg_default_thinking != "off" or config.get("thinking_explicit")):
@@ -1000,7 +1072,7 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
     chosen_thinking = explicit_thinking or role_effort or cfg_default_thinking
 
     catalog = load_models_catalog(home_dir=home_dir, cwd=cwd)
-    provider_entry = catalog.get(chosen_provider) or {}
+    chosen_provider, provider_entry = adopt_saved_cloud_provider(chosen_provider, catalog)
     base_url = role_override.get("base_url") or provider_base_url(chosen_provider, provider_entry)
     if chosen_provider == "openrouter" and os.environ.get("OPENROUTER_BASE_URL", "").strip():
         base_url = os.environ["OPENROUTER_BASE_URL"].strip()
@@ -1034,7 +1106,29 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
     if isinstance(model_entry.get("compat"), dict):
         merged_compat.update(model_entry["compat"])
 
-    return {
+    thinking_levels = list(model_entry.get("thinkingLevels") or [])
+    thinking_effective = chosen_thinking
+    thinking_reason = ""
+    if interactive:
+        remembered_map = config.get("model_thinking") or {}
+        remembered = None
+        if isinstance(remembered_map, dict):
+            remembered = remembered_map.get("%s/%s" % (chosen_provider, chosen_model))
+        # A caller ``thinking=`` override is treated as the remembered choice for
+        # this call, so a one-shot CLI flag still works. The retired global
+        # ``default_thinking_level`` is not consulted.
+        if thinking:
+            remembered = thinking
+        resolved = resolve_thinking({"thinking_levels": thinking_levels}, remembered)
+        thinking_effective = resolved["level"]
+        thinking_reason = resolved["reason"]
+        if thinking_effective == "none":
+            chosen_thinking = "off"
+        else:
+            chosen_thinking = thinking_effective
+        explicit_thinking = chosen_thinking
+
+    spec = {
         "provider": chosen_provider,
         "model": chosen_model,
         "name": model_entry.get("name") or chosen_model,
@@ -1051,6 +1145,54 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
         "context_window": int(model_entry.get("contextWindow") or config["per_agent_context_cap_tokens"]),
         "max_tokens": effective_max_tokens,
     }
+    if interactive:
+        spec["interactive_thinking"] = True
+        spec["thinking_levels"] = thinking_levels
+        spec["thinking_effective"] = thinking_effective
+        spec["thinking_reason"] = thinking_reason
+    return spec
+
+
+def resolve_thinking(spec, remembered):
+    """Pick the thinking level that will actually be sent for one model.
+
+    ``spec`` carries ``thinking_levels`` (or ``thinkingLevels``). ``remembered``
+    is the level last chosen for this exact model, or nothing. The return value
+    is ``{"level": ..., "reason": ...}``. ``level`` is ``none`` when the model
+    does not think.
+
+    The ladder is medium, then high, then low, then off. Extra high and max are
+    never chosen automatically. A remembered level wins when the model supports
+    it, including extra high.
+
+    Example::
+
+        >>> resolve_thinking({"thinking_levels": ["low", "medium", "high"]}, None)
+        {'level': 'medium', 'reason': 'ladder'}
+        >>> resolve_thinking({"thinking_levels": []}, "high")
+        {'level': 'none', 'reason': 'this model does not think'}
+    """
+    levels = list(spec.get("thinking_levels") or spec.get("thinkingLevels") or [])
+    if not levels:
+        return {"level": "none", "reason": "this model does not think"}
+
+    remembered_level = str(remembered or "").strip().lower()
+    if remembered_level and remembered_level in levels:
+        return {"level": remembered_level, "reason": "remembered"}
+
+    for level in THINKING_LADDER:
+        if level in levels:
+            return {"level": level, "reason": "ladder"}
+
+    if "off" in levels:
+        return {"level": "off", "reason": "ladder"}
+
+    lowest = levels[0]
+    for candidate in THINKING_LEVELS:
+        if candidate in levels:
+            lowest = candidate
+            break
+    return {"level": lowest, "reason": "cannot be turned off"}
 
 
 NATIVE_APIS = ("anthropic-messages", "google-generative-ai", "openai-responses")
@@ -1104,9 +1246,29 @@ def default_call_params(spec):
     thinking = spec.get("thinking") or "off"
     level_map = spec.get("thinking_level_map") or {}
     mapped_thinking = level_map.get(thinking, thinking)
+    interactive = bool(spec.get("interactive_thinking"))
+    effective = spec.get("thinking_effective") or thinking
+
+    if interactive and effective == "none":
+        # The model does not think. Send no thinking field at all.
+        return params
+
+    if interactive and thinking in ("off", "none"):
+        # Off used to send nothing, so the provider fell back to its own default.
+        # Interactive Off is an explicit disable in each dialect.
+        _apply_explicit_thinking_off(params, spec)
+        return params
 
     if spec.get("reasoning"):
-        if _takes_effort_param(spec):
+        if compat.get("thinkingFormat") == "reasoning-effort":
+            # Cerebras and Groq take a flat ``reasoning_effort`` string, and
+            # ``reasoning_format: parsed`` so thoughts arrive beside the answer.
+            if mapped_thinking and mapped_thinking != "off":
+                params["reasoning_effort"] = mapped_thinking
+            reasoning_format = compat.get("reasoningFormat")
+            if reasoning_format:
+                params["reasoning_format"] = reasoning_format
+        elif _takes_effort_param(spec):
             if mapped_thinking and mapped_thinking != "off":
                 params["reasoning"] = {"effort": mapped_thinking}
         elif compat.get("thinkingFormat") == "qwen-chat-template":
@@ -1117,6 +1279,28 @@ def default_call_params(spec):
                 "enable_thinking": bool(mapped_explicit and mapped_explicit != "off")
             }
     return params
+
+
+def _apply_explicit_thinking_off(params, spec):
+    """Write the dialect's explicit Off instruction into ``params``.
+
+    Cerebras and Groq take ``reasoning_effort: "none"``. OpenRouter takes
+    ``reasoning: {"enabled": false}``. The Qwen template flag is set false.
+    Native Anthropic, Gemini, and OpenAI adapters read ``reasoning.enabled``
+    false and emit their own Off form (no thinking block, a zero Gemini 2.x
+    budget, or ``reasoning.effort: "none"``).
+    """
+    compat = spec.get("compat") or {}
+    if compat.get("thinkingFormat") == "reasoning-effort":
+        params["reasoning_effort"] = "none"
+        reasoning_format = compat.get("reasoningFormat")
+        if reasoning_format:
+            params["reasoning_format"] = reasoning_format
+        return
+    if compat.get("thinkingFormat") == "qwen-chat-template":
+        params["chat_template_kwargs"] = {"enable_thinking": False}
+        return
+    params["reasoning"] = {"enabled": False}
 
 
 def reduced_thinking_params(spec, config, task_text=""):
@@ -1143,6 +1327,25 @@ def reduced_thinking_params(spec, config, task_text=""):
     max_field = str(compat.get("maxTokensField") or "max_tokens")
     overrides = {max_field: min(int(spec.get("max_tokens") or cap), cap)}
     preserve_math = bool(cfg.get("preserve_math_reasoning", True)) and is_math_or_algo_task(task_text)
+    if spec.get("interactive_thinking"):
+        # A retry may lower thinking. It must never raise it, and Off stays Off.
+        current = str(spec.get("thinking_effective") or spec.get("thinking") or "off")
+        current_rank = THINKING_RANK.get(current, 0)
+        if current_rank <= 0:
+            _apply_explicit_thinking_off(overrides, spec)
+            return overrides
+        if spec.get("reasoning") and not preserve_math:
+            retry_level = str(cfg.get("ceiling_retry_reasoning_effort", "low"))
+            retry_rank = THINKING_RANK.get(retry_level, THINKING_RANK["low"])
+            if retry_rank > current_rank:
+                retry_level = current
+            if compat.get("thinkingFormat") == "reasoning-effort":
+                overrides["reasoning_effort"] = retry_level
+            elif compat.get("thinkingFormat") == "qwen-chat-template":
+                overrides["chat_template_kwargs"] = {"enable_thinking": False}
+            elif _takes_effort_param(spec):
+                overrides["reasoning"] = {"effort": retry_level}
+        return overrides
     if spec.get("reasoning") and not preserve_math:
         if _takes_effort_param(spec):
             overrides["reasoning"] = {"effort": str(cfg.get("ceiling_retry_reasoning_effort", "low"))}
@@ -1271,8 +1474,54 @@ def build_embed(config):
     return None
 
 
+def usage_cost_known(usage, spec):
+    """True when a price table or a provider-reported cost existed for this call.
+
+    A stated price of 0 counts as known. A missing table and no provider cost
+    is unknown, even though ``price_usage`` still returns 0.0 for the books.
+    """
+    prices = (spec or {}).get("cost") or {}
+    if prices:
+        return True
+    if isinstance(usage, dict) and usage.get("cost") is not None:
+        return True
+    return False
+
+
+def note_cost_knowledge(config, known):
+    """Record whether one priced call had a known cost.
+
+    The shared session config holds the counters so every hop can mark an
+    unknown call. The engine reads them when the turn ends.
+    """
+    if not isinstance(config, dict):
+        return
+    box = config.get("_cost_knowledge")
+    if not isinstance(box, dict):
+        box = {"calls": 0, "unknown": 0}
+        config["_cost_knowledge"] = box
+    box["calls"] = int(box.get("calls") or 0) + 1
+    if not known:
+        box["unknown"] = int(box.get("unknown") or 0) + 1
+
+
+def cost_knowledge_counts(config):
+    """Return ``{"calls", "unknown"}`` from ``config``, or zeros."""
+    box = (config or {}).get("_cost_knowledge") if isinstance(config, dict) else None
+    if not isinstance(box, dict):
+        return {"calls": 0, "unknown": 0}
+    return {
+        "calls": int(box.get("calls") or 0),
+        "unknown": int(box.get("unknown") or 0),
+    }
+
+
 def price_usage(usage, spec):
-    """Compute dollar cost from ``usage`` and ``spec['cost']`` per-million-token prices."""
+    """Compute dollar cost from ``usage`` and ``spec['cost']`` per-million-token prices.
+
+    The numeric result is unchanged from earlier releases. Callers that also
+    need to know whether the figure is real should call ``usage_cost_known``.
+    """
     if not isinstance(usage, dict):
         return 0.0
     prompt = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
@@ -1289,6 +1538,9 @@ def price_usage(usage, spec):
         ) / 1e6
         if table_cost > 0.0:
             return round(table_cost, 6)
+        # A stated price of 0 is a known zero, not a missing table.
+        if usage.get("cost") is None:
+            return 0.0
     if usage.get("cost") is not None:
         return round(float(usage["cost"]), 6)
     return 0.0

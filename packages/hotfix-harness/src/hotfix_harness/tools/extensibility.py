@@ -194,6 +194,13 @@ def make_manage_mcp_tool(session, suspend_fn=None):
         save_disconnected=False,
     ):
         act = str(action or "list").strip().lower()
+        # A vault reference (hfx-secret-XXXX) in headers or env stands for the pasted value.
+        from hotfix_harness.sovereignty.vault import resolve_refs
+
+        if isinstance(headers, dict):
+            headers = {k: resolve_refs(v) for k, v in headers.items()}
+        if isinstance(env, dict):
+            env = {k: resolve_refs(v) for k, v in env.items()}
         hfx_home = os.path.abspath(session.home_dir or hotfix_home())
         mgr = getattr(session, "mcp_manager", None)
 

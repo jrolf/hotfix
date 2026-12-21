@@ -10,7 +10,7 @@ import time
 from thoughtflow import DELEGATE, TOOL
 
 from hotfix_harness.config import project_tfc_dir
-from hotfix_harness.graph.undo import git_root, snapshot_tree
+from hotfix_harness.graph.undo import git_root, capture_tree
 from hotfix_harness.graph.worktree import WorktreeManager, paths_are_strictly_disjoint
 from hotfix_harness.roles.contracts import (
     build_contract_item_schema,
@@ -343,7 +343,7 @@ class AdmissionGateway:
                 return self._rejected_envelope(contract, child_hop, str(exc))
 
         target_cwd = os.path.abspath(cwd_override or self.cwd)
-        pre_tree_hash = snapshot_tree(target_cwd) if child_mutating else None
+        pre_tree_hash = capture_tree(target_cwd) if child_mutating else None
         idem_key = compute_idempotency_key(parent_task_id, role, contract["objective"], pre_tree_hash)
         seen_ancestors = set(ancestor_keys or ())
         if idem_key in seen_ancestors:
@@ -465,7 +465,7 @@ class AdmissionGateway:
             # Drop the ephemeral MEMORY reference immediately so RAM is garbage-collected.
             del exec_out["memory"]
 
-        post_tree_hash = snapshot_tree(target_cwd) if child_mutating else pre_tree_hash
+        post_tree_hash = capture_tree(target_cwd) if child_mutating else pre_tree_hash
         verdict = exec_out["verdict"]
         quarantined = wrap_quarantined_verdict(role, contract["task_id"], run_id, verdict)
 
@@ -482,7 +482,7 @@ class AdmissionGateway:
             "quarantined_text": quarantined,
             "mutated_paths": exec_out["mutated_paths"],
             "contracts_written": exec_out["contracts_written"],
-            "file_snapshots": exec_out.get("file_snapshots") or {},
+            "file_originals": exec_out.get("file_originals") or {},
             "pre_tree_hash": pre_tree_hash,
             "post_tree_hash": post_tree_hash,
             "trace_path": trace_path,
@@ -543,7 +543,7 @@ class AdmissionGateway:
         role = warm_handle["role"]
         child_hop = warm_handle["hop"]
         run_id = "%s_warm_repair" % warm_handle["run_id"]
-        pre_tree_hash = snapshot_tree(target_cwd)
+        pre_tree_hash = capture_tree(target_cwd)
 
         stage_t0 = self._stage_start(stage, role, run_id, deadline_monotonic)
         exec_out = continue_warm_specialist_loop(
@@ -570,7 +570,7 @@ class AdmissionGateway:
         if self.artifact_store is not None and hasattr(self.artifact_store, "flush"):
             self.artifact_store.flush()
 
-        post_tree_hash = snapshot_tree(target_cwd)
+        post_tree_hash = capture_tree(target_cwd)
         verdict = exec_out["verdict"]
         quarantined = wrap_quarantined_verdict(role, contract["task_id"], run_id, verdict)
 
@@ -587,7 +587,7 @@ class AdmissionGateway:
             "quarantined_text": quarantined,
             "mutated_paths": exec_out["mutated_paths"],
             "contracts_written": exec_out["contracts_written"],
-            "file_snapshots": {},
+            "file_originals": {},
             "pre_tree_hash": pre_tree_hash,
             "post_tree_hash": post_tree_hash,
             "trace_path": trace_path,
@@ -620,7 +620,7 @@ class AdmissionGateway:
         seen_batch_keys = set()
         deduped = []
         outcomes_by_idx = {}
-        cur_tree = snapshot_tree(self.cwd)
+        cur_tree = capture_tree(self.cwd)
 
         for idx, raw in enumerate(contracts):
             role = str((raw or {}).get("role") or "").lower()

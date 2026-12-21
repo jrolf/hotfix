@@ -20,7 +20,7 @@ from hotfix_coder.neo_v7.i18n import (
     t,
 )
 
-from hotfix_coder.neo_v7.kit import CenteredModal, TablePickerModal
+from hotfix_coder.neo_v7.kit import CenteredModal, NeoInput, TablePickerModal
 from hotfix_coder.neo_v7.tokens import (
     API_PROVIDERS,
     BRAND_GRADIENT,
@@ -189,12 +189,15 @@ class OnboardingScreen(CenteredModal):
     - ``language``: language only or language first (``language_only`` decides).
     - ``route``: Cloud API or Local server. Every add-model entry starts here; nothing
       assumes a cloud provider or OpenRouter.
-    - ``provider`` (cloud only): OpenRouter, Anthropic, Gemini, OpenAI, DeepSeek, or Custom.
+    - ``provider`` (cloud only): OpenRouter, Anthropic, Gemini, OpenAI, Cerebras, Groq, DeepSeek, or Custom.
+      One line per row; named providers show "key saved" or "no key" in one column.
     - ``config``: the cloud key (a saved key is reused when the field is left blank) or the
       local server address. The check runs on a worker thread so the box keeps painting.
     - ``models``: the provider's live model list from that check, filterable, and any typed
       id is accepted. Picking one saves the connection (``models.json``) and key
       (``secrets.json``). A failed check never reaches this step, so it saves nothing.
+      When the check leaves seven or fewer chat models, all of them are registered and
+      this step is skipped.
     - ``switch`` (``single_purpose`` only): "Switch to <new> now" or "Keep <current>".
     - ``theme`` (first run only): "You're connected" plus the theme picker.
 
@@ -256,6 +259,8 @@ class OnboardingScreen(CenteredModal):
         self._pending = {}
         self._live_models = []
         self._models_note = ""
+        # True when a short detected list registered every model and skipped picking.
+        self._skipped_models = False
         # The text typed into the model filter when it is not a listed id ("Use: <id>").
         self._typed_model = ""
         # ``{"provider", "model"}`` once a connection is saved.
@@ -365,8 +370,8 @@ class OnboardingScreen(CenteredModal):
         return len(order)
 
     def _provider_name(self):
-        """The chosen cloud provider's label without the "(Recommended)" tag."""
-        return self._provider["label"].replace(" (Recommended)", "")
+        """Return the chosen cloud provider's display label."""
+        return self._provider["label"]
 
     def _dismiss_payload(self, skipped=False):
         """Build the result dict passed to ``dismiss()``, carrying language when started there."""
@@ -385,6 +390,8 @@ class OnboardingScreen(CenteredModal):
 
     def _render_step(self):
         """Rebuild the current step, then dress the title and fit the body to the window."""
+        # Title and hint widgets are reused on every page, so nothing may stay highlighted.
+        self.clear_selection()
         self._build_step()
         title = self.query_one("#onb-title", Static)
         plain = str(title.render())
@@ -570,7 +577,7 @@ class OnboardingScreen(CenteredModal):
         cards.mount(api_card)
         api_card.mount(Static(t("CLOUD API"), classes="onb-card-kicker"))
         api_card.mount(Static(t("OpenRouter & Frontier APIs"), classes="onb-card-name"))
-        api_card.mount(Static(t("OpenRouter, Anthropic, Gemini, OpenAI, DeepSeek, or your own endpoint."), classes="onb-card-copy"))
+        api_card.mount(Static(t("Cloud APIs, or your own endpoint."), classes="onb-card-copy"))
         api_card.mount(Button(t("Connect Cloud API"), id="onb-choose-api", classes="onb-primary-btn"))
 
         loc_cls = "onb-card selected" if self._route == "local" else "onb-card"
@@ -584,21 +591,58 @@ class OnboardingScreen(CenteredModal):
         hints.update(t("Left/Right switch card") + "  " + GLYPHS["dot"] + "  " + t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
         target = "#onb-choose-api" if self._route == "api" else "#onb-choose-local"
         self.call_after_refresh(lambda: self.query_one(target, Button).focus())
+        # Textual has no stretch align, so equal size is applied after layout, twice:
+        # the first pass can still see 1fr rounding, and the second pass locks it in.
+        self.call_after_refresh(self._match_route_card_heights)
+        self.call_after_refresh(lambda: self.call_after_refresh(self._match_route_card_heights))
+
+    def _match_route_card_heights(self):
+        """Give both route cards the same width and the height of the taller one.
+
+        Copy length changes with language and window width. ``1fr`` can also leave
+        one card a cell wider when the row has an odd leftover cell. Measuring after
+        layout keeps the cards equal without guessing a size a translation would
+        later overflow. The buttons then sit on the same bottom row because the
+        copy block grows to fill the extra height.
+        """
+        cards = list(self.query("#onb-api-card, #onb-local-card"))
+        if len(cards) != 2:
+            return
+        tallest = max(card.outer_size.height for card in cards)
+        narrowest = min(card.outer_size.width for card in cards)
+        if tallest < 1 or narrowest < 1:
+            return
+        for card in cards:
+            card.styles.height = tallest
+            card.styles.width = narrowest
 
     def _render_provider_step(self, body, hints):
-        """Render the cloud provider list; a provider with a saved key says so."""
+        """Render the cloud provider list as one line per row, with key status in one column.
+
+        Each named provider shows ``key saved`` (ok color) or ``no key`` (error color).
+        Custom has no single key, so its row is the name alone. Names are padded to the
+        longest label so the status words start at the same cell on every row.
+        """
         body.mount(Static(t("Which provider do you have a key for?"), classes="rail-row"))
         plist = OptionList(id="onb-provider-list", classes="modal-options")
         body.mount(plist)
         pal = get_palette(self._selected_palette)
         hi = 0
+        name_width = 0
+        for prov in API_PROVIDERS:
+            name_width = max(name_width, cell_len(prov["label"]))
         for idx, prov in enumerate(API_PROVIDERS):
             if prov["id"] == self._provider["id"]:
                 hi = idx
-            prompt = Text(prov["label"], style="bold")
-            if prov["id"] != "custom_api" and self._saved_key(prov["id"]):
-                prompt.append("   " + t("key saved"), style=pal["ok"])
-            prompt.append("\n  " + t(prov["hint"]), style="dim")
+            label = prov["label"]
+            pad = name_width - cell_len(label)
+            prompt = Text(label + (" " * pad), style="bold")
+            if prov["id"] != "custom_api":
+                prompt.append("  ")
+                if self._saved_key(prov["id"]):
+                    prompt.append(t("key saved"), style=pal["ok"])
+                else:
+                    prompt.append(t("no key"), style=pal["error"])
             plist.add_option(Option(prompt, id=prov["id"]))
         plist.highlighted = hi
         body.mount(Button(t("Continue"), id="onb-provider-continue", classes="onb-primary-btn"))
@@ -620,7 +664,7 @@ class OnboardingScreen(CenteredModal):
             body.mount(Static(t("Paste your %(provider)s API key, then click Connect.", provider=self._provider_name()), classes="rail-row"))
         if pid == "custom_api":
             body.mount(
-                Input(
+                NeoInput(
                     value=self._custom_url,
                     placeholder=t("Base URL (e.g. https://api.z.ai/api/paas/v4)"),
                     id="onb-api-url",
@@ -633,7 +677,7 @@ class OnboardingScreen(CenteredModal):
             key_placeholder = t("Paste your key here (it starts with sk-or-v1-)")
         else:
             key_placeholder = t("Paste your key here")
-        body.mount(Input(placeholder=key_placeholder, password=True, id="onb-api-key", classes="onb-input"))
+        body.mount(NeoInput(placeholder=key_placeholder, password=True, id="onb-api-key", classes="onb-input"))
         body.mount(Button(t("Connect"), id="onb-connect", classes="onb-primary-btn"))
         body.mount(Static("", id="onb-status"))
         keys_url = self._keys_url(pid)
@@ -665,14 +709,14 @@ class OnboardingScreen(CenteredModal):
         loc_list.add_option(Option(t("Custom (OpenAI-compatible server)"), id="custom"))
         first_url = self._local_options[0]["base_url"] if self._local_options else ""
         body.mount(
-            Input(
+            NeoInput(
                 value=self._custom_url or first_url,
                 placeholder=t("Base URL (e.g. http://localhost:8741/v1)"),
                 id="onb-local-url",
                 classes="onb-input",
             )
         )
-        body.mount(Input(placeholder=t("Optional local API key"), password=True, id="onb-local-key", classes="onb-input"))
+        body.mount(NeoInput(placeholder=t("Optional local API key"), password=True, id="onb-local-key", classes="onb-input"))
         body.mount(Static("", id="onb-status"))
         body.mount(Button(t("Check & Continue"), id="onb-save-local", classes="onb-primary-btn"))
         body.mount(Button(t("Connect anyway"), id="onb-local-anyway", classes="onb-link-btn hidden"))
@@ -686,7 +730,7 @@ class OnboardingScreen(CenteredModal):
             note = Text(GLYPHS["bullet_done"] + " ", style=pal["ok"])
             note.append(self._models_note, style=pal["ok"])
             body.mount(Static(note, id="onb-models-note"))
-        body.mount(Input(placeholder=t("Filter, or type any model id"), id="onb-model-filter", classes="onb-input"))
+        body.mount(NeoInput(placeholder=t("Filter, or type any model id"), id="onb-model-filter", classes="onb-input"))
         body.mount(OptionList(id="onb-model-list", classes="modal-options"))
         body.mount(Button(t("Use This Model"), id="onb-use-model", classes="onb-primary-btn"))
         hints.update(t("Type to filter") + "  " + GLYPHS["dot"] + "  " + t("Up/Down choose") + "  " + GLYPHS["dot"] + "  " + t("Enter use model"))
@@ -702,7 +746,9 @@ class OnboardingScreen(CenteredModal):
         body.mount(Static(note, id="onb-connected"))
         body.mount(Button(t("Switch to %(model)s now", model=new_name), id="onb-switch-now", classes="onb-primary-btn"))
         body.mount(Button(t("Keep %(model)s", model=self._current_model_name()), id="onb-keep", classes="onb-primary-btn"))
-        body.mount(Static("", id="onb-status"))
+        # Config already owns ``#onb-status``. ``remove_children`` is async, so a skip
+        # from config straight to switch would collide if this reused that id.
+        body.mount(Static("", id="onb-switch-status"))
         hints.update(t("Enter choose") + "  " + GLYPHS["dot"] + "  " + t("Esc keep current"))
         self.call_after_refresh(lambda: self.query_one("#onb-switch-now", Button).focus())
 
@@ -749,7 +795,7 @@ class OnboardingScreen(CenteredModal):
         text = Text(str(message), style=colors.get(kind, pal["muted"]))
         if detail:
             text.append("\n" + str(detail), style=pal["faint"])
-        for st in self.query("#onb-status"):
+        for st in list(self.query("#onb-status")) + list(self.query("#onb-switch-status")):
             st.update(text)
             if kind in ("err", "warn"):
                 # On a short window the message can sit below the fold; bring it into view.
@@ -1118,9 +1164,43 @@ class OnboardingScreen(CenteredModal):
 
     # Models, save, and switch
     def _connection_ready(self, models, note):
-        """The check passed (or was waived): remember the live list and open the model step."""
-        self._live_models = [str(mid) for mid in models if str(mid or "").strip()]
+        """The check passed (or was waived): register a short list, or open the model step.
+
+        Seven or fewer chat models are all saved and the picking step is skipped.
+        An empty list (offline, or a provider that does not list) keeps today's
+        picking step so the catalog can still be offered. More than seven keeps
+        the picking step as well.
+        """
+        from hotfix_harness.onboarding import apply_detected_models, filter_chat_models
+
+        chat = filter_chat_models(models)
+        self._live_models = [row["id"] for row in chat]
         self._models_note = str(note or "")
+        self._skipped_models = False
+        if 1 <= len(chat) <= 7 and self._engine is not None:
+            pending = dict(self._pending)
+            pid = pending.get("provider") or self._provider["id"]
+            home_dir = None
+            session = getattr(self._engine, "session", None)
+            if session is not None:
+                home_dir = getattr(session, "home_dir", None)
+            try:
+                apply_detected_models(
+                    pid,
+                    chat,
+                    home_dir=home_dir,
+                    config=self._config(),
+                    base_url=pending.get("base_url") or "",
+                    api_key_slot=pending.get("slot") or "",
+                )
+            except Exception as exc:
+                self._models_note = str(exc)
+            else:
+                _rows, preferred = self._model_candidates()
+                if preferred:
+                    self._skipped_models = True
+                    self._save_connection(preferred)
+                    return
         self._step = "models"
         self._render_step()
 
@@ -1222,15 +1302,94 @@ class OnboardingScreen(CenteredModal):
         for note in self.query("#onb-models-note"):
             note.update(Text(str(message), style=get_palette(self._selected_palette)["error"]))
             return
-        self.notify(str(message), severity="error")
+        # The picking step was skipped, so the connect step is still on screen.
+        self._set_status(message, "err")
+
+    def _wake_status(self, message, error=False):
+        """Show the wake-check line on the model step, or on the connect step if picking was skipped."""
+        if error:
+            self._set_model_status(message)
+            return
+        pal = get_palette(self._selected_palette)
+        for note in self.query("#onb-models-note"):
+            note.update(Text(str(message), style=pal["muted"]))
+            return
+        self._set_status(message)
 
     def _save_connection(self, model_id):
+        """Ask the chosen model the wake question, then save only if the reply contains 12.
+
+        The URL check only proved the endpoint answered. The connected sentence waits
+        for ``probe_model``. The call runs on a worker so the box keeps painting.
+        A failure stays on this step and writes nothing.
+        """
+        if self._connecting:
+            return
+        pending = dict(self._pending)
+        pid = pending.get("provider") or self._provider["id"]
+        key = str(pending.get("raw_key") or "").strip()
+        if not key:
+            key = self._saved_key(pid)
+        home_dir = None
+        session = getattr(self._engine, "session", None) if self._engine is not None else None
+        if session is not None:
+            home_dir = getattr(session, "home_dir", None)
+        self._connecting = True
+        self._wake_status(t("Checking that %(model)s answers...", model=model_id))
+        attempt = self._connect_attempt
+        self.run_worker(
+            lambda: self._probe_in_thread(
+                pid,
+                model_id,
+                key,
+                pending.get("base_url") or "",
+                home_dir,
+                attempt,
+            ),
+            thread=True,
+            exclusive=True,
+            group="onb-wake",
+        )
+
+    def _probe_in_thread(self, provider_id, model_id, api_key, base_url, home_dir, attempt):
+        """Worker body: run the wake check and hand the answer back to the UI thread."""
+        try:
+            from hotfix_harness.onboarding import probe_model
+
+            result = probe_model(
+                provider_id,
+                model_id,
+                api_key=api_key,
+                base_url=base_url,
+                home_dir=home_dir,
+                config=self._config(),
+            )
+        except Exception as exc:
+            result = {"ok": False, "message": str(exc)}
+        try:
+            self.app.call_from_thread(self._after_probe, result, model_id, attempt)
+        except Exception:
+            # The app closed while the model was answering; nothing is left to update.
+            pass
+
+    def _after_probe(self, result, model_id, attempt):
+        """Save and continue only when the wake check passed; otherwise stay and say why."""
+        if not self.is_attached or attempt != self._connect_attempt:
+            return
+        self._connecting = False
+        if not result.get("ok"):
+            self._wake_status(str(result.get("message") or t("The model did not answer.")), error=True)
+            return
+        self._commit_connection(model_id)
+
+    def _commit_connection(self, model_id):
         """Save the checked connection with ``model_id``, then ask Switch/Keep or finish setup.
 
         Write order: the connection first (``models.json``, checked against the serving
         policy), then the pasted key (``secrets.json``), so a refused connection leaves no
         orphan key behind. A model the catalog already lists for a known provider needs no
         write; a new id or a custom endpoint is added through ``save_model_connection``.
+        The wake check has already passed before this runs.
         """
         pending = dict(self._pending)
         pid = pending.get("provider") or self._provider["id"]
@@ -1327,6 +1486,9 @@ class OnboardingScreen(CenteredModal):
             idx = order.index(self._step)
             if idx > 0:
                 self._step = order[idx - 1]
+                # A short detected list skipped the picking step; Back should too.
+                if self._step == "models" and getattr(self, "_skipped_models", False):
+                    self._step = "config"
         self._render_step()
 
     def on_key(self, event):
@@ -1490,17 +1652,18 @@ class ResumeSessionModal(TablePickerModal):
     """Session-resume dialog backed by ``engine.list_sessions()``."""
 
     def __init__(self, sessions, on_select, active_id=None, motion="full"):
-        """Normalize session records into When / Title / Turns table rows."""
+        """Normalize session records into When / Name / Title / Turns table rows."""
         rows = []
         for sess in sessions or []:
             sid = str(sess.get("session_id") or sess.get("id") or "")
             when = str(sess.get("updated_at") or sess.get("created_at") or sess.get("local_time") or "-")[:19]
+            name = str(sess.get("name") or "")[:60]
             title = str(sess.get("title") or sid or "Session")[:60]
             turns = str(sess.get("turn_count") or sess.get("turns") or "-")
-            rows.append({"id": sid, "cells": [when, title, turns]})
+            rows.append({"id": sid, "cells": [when, name, title, turns], "search": sid})
         super().__init__(
             t("Resume Session"),
-            [t("When"), t("Title"), t("Turns")],
+            [t("When"), t("Name"), t("Title"), t("Turns")],
             rows,
             active_id=active_id,
             on_select=lambda row: on_select(row["id"]),

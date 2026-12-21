@@ -459,10 +459,10 @@ class LoopbackTelemetryGateway:
                 self._stats["budget_exceeded"] = True
                 self._stats["budget_stop_reason"] = reason
                 return reason
-            snap_cost = self._stats["wire_cost_usd"]
-            if self.max_cost_usd > 0 and snap_cost >= self.max_cost_usd:
+            saved_cost = self._stats["wire_cost_usd"]
+            if self.max_cost_usd > 0 and saved_cost >= self.max_cost_usd:
                 reason = "Hotfix Studio max_cost_usd ceiling reached (%.4f/%.4f USD)." % (
-                    snap_cost,
+                    saved_cost,
                     self.max_cost_usd,
                 )
                 self._stats["budget_exceeded"] = True
@@ -521,7 +521,7 @@ class LoopbackTelemetryGateway:
                     }
                 )
         if self._event_bus is not None:
-            snap = self.snapshot()
+            saved = self.record()
             self._event_bus.publish(
                 "llm_telemetry",
                 {
@@ -535,7 +535,7 @@ class LoopbackTelemetryGateway:
                     "turn_elapsed_s": round(float(elapsed_s), 3),
                     "finish_reason": str(finish_reason or "unknown"),
                     "tool_calls_count": int(resp_tool_calls or 0),
-                    "totals": snap,
+                    "totals": saved,
                 },
             )
 
@@ -554,7 +554,7 @@ class LoopbackTelemetryGateway:
                 },
             )
 
-    def snapshot(self):
+    def record(self):
         with self._lock:
             data = dict(self._stats)
             data["models_seen"] = list(self._stats["models_seen"])

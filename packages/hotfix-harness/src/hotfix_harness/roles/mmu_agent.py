@@ -27,7 +27,9 @@ from hotfix_harness.llm_factory import (
     StageDeadlineReached,
     TurnCancelled,
     ceiling_policy_from_config,
+    note_cost_knowledge,
     price_usage,
+    usage_cost_known,
     reduced_thinking_params,
 )
 from hotfix_harness.mmu.compiler import compile_four_zone_frame, prepare_wire_messages
@@ -486,6 +488,12 @@ class _MMUChatProxy:
     def chat(self, messages, tools=None, params=None, stream=False, cancel=None):
         """Execute ``chat()`` with byte-frozen ``tools``, dual-axis stage guards, and telemetry."""
         agent = self._agent
+        # Pasted keys live in the vault; no outgoing request body carries a value. The vault
+        # is empty unless an interactive client pasted a key, so eval requests are untouched.
+        from hotfix_harness.sovereignty import vault as _vault
+
+        if _vault.has_items():
+            messages = _vault.mask_object(messages)
         cancel_ev = cancel or agent.cancel_event
         use_stream = bool(stream or (agent.stream_events and hasattr(self._base, "chat")))
 
@@ -735,6 +743,9 @@ class MMUAgent(AGENT):
         self.stream_events = bool(stream_events)
         self.policy_engine = policy_engine
         self.hook_bus = hook_bus
+        # Shared tool ``runtime_ctx`` for this agent. ``_execute_tool`` stamps the
+        # current call id here so ``on_artifact`` can name the command that spilled.
+        self.tool_runtime_ctx = None
         self.session_start_monotonic = time.monotonic()
         self.mutated_files = set()
         self.container_mutations = 0
@@ -1499,26 +1510,35 @@ class MMUAgent(AGENT):
 
     def _execute_tool(self, tool_name, arguments, context=None):
         """Enforce PolicyEngine + HookBus and emit Studio events around tool execution."""
+        from hotfix_harness.graph.artifacts import pop_tool_stamp, push_tool_stamp
+
         call_id = (context or {}).get("call_id") or ""
         prep = self._prepare_tool_execution(tool_name, arguments, call_id)
         if prep["blocked"]:
             return prep["error"]
         active_args = prep["active_args"]
 
-        if tool_name == "unpack_context" and not any(t.name == "unpack_context" for t in self.tools) and self.artifact_store is not None:
-            from hotfix_harness.tools.read_slice import _unpack_artifact_slice
-            args_dict = active_args if isinstance(active_args, dict) else {}
-            target_id = args_dict.get("id") or args_dict.get("artifact_id") or ""
-            result = _unpack_artifact_slice(
-                {"artifact_store": self.artifact_store},
-                target_id=target_id,
-                start_line=args_dict.get("start_line", 1),
-                end_line=args_dict.get("end_line", 120),
-            )
-        else:
-            result = super()._execute_tool(tool_name, active_args, context=context)
+        # Spill events fire inside the tool, before ``tool_execution_end``. Stamp
+        # this thread so the artifact record can name the command that produced it.
+        runtime_ctx = getattr(self, "tool_runtime_ctx", None)
+        push_tool_stamp(runtime_ctx, call_id, tool_name)
+        try:
+            if tool_name == "unpack_context" and not any(t.name == "unpack_context" for t in self.tools) and self.artifact_store is not None:
+                from hotfix_harness.tools.read_slice import _unpack_artifact_slice
+                args_dict = active_args if isinstance(active_args, dict) else {}
+                target_id = args_dict.get("id") or args_dict.get("artifact_id") or ""
+                result = _unpack_artifact_slice(
+                    {"artifact_store": self.artifact_store},
+                    target_id=target_id,
+                    start_line=args_dict.get("start_line", 1),
+                    end_line=args_dict.get("end_line", 120),
+                )
+            else:
+                result = super()._execute_tool(tool_name, active_args, context=context)
 
-        return self._finalize_tool_execution(tool_name, active_args, call_id, result)
+            return self._finalize_tool_execution(tool_name, active_args, call_id, result)
+        finally:
+            pop_tool_stamp(runtime_ctx)
 
     def record_step_telemetry(self, prompt_chars, message):
         """Update calibrated token ratios, peak token compliance, cost, and emit ``hotfix_mmu_telemetry``."""
@@ -1547,8 +1567,10 @@ class MMUAgent(AGENT):
         self.stats["cached_tokens"] += cached_toks
         if step_total > self.stats["peak_tokens"]:
             self.stats["peak_tokens"] = step_total
+        call_cost = price_usage(usage, self.model_spec)
+        note_cost_knowledge(self.config, usage_cost_known(usage, self.model_spec))
         self.stats["cost_usd"] = round(
-            self.stats["cost_usd"] + price_usage(usage, self.model_spec),
+            self.stats["cost_usd"] + call_cost,
             6,
         )
 
@@ -1953,7 +1975,9 @@ class MMUAgent(AGENT):
         self.stats["prompt_tokens"] += int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
         self.stats["completion_tokens"] += int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
         self.stats["cached_tokens"] += int(usage.get("cached_tokens") or 0)
-        self.stats["cost_usd"] = round(self.stats["cost_usd"] + price_usage(usage, self.model_spec), 6)
+        call_cost = price_usage(usage, self.model_spec)
+        note_cost_knowledge(self.config, usage_cost_known(usage, self.model_spec))
+        self.stats["cost_usd"] = round(self.stats["cost_usd"] + call_cost, 6)
 
     def _recalled_tool_result(self, gateway, recalled_runs, completed_before):
         """Close the recalled lanes and return the tool result that tells the strategist what stopped.

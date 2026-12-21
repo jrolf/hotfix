@@ -848,9 +848,9 @@ async function loadSessions() {
   }
 }
 
-function seedMessages(snapshot) {
+function seedMessages(record) {
   state.messages = [];
-  for (const message of (snapshot && snapshot.messages) || []) {
+  for (const message of (record && record.messages) || []) {
     state.messages.push({
       role: message.role || "assistant",
       text: message.text || "",
@@ -862,8 +862,8 @@ function seedMessages(snapshot) {
     if (message.role === "user") state.lastUserText = message.text || state.lastUserText;
     if (message.failure) state.failure = message.failure;
   }
-  state.question = snapshot && snapshot.question;
-  state.running = !!(snapshot && snapshot.running);
+  state.question = record && record.question;
+  state.running = !!(record && record.running);
   renderChat();
 }
 
@@ -1120,8 +1120,8 @@ document.getElementById("session-select").addEventListener("change", async funct
     renderChat();
     return;
   }
-  const snap = await api("/api/session/load", { method: "POST", body: JSON.stringify({ session_id: id }) });
-  seedMessages(snap.session || snap);
+  const current = await api("/api/session/load", { method: "POST", body: JSON.stringify({ session_id: id }) });
+  seedMessages(current.session || current);
 });
 
 document.getElementById("btn-arena-spawn").addEventListener("click", async function () {

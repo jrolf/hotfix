@@ -1,0 +1,1145 @@
+"""Policy-compliant ThoughtFlow 0.3.1 LLM, DM, and EMBED factories for TFC V2a.
+
+Reads provider and model definitions from the workspace ``config/models.json`` (plus optional
+``<HOTFIX_HOME>/models.json`` overrides), resolves API keys dynamically at runtime without ever
+persisting or printing secret values, enforces the workspace model-serving policy, and builds
+configured ``thoughtflow.LLM``, ``thoughtflow.DM``, and ``thoughtflow.EMBED`` clients with
+role-scoped reasoning effort and output-token ceilings.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+
+from thoughtflow import DM, EMBED, LLM, OpenAICompatibleLLM, OpenRouterLLM
+
+from hotfix_harness.native_chat import AnthropicChatLLM, GeminiChatLLM, OpenAIResponsesLLM
+
+from hotfix_harness.config import (
+    assert_policy_safe_provider,
+    hotfix_home,
+    is_local_provider,
+    packaged_data_dir,
+    project_hotfix_dir,
+    project_legacy_tfc_dir,
+    scaled_budgets,
+)
+
+
+THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+class CallCeilingExceeded(TimeoutError):
+    """Raised when one LLM call outlives its V4a per-call ceiling (Slice B).
+
+    The call is abandoned, never retried: retrying would repeat the same long think. The
+    ``MMUAgent`` catches the resulting loop break, discards nothing (a non-streaming call
+    has no partial output to keep), and re-enters with a write-best-version-now notice.
+    """
+
+
+class StageDeadlineReached(TimeoutError):
+    """Raised before an LLM call when the caller's V4a stage deadline has already passed."""
+
+
+class TurnCancelled(RuntimeError):
+    """Raised when the user's cancel_event interrupts an active LLM call or stream."""
+
+
+def per_call_ceiling(remaining_s, has_draft, policy=None, prior_aborts=0, observed_median_s=None):
+    """Return the V4a per-call wall ceiling in seconds (Slice B).
+
+    One call may use at most ``fraction`` of the time left in its stage, capped at
+    ``draft_s`` before the agent has written anything and at ``working_s`` afterwards,
+    and never below ``floor_s``. Before the first write, a long call is almost always
+    an open-ended think that delays the first artifact; after it, calls are usually
+    focused repairs that can afford more room.
+
+    Parameters:
+      - ``remaining_s``: seconds left before the active stage deadline, or ``None`` when
+        no deadline is bound (the cap alone then applies).
+      - ``has_draft``: True once the agent has mutated at least one file.
+      - ``policy``: optional dict with ``fraction``, ``draft_s``, ``working_s``,
+        ``floor_s``. Missing keys fall back to the V4a defaults (1/3, 45, 90, 15).
+      - ``prior_aborts``: consecutive ceiling aborts this agent just suffered. The cap
+        grows one step per abort (45s, 90s, 135s before a draft), still bounded by the
+        stage share. A flat cap failed in an earlier benchmark run: a SciCode builder whose first
+        draft needed more than 45s of reasoning was aborted four times in a row and handed
+        off nothing with 268s of build time left. Escalation keeps the first attempt short
+        but lets a genuinely hard first draft finish.
+
+    Examples::
+
+        >>> per_call_ceiling(456.0, has_draft=False)   # fresh builder stage
+        45.0
+        >>> per_call_ceiling(456.0, has_draft=True)
+        90.0
+        >>> per_call_ceiling(60.0, has_draft=True)     # 1/3 of what is left
+        20.0
+        >>> per_call_ceiling(9.0, has_draft=True)      # floor
+        15.0
+        >>> per_call_ceiling(456.0, has_draft=False, prior_aborts=1)   # second try
+        90.0
+    """
+    pol = policy or {}
+    fraction = float(pol.get("fraction", 1.0 / 3.0))
+    draft_s = float(pol.get("draft_s", 45.0))
+    working_s = float(pol.get("working_s", 90.0))
+    floor_s = float(pol.get("floor_s", 15.0))
+    if observed_median_s is not None and float(observed_median_s) > 0:
+        draft_s = max(draft_s, 2.0 * float(observed_median_s))
+        working_s = max(working_s, 2.2 * float(observed_median_s))
+
+    cap_s = working_s if has_draft else draft_s
+    cap_s = cap_s * (1 + max(0, int(prior_aborts or 0)))
+    if remaining_s is None:
+        return max(floor_s, cap_s)
+    share_s = fraction * max(0.0, float(remaining_s))
+    return max(floor_s, min(cap_s, share_s))
+
+
+def ceiling_policy_from_config(config):
+    """Build the ``per_call_ceiling`` policy dict from config, or ``None`` when disabled."""
+    cfg = config or {}
+    if not bool(cfg.get("per_call_ceiling_enabled", True)):
+        return None
+    stall_s = float(cfg.get("stall_watchdog_seconds", cfg.get("call_ceiling_draft_s", 150)))
+    return {
+        "fraction": float(cfg.get("call_ceiling_fraction", 0.75)),
+        "draft_s": float(cfg.get("call_ceiling_draft_s", stall_s)),
+        "working_s": float(cfg.get("call_ceiling_working_s", stall_s)),
+        "floor_s": float(cfg.get("call_ceiling_floor_s", 15)),
+    }
+
+
+_MATH_OR_ALGO_MARKERS = (
+    "scicode",
+    "livecodebench",
+    "hamiltonian",
+    "eigenvalue",
+    "eigenvector",
+    "matrix",
+    "differential equation",
+    "fourier",
+    "crystallograph",
+    "quantum",
+    "dynamic programming",
+    "time complexity",
+    "o(n log n)",
+    "10^9 + 7",
+    "10**9 + 7",
+    "998244353",
+    "integral",
+    "polynomial",
+    "laplacian",
+    "schrodinger",
+    "wavefunction",
+    "thermodynamic",
+    "combinator",
+    "graph shortest",
+    "dijkstra",
+    "segment tree",
+    "fenwick",
+)
+
+
+def is_math_or_algo_task(task_text):
+    """Return True when ``task_text`` describes a mathematical, scientific, or algorithmic problem.
+
+    On scientific and algorithmic derivations (such as ``scicode`` and ``livecodebench``),
+    forcing ``reasoning_effort = 'low'`` after a timeout truncates derivations and causes wrong
+    formulas or TLE algorithms. Hotfix V5 preserves full reasoning effort on these tasks.
+    """
+    lowered = str(task_text or "").lower()
+    if not lowered:
+        return False
+    return any(marker in lowered for marker in _MATH_OR_ALGO_MARKERS)
+
+
+class ResilientTimeoutLLM:
+    """Wrap a live ThoughtFlow ``LLM`` with a hard wall-clock deadline on both ``chat()`` and ``call()``.
+
+    Python's ``http.client`` socket timeout only bounds idle gaps between individual ``recv()``
+    packets, so a trickling or half-open upstream stream can otherwise stall indefinitely. This
+    wrapper enforces a strict total wall-clock cap per ``chat()`` and ``call()`` invocation,
+    retries transient network/5xx/429 errors, and gracefully strips unsupported ``reasoning``
+    wire parameters if an upstream endpoint ever rejects them with HTTP 400.
+
+    V4a adds an optional per-stage binding (``bind_stage``). Once bound, every call is
+    clipped by the stage deadline (on top of the trial deadline) and by the Slice B
+    per-call ceiling, and a ceiling hit raises ``CallCeilingExceeded`` without retrying.
+
+    Known trade-off (measured 2026-12-03, see docs/V4A_DESIGN.md): an abandoned call is
+    not cancelled upstream. The worker thread keeps the non-streaming request open, the
+    provider finishes generating, and the HARNESS TelemetryProxy records the full tokens.
+    A streaming cancel does not stop generation on the pinned route either, and it hides
+    the tokens from the proxy, so V4a keeps the thread-timeout abort for accurate costing.
+    """
+
+    def __init__(self, inner_llm, wall_timeout_s=180, max_retries=2, deadline_monotonic=None, max_tokens_field="max_tokens"):
+        self._inner = inner_llm
+        # Callers across the harness pass per-call ``max_tokens``; a provider whose compat
+        # block names another field (OpenAI's ``max_completion_tokens``) gets it renamed here,
+        # in the one wrapper every live call crosses, instead of at each call site.
+        self._max_tokens_field = str(max_tokens_field or "max_tokens")
+        self._wall_timeout_s = max(15, int(wall_timeout_s or 180))
+        self._max_retries = max(0, int(max_retries or 0))
+        self._deadline_monotonic = float(deadline_monotonic) if deadline_monotonic is not None else None
+        # V4a stage binding; all ``None`` keeps exact V3c behavior.
+        self._stage_deadline_monotonic = None
+        self._has_draft_fn = None
+        self._prior_aborts_fn = None
+        self._ceiling_policy = None
+        self._cancel_event = None
+        self.last_call_ceiling_s = None
+        self._completed_durations = []
+        self._duration_lock = threading.Lock()
+
+    def bind_cancel_event(self, cancel_event=None):
+        """Bind a threading.Event so ``_run_with_deadline`` and streams abort promptly on cancel."""
+        self._cancel_event = cancel_event
+
+    def bind_sticky_user(self, sticky_user_id):
+        """Attach a sticky replica-routing ``user`` key to ``self._inner.default_params`` when supported."""
+        if not sticky_user_id:
+            return
+        if getattr(self._inner, "_record_memory", None) is not None:
+            return
+        inner_service = getattr(self._inner, "service", None)
+        inner_defaults = getattr(self._inner, "default_params", None)
+        if inner_service in ("openai", "openrouter") and isinstance(inner_defaults, dict):
+            inner_defaults.setdefault("user", str(sticky_user_id))
+
+    def bind_stage(self, deadline_monotonic=None, has_draft_fn=None, ceiling_policy=None, prior_aborts_fn=None):
+        """Bind a V4a stage deadline, a draft probe, and a ceiling policy for later calls.
+
+        Parameters:
+          - ``deadline_monotonic``: absolute stage deadline, or ``None`` for trial-only.
+          - ``has_draft_fn``: zero-argument callable returning True once the owning agent
+            has written a file (``MMUAgent.has_draft``). Picks the draft vs working cap.
+          - ``ceiling_policy``: dict from ``ceiling_policy_from_config``, or ``None`` to
+            disable per-call ceilings (the V3c ``min(180, remaining - 15)`` rule applies).
+          - ``prior_aborts_fn``: zero-argument callable returning the owning agent's count
+            of consecutive ceiling aborts (``MMUAgent.consecutive_ceiling_aborts``), which
+            escalates the next call's cap.
+        """
+        self._stage_deadline_monotonic = float(deadline_monotonic) if deadline_monotonic is not None else None
+        self._has_draft_fn = has_draft_fn
+        self._prior_aborts_fn = prior_aborts_fn
+        self._ceiling_policy = dict(ceiling_policy) if ceiling_policy else None
+
+    def _active_deadline(self):
+        """Return the earliest of the trial and stage deadlines, or ``None``."""
+        candidates = [d for d in (self._deadline_monotonic, self._stage_deadline_monotonic) if d is not None]
+        if not candidates:
+            return None
+        return min(candidates)
+
+    def _effective_budget(self):
+        """Return ``(call_timeout_s, max_retries)`` clamped to the active deadlines.
+
+        Without a ceiling policy this is the V3c rule: reasoning models on hard synthesis
+        turns legitimately take 90-150s, so the per-call timeout is ``min(180s,
+        remaining - 15s)``. With a policy (V4a Slice B) the timeout is the per-call ceiling
+        computed against the stage deadline, and never longer than the active deadline
+        (stage or trial, whichever is sooner) has left. The ceiling's floor exists so a
+        call is worth starting at all; it must not carry a call past a hard deadline.
+        """
+        timeout_s = float(self._wall_timeout_s)
+        retries = int(self._max_retries)
+        deadline = self._active_deadline()
+        remaining_s = (deadline - time.monotonic()) if deadline is not None else None
+
+        if self._ceiling_policy is not None:
+            has_draft = bool(self._has_draft_fn()) if callable(self._has_draft_fn) else False
+            prior_aborts = int(self._prior_aborts_fn()) if callable(self._prior_aborts_fn) else 0
+            observed_median_s = None
+            with self._duration_lock:
+                if len(self._completed_durations) >= 2:
+                    ordered = sorted(self._completed_durations)
+                    observed_median_s = ordered[len(ordered) // 2]
+            ceiling_s = per_call_ceiling(
+                remaining_s,
+                has_draft,
+                self._ceiling_policy,
+                prior_aborts=prior_aborts,
+                observed_median_s=observed_median_s,
+            )
+            timeout_s = min(timeout_s, ceiling_s)
+            if remaining_s is not None:
+                timeout_s = min(timeout_s, max(1.0, remaining_s))
+        elif remaining_s is not None:
+            timeout_s = min(180.0, min(timeout_s, max(20.0, remaining_s - 15.0)))
+
+        if remaining_s is not None and remaining_s < 90.0:
+            retries = 0
+        return timeout_s, retries
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def _rename_max_tokens(self, params):
+        """Return ``params`` with ``max_tokens`` moved to this provider's output-cap field."""
+        if self._max_tokens_field == "max_tokens" or not isinstance(params, dict) or "max_tokens" not in params:
+            return params
+        renamed = dict(params)
+        renamed[self._max_tokens_field] = renamed.pop("max_tokens")
+        return renamed
+
+    def _strip_reasoning_param(self, params):
+        """Remove ``reasoning`` from ``self._inner.default_params`` and ``params`` on HTTP 400 fallback."""
+        inner_defaults = getattr(self._inner, "default_params", None)
+        if isinstance(inner_defaults, dict):
+            inner_defaults.pop("reasoning", None)
+        if isinstance(params, dict) and "reasoning" in params:
+            cleaned = dict(params)
+            cleaned.pop("reasoning", None)
+            return cleaned
+        return params
+
+    def _strip_user_param(self, params):
+        """Remove ``user`` sticky routing key from ``self._inner.default_params`` and ``params`` on HTTP 400."""
+        inner_defaults = getattr(self._inner, "default_params", None)
+        if isinstance(inner_defaults, dict):
+            inner_defaults.pop("user", None)
+        if isinstance(params, dict) and "user" in params:
+            cleaned = dict(params)
+            cleaned.pop("user", None)
+            return cleaned
+        return params
+
+    def _run_with_deadline(self, op_label, invoke_fn, params=None, stream_state=None):
+        """Execute ``invoke_fn(active_params)`` under a wall-clock timeout and transient retry policy."""
+        active_params = params
+        last_err = None
+        stripped_reasoning = False
+        stripped_user = False
+
+        stage_deadline = self._stage_deadline_monotonic
+        if stage_deadline is not None and time.monotonic() >= stage_deadline:
+            raise StageDeadlineReached("LLM %s call refused: the stage deadline has passed." % op_label)
+
+        eff_timeout_s, eff_retries = self._effective_budget()
+        max_rate_retries = max(eff_retries, 7) if self._max_retries > 0 else 0
+        self.last_call_ceiling_s = eff_timeout_s if self._ceiling_policy is not None else None
+        attempt = 0
+        while True:
+            if self._cancel_event is not None and self._cancel_event.is_set():
+                raise TurnCancelled("LLM %s call cancelled by user." % op_label)
+            box = {"resp": None, "err": None}
+            call_started_m = time.monotonic()
+
+            def _worker():
+                try:
+                    box["resp"] = invoke_fn(active_params)
+                except Exception as exc:
+                    box["err"] = exc
+
+            worker = threading.Thread(target=_worker, daemon=True)
+            worker.start()
+            if self._cancel_event is None and stream_state is None:
+                worker.join(timeout=float(eff_timeout_s))
+            else:
+                limit_s = float(eff_timeout_s)
+                hard_cap_s = float(self._wall_timeout_s)
+                while worker.is_alive():
+                    if self._cancel_event is not None and self._cancel_event.is_set():
+                        raise TurnCancelled("LLM %s call cancelled by user." % op_label)
+                    now_m = time.monotonic()
+                    elapsed_s = now_m - call_started_m
+                    if stream_state is not None and stream_state.get("last_chunk_ts"):
+                        idle_s = now_m - float(stream_state["last_chunk_ts"])
+                        if idle_s >= limit_s or elapsed_s >= hard_cap_s:
+                            break
+                        rem_wait = min(limit_s - idle_s, hard_cap_s - elapsed_s)
+                    else:
+                        if elapsed_s >= limit_s:
+                            break
+                        rem_wait = limit_s - elapsed_s
+                    worker.join(timeout=min(0.25, max(0.01, rem_wait)))
+            if not worker.is_alive():
+                if box["err"] is None:
+                    with self._duration_lock:
+                        self._completed_durations.append(max(0.1, time.monotonic() - call_started_m))
+                        if len(self._completed_durations) > 32:
+                            self._completed_durations.pop(0)
+                    return box["resp"]
+                last_err = box["err"]
+                err_txt = str(last_err).lower()
+                if "budget_exceeded" in err_txt:
+                    raise last_err
+                if not stripped_reasoning and "400" in err_txt and "reasoning" in err_txt:
+                    stripped_reasoning = True
+                    active_params = self._strip_reasoning_param(active_params)
+                    continue
+                if not stripped_user and "400" in err_txt and "user" in err_txt:
+                    stripped_user = True
+                    active_params = self._strip_user_param(active_params)
+                    continue
+                is_upstream_rate_limit = any(
+                    tok in err_txt for tok in ("429", "rate-limit", "rate limit", "502", "503")
+                )
+                retryable = is_upstream_rate_limit or any(
+                    tok in err_txt
+                    for tok in ("timeout", "timed out", "500", "504", "reset", "eof", "incomplete")
+                )
+                allowed_retries = max_rate_retries if is_upstream_rate_limit else eff_retries
+                if not retryable or attempt >= allowed_retries:
+                    raise last_err
+                sleep_s = (
+                    min(30.0, 2.5 * (1.75 ** attempt))
+                    if is_upstream_rate_limit
+                    else (1.5 * (attempt + 1))
+                )
+            else:
+                if self._ceiling_policy is not None:
+                    raise CallCeilingExceeded(
+                        "LLM %s call exceeded its %ds per-call ceiling and was abandoned."
+                        % (op_label, int(eff_timeout_s))
+                    )
+                last_err = TimeoutError(
+                    "LLM %s call exceeded %ds wall-clock timeout (attempt %d/%d)."
+                    % (op_label, int(eff_timeout_s), attempt + 1, eff_retries + 1)
+                )
+                # Never retry a slow >=60s reasoning timeout: the orphaned HTTP stream is still
+                # consuming upstream tokens and retrying doubles latency and cost.
+                if eff_timeout_s >= 60.0 or attempt >= eff_retries:
+                    raise last_err
+                sleep_s = 1.5 * (attempt + 1)
+            deadline_now = self._active_deadline()
+            if deadline_now is not None:
+                rem_now = deadline_now - time.monotonic()
+                if rem_now <= 2.0:
+                    raise last_err
+                sleep_s = min(sleep_s, max(0.5, rem_now - 2.0))
+            sleep_until = time.monotonic() + float(sleep_s)
+            while time.monotonic() < sleep_until:
+                if self._cancel_event is not None and self._cancel_event.is_set():
+                    raise TurnCancelled("LLM %s retry cancelled by user." % op_label)
+                time.sleep(min(0.25, max(0.0, sleep_until - time.monotonic())))
+            attempt += 1
+            eff_timeout_s, eff_retries = self._effective_budget()
+
+    def chat(self, messages, tools=None, params=None, on_stream_event=None, **kwargs):
+        """Invoke ``self._inner.chat`` under a hard wall-clock deadline with retry.
+
+        When ``stream=True``, drains the lazy ``_chat_stream`` generator inside the deadline
+        worker thread (forwarding live chunks through ``on_stream_event``) so streaming calls
+        in ``--mode jsonl`` enforce per-call ceilings and retry transient upstream HTTP 429/5xx
+        errors instead of returning an unstarted generator outside ``_run_with_deadline``.
+        """
+        stream_state = {"last_chunk_ts": None, "partial_text": []} if kwargs.get("stream") else None
+
+        def _invoke_chat(active_params):
+            res = self._inner.chat(messages, tools=tools, params=active_params, **kwargs)
+            if kwargs.get("stream") and not isinstance(res, dict) and hasattr(res, "__iter__"):
+                done_ev = None
+                for ev in res:
+                    if self._cancel_event is not None and self._cancel_event.is_set():
+                        raise TurnCancelled("LLM stream cancelled by user.")
+                    if stream_state is not None:
+                        stream_state["last_chunk_ts"] = time.monotonic()
+                        if isinstance(ev, dict) and ev.get("type") in ("content", "delta") and ev.get("text"):
+                            stream_state["partial_text"].append(str(ev["text"]))
+                    if callable(on_stream_event):
+                        on_stream_event(ev)
+                    if isinstance(ev, dict) and ev.get("type") == "done":
+                        done_ev = ev
+                return [done_ev] if done_ev is not None else []
+            return res
+
+        return self._run_with_deadline(
+            "chat",
+            _invoke_chat,
+            params=self._rename_max_tokens(params),
+            stream_state=stream_state,
+        )
+
+    def call(self, msg_list, params=None, **kwargs):
+        """Invoke ``self._inner.call`` (used by ``THOUGHT``/``DECIDE``) under the same deadline."""
+        return self._run_with_deadline(
+            "call",
+            lambda p: self._inner.call(msg_list, params=p or {}, **kwargs),
+            params=self._rename_max_tokens(params),
+        )
+
+
+def _read_dotenv(path):
+    """Parse ``KEY=value`` pairs from an untracked dotenv file without echoing values."""
+    values = {}
+    if not path or not os.path.exists(path):
+        return values
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            for raw_line in handle:
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, val = line.partition("=")
+                cleaned = val.strip()
+                if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ("'", '"'):
+                    cleaned = cleaned[1:-1]
+                values[key.strip()] = cleaned
+    except OSError:
+        return {}
+    return values
+
+
+def _read_secrets_file(home_dir):
+    """Load ``<HOTFIX_HOME>/secrets.json`` when present."""
+    secrets_path = os.path.join(home_dir, "secrets.json")
+    if not os.path.exists(secrets_path):
+        return {}
+    try:
+        with open(secrets_path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+
+def _resolve_ai_server_key():
+    """Backward-compatible alias for the optional HOTFIX_AI_SERVER_KEY_HELPER script."""
+    return _resolve_ai_server_key_helper()
+
+
+def _resolve_ai_server_key_helper():
+    helper = os.environ.get("HOTFIX_AI_SERVER_KEY_HELPER", "").strip()
+    if not helper or not os.path.isfile(helper) or not os.access(helper, os.X_OK):
+        return ""
+    try:
+        completed = subprocess.run(
+            [helper],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if completed.returncode == 0:
+            return completed.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return ""
+
+
+def merge_provider_entry(base, overlay):
+    """Return ``overlay`` layered onto ``base`` with the ``models`` lists merged by id.
+
+    Provider fields (``name``, ``baseUrl``, ``apiKey``, ``compat``...) in ``overlay`` win.
+    Models are merged rather than replaced: a model id present in both takes the overlay's
+    entry in the base's position, and new ids are appended in overlay order. This is what
+    lets a person save one extra OpenRouter model into ``~/.hotfix/models.json`` without
+    hiding every packaged OpenRouter model.
+
+    Example::
+
+        >>> merged = merge_provider_entry(
+        ...     {"name": "A", "models": [{"id": "x"}, {"id": "y"}]},
+        ...     {"name": "B", "models": [{"id": "y", "name": "Y"}, {"id": "z"}]},
+        ... )
+        >>> merged["name"], [m["id"] for m in merged["models"]]
+        ('B', ['x', 'y', 'z'])
+    """
+    if not isinstance(base, dict):
+        return dict(overlay or {})
+    if not isinstance(overlay, dict):
+        return dict(base)
+    merged = dict(base)
+    merged.update(overlay)
+
+    base_models = [m for m in (base.get("models") or []) if isinstance(m, dict)]
+    overlay_models = [m for m in (overlay.get("models") or []) if isinstance(m, dict)]
+    overlay_by_id = {}
+    for model in overlay_models:
+        overlay_by_id[str(model.get("id") or "")] = model
+
+    combined = []
+    seen = set()
+    for model in base_models:
+        model_id = str(model.get("id") or "")
+        combined.append(overlay_by_id.get(model_id, model))
+        seen.add(model_id)
+    for model in overlay_models:
+        model_id = str(model.get("id") or "")
+        if model_id not in seen:
+            combined.append(model)
+            seen.add(model_id)
+    merged["models"] = combined
+    return merged
+
+
+def load_models_catalog(home_dir=None, cwd=None):
+    """Load the merged provider catalog from package data, home, and project overrides.
+
+    Layers apply in order (packaged, ``<HOTFIX_HOME>``, ``<cwd>/.hotfix``, legacy
+    ``<cwd>/.tfc``). Each later layer is merged onto the earlier one per provider with
+    ``merge_provider_entry``, so user files add or override models instead of replacing
+    a provider's whole model list.
+    """
+    providers = {}
+    paths = [
+        os.path.join(packaged_data_dir(), "models.json"),
+        os.path.join(home_dir or hotfix_home(), "models.json"),
+        os.path.join(project_hotfix_dir(cwd), "models.json"),
+        os.path.join(project_legacy_tfc_dir(cwd), "models.json"),
+    ]
+    for path in paths:
+        if not path or not os.path.exists(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                doc = json.load(handle)
+            for key, entry in (doc.get("providers") or {}).items():
+                if key in providers:
+                    providers[key] = merge_provider_entry(providers[key], entry)
+                else:
+                    providers[key] = entry
+        except (OSError, ValueError):
+            continue
+    return providers
+
+
+def resolve_secret(var_name, env=None, home_dir=None):
+    """Resolve ``var_name`` via ``~/.hotfix/secrets.json`` -> env -> workspace ``.env`` -> AI-SERVER helper."""
+    if not var_name:
+        return ""
+    clean_name = var_name.lstrip("$")
+    source_env = env if env is not None else os.environ
+
+    # Same order as tfc.sovereignty.secrets: the file the credentials screen writes wins.
+    secrets = _read_secrets_file(home_dir or hotfix_home(env=source_env))
+    if secrets.get(clean_name):
+        return str(secrets[clean_name])
+
+    if source_env.get(clean_name):
+        return source_env[clean_name]
+
+    dotenv_vals = _read_dotenv(os.path.join(os.getcwd(), ".env"))
+    if dotenv_vals.get(clean_name):
+        return dotenv_vals[clean_name]
+
+    if clean_name == "AI_SERVER_API_KEY":
+        return _resolve_ai_server_key()
+
+    # Imported lazily so this module keeps its import graph light; the alias table is owned
+    # by the secrets module so both lookup chains agree on GEMINI_API_KEY -> GOOGLE_API_KEY.
+    from hotfix_harness.sovereignty.secrets import SECRET_ALIASES
+
+    for alias in SECRET_ALIASES.get(clean_name, ()):
+        alias_val = resolve_secret(alias, env=env, home_dir=home_dir)
+        if alias_val:
+            return alias_val
+    return ""
+
+
+
+
+def provider_base_url(provider_id, provider_entry=None):
+    """Return the base URL for a catalog provider, applying the built-in defaults.
+
+    ``OPENROUTER_BASE_URL`` in the environment overrides the OpenRouter URL (used by test
+    proxies). ``ai-server-01`` defaults to ``http://localhost:8741/v1``. Native-API providers
+    (Anthropic, Gemini) carry their own ``baseUrl`` in the packaged catalog.
+    """
+    entry = provider_entry if isinstance(provider_entry, dict) else {}
+    base_url = entry.get("base_url") or entry.get("baseUrl") or ""
+    if provider_id == "openrouter":
+        env_or_base = os.environ.get("OPENROUTER_BASE_URL", "").strip()
+        if env_or_base:
+            return env_or_base
+        return base_url or "https://openrouter.ai/api/v1"
+    if not base_url and provider_id == "ai-server-01":
+        return "http://localhost:8741/v1"
+    return base_url
+
+
+def provider_api(provider_entry=None):
+    """Return the wire protocol of a catalog provider entry.
+
+    ``"anthropic-messages"``, ``"google-generative-ai"``, and ``"openai-responses"`` select
+    the native adapters in ``native_chat``; everything else (the default ``"openai-completions"``) speaks the
+    OpenAI-compatible chat completions protocol.
+    """
+    entry = provider_entry if isinstance(provider_entry, dict) else {}
+    return str(entry.get("api") or "openai-completions")
+
+
+def list_catalog_models(home_dir=None, config=None, cwd=None):
+    """Return every policy-safe model in the merged catalog as plain dicts, ready for a picker.
+
+    Providers are ordered with ``openrouter`` first, then ``ai-server-01`` and
+    ``ai-server-mbp``, followed by the rest alphabetically. ``config`` carries the person's
+    serving policy (``disallowed_local_backends`` and ``allowed_local_ports``); a model whose
+    provider, id, or base URL the policy forbids is left out, so a picker never offers a row
+    that ``set_model`` would refuse. ``cwd`` adds the project's ``.hotfix/models.json`` layer.
+
+    Each item has these keys:
+
+    - ``provider``, ``provider_name``, ``id``, ``name``, ``reasoning``
+    - ``cost``: per-million-token price dict (``input``, ``output``...), possibly empty
+    - ``contextWindow``: declared context window in tokens, or ``0`` when unknown
+    - ``base_url``: the endpoint the model is served from
+    - ``is_local``: True for local or LAN servers
+    - ``api``: the wire protocol (see ``provider_api``)
+    - ``pinned_providers``: on OpenRouter, the upstream providers the catalog pins this model
+      to (``compat.openRouterRouting.only``, for example ``["z-ai/fp8"]``), else ``[]``
+    """
+    catalog = load_models_catalog(home_dir=home_dir, cwd=cwd)
+    preferred = ("openrouter", "ai-server-01", "ai-server-mbp")
+    ordered_keys = [key for key in preferred if key in catalog]
+    for key in sorted(catalog.keys()):
+        if key not in ordered_keys:
+            ordered_keys.append(key)
+
+    items = []
+    for provider_id in ordered_keys:
+        entry = catalog.get(provider_id) or {}
+        base_url = provider_base_url(provider_id, entry)
+        provider_name = entry.get("name") or provider_id
+        is_local = is_local_provider(provider_id, base_url)
+        api = provider_api(entry)
+        for model in entry.get("models") or []:
+            model_id = str(model.get("id") or "").strip()
+            if not model_id:
+                continue
+            try:
+                assert_policy_safe_provider(provider_id, base_url=base_url, model_id=model_id, config=config)
+            except ValueError:
+                continue
+            # Same compat layering as ``resolve_model_spec``: model keys override provider keys.
+            compat = dict(entry.get("compat") or {})
+            if isinstance(model.get("compat"), dict):
+                compat.update(model["compat"])
+            routing = compat.get("openRouterRouting") or {}
+            pinned = []
+            if _is_openrouter_route({"provider": provider_id, "base_url": base_url}) and isinstance(routing, dict):
+                pinned = [str(name) for name in routing.get("only") or []]
+            items.append({
+                "provider": provider_id,
+                "provider_name": provider_name,
+                "id": model_id,
+                "name": str(model.get("name") or model_id),
+                "reasoning": bool(model.get("reasoning", False)),
+                "cost": dict(model.get("cost") or {}),
+                "contextWindow": int(model.get("contextWindow") or 0),
+                "base_url": base_url,
+                "is_local": is_local,
+                "api": api,
+                "pinned_providers": pinned,
+            })
+    return items
+
+
+def save_model_connection(
+    provider_id,
+    model_id,
+    base_url="",
+    name="",
+    api_key_slot="",
+    config=None,
+    home_dir=None,
+    extra=None,
+    provider_fields=None,
+    keep_existing_fields=(),
+):
+    """Add (or update) one model under one provider in ``<HOTFIX_HOME>/models.json``.
+
+    This is the single write path behind every "add a model" flow (the Neo V7 add wizard,
+    ``hotfix setup``, and custom local servers). It is idempotent: saving the same provider
+    and model twice leaves one entry. Because ``load_models_catalog`` merges per model id, a
+    saved OpenRouter model appears beside the packaged ones rather than hiding them.
+
+    Parameters:
+      - ``provider_id``: catalog provider key (``"openrouter"``, ``"anthropic"``, ``"my-box"``).
+      - ``model_id``: the model id the provider expects on the wire.
+      - ``base_url``: endpoint for a new custom provider; left untouched when empty.
+      - ``name``: display name for the model (defaults to the id).
+      - ``api_key_slot``: secret name such as ``MY_BOX_API_KEY``; stored as ``$MY_BOX_API_KEY``.
+      - ``config``: serving policy to check before writing (``ValueError`` on a violation).
+      - ``extra``: optional dict of extra model fields (``contextWindow``, ``cost``...).
+      - ``provider_fields``: optional provider-level fields (``name``, ``api``, ``compat``...)
+        written onto the provider entry; ``save_custom_local_provider`` uses this.
+      - ``keep_existing_fields``: names in ``provider_fields`` that must not overwrite a value
+        the provider entry already has (so a hand-tuned ``compat`` block survives a re-save).
+
+    Returns the path of the file written.
+
+    Example::
+
+        >>> save_model_connection("anthropic", "claude-sonnet-5-5", name="Claude Sonnet 5.5")  # doctest: +SKIP
+        '/home/me/.hotfix/models.json'
+    """
+    prov = str(provider_id or "").strip()
+    mod = str(model_id or "").strip()
+    if not prov or not mod:
+        raise ValueError("A provider and a model id are both required.")
+    clean_url = str(base_url or "").strip().rstrip("/")
+    assert_policy_safe_provider(prov, base_url=clean_url or None, model_id=mod, config=config)
+
+    home = home_dir or hotfix_home()
+    os.makedirs(home, exist_ok=True)
+    path = os.path.join(home, "models.json")
+    doc = {}
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                doc = json.load(handle)
+        except (OSError, ValueError):
+            doc = {}
+    if not isinstance(doc, dict):
+        doc = {}
+    providers = doc.setdefault("providers", {})
+    entry = providers.setdefault(prov, {})
+    for field, value in (provider_fields or {}).items():
+        if field in keep_existing_fields and entry.get(field):
+            continue
+        entry[field] = value
+    if clean_url:
+        entry["baseUrl"] = clean_url
+        entry.setdefault("name", prov)
+    if api_key_slot:
+        entry["apiKey"] = "$" + str(api_key_slot).lstrip("$")
+
+    model_entry = {"id": mod, "name": str(name or mod)}
+    if isinstance(extra, dict):
+        model_entry.update(extra)
+    models = [m for m in (entry.get("models") or []) if isinstance(m, dict)]
+    replaced = False
+    for index, existing in enumerate(models):
+        if str(existing.get("id") or "") == mod:
+            merged = dict(existing)
+            merged.update(model_entry)
+            models[index] = merged
+            replaced = True
+            break
+    if not replaced:
+        models.append(model_entry)
+    entry["models"] = models
+
+    tmp_path = path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as handle:
+        json.dump(doc, handle, indent=2)
+        handle.write("\n")
+    os.replace(tmp_path, path)
+    return path
+
+
+def resolve_model_spec(config, role=None, provider=None, model=None, thinking=None):
+    """Resolve the concrete provider/model/compat/cost/cap dictionary for ``role`` or explicit args.
+
+    Precedence for reasoning effort:
+      1. Explicit ``thinking`` caller override (such as CLI ``--thinking high``)
+      2. Role-specific ``role_models[role]['thinking']``
+      3. User-chosen ``default_thinking_level`` (including explicit ``'off'`` when
+         ``config['thinking_explicit']`` is True, or any non-``'off'`` level)
+      4. Role-scoped ``role_reasoning_effort[role]`` (defaults to ``'low'`` in V2a so OpenRouter
+         reasoning models like ``z-ai/glm-5.3`` never fall back to unbounded default CoT)
+    """
+    role_override = {}
+    if role and isinstance(config.get("role_models"), dict):
+        role_override = config["role_models"].get(role) or {}
+
+    chosen_provider = provider or role_override.get("provider") or config.get("default_provider") or "openrouter"
+    chosen_model = model or role_override.get("model") or config.get("default_model") or "z-ai/glm-5.3"
+
+    cfg_default_thinking = config.get("default_thinking_level") or "off"
+    explicit_thinking = thinking or role_override.get("thinking")
+    if not explicit_thinking and (cfg_default_thinking != "off" or config.get("thinking_explicit")):
+        explicit_thinking = cfg_default_thinking
+
+    role_efforts = config.get("role_reasoning_effort") or {}
+    role_effort = role_efforts.get(role) if role else None
+    chosen_thinking = explicit_thinking or role_effort or cfg_default_thinking
+
+    catalog = load_models_catalog()
+    provider_entry = catalog.get(chosen_provider) or {}
+    base_url = role_override.get("base_url") or provider_base_url(chosen_provider, provider_entry)
+    if chosen_provider == "openrouter" and os.environ.get("OPENROUTER_BASE_URL", "").strip():
+        base_url = os.environ["OPENROUTER_BASE_URL"].strip()
+
+    assert_policy_safe_provider(chosen_provider, base_url=base_url, model_id=chosen_model, config=config)
+
+    model_entry = {}
+    for candidate in provider_entry.get("models") or []:
+        if candidate.get("id") == chosen_model:
+            model_entry = dict(candidate)
+            break
+
+    api_key_ref = provider_entry.get("apiKey") or ""
+    if not api_key_ref:
+        if chosen_provider == "openrouter":
+            api_key_ref = "$OPENROUTER_API_KEY"
+        elif chosen_provider == "ai-server-01":
+            api_key_ref = "$AI_SERVER_API_KEY"
+        elif chosen_provider == "ai-server-mbp":
+            api_key_ref = "$AI_SERVER_MBP_API_KEY"
+    api_key = api_key_ref
+    if str(api_key_ref).startswith("$"):
+        api_key = resolve_secret(api_key_ref)
+
+    budgets = scaled_budgets(config)
+    role_max_map = config.get("role_max_output_tokens") or {}
+    role_cap = int(role_max_map[role]) if (role and role in role_max_map and role_max_map[role]) else 0
+    default_ceiling = max(budgets["reply_reserve"], role_cap)
+    declared_max_tokens = int(model_entry.get("maxTokens") or default_ceiling)
+    if role_cap > 0:
+        # A role ceiling must never exceed what the model entry declares it accepts.
+        effective_max_tokens = min(role_cap, declared_max_tokens)
+    else:
+        effective_max_tokens = min(declared_max_tokens, budgets["reply_reserve"])
+    if role_override.get("max_tokens"):
+        effective_max_tokens = min(declared_max_tokens, int(role_override["max_tokens"]))
+
+    merged_compat = dict(provider_entry.get("compat") or {})
+    if isinstance(model_entry.get("compat"), dict):
+        merged_compat.update(model_entry["compat"])
+
+    return {
+        "provider": chosen_provider,
+        "model": chosen_model,
+        "name": model_entry.get("name") or chosen_model,
+        "base_url": base_url,
+        "api": provider_api(provider_entry),
+        "api_key": api_key,
+        "compat": merged_compat,
+        "reasoning": bool(model_entry.get("reasoning", False)),
+        "thinking_level_map": dict(model_entry.get("thinkingLevelMap") or {}),
+        "thinking": chosen_thinking,
+        "explicit_thinking": explicit_thinking,
+        "sampling_params": dict(model_entry.get("samplingParams") or {}),
+        "cost": dict(model_entry.get("cost") or {}),
+        "context_window": int(model_entry.get("contextWindow") or config["per_agent_context_cap_tokens"]),
+        "max_tokens": effective_max_tokens,
+    }
+
+
+NATIVE_APIS = ("anthropic-messages", "google-generative-ai", "openai-responses")
+
+
+def _is_openrouter_route(spec):
+    """True when ``spec`` is served by OpenRouter (the provider id or an openrouter.ai base URL)."""
+    return spec.get("provider") == "openrouter" or "openrouter.ai" in str(spec.get("base_url") or "")
+
+
+def _takes_effort_param(spec):
+    """True when ``spec``'s route takes thinking as a ``reasoning={"effort": ...}`` wire param.
+
+    That is OpenRouter, the native Anthropic, Gemini, and OpenAI Responses adapters (which translate effort
+    into their own thinking fields), and OpenAI-compatible providers whose compat block
+    says ``thinkingFormat: "reasoning-effort"`` (ThoughtFlow sends ``reasoning_effort``).
+    """
+    if _is_openrouter_route(spec):
+        return True
+    if spec.get("api") in NATIVE_APIS:
+        return True
+    compat = spec.get("compat") or {}
+    return compat.get("thinkingFormat") == "reasoning-effort"
+
+
+def default_call_params(spec):
+    """Build default wire parameters (max_tokens, sampling, reasoning effort) for ``spec``.
+
+    The output-token cap goes under ``compat.maxTokensField`` when the provider names one
+    (current OpenAI models reject ``max_tokens`` and require ``max_completion_tokens``).
+    On OpenRouter, a catalog ``compat.openRouterRouting`` pin (for example
+    ``{"only": ["z-ai/fp8"], "allow_fallbacks": false}``) is sent as OpenRouter's
+    ``provider`` field, so the request is served by the provider the catalog names instead
+    of whichever upstream OpenRouter would otherwise pick.
+
+    Example::
+
+        >>> spec = {"provider": "openrouter", "max_tokens": 4096,
+        ...         "compat": {"openRouterRouting": {"only": ["z-ai/fp8"], "allow_fallbacks": False}}}
+        >>> default_call_params(spec)
+        {'max_tokens': 4096, 'provider': {'only': ['z-ai/fp8'], 'allow_fallbacks': False}}
+    """
+    compat = spec.get("compat") or {}
+    max_field = str(compat.get("maxTokensField") or "max_tokens")
+    params = {max_field: spec["max_tokens"]}
+    params.update(spec.get("sampling_params") or {})
+    routing = compat.get("openRouterRouting")
+    if _is_openrouter_route(spec) and isinstance(routing, dict) and routing:
+        params["provider"] = dict(routing)
+
+    thinking = spec.get("thinking") or "off"
+    level_map = spec.get("thinking_level_map") or {}
+    mapped_thinking = level_map.get(thinking, thinking)
+
+    if spec.get("reasoning"):
+        if _takes_effort_param(spec):
+            if mapped_thinking and mapped_thinking != "off":
+                params["reasoning"] = {"effort": mapped_thinking}
+        elif compat.get("thinkingFormat") == "qwen-chat-template":
+            # Binary Qwen template flag activates only when user explicitly requested thinking.
+            explicit_t = spec.get("explicit_thinking")
+            mapped_explicit = level_map.get(explicit_t, explicit_t) if explicit_t else None
+            params["chat_template_kwargs"] = {
+                "enable_thinking": bool(mapped_explicit and mapped_explicit != "off")
+            }
+    return params
+
+
+def reduced_thinking_params(spec, config, task_text=""):
+    """Return per-call parameter overrides after a stall/ceiling abort (Hotfix V5).
+
+    Bounds ``max_tokens`` to ``ceiling_retry_max_tokens`` (default ``10240``). On non-mathematical
+    tasks, lowers reasoning effort so a stuck monologue converges cleanly; on mathematical,
+    scientific, or algorithmic tasks (``is_math_or_algo_task``) when ``preserve_math_reasoning``
+    is enabled, reasoning effort is NEVER downgraded so derivations stay intact.
+
+    Examples::
+
+        >>> spec = {"max_tokens": 32000, "reasoning": True, "base_url": "https://openrouter.ai/api/v1"}
+        >>> reduced_thinking_params(spec, {"ceiling_retry_max_tokens": 8000})
+        {'max_tokens': 8000, 'reasoning': {'effort': 'low'}}
+        >>> reduced_thinking_params(spec, {"ceiling_retry_max_tokens": 10240}, task_text="Solve Hamiltonian eigenvalue")
+        {'max_tokens': 10240}
+        >>> reduced_thinking_params({"max_tokens": 4000}, {"ceiling_retry_max_tokens": 8000})
+        {'max_tokens': 4000}
+    """
+    cfg = config or {}
+    cap = int(cfg.get("ceiling_retry_max_tokens", 10240))
+    compat = spec.get("compat") or {}
+    max_field = str(compat.get("maxTokensField") or "max_tokens")
+    overrides = {max_field: min(int(spec.get("max_tokens") or cap), cap)}
+    preserve_math = bool(cfg.get("preserve_math_reasoning", True)) and is_math_or_algo_task(task_text)
+    if spec.get("reasoning") and not preserve_math:
+        if _takes_effort_param(spec):
+            overrides["reasoning"] = {"effort": str(cfg.get("ceiling_retry_reasoning_effort", "low"))}
+        elif compat.get("thinkingFormat") == "qwen-chat-template":
+            overrides["chat_template_kwargs"] = {"enable_thinking": False}
+    return overrides
+
+
+def build_llm(config, role=None, provider=None, model=None, thinking=None, cassette_path=None):
+    """Instantiate a policy-checked ThoughtFlow ``LLM`` (or ``LLM.cassette``) and its spec dict.
+
+    Returns:
+        tuple: ``(llm, spec_dict)``.
+    """
+    spec = resolve_model_spec(config, role=role, provider=provider, model=model, thinking=thinking)
+    params = default_call_params(spec)
+
+    if cassette_path:
+        model_id = "openrouter:%s" % spec["model"] if spec["provider"] == "openrouter" else "openai:%s" % spec["model"]
+        live_flag = bool(spec.get("api_key"))
+        if spec["base_url"] and spec["provider"] != "openrouter":
+            params["base_url"] = spec["base_url"]
+        llm = LLM.cassette(
+            cassette_path,
+            live=live_flag,
+            model_id=model_id,
+            key=spec.get("api_key") or "replay-only",
+            default_params=params,
+        )
+        return llm, spec
+
+    wall_timeout = int(config.get("llm_call_timeout_seconds") or 90)
+    sock_timeout = max(15, wall_timeout - 10)
+    # The provider's ``api`` picks the wire protocol: the three native adapters, OpenRouter's
+    # own client (pinned routing headers), or the generic OpenAI-compatible client.
+    if spec.get("api") == "anthropic-messages":
+        raw_llm = AnthropicChatLLM(
+            spec["model"],
+            key=spec["api_key"],
+            base_url=spec.get("base_url") or "",
+            default_params=params,
+            request_timeout=sock_timeout,
+        )
+    elif spec.get("api") == "google-generative-ai":
+        raw_llm = GeminiChatLLM(
+            spec["model"],
+            key=spec["api_key"],
+            base_url=spec.get("base_url") or "",
+            default_params=params,
+            request_timeout=sock_timeout,
+        )
+    elif spec.get("api") == "openai-responses":
+        raw_llm = OpenAIResponsesLLM(
+            spec["model"],
+            key=spec["api_key"],
+            base_url=spec.get("base_url") or "",
+            default_params=params,
+            request_timeout=sock_timeout,
+        )
+    elif spec["provider"] == "openrouter" and "openrouter.ai" in str(spec.get("base_url") or "https://openrouter.ai"):
+        # ThoughtFlow stores constructor keyword arguments as wire defaults, so the params
+        # are spread here and below. Passing ``default_params=params`` would nest them under
+        # a literal "default_params" body field that servers reject (OpenAI, HTTP 400) or
+        # silently ignore (OpenRouter), and with it max_tokens, sampling, thinking, and the
+        # provider pin.
+        raw_llm = OpenRouterLLM(
+            model=spec["model"],
+            key=spec["api_key"],
+            request_timeout=sock_timeout,
+            **params,
+        )
+    else:
+        raw_llm = OpenAICompatibleLLM(
+            model=spec["model"],
+            base_url=spec["base_url"],
+            key=spec["api_key"] or "local",
+            request_timeout=sock_timeout,
+            **params,
+        )
+    max_field = str((spec.get("compat") or {}).get("maxTokensField") or "max_tokens")
+    wrapped = ResilientTimeoutLLM(raw_llm, wall_timeout_s=wall_timeout, max_retries=2, max_tokens_field=max_field)
+    return wrapped, spec
+
+
+def build_dm(llm, config=None):
+    """Return a System-One ``DM`` client backed by ``DM.from_llm(llm)`` generative fallback."""
+    if config:
+        validate_provider = config.get("decision_provider")
+        if validate_provider:
+            assert_policy_safe_provider(validate_provider)
+    return DM.from_llm(llm)
+
+
+def build_embed(config):
+    """Return a policy-safe ``thoughtflow.EMBED`` client if configured, otherwise ``None``."""
+    if not config.get("enable_vector_index", True):
+        return None
+    provider = config.get("embedding_provider")
+    model = config.get("embedding_model")
+    if not provider or not model:
+        return None
+
+    assert_policy_safe_provider(provider, model_id=model)
+    if provider == "openrouter":
+        key = resolve_secret("OPENROUTER_API_KEY")
+        if not key:
+            return None
+        return EMBED("openrouter:%s" % model, key=key)
+    if provider == "ai-server-01":
+        key = resolve_secret("AI_SERVER_API_KEY") or "local"
+        client = EMBED("openai:%s" % model, key=key)
+        client.default_params["base_url"] = "http://localhost:8741/v1"
+        return client
+    return None
+
+
+def price_usage(usage, spec):
+    """Compute dollar cost from ``usage`` and ``spec['cost']`` per-million-token prices."""
+    if not isinstance(usage, dict):
+        return 0.0
+    prompt = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+    completion = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+    cached = int(usage.get("cached_tokens") or 0)
+    fresh = max(prompt - cached, 0)
+
+    prices = (spec or {}).get("cost") or {}
+    if prices:
+        table_cost = (
+            fresh * float(prices.get("input", 0.0))
+            + completion * float(prices.get("output", 0.0))
+            + cached * float(prices.get("cacheRead", 0.0))
+        ) / 1e6
+        if table_cost > 0.0:
+            return round(table_cost, 6)
+    if usage.get("cost") is not None:
+        return round(float(usage["cost"]), 6)
+    return 0.0

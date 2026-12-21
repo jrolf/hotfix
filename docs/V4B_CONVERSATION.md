@@ -32,7 +32,7 @@ Define "_run_interactive_turn", given [user_prompt]:
     If the session is waiting on a clarifying question:
         Record the text as the answer and clear the suspension.
     Record the person's message in the session memory.
-    Snapshot the workspace tree so this turn's edits can be detected.
+    Capture the workspace tree so this turn's edits can be detected.
     Build the Strategist with its control tools, its read-only tools, and the interactive disposition.
     Tell the Strategist the current mode in its context.
     Run the Strategist until it replies, asks a question, or is aborted.

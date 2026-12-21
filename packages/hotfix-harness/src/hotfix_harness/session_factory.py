@@ -136,9 +136,22 @@ def switch_argv(pending, cwd):
 
 def resolve_resume_target(engine, resume):
     """Return the session id ``--resume`` refers to (``latest`` = newest saved), or ``""``."""
-    if resume and resume != "latest":
-        return str(resume)
     rows = engine.list_sessions()
+    if resume and resume != "latest":
+        from hotfix_harness.conversation import store
+
+        resolved = store.resolve_session_ref(rows, resume)
+        if resolved.get("session_id"):
+            return resolved["session_id"]
+        if resolved.get("ambiguous"):
+            # Callers that only check for a non-empty id would load the wrong
+            # session. Return the raw ref only when nothing matched, so an old
+            # exact id that is not in the listing still tries to load.
+            names = []
+            for row in resolved["ambiguous"]:
+                names.append("%s (%s)" % (row.get("session_id"), row.get("name") or row.get("title") or ""))
+            raise ValueError("Ambiguous session %s: %s" % (resume, "; ".join(names)))
+        return str(resume)
     if rows:
         return rows[0]["session_id"]
     return ""
@@ -382,6 +395,7 @@ def _generation_subcommand(rest):
     ``ext.version_forge`` (building and testing); this is only argument handling
     and printing.
     """
+    from hotfix_harness import HARNESS_ID
     from hotfix_harness.config import list_tfc_harnesses, normalize_harness_id
     from hotfix_harness.ext.version_forge import activate_harness_version, forge_generation, test_harness_version
     from hotfix_harness.generations import (
@@ -426,9 +440,7 @@ def _generation_subcommand(rest):
 
     if action == "use":
         if build_id.startswith("hfx-"):
-            from hotfix_harness.generations import default_generation_id
-
-            if build_id != default_generation_id():
+            if build_id != HARNESS_ID:
                 folder = ensure_generation_folder(build_id)
                 if not folder.get("ok"):
                     sys.stderr.write(folder.get("error", "Could not pin %s." % build_id) + "\n")

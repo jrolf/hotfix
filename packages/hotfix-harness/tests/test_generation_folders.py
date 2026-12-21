@@ -150,7 +150,8 @@ class PinTests(unittest.TestCase):
     def test_listing_leads_with_the_default_and_covers_the_registry(self):
         rows = list_generations(home_dir=self.home)
         self.assertEqual(rows[0]["id"], default_generation_id())
-        self.assertEqual(rows[0]["source"], "installed")
+        installed = [row for row in rows if row["id"] == HARNESS_ID]
+        self.assertEqual(installed[0]["source"], "installed")
         registered = [row["id"] for row in generations.load_registry()["generations"]]
         self.assertEqual(sorted(row["id"] for row in rows), sorted(registered))
 
@@ -342,6 +343,11 @@ class ResolveLaunchBuildTests(unittest.TestCase):
         choice = resolve_launch_build("default", home_dir=self.home, running_root=self.builtin_root)
 
         self.assertEqual(choice, {"build": None, "id": default_generation_id(), "error": ""})
+        self.assertEqual(default_generation_id(), HARNESS_ID)
+
+    def test_the_installed_generation_stays_on_this_tree(self):
+        choice = resolve_launch_build(HARNESS_ID, home_dir=self.home, running_root=self.builtin_root)
+        self.assertEqual(choice, {"build": None, "id": HARNESS_ID, "error": ""})
 
     def test_missing_pinned_build_reports_instead_of_running(self):
         self._pin("hotfix-gone")

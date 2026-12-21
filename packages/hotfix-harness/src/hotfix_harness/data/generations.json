@@ -1,26 +1,77 @@
 {
-  "default": "hfx-v7a",
+  "default": "hfx-v7c",
   "generations": [
     {
       "id": "hfx-v7a",
       "label": "HFX-V7A",
-      "status": "default",
-      "branch": "develop",
-      "summary": "Certified on SAGE-50-V1. The harness every install runs unless you pick another."
+      "status": "certified",
+      "summary": "Certified 0.13.0 build behind the historical hfx-v7a cells; forged from a dirty tree on top of parent 28c8cdd, so no single commit describes it"
     },
     {
       "id": "hfx-v7b",
       "label": "HFX-V7B",
       "status": "experimental",
-      "branch": "v7b",
-      "summary": "V7A with a larger completion critic, failing probes routed to repair, 32768-token builder and debugger output, and shell-guard path masking. Not certified."
+      "summary": "Branch v7b tip after merging develop"
     },
     {
       "id": "hfx-v7c",
       "label": "HFX-V7C",
+      "status": "default",
+      "summary": "The installed harness a new Hotfix Coder launch runs."
+    },
+    {
+      "id": "hfx-v7d",
+      "label": "HFX-V7D",
       "status": "experimental",
-      "branch": "v7c",
-      "summary": "V7B plus scope before search: survey, prune, target, the acceleration check, and parallel waves. Not certified."
+      "summary": "Branch v7d tip after merging develop"
+    },
+    {
+      "id": "hfx-v7e",
+      "label": "HFX-V7E",
+      "status": "experimental",
+      "summary": "Branch v7e tip: Lean Warm Spine with route signature events"
+    },
+    {
+      "id": "hfx-v7f",
+      "label": "HFX-V7F",
+      "status": "experimental",
+      "summary": "Branch v7f tip: Executable Acceptance Close, contract file name fix and fallback events"
+    },
+    {
+      "id": "hfx-v7g",
+      "label": "HFX-V7G",
+      "status": "experimental",
+      "summary": "Branch v7g tip: Craft Finish with signature events"
+    },
+    {
+      "id": "hfx-v7h",
+      "label": "HFX-V7H",
+      "status": "experimental",
+      "summary": "Branch v7h tip: Bounded Execution Physics with signature events"
+    },
+    {
+      "id": "hfx-v8a",
+      "label": "HFX-V8A",
+      "status": "experimental",
+      "summary": "Branch v8a tip: Lane A close on the warm builder, advisory Lane B lease, call-site sweep, artifact floor"
+    },
+    {
+      "id": "hfx-v8b",
+      "label": "HFX-V8B",
+      "status": "experimental",
+      "summary": "V8A + V8C YOLO layer, three-way merge over hfx-v7c"
+    },
+    {
+      "id": "hfx-v8c",
+      "label": "HFX-V8C",
+      "status": "experimental",
+      "summary": "Standalone folder copy of hfx-v7c with full YOLO liberation"
+    },
+    {
+      "id": "hfx-v8d",
+      "label": "HFX-V8D",
+      "status": "experimental",
+      "summary": "V8D universal warm direct spine with friction-triggered escalation, built beside frozen hfx-v8b"
     }
   ]
 }
