@@ -38,6 +38,7 @@ from hotfix_coder.neo_v7.kit import (
     NeoComposer,
     NeoInput,
     OptionPickerModal,
+    service_picker_items,
     SettingsModal,
     ShortcutsModal,
     MODEL_PICKER_CLOUD_ORDER,
@@ -3297,6 +3298,8 @@ class NeoV7App(App):
                 self.open_harness_modal()
             elif action in ("replay_onboarding", "add_model"):
                 self.open_add_connection()
+            elif action == "add_key":
+                self.open_add_key()
             elif action == "edit_credential":
                 def _on_cred_done(res):
                     if isinstance(res, dict) and res.get("action"):
@@ -3308,6 +3311,24 @@ class NeoV7App(App):
                 )
 
         self.push_screen(SettingsModal(self._state, self._settings, _on_update), _after_settings)
+
+    def open_add_key(self):
+        """Offer registry services (name pre-filled, key page, Test) or a custom name."""
+        from hotfix_coder.skills.capabilities import load_services
+
+        def _on_pick(choice):
+            if not choice:
+                return
+            entry = next((e for e in load_services() if e["id"] == choice), None)
+            self.push_screen(
+                CredentialEditModal(cwd=self._state.get("cwd"), motion=self._settings["motion"], service=entry),
+                lambda res: isinstance(res, dict) and res.get("action") and self.notify("%s %s" % (res["name"], res["action"])),
+            )
+
+        self.push_screen(
+            OptionPickerModal(t("Add key"), service_picker_items(), motion=self._settings["motion"]),
+            _on_pick,
+        )
 
     def open_logs_modal(self):
         """Open the View Logs modal backed by ``engine.log_events()`` when live."""

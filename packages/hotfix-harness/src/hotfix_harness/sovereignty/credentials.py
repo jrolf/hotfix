@@ -189,7 +189,7 @@ def credentials_help_text(cwd=None, trusted=False, home_dir=None, extra_slots=No
         lines.append("    %-24s %s" % (row["name"], state))
     path = secrets_file_path(home_dir)
     lines.extend([
-        "Set one: press Ctrl+K in the full-screen interface, or run: hotfix secrets set <NAME>",
+        "Set one: open Settings, Keys, or type /keys, or run: hotfix secrets set <NAME>",
         "Or edit %s (mode 0600) as JSON: {\"BRAVE_API_KEY\": \"...\"}" % path,
         "MCP servers read keys through $NAME placeholders in %s." % os.path.join(home_dir or hotfix_home(), "mcp.json"),
         web_stack_readiness_line(cwd=cwd, trusted=trusted, home_dir=home_dir),
@@ -211,7 +211,7 @@ def web_stack_readiness(cwd=None, trusted=False, home_dir=None, env=None):
     search = str(pick_search_provider(home_dir=home_dir, env=env).get("provider") or "none")
     fetch = "jina" if get_secret("JINA_API_KEY", env=env, home_dir=home_dir, check_keychain=False) else "jina-keyless"
     if search == "none":
-        line = "Web: search needs BRAVE_API_KEY (add it with Ctrl+K); fetch works keyless through Jina Reader."
+        line = "Web: search needs BRAVE_API_KEY (add it in Settings, Keys, or /keys); fetch works keyless through Jina Reader."
     else:
         line = "Web: search via %s; fetch via %s." % (search, fetch)
     return {"search": search, "fetch": fetch, "line": line}

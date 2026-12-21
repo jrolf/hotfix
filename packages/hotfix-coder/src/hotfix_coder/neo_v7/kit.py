@@ -1810,20 +1810,25 @@ class SettingsModal(CenteredModal):
         """Fill Keys table from real ``describe_credentials`` status."""
         tbl = self.query_one("#set-keys-table", DataTable)
         tbl.clear(columns=True)
-        tbl.add_columns(t("Credential"), t("Status"), t("Source"))
+        tbl.add_columns(t("Group"), t("Credential"), t("Status"), t("Source"))
         try:
             from hotfix_coder.skills.capabilities import client_credential_slots
             from hotfix_harness.sovereignty.credentials import describe_credentials
 
             rows = describe_credentials(cwd=self._state.get("cwd"), extra_slots=client_credential_slots())
+            # Models, Web, and Integrations come first, in that order; anything else follows.
+            order = {"Models": 0, "Web": 1, "Integrations": 2}
+            rows = sorted(rows, key=lambda row: order.get(row.get("category"), 3))
             for row in rows:
                 status = (t("Set") + " (" + row["hint"] + ")") if row.get("configured") and row.get("hint") else (t("Set") if row.get("configured") else t("Missing"))
-                tbl.add_row(str(row.get("name") or ""), status, str(row.get("source") or "-"))
+                group = {"Models": t("Models"), "Web": t("Web"), "Integrations": t("Integrations")}.get(row.get("category"), str(row.get("category") or "-"))
+                tbl.add_row(group, str(row.get("name") or ""), status, str(row.get("source") or "-"))
         except Exception:
-            tbl.add_row("OPENROUTER_API_KEY", t("Unknown"), "-")
+            tbl.add_row(t("Models"), "OPENROUTER_API_KEY", t("Unknown"), "-")
         acts = self.query_one("#set-keys-actions", OptionList)
         acts.clear_options()
         acts.add_option(Option(t("Add or test model connection..."), id="replay_onboarding"))
+        acts.add_option(Option(t("Add key..."), id="add_key"))
         acts.add_option(Option(t("Edit / clear stored credential..."), id="edit_credential"))
 
     def _populate_env(self):
@@ -1994,22 +1999,28 @@ class ShortcutsModal(CenteredModal):
 class CredentialEditModal(CenteredModal):
     """Masked credential editor backed by ``save_credential`` and ``clear_credential``."""
 
-    def __init__(self, cwd=None, motion="full"):
-        """Initialize the credential editor modal."""
+    def __init__(self, cwd=None, motion="full", service=None):
+        """Initialize the credential editor modal; ``service`` is an optional registry entry that pre-fills the name."""
         super().__init__(motion=motion)
         self._cwd = cwd
+        self._service = service
 
     def compose(self):
         """Compose key-name input, masked secret input, and Save / Clear / Cancel buttons."""
         with Vertical(classes="modal-shell-picker"):
             yield Static(t("Edit Stored Credential"), classes="modal-title")
             yield Static(t("ENV VAR NAME"), classes="settings-label")
-            yield NeoInput(value="OPENROUTER_API_KEY", id="cred-name", classes="onb-input")
+            first = ((self._service or {}).get("secrets") or ["OPENROUTER_API_KEY"])[0]
+            yield NeoInput(value=first, id="cred-name", classes="onb-input")
             yield Static(t("SECRET VALUE (LEAVE BLANK TO KEEP)"), classes="settings-label")
             yield NeoInput(placeholder=t("Paste API key (sk-...)"), password=True, id="cred-value", classes="onb-input")
+            if self._service:
+                yield Static(t("Key page: %(url)s", url=self._service.get("key_url") or "-"), id="cred-link", classes="rail-muted")
             yield Static("", id="cred-status", classes="rail-muted")
             with Horizontal(classes="modal-footer"):
                 yield Button(t("Save"), id="cred-save", classes="modal-add-btn")
+                if self._service:
+                    yield Button(t("Test"), id="cred-test", classes="modal-add-btn")
                 yield Button(t("Clear Key"), id="cred-clear", classes="modal-close-btn")
                 yield Button(t("Close"), id="cred-close", classes="modal-close-btn")
 
@@ -2025,6 +2036,9 @@ class CredentialEditModal(CenteredModal):
             self.dismiss(None)
             return
         name = self.query_one("#cred-name", Input).value.strip() or "OPENROUTER_API_KEY"
+        if bid == "cred-test":
+            self._run_test()
+            return
         if bid == "cred-save":
             val = self.query_one("#cred-value", Input).value.strip()
             if not val:
@@ -2045,3 +2059,32 @@ class CredentialEditModal(CenteredModal):
                 self.dismiss({"action": "cleared", "name": name})
             except Exception as exc:
                 self.query_one("#cred-status", Static).update(t("Error: %(detail)s", detail=exc))
+
+    def _run_test(self):
+        """Run the registry verify call with the typed value, or the stored values when the box is blank."""
+        status = self.query_one("#cred-status", Static)
+        try:
+            from hotfix_harness.sovereignty.secrets import get_secret
+            from hotfix_harness.tools.secret_tools import verify_call
+
+            typed = self.query_one("#cred-value", Input).value.strip()
+            names = self._service.get("secrets") or []
+            values = {n: get_secret(n) or "" for n in names}
+            if typed and names:
+                values[self.query_one("#cred-name", Input).value.strip() or names[0]] = typed
+            if not any(values.values()):
+                status.update(t("Enter a key value to save."))
+                return
+            ok, code, detail = verify_call(self._service, values)
+            status.update(t("Test passed.") if ok else t("Test failed (status %(code)s).", code=code))
+        except Exception as exc:
+            status.update(t("Error: %(detail)s", detail=exc))
+
+
+def service_picker_items():
+    """Return ``OptionPickerModal`` items: every registry service, then a custom-name entry."""
+    from hotfix_coder.skills.capabilities import load_services
+
+    items = [{"id": e["id"], "label": e["name"], "hint": e.get("purpose") or ""} for e in load_services()]
+    items.append({"id": "custom", "label": t("Custom name..."), "hint": ""})
+    return items

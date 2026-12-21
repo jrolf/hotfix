@@ -1064,7 +1064,7 @@ def classify_turn_failure(reply="", error="", config=None, cwd=None, home_dir=No
                     % (provider_label, target_label, effective_slot)
                 )
                 steps = [
-                    "Set %s via the button below, `/keys` (Ctrl+K), or `hotfix secrets set %s`."
+                    "Set %s via the button below, Settings, Keys, or `/keys`, or `hotfix secrets set %s`."
                     % (effective_slot, effective_slot),
                     "Or switch to a local model server or OpenRouter via `/setup` or `/model` (Ctrl+P).",
                 ]
@@ -1076,7 +1076,7 @@ def classify_turn_failure(reply="", error="", config=None, cwd=None, home_dir=No
                 % (provider_label, effective_slot, key_source or "configuration")
             )
             steps = [
-                "Replace %s using `/keys` (Ctrl+K) or `hotfix secrets set %s`."
+                "Replace %s using Settings, Keys, or `/keys`, or `hotfix secrets set %s`."
                 % (effective_slot, effective_slot),
                 "Or switch to a local model server or another provider via `/setup` or `/model` (Ctrl+P).",
             ]
@@ -1199,7 +1199,7 @@ def classify_turn_failure(reply="", error="", config=None, cwd=None, home_dir=No
             "title": "Credential Needed: %s" % missing_sec,
             "summary": upstream_msg or ("An operation required %s, which is not configured." % missing_sec),
             "steps": [
-                "Set %s with `/keys` (Ctrl+K) or `hotfix secrets set %s`." % (missing_sec, missing_sec),
+                "Set %s with Settings, Keys, or `/keys`, or `hotfix secrets set %s`." % (missing_sec, missing_sec),
             ],
             "technical": target_label,
             "provider": provider,
