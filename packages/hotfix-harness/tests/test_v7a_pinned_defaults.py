@@ -1,8 +1,7 @@
-"""Pin the certified V7A defaults of the built-in harness tree.
+"""Pin the built-in harness defaults this install ships.
 
-The installed package stays V7A. A new Hotfix Coder launch runs V7C from its
-frozen folder. These tests fail if V7B or V7C ceilings or gates leak into the
-built-in tree.
+The installed package reports itself as V7C. These tests fail if the V7B output
+ceilings, or a disabled draft gate or recon redirect, leak into the built-in tree.
 """
 
 import os
@@ -16,12 +15,12 @@ from hotfix_harness.tools.bash_scoped import make_bash_scoped_tool
 
 
 class TestV7aPinnedDefaults(unittest.TestCase):
-    """Verify the identity, output ceilings, and circuit breakers match certified V7A."""
+    """Verify the identity, output ceilings, and circuit breakers of the installed tree."""
 
-    def test_identity_is_v7a(self):
-        """The built-in generation reports itself as V7A."""
-        self.assertEqual(HARNESS_GENERATION, "HFX-V7A")
-        self.assertEqual(HARNESS_ID, "hfx-v7a")
+    def test_identity_is_v7c(self):
+        """The built-in generation reports itself as V7C."""
+        self.assertEqual(HARNESS_GENERATION, "HFX-V7C")
+        self.assertEqual(HARNESS_ID, "hfx-v7c")
 
     def test_role_output_ceilings_match_v7a(self):
         """Builder and debugger stay at 10240 tokens and the verifier at 4096 (V7B raised them)."""

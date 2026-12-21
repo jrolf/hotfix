@@ -40,7 +40,7 @@ python3 scripts/freeze_generation.py hfx-v7a --from-folder ~/.hotfix/versions/ho
 python3 scripts/freeze_generation.py hfx-v8d --from-packages /path/to/staging --note "..."
 ```
 
-The eval resolver in `sage-bench` builds a runnable side-by-side folder from here with `forge_from_generation_folder(generations/<id>)`. The same call works by hand from a Python shell to run an old generation. A release packs non-default generations from these same folders.
+The eval resolver in `sage-bench` builds a runnable side-by-side folder from here with `forge_from_generation_folder(generations/<id>)`. The same call works by hand from a Python shell to run an old generation. A release packs every registered generation that is not the installed package from these same folders.
 
 `hfx-v8b` is the frozen V8A-plus-YOLO generation. Its design, merge rules, and eval hypothesis versus V8A are in [`docs/HOTFIX_V8B_MASTER_PLAN.md`](../docs/HOTFIX_V8B_MASTER_PLAN.md).
 

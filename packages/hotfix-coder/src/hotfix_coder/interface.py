@@ -273,7 +273,7 @@ def _resolve_version_tag():
     """Return the label shown beside the Hotfix brand in the top bar and welcome card.
 
     The generation badge is what a person reads and what the Strategist quotes
-    back, so it leads: ``HFX-V7A``. A forged build switched in via ``/harness``
+    back, so it leads: ``HFX-V7C``. A forged build switched in via ``/harness``
     shows its folder suffix instead. The package number is available from
     ``hotfix --version`` and ``/self``; putting it here as well made the top
     bar disagree with the agent.
@@ -3266,7 +3266,7 @@ class InterfaceApp(App):
     # ------------------------------------------------------------------ chrome
 
     def _harness_badge(self):
-        """Return the harness generation badge and its package version, e.g. ``HFX-V7A (0.12.0)``.
+        """Return the harness generation badge and its package version, e.g. ``HFX-V7C (0.16.0)``.
 
         Read from the loaded harness module so the bar cannot disagree with the build that is
         actually running. A forged build switched in via ``/harness`` already changes
@@ -3300,8 +3300,8 @@ class InterfaceApp(App):
         set of facts the Settings Environment tab lists and the export bundle records, so the
         three can never disagree. It degrades in two steps, in this order:
 
-        1. full labels (``hotfix coder 0.7.0   .   harness HFX-V7A (0.12.0)`` and so on);
-        2. compact labels (``0.7.0   .   HFX-V7A (0.12.0)``), which is what keeps both version
+        1. full labels (``hotfix coder 0.16.0   .   harness HFX-V7C (0.16.0)`` and so on);
+        2. compact labels (``0.16.0   .   HFX-V7C (0.16.0)``), which is what keeps both version
            numbers on a phone-width terminal where the full labels alone would fill the row.
 
         The runtime facts (ThoughtFlow, Python) drop away before either version does, and a

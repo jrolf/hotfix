@@ -6,8 +6,8 @@ verification (`build_and_verify_pypi.py`), PyPI / TestPyPI publishing (`uv publi
 and annotated GitHub releases (`gh release create`).
 
 Every release also ships each registered harness generation that is not the
-installed package (`HARNESS_ID` in `hotfix_harness/__init__.py`). The product
-default may be one of those bundled generations. For each one,
+installed package (`HARNESS_ID` in `hotfix_harness/__init__.py`). The installed
+id is the product default and needs no bundle. For each other id,
 `build_generation_bundles` reads the frozen folder `generations/<id>/` on this checkout,
 verifies its `GENERATION.json` hash and identity, optionally runs that folder's three
 test suites, and packs its tree into

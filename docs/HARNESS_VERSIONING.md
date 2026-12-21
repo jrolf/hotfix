@@ -18,7 +18,7 @@ Hotfix uses three different versioning axes. Collapsing any two of them is how t
 | Harness generation | The complete agent design a person or an eval is running | `hfx-v7a`, `HFX-V7A` | `HARNESS_ID` / `HARNESS_GENERATION` in `hotfix_harness/__init__.py` | Only when that generation's own tree changes |
 | Git ref | A commit, tag, or short-lived branch used while work is in flight | `develop`, `feat/hfx-v8b` | Git | Continuously, until the work lands |
 
-A package version can ship several generations at once. V7A can remain the default while V7B and V7C ship beside it in the same `0.15.x` release. A generation can keep the package version it was preserved with after `develop` has moved on. A git branch can contain unfinished work for a generation that does not yet have a frozen folder. None of those facts makes the branch the generation.
+A package version can ship several generations at once. V7C is the installed default, and the other 7-series and 8-series generations ship beside it as pinnable frozen folders. A generation can keep the package version it was preserved with after `develop` has moved on. A git branch can contain unfinished work for a generation that does not yet have a frozen folder. None of those facts makes the branch the generation.
 
 The pin in Hotfix Coder stores a generation id, such as `hfx-v7b`. It does not store a branch name, a worktree path, or a package version. That is the user-facing proof that generations are identities, not git locations.
 
@@ -45,7 +45,7 @@ There are three folders in this design. They look similar and they do different 
 
 `generations/<id>/` on `develop` is the preserved generation. It holds the complete `packages/` tree that generation ran, plus `GENERATION.json`.
 
-Current preserved folders on `develop` are `hfx-v5c`, `hfx-v7a` through `hfx-v8d`, and `tfc-v4c`. The registry that a release ships is smaller: `data/generations.json` currently names `hfx-v7a` as default and `hfx-v7b` and `hfx-v7c` as experimental. A generation can be preserved and scored without being shipped in the picker of every install. Shipping is a registry decision. Preservation is a folder.
+Current preserved folders on `develop` are `hfx-v5c`, `hfx-v7a` through `hfx-v8d`, and `tfc-v4c`. The registry that a release ships names `hfx-v7c` as the installed default and lists `hfx-v7a` through `hfx-v7h` and `hfx-v8a` through `hfx-v8d` as pinnable generations. A generation can be preserved and scored without being shipped in the picker of every install. Shipping is a registry decision. Preservation is a folder.
 
 Rules for a frozen folder:
 
@@ -57,7 +57,7 @@ Rules for a frozen folder:
 
 ### 3.2 The runnable side-by-side folder
 
-`~/.hotfix/versions/hotfix-<gen>` is the folder a launch actually executes. V7A is the installed package and needs no such folder. Every other generation runs from its own folder, with its own `bin/hotfix`, harness, coder, studio, and tests.
+`~/.hotfix/versions/hotfix-<gen>` is the folder a launch actually executes. V7C is the installed package and needs no such folder. Every other generation runs from its own folder, with its own `bin/hotfix`, harness, coder, studio, and tests.
 
 That folder is filled from one of two sources:
 
@@ -93,7 +93,7 @@ HARNESS_ID = "hfx-v7b"
 
 Ids are absolute. `hfx-v7b` means V7B whichever tree is asking. That is what lets a session running inside the V7B folder switch back to V7A. The forge and the bundle unpacker both refuse a tree whose `HARNESS_ID` is not the requested id, so a folder named for one generation cannot quietly run another.
 
-Exactly one generation is pinned. `default_harness` in `~/.hotfix/settings.json` holds that id. A plain `hotfix` launch runs the pin. Older spellings of the default (`latest`, `hotfix`, `default`, empty) read as `hfx-v7c`, the generation a new install runs. The installed package remains the tree whose `HARNESS_ID` is `hfx-v7a`, and V7C runs from its frozen folder. `generations.save_harness_pin` is the only writer, so the CLI, both TUIs, `/harness`, Settings, and RPC store the same spelling.
+Exactly one generation is pinned. `default_harness` in `~/.hotfix/settings.json` holds that id. A plain `hotfix` launch runs the pin. Older spellings of the default (`latest`, `hotfix`, `default`, empty) read as `hfx-v7c`. The installed package is the tree whose `HARNESS_ID` is `hfx-v7c`, so that pin runs this install. Every other registered id runs from its frozen folder. `generations.save_harness_pin` is the only writer, so the CLI, both TUIs, `/harness`, Settings, and RPC store the same spelling.
 
 A person changes the running harness in Hotfix Coder without touching git:
 
@@ -101,7 +101,7 @@ A person changes the running harness in Hotfix Coder without touching git:
 hotfix generation list                   every generation and local build; * is the pin, > is running now
 hotfix generation use hfx-v7b            pin V7B, so a plain hotfix runs it from now on
 hotfix generation use default            pin the default (V7C) again
-hotfix --harness hfx-v7a                 one launch on the installed V7A tree; the pin is unchanged
+hotfix --harness hfx-v7a                 one launch on the frozen V7A folder; the pin is unchanged
 ```
 
 Inside the TUI, bare `/harness` or Settings > Model > Switch harness... opens the same rows. Choosing a row pins it. If that row is not the harness running now, the session is saved and resumes in the chosen generation. `/harness hfx-v7b` does the same from the prompt. The classic interface picker and RPC `switch_harness` use the same engine call.
@@ -109,7 +109,7 @@ Inside the TUI, bare `/harness` or Settings > Model > Switch harness... opens th
 Launch resolution is deliberately strict:
 
 - The installed Hotfix decides what runs. A process already inside a generation folder never re-execs into another folder. Switching from inside one returns through that folder's `bin/hotfix-home` to the installed Hotfix, which then launches the new pin.
-- An explicit `--harness` that cannot run is an error. A stale pin prints a warning and starts V7A, so a pin cannot lock anyone out.
+- An explicit `--harness` that cannot run is an error. A stale pin prints a warning and starts the installed V7C harness, so a pin cannot lock anyone out.
 - Only a verified build runs. A release bundle was checked by the release gate. A forged folder must pass `hotfix generation test`.
 - The headless `hotfix-harness` entry point always runs the installed harness. Eval runners pick a build explicitly through the forge.
 
@@ -117,7 +117,7 @@ The pin is a product setting. It is how a person chooses a generation. It is not
 
 ## 6. How a new generation is made, kept, shipped, and promoted
 
-Develop the generation on `develop` or on a short-lived feature branch. Give it its own identity. Build a runnable folder and test it. Try it from Hotfix Coder. Preserve it as a frozen folder. Ship it only if the registry should offer it. Promote it to default only if it beats V7A on `SAGE-50-V1`.
+Develop the generation on `develop` or on a short-lived feature branch. Give it its own identity. Build a runnable folder and test it. Try it from Hotfix Coder. Preserve it as a frozen folder. Ship it only if the registry should offer it. Promote it to default only if it beats the installed generation on `SAGE-50-V1`.
 
 ```text
 # MAKE AND TRY
@@ -137,11 +137,11 @@ Add a registry row on develop with status experimental.
 Release. scripts/release.py packs generations/<id>/ into the hotfix-coder wheel.
 
 # PROMOTE
-Keep V7A as the default until the new generation beats it on SAGE-50-V1 by the North Star score.
-Then move the registry default, make that generation the installed HARNESS_ID, and preserve V7A as a bundled generation from its frozen folder.
+Keep the installed generation as the default until the new generation beats it on SAGE-50-V1 by the North Star score.
+Then set HARNESS_ID to the new id and move the registry default to it. The previous id stays in the registry and launches from its frozen folder.
 ```
 
-Later generations do not land on `develop` as edits to the shared built-in harness while they are still experimental. They live beside V7A so they can be evaluated against it on equal terms. The built-in harness stays the certified default until a generation earns the pin.
+Later generations do not land on `develop` as edits to the shared built-in harness while they are still experimental. They live beside the installed generation so they can be evaluated against it on equal terms. The built-in harness stays the registry default until a generation earns the pin. The installed default is `hfx-v7c`.
 
 ## 7. Invariants an agent must keep
 
@@ -153,7 +153,7 @@ Later generations do not land on `develop` as edits to the shared built-in harne
 6. Never give a generation its own long-lived git branch, worktree policy, or merge rule.
 7. Never change Hotfix Coder's harness by checking out git. Change the pin, the `--harness` flag, or the `/harness` picker.
 8. Keep package version, generation id, and git ref as separate names in docs, commands, telemetry, and eval records.
-9. Keep the built-in harness on the certified default until a generation beats it on `SAGE-50-V1`.
+9. Keep the built-in harness on the registry default, currently `hfx-v7c`. A generation becomes that default only after it beats the installed generation on `SAGE-50-V1`.
 10. If an older document, comment, or script still says a generation lives on branch `v7b` or `v7c`, that text is stale. Follow this document, then correct the stale text.
 11. Call a preserved generation a frozen folder. Write it with `scripts/freeze_generation.py`. Never give that folder a second name. Live names, docs, comments, and commands use frozen-folder language only, in every spelling. If an older document, comment, or script still uses a retired copy-name, that text is stale. Follow this document, then correct the stale text. Frozen folders keep the bytes they shipped with and are never edited in place to rewrite old wording.
 

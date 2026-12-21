@@ -11,8 +11,8 @@ from hotfix_harness.session_factory import build_session
 # (Zone 2 identity block, introspect_self, the TUI top bar, ``hotfix --version``)
 # reads these names instead of restating a version string of its own.
 __version__ = "0.16.0"
-HARNESS_GENERATION = "HFX-V7A"
-HARNESS_ID = "hfx-v7a"
+HARNESS_GENERATION = "HFX-V7C"
+HARNESS_ID = "hfx-v7c"
 __all__ = [
     "__version__",
     "HARNESS_GENERATION",

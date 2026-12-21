@@ -1,10 +1,9 @@
 """Harness generations: which ones exist, which one is pinned, and where each one runs.
 
-A generation (``hfx-v7a``, ``hfx-v7b``, ``hfx-v7c``) is a complete Hotfix tree.
-Exactly one is the default (``data/generations.json`` names it). The installed
-package is whichever generation this tree's ``HARNESS_ID`` declares. When the
-default is a different generation, a plain launch runs that generation from its
-own folder. Every generation other than the installed one runs from its folder,
+A generation (``hfx-v7a``, ``hfx-v7c``, ``hfx-v8d``) is a complete Hotfix tree.
+Exactly one is the default (``data/generations.json`` names it), and that one is
+the installed package, named by this tree's ``HARNESS_ID``. Every other
+generation runs from its own folder,
 ``<HOTFIX_HOME>/versions/hotfix-<gen>``, which is filled from one of two sources:
 
 - a release bundle shipped inside the ``hotfix-coder`` wheel
@@ -297,8 +296,8 @@ def list_generations(home_dir=None):
     rows = []
     for entry in entries:
         gen_id = entry["id"]
-        # The installed package is this tree's identity, which is not always the
-        # product default. V7C can be the default while this install is still V7A.
+        # The installed package is this tree's identity, and that identity is the
+        # product default. Any other generation runs from its folder.
         is_installed = gen_id == HARNESS_ID
         folder = forged.get(generation_folder_id(gen_id))
         if is_installed:
@@ -340,7 +339,7 @@ def home_launcher(running_root=None):
 
     That launcher drops the folder from ``PYTHONPATH`` and runs the installed
     Hotfix on the same Python, which then honors the pin. It is how a session
-    inside V7B reaches V7A or V7C without one folder ever running another's code.
+    inside one generation reaches another without one folder ever running another's code.
     ``""`` also comes back for a folder forged before the launcher existed.
     """
     manifest = forged_manifest_for(running_root)
@@ -360,8 +359,8 @@ def resolve_launch_build(requested="", home_dir=None, running_root=None):
     pin, so a broken pin can never lock a person out of the default generation.
 
     The installed generation never needs a build: it is this install, named by
-    ``HARNESS_ID``. The product default may be a different generation, and that
-    one launches from its folder. A process already running from a forged folder
+    ``HARNESS_ID``, and that id is also the product default. Any other generation
+    launches from its folder. A process already running from a forged folder
     never redirects (an explicit ``--harness`` there is an error), so a folder's
     own ``bin/hotfix`` always runs that folder and pins cannot bounce between
     folders in a loop.
@@ -415,7 +414,7 @@ def format_harness_listing(rows, hint="Switch with: /harness <id>", home_dir=Non
     pin changes from outside this session. Example::
 
         Harnesses (* pinned for the next launch, > running now):
-          *> hfx-v7c           HFX-V7C   default       0.15.0  bundled
+          *> hfx-v7c           HFX-V7C   default       0.16.0  installed
              hfx-v7b           HFX-V7B   experimental  0.15.0  bundled
         Switch with: /harness <id>
     """

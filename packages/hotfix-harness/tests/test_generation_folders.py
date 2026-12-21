@@ -342,14 +342,8 @@ class ResolveLaunchBuildTests(unittest.TestCase):
 
         choice = resolve_launch_build("default", home_dir=self.home, running_root=self.builtin_root)
 
-        # "default" names the registry default. When that generation is not this
-        # install, the launch asks for its folder rather than staying on HARNESS_ID.
-        self.assertEqual(choice["id"], default_generation_id())
-        if default_generation_id() == HARNESS_ID:
-            self.assertIsNone(choice["build"])
-            self.assertEqual(choice["error"], "")
-        else:
-            self.assertTrue(choice["build"] is not None or choice["error"])
+        self.assertEqual(choice, {"build": None, "id": default_generation_id(), "error": ""})
+        self.assertEqual(default_generation_id(), HARNESS_ID)
 
     def test_the_installed_generation_stays_on_this_tree(self):
         choice = resolve_launch_build(HARNESS_ID, home_dir=self.home, running_root=self.builtin_root)

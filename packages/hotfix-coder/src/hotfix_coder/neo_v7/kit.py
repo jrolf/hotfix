@@ -1205,7 +1205,7 @@ class OptionPickerModal(CenteredModal):
 def _harness_summary():
     """Return the Settings line for the harness: running generation, plus the pin when it differs.
 
-    Example: ``HFX-V7A`` or ``HFX-V7A (pinned: hfx-v7b)``. The pin is what the
+    Example: ``HFX-V7C`` or ``HFX-V7C (pinned: hfx-v7b)``. The pin is what the
     next plain ``hotfix`` launch runs, so the two differ right after a pick that
     only takes effect on restart, or when another window changed the pin.
     """

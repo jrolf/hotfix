@@ -295,7 +295,7 @@ def main(argv=None):
     args = parser.parse_args(raw_args)
 
     # Session launches only: setup, doctor, update, and management commands above
-    # always run in the built-in install, so `hotfix generation use hfx-v7a` can
+    # always run in the built-in install, so `hotfix generation use hfx-v7c` can
     # undo a pin even when the pinned build is broken. ``--version`` comes after
     # this on purpose, so it names the generation that would actually run.
     rc = exec_launch_build(args.harness, launch_args)
