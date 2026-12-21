@@ -19,6 +19,7 @@
 - **`suggest_next_steps` accepts 2 to 5 steps**: one step is rejected. The tool text says usually 3, and 4 or 5 only when the choices are genuinely distinct. Eval sessions still never mount the tool.
 - **The installed harness is V7C**: `HARNESS_ID` is `hfx-v7c`, and a new install runs this tree. The registry lists `hfx-v7a` through `hfx-v7h` and `hfx-v8a` through `hfx-v8d`. Pinning any id other than `hfx-v7c` runs that frozen folder. `scripts/release.py` packs every registered generation that is not the installed identity.
 - **A model is connected only after it answers (`probe_model`)**: the wake check sends `This is a simple test to see if you are awake. Answer this question with only your numeric response: 5 + 7 =` and passes only when the model's text contains `12`. A reachable URL or a 2xx with no such text is not enough, and nothing is registered on failure.
+- **A spilled observation names the tool call that produced it (`graph/artifacts.py`)**: `hotfix_artifact` now carries `agent_id`, `toolCallId`, and `toolName` when known, stamped per thread so parallel tools cannot steal each other's event. Older traces without those fields still render.
 
 ## [0.15.1] - 2026-12-17
 
