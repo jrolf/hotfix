@@ -604,7 +604,7 @@ class V4bYoloAndPlanModeTests(unittest.TestCase):
 
             # 1. Plan turn: read, propose, stop on the approval question. Nothing changes.
             engine.submit("Plan the RATE change to 2")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             self.assertIn("RATE = 1", _read(tmp, "calc.py"))
             self.assertIn("propose_plan", llm.strategist_calls[0]["tools"])
             plan_path = engine.plan_pending()
@@ -626,7 +626,7 @@ class V4bYoloAndPlanModeTests(unittest.TestCase):
             # 2. "/build" approves: the build runs in Executor, then the finished plan returns to Coder.
             self.assertIsNone(engine.handle_slash("/build"))
             engine.submit("/build")
-            engine.wait_idle(30)
+            self.assertTrue(engine.wait_idle(120), "turn did not finish")
             self.assertEqual(sess.mode, "coder")
             self.assertEqual(engine.plan_pending(), "")
             self.assertIn("RATE = 2", _read(tmp, "calc.py"))
