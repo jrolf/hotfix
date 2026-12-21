@@ -156,15 +156,19 @@ class IdentityIsSingleSourceTests(unittest.TestCase):
 
 
 class DefaultHarnessTests(unittest.TestCase):
-    """Every spelling of V7A resolves to it, and V7A is what a new install runs."""
+    """V7A stays an absolute id, and a new install runs the registry default."""
 
-    def test_aliases_resolve_to_v7a(self):
-        for name in ("hfx-v7a", "HFX-V7A", "hotfix", "hfx", "default", "latest", ""):
-            self.assertEqual(normalize_harness_id(name), "hfx-v7a", name)
+    def test_v7a_stays_an_absolute_id(self):
+        self.assertEqual(normalize_harness_id("hfx-v7a"), "hfx-v7a")
+        self.assertEqual(normalize_harness_id("HFX-V7A"), "hfx-v7a")
 
-    def test_default_config_and_registry_point_at_v7a(self):
-        self.assertEqual(normalize_harness_id(DEFAULT_CONFIG["default_harness"]), "hfx-v7a")
-        self.assertEqual(default_generation_id(), "hfx-v7a")
+    def test_default_aliases_resolve_to_the_registry_default(self):
+        for name in ("hotfix", "hfx", "default", "latest", ""):
+            self.assertEqual(normalize_harness_id(name), "hfx-v7c", name)
+
+    def test_default_config_and_registry_point_at_v7c(self):
+        self.assertEqual(normalize_harness_id(DEFAULT_CONFIG["default_harness"]), "hfx-v7c")
+        self.assertEqual(default_generation_id(), "hfx-v7c")
 
 
 if __name__ == "__main__":

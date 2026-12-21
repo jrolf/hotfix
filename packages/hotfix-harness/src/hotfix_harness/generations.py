@@ -1,8 +1,10 @@
 """Harness generations: which ones exist, which one is pinned, and where each one runs.
 
 A generation (``hfx-v7a``, ``hfx-v7b``, ``hfx-v7c``) is a complete Hotfix tree.
-Exactly one is the default (``data/generations.json`` names it); that one is the
-installed package itself. Every other generation runs from its own folder,
+Exactly one is the default (``data/generations.json`` names it). The installed
+package is whichever generation this tree's ``HARNESS_ID`` declares. When the
+default is a different generation, a plain launch runs that generation from its
+own folder. Every generation other than the installed one runs from its folder,
 ``<HOTFIX_HOME>/versions/hotfix-<gen>``, which is filled from one of two sources:
 
 - a release bundle shipped inside the ``hotfix-coder`` wheel
@@ -72,7 +74,7 @@ def load_registry():
 
 
 def default_generation_id():
-    """Return the id of the generation a new install runs (``hfx-v7a``)."""
+    """Return the id of the generation a new install runs (``hfx-v7c``)."""
     return load_registry()["default"]
 
 
@@ -97,7 +99,7 @@ def normalize_generation_id(name):
         >>> normalize_generation_id("HFX-V7B")
         'hfx-v7b'
         >>> normalize_generation_id("latest")       # and "", "default", "hotfix"
-        'hfx-v7a'
+        'hfx-v7c'
         >>> normalize_generation_id("hotfix-v7b")   # the folder id of a registered generation
         'hfx-v7b'
         >>> normalize_generation_id("hotfix-0.6.1-exp")
@@ -295,9 +297,11 @@ def list_generations(home_dir=None):
     rows = []
     for entry in entries:
         gen_id = entry["id"]
-        is_default = gen_id == registry["default"]
+        # The installed package is this tree's identity, which is not always the
+        # product default. V7C can be the default while this install is still V7A.
+        is_installed = gen_id == HARNESS_ID
         folder = forged.get(generation_folder_id(gen_id))
-        if is_default:
+        if is_installed:
             source = "installed"
         elif folder is not None and folder.get("verified"):
             source = "folder"
@@ -314,9 +318,9 @@ def list_generations(home_dir=None):
             "running": gen_id == HARNESS_ID,
             "pinned": gen_id == pinned,
             "available": source != "missing",
-            "on_disk": is_default or folder is not None,
+            "on_disk": is_installed or folder is not None,
             "source": source,
-            "version": __version__ if is_default else str((folder or {}).get("parent_version") or ""),
+            "version": __version__ if is_installed else str((folder or {}).get("parent_version") or ""),
             "path": (folder or {}).get("path") or "",
             # The keys every harness listing reads (``/harness``, the pickers,
             # RPC, the identity block), so a generation row can stand in a
@@ -355,10 +359,12 @@ def resolve_launch_build(requested="", home_dir=None, running_root=None):
     cannot run; the caller fails an explicit request and only warns about a stale
     pin, so a broken pin can never lock a person out of the default generation.
 
-    The default generation never needs a build: it is this install. A process
-    already running from a forged folder never redirects (an explicit
-    ``--harness`` there is an error), so a folder's own ``bin/hotfix`` always runs
-    that folder and pins cannot bounce between folders in a loop.
+    The installed generation never needs a build: it is this install, named by
+    ``HARNESS_ID``. The product default may be a different generation, and that
+    one launches from its folder. A process already running from a forged folder
+    never redirects (an explicit ``--harness`` there is an error), so a folder's
+    own ``bin/hotfix`` always runs that folder and pins cannot bounce between
+    folders in a loop.
     """
     from hotfix_harness.config import normalize_harness_id
 
@@ -372,7 +378,7 @@ def resolve_launch_build(requested="", home_dir=None, running_root=None):
         return {"build": None, "id": "", "error": error}
 
     wanted = normalize_harness_id(requested) if requested else current_pin(home_dir=home_dir)
-    if wanted == default_generation_id():
+    if wanted == HARNESS_ID:
         return {"build": None, "id": wanted, "error": ""}
 
     if wanted.startswith("hfx-"):
@@ -409,7 +415,7 @@ def format_harness_listing(rows, hint="Switch with: /harness <id>", home_dir=Non
     pin changes from outside this session. Example::
 
         Harnesses (* pinned for the next launch, > running now):
-          *> hfx-v7a           HFX-V7A   default       0.15.0  installed
+          *> hfx-v7c           HFX-V7C   default       0.15.0  bundled
              hfx-v7b           HFX-V7B   experimental  0.15.0  bundled
         Switch with: /harness <id>
     """

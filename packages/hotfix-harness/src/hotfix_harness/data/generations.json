@@ -1,11 +1,11 @@
 {
-  "default": "hfx-v7a",
+  "default": "hfx-v7c",
   "generations": [
     {
       "id": "hfx-v7a",
       "label": "HFX-V7A",
-      "status": "default",
-      "summary": "Certified on SAGE-50-V1. The harness every install runs unless you pick another."
+      "status": "certified",
+      "summary": "Certified on SAGE-50-V1. The built-in harness this install ships, and the generation to pin when you want that tree."
     },
     {
       "id": "hfx-v7b",
@@ -16,8 +16,8 @@
     {
       "id": "hfx-v7c",
       "label": "HFX-V7C",
-      "status": "experimental",
-      "summary": "V7B plus scope before search: survey, prune, target, the acceleration check, and parallel waves. Not certified."
+      "status": "default",
+      "summary": "V7B plus scope before search: survey, prune, target, the acceleration check, and parallel waves. The harness a new install runs."
     }
   ]
 }

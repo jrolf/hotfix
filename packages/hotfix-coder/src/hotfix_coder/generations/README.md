@@ -1,6 +1,6 @@
 # Harness generation bundles
 
-This folder ships one archive per registered harness generation that is not the default, for example `hfx-v7b.tar.gz` and `hfx-v7c.tar.gz`. The default generation (V7A) is the installed package itself and needs no bundle.
+This folder ships one archive per registered harness generation that is not the installed package, for example `hfx-v7b.tar.gz` and `hfx-v7c.tar.gz`. The installed package is V7A and needs no bundle. The product default is V7C, so a new install unpacks `hfx-v7c.tar.gz` on first launch.
 
 The archives are not tracked in git. `scripts/release.py` builds them for every release: for each generation in `hotfix_harness/data/generations.json` it reads the frozen folder `generations/<id>/`, verifies `GENERATION.json`, runs that folder's harness, coder, and studio test suites when they are present, and packs `packages/hotfix-harness/src`, `packages/hotfix-harness/tests`, `packages/hotfix-coder/src`, and `packages/hotfix-studio/src` with a `generation.json` record (`id`, `release`, `git_ref`, `git_commit`). The wheel includes them through hatch `artifacts` in `packages/hotfix-coder/pyproject.toml`.
 

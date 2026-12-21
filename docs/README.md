@@ -8,28 +8,28 @@ The governing rule for harness generations is [`HARNESS_VERSIONING.md`](HARNESS_
 
 A generation is a complete Hotfix harness. `develop` is the development line. Short-lived feature branches are fine for active work and merge back into `develop`. Every preserved generation lives as a frozen folder under [`generations/<id>`](../generations/README.md) on `develop`. The registry, [`hotfix_harness/data/generations.json`](../packages/hotfix-harness/src/hotfix_harness/data/generations.json), lists every generation a release ships and names the default. The full rule, including why a generation is never a long-lived branch, is [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md).
 
-- `hfx-v7a` - **V7A**, the default. Certified on `SAGE-50-V1`; every new install and every upgrade runs it unless someone pins another. `tests/test_v7a_pinned_defaults.py` in `hotfix-harness` fails if its identity, output ceilings, or circuit breakers drift. The built-in harness on `develop`.
+- `hfx-v7a` - **V7A**, the built-in harness on `develop`. Certified on `SAGE-50-V1`. `tests/test_v7a_pinned_defaults.py` in `hotfix-harness` fails if its identity, output ceilings, or circuit breakers drift. Pin it when you want this installed tree.
 - `hfx-v7b` - **V7B** (critic and ceiling unblock). Experimental, never certified. Frozen folder `generations/hfx-v7b`.
-- `hfx-v7c` - **V7C** (scope and acceleration discipline, built on V7B). Experimental, not yet certified. Frozen folder `generations/hfx-v7c`.
+- `hfx-v7c` - **V7C** (scope and acceleration discipline, built on V7B). The default a new install runs, from frozen folder `generations/hfx-v7c`.
 
-Later generations never land on `develop` as edits to the shared harness. They ship beside V7A so they can be evaluated against it on equal terms, and one replaces V7A as the default only after it beats V7A on `SAGE-50-V1`.
+Later generations never land on `develop` as edits to the shared harness. They ship beside the installed tree so they can be evaluated against it on equal terms.
 
 ### The pin
 
-Exactly one generation is pinned at a time: `default_harness` in `~/.hotfix/settings.json` holds its id, and a plain `hotfix` launch runs it. Ids are absolute (`hfx-v7b` means V7B whichever generation is asking), and every spelling of the default that older releases wrote (`latest`, `hotfix`, `default`, an empty value) reads as `hfx-v7a`. So an upgrade keeps an explicit choice, and everyone who never chose lands on V7A. All writers go through one function, `generations.save_harness_pin`, so the CLI, both TUIs, `/harness`, and RPC store the same spelling.
+Exactly one generation is pinned at a time: `default_harness` in `~/.hotfix/settings.json` holds its id, and a plain `hotfix` launch runs it. Ids are absolute (`hfx-v7b` means V7B whichever generation is asking), and every spelling of the default that older releases wrote (`latest`, `hotfix`, `default`, an empty value) reads as `hfx-v7c`. So an upgrade keeps an explicit choice, and everyone who never chose lands on V7C. All writers go through one function, `generations.save_harness_pin`, so the CLI, both TUIs, `/harness`, and RPC store the same spelling.
 
 ```text
 hotfix generation list                   every generation and local build; * is the pin, > is running now
 hotfix generation use hfx-v7b            pin V7B, so a plain `hotfix` runs it from now on
-hotfix generation use default            pin the default (V7A) again
-hotfix --harness hfx-v7c                 one launch on V7C; the pin is unchanged
+hotfix generation use default            pin the default (V7C) again
+hotfix --harness hfx-v7a                 one launch on the installed V7A tree; the pin is unchanged
 ```
 
 Inside the TUI, bare `/harness` (or Settings > Model > Switch harness...) opens a picker of the same rows. Choosing a row pins it, so it is also what the next launch runs. If it is not the harness running now, the session is saved and resumes in the chosen one at once. `/harness hfx-v7b` does the same from the prompt, and the classic interface's picker (`Ctrl+O`) and RPC `switch_harness` use the same engine call.
 
 ### How a generation runs
 
-V7A is the installed package. Every other generation runs from its own folder, `~/.hotfix/versions/hotfix-<gen>` (for example `hotfix-v7b`), never as an edit to the installed harness. Harness, coder, studio, and harness tests all come from one frozen generation folder (or from one git commit while a generation is still being built), so the folder is a complete, internally consistent build with its own `bin/hotfix`. Two terminals can run two generations at once.
+V7A is the installed package. Every other generation, including the default V7C, runs from its own folder, `~/.hotfix/versions/hotfix-<gen>` (for example `hotfix-v7c`), never as an edit to the installed harness. Harness, coder, studio, and harness tests all come from one frozen generation folder (or from one git commit while a generation is still being built), so the folder is a complete, internally consistent build with its own `bin/hotfix`. Two terminals can run two generations at once.
 
 The folder comes from one of two places:
 

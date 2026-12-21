@@ -1,9 +1,8 @@
-"""Pin the certified V7A harness defaults that ship to new installs.
+"""Pin the certified V7A defaults of the built-in harness tree.
 
-V7A is the built-in harness generation until another generation beats it on
-SAGE-50-V1. The V7B experiment (parked on branch ``v7b``) raised output ceilings
-and turned these gates off; these tests fail if any of that leaks back into the
-default configuration.
+The installed package stays V7A. A new Hotfix Coder launch runs V7C from its
+frozen folder. These tests fail if V7B or V7C ceilings or gates leak into the
+built-in tree.
 """
 
 import os

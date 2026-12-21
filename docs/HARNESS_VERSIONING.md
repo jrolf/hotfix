@@ -93,15 +93,15 @@ HARNESS_ID = "hfx-v7b"
 
 Ids are absolute. `hfx-v7b` means V7B whichever tree is asking. That is what lets a session running inside the V7B folder switch back to V7A. The forge and the bundle unpacker both refuse a tree whose `HARNESS_ID` is not the requested id, so a folder named for one generation cannot quietly run another.
 
-Exactly one generation is pinned. `default_harness` in `~/.hotfix/settings.json` holds that id. A plain `hotfix` launch runs the pin. Older spellings of the default (`latest`, `hotfix`, `default`, empty) read as `hfx-v7a`. `generations.save_harness_pin` is the only writer, so the CLI, both TUIs, `/harness`, Settings, and RPC store the same spelling.
+Exactly one generation is pinned. `default_harness` in `~/.hotfix/settings.json` holds that id. A plain `hotfix` launch runs the pin. Older spellings of the default (`latest`, `hotfix`, `default`, empty) read as `hfx-v7c`, the generation a new install runs. The installed package remains the tree whose `HARNESS_ID` is `hfx-v7a`, and V7C runs from its frozen folder. `generations.save_harness_pin` is the only writer, so the CLI, both TUIs, `/harness`, Settings, and RPC store the same spelling.
 
 A person changes the running harness in Hotfix Coder without touching git:
 
 ```text
 hotfix generation list                   every generation and local build; * is the pin, > is running now
 hotfix generation use hfx-v7b            pin V7B, so a plain hotfix runs it from now on
-hotfix generation use default            pin the default (V7A) again
-hotfix --harness hfx-v7c                 one launch on V7C; the pin is unchanged
+hotfix generation use default            pin the default (V7C) again
+hotfix --harness hfx-v7a                 one launch on the installed V7A tree; the pin is unchanged
 ```
 
 Inside the TUI, bare `/harness` or Settings > Model > Switch harness... opens the same rows. Choosing a row pins it. If that row is not the harness running now, the session is saved and resumes in the chosen generation. `/harness hfx-v7b` does the same from the prompt. The classic interface picker and RPC `switch_harness` use the same engine call.

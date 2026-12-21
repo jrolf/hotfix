@@ -5,8 +5,9 @@ unit tests across `hotfix-harness`, `hotfix-coder`, and `hotfix-studio`, sdist +
 verification (`build_and_verify_pypi.py`), PyPI / TestPyPI publishing (`uv publish`),
 and annotated GitHub releases (`gh release create`).
 
-Every release also ships each registered harness generation that is not the default
-(`packages/hotfix-harness/src/hotfix_harness/data/generations.json`). For each one,
+Every release also ships each registered harness generation that is not the
+installed package (`HARNESS_ID` in `hotfix_harness/__init__.py`). The product
+default may be one of those bundled generations. For each one,
 `build_generation_bundles` reads the frozen folder `generations/<id>/` on this checkout,
 verifies its `GENERATION.json` hash and identity, optionally runs that folder's three
 test suites, and packs its tree into
@@ -165,6 +166,19 @@ def _git(root, *args):
     return proc.stdout.strip()
 
 
+def _installed_harness_id(root):
+    """Return the ``HARNESS_ID`` declared by the installed harness on this checkout.
+
+    That id is the generation the wheel itself runs. It can differ from the
+    registry default, which is the generation a new install launches.
+    """
+    path = root / "packages" / "hotfix-harness" / "src" / "hotfix_harness" / "__init__.py"
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("HARNESS_ID"):
+            return line.split("=", 1)[1].strip().strip("\"'")
+    raise RuntimeError("HARNESS_ID is missing from %s" % path)
+
+
 def generation_bundles_dir(root):
     """Return the folder the release writes generation bundles into (inside ``hotfix_coder``)."""
     return root / "packages" / "hotfix-coder" / "src" / "hotfix_coder" / "generations"
@@ -195,10 +209,11 @@ def _read_frozen_generation(root, gen_id):
 
 
 def build_generation_bundles(root, version_str, python_bin, run_tests=True):
-    """Test and pack every non-default generation for this release; return one row per bundle.
+    """Test and pack every registered generation that is not this install; return one row per bundle.
 
-    Each non-default registry row is packed from ``generations/<id>/`` on this
-    checkout. Refuses (raises ``RuntimeError``) when that folder is missing, when
+    The installed generation is ``HARNESS_ID`` on this checkout, which can differ
+    from the registry default. Each other registry row is packed from
+    ``generations/<id>/``. Refuses (raises ``RuntimeError``) when that folder is missing, when
     its bytes no longer match ``GENERATION.json``, when the tree declares a
     different ``HARNESS_ID``, when its suites fail, or when its tree holds a
     forbidden personal token. A frozen generation keeps the version it was frozen
@@ -215,10 +230,14 @@ def build_generation_bundles(root, version_str, python_bin, run_tests=True):
         stale.unlink()
 
     release_commit = _git(root, "rev-parse", "HEAD")
+    installed_id = _installed_harness_id(root)
     rows = []
     for entry in registry.get("generations") or []:
         gen_id = entry["id"]
-        if gen_id == registry.get("default"):
+        # The installed tree is the wheel itself. Every other registered
+        # generation, including the product default when it is not this tree,
+        # ships as a bundle packed from its frozen folder.
+        if gen_id == installed_id:
             continue
         doc, folder = _read_frozen_generation(root, gen_id)
         source = doc.get("source") or {}

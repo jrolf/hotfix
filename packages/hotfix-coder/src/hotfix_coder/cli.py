@@ -143,7 +143,7 @@ def exec_launch_build(requested, launch_args):
         if requested:
             sys.stderr.write("hotfix: %s\n" % choice["error"])
             return 2
-        sys.stderr.write("hotfix: %s Starting the default harness.\n" % choice["error"])
+        sys.stderr.write("hotfix: %s Starting the installed harness.\n" % choice["error"])
         return None
     build = choice["build"]
     if build is None:

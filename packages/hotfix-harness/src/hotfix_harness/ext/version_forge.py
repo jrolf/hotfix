@@ -763,7 +763,7 @@ def ensure_forged_harness(version, forge_home=None, source_root=None, refresh=Fa
 
 
 def current_harness_pin(home_dir=None):
-    """Return the canonical ``default_harness`` pin (``hfx-v7a`` when nothing is pinned).
+    """Return the canonical ``default_harness`` pin (``hfx-v7c`` when nothing is pinned).
 
     Read this before ``switch_harness`` or ``save_harness_pin`` overwrites it.
     That value is what a later revert returns to.

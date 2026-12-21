@@ -104,11 +104,11 @@ DEFAULT_CONFIG = {
     "model_thinking": {},
     # Full-screen interface color theme id (see hotfix_harness/conversation/themes.py); switched live with /theme.
     "theme": "slate-paper",
-    # Which Hotfix build the global ``hotfix`` launcher starts: the built-in
-    # ``hfx-v7a`` harness by default, or a build id such as ``hotfix-0.11.1``.
-    # ``latest``, ``default``, ``hotfix``, ``hfx``, and ``hfx-v7a`` all resolve
-    # to the built-in harness. Switched live with /harness.
-    "default_harness": "hfx-v7a",
+    # Which Hotfix build the global ``hotfix`` launcher starts. A new install
+    # runs ``hfx-v7c`` from its generation folder. ``latest``, ``default``,
+    # ``hotfix``, and ``hfx`` resolve to that default. ``hfx-v7a`` still names
+    # the built-in harness. Switched live with /harness.
+    "default_harness": "hfx-v7c",
     "role_models": {},
     "role_reasoning_effort": {
         "strategist": "low",
@@ -433,7 +433,7 @@ def normalize_harness_id(name):
         >>> normalize_harness_id("HFX-V7B")
         'hfx-v7b'
         >>> normalize_harness_id("latest")
-        'hfx-v7a'
+        'hfx-v7c'
         >>> normalize_harness_id("hotfix-0.6.1-exp")
         'hotfix-0.6.1-exp'
         >>> normalize_harness_id("V4c")
