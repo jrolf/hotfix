@@ -9,6 +9,7 @@ from rich.style import Style
 from rich.syntax import Syntax
 from rich.text import Text
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
 from textual.strip import Strip
 from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option
@@ -164,6 +165,7 @@ class ProseBlock(Vertical):
         self._stream = None
         self._mounted = False
         self._finished = False
+        self._settled = False
         self._etch_timer = None
 
     def compose(self):
@@ -213,6 +215,7 @@ class ProseBlock(Vertical):
         is its own widget, built from the same source the model stores.
         """
         self._finished = True
+        self._settled = False
         self.remove_class("streaming")
         self.clear_etch()
         self.call_later(self._show_finished_blocks)
@@ -220,16 +223,47 @@ class ProseBlock(Vertical):
         if callable(split):
             split(getattr(self, "segment_id", ""), self._buffer)
 
+    def is_settled(self):
+        """Return True when the finished blocks are mounted and the reply will not change.
+
+        The transcript window asks before it releases a turn: recording the height of a
+        reply that is still being split would leave its spacer wrong for the session.
+        A block with no split to do is settled as soon as ``finish`` runs.
+        """
+        if not self._finished:
+            return False
+        if len(split_markdown_blocks(self._buffer)) <= 1:
+            return True
+        return bool(self._settled)
+
+    def restore_finished(self, text):
+        """Show ``text`` as an already finished reply, for a turn the window rebuilt.
+
+        A rebuilt turn must not stream and must not etch, and it must not re-split the
+        model: the segments it was built from are the split blocks already. This sets
+        the buffer and the finished flag directly, so ``on_mount`` renders one Markdown
+        widget per block from the joined text, exactly as the live turn did.
+        """
+        self._buffer = str(text or "")
+        self._finished = True
+        self._settled = False
+        self.remove_class("streaming")
+        self.clear_etch()
+        if self._mounted:
+            self.call_later(self._show_finished_blocks)
+
     async def _show_finished_blocks(self):
         """Replace the streaming document with one settled Markdown widget per block."""
         if not self._mounted or not self.is_attached:
             return
         blocks = split_markdown_blocks(self._buffer)
         if len(blocks) <= 1:
+            self._settled = True
             return
         host = self.query_one(".neo-prose-blocks")
         current = self._markdown_blocks()
         if len(current) == len(blocks):
+            self._settled = True
             return
         # Wait out any append still in flight, then give the streaming widget the
         # first block and mount the rest beside it.
@@ -239,6 +273,7 @@ class ProseBlock(Vertical):
         await md.update(blocks[0])
         for block in blocks[1:]:
             await host.mount(NeoMarkdown(block, classes="neo-prose-md"))
+        self._settled = True
 
     def _etch_colors(self):
         """Return ``(background, primary, text)`` from the app, or None (motion off)."""
@@ -322,7 +357,12 @@ class PipeFrame(Vertical):
     def on_mount(self):
         """Attach buffered children, paint the head, and hide the tail until close."""
         self._mounted = True
-        body = self.pipe_body()
+        try:
+            body = self.pipe_body()
+        except NoMatches:
+            # The frame was removed between mount and this message, which the transcript
+            # window does when it releases a turn it had just restored. Nothing to attach.
+            return
         for widget in self._pending:
             body.mount(widget)
         self._pending = []

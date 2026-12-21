@@ -423,6 +423,7 @@ class NeoV7App(App):
         # two sums are the released heights on each side of the band.
         self._band = []
         self._turn_heights = {}
+        self._released_turns = set()
         self._band_above_rows = 0
         self._band_below_rows = 0
         self._window_slice_scheduled = False
@@ -1367,7 +1368,19 @@ class NeoV7App(App):
             return 0
 
     def _built_turns(self):
-        """Return every turn id that still has widgets, in transcript order."""
+        """Return every turn id that still has widgets, in transcript order.
+
+        A far-released turn keeps its id (its segments are still in the model) but has
+        no widgets, so it is not built and must not re-enter the band.
+        """
+        return sorted(
+            tid
+            for tid in self._turn_widgets.keys()
+            if tid not in self._released_turns
+        )
+
+    def _all_turns(self):
+        """Return every turn id the model still has, built or far-released."""
         return sorted(self._turn_widgets.keys())
 
     def _measure_turn(self, tid):
@@ -1407,9 +1420,63 @@ class NeoV7App(App):
                     return True
         return False
 
-    def _record_band_heights(self, band):
-        """Refresh recorded heights for the turns that are currently built."""
+    def _turn_is_settled(self, tid):
+        """Return True when ``tid`` has finished and its reply is fully laid out.
+
+        A turn is only ever released after its footer exists and its prose has split
+        into block widgets. Releasing a turn mid-stream would record the height of a
+        half-written reply, and the spacer standing in for it would then be wrong for
+        the rest of the session, which is the one thing the scrollbar must never do.
+
+        Prose mounts inside the turn's pipe, not beside it, so the check walks the
+        pipe's own children rather than the turn's top-level widget list.
+        """
+        if self._state.get("running") and self._active_turn_id and tid == self._active_turn_id:
+            return False
+        has_footer = False
+        for segment in self._segments:
+            if int(segment.get("turn") or 0) != int(tid):
+                continue
+            if segment.get("kind") == "footer":
+                has_footer = True
+                break
+        if not has_footer:
+            return False
+        for widget in self._turn_widgets.get(tid) or []:
+            bodies = [widget] if isinstance(widget, ProseBlock) else []
+            if isinstance(widget, TurnPipe):
+                bodies.extend(widget.query(ProseBlock))
+            for body in bodies:
+                if not body.is_settled():
+                    return False
+        return True
+
+    def _fill_missing_heights(self, band):
+        """Record heights for settled turns that have none yet.
+
+        A missing height means the turn has never been released, so nothing depends on
+        the value. Existing records are left alone: overwriting them from a layout that
+        is still settling (a block split in flight) is what would leave a spacer wrong.
+        """
         for tid in band:
+            if self._turn_heights.get(tid):
+                continue
+            if not self._turn_is_settled(tid):
+                continue
+            height = self._measure_turn(tid)
+            if height > 0:
+                self._turn_heights[tid] = height
+
+    def _remeasure_turns(self, band):
+        """Overwrite the recorded height of every settled, built turn in ``band``.
+
+        Used after a restore: a restored turn lays out at its real height, which can
+        differ from the height recorded before it was released (a resize, a reflow), and
+        that difference is exactly what the correction pass has to absorb.
+        """
+        for tid in band:
+            if not self._turn_is_settled(tid):
+                continue
             height = self._measure_turn(tid)
             if height > 0:
                 self._turn_heights[tid] = height
@@ -1426,6 +1493,7 @@ class NeoV7App(App):
         """Forget the band: a new session, a rewind, or a restored history starts whole."""
         self._band = []
         self._turn_heights = {}
+        self._released_turns = set()
         self._window_slice_scheduled = False
 
     def schedule_transcript_window(self):
@@ -1453,17 +1521,18 @@ class NeoV7App(App):
         if not self.is_running:
             # A slice can be scheduled just as the app unmounts; the widgets are gone.
             return
-        turns = self._built_turns()
+        turns = self._all_turns()
         if not turns:
             return
+        built = self._built_turns()
         if not self._band:
-            self._band = list(turns)
+            self._band = list(built or turns)
         # Undo and new sessions drop turns; the band must stay contiguous over the
-        # turns that still exist.
-        self._band = [tid for tid in self._band if tid in self._turn_widgets]
+        # turns that still exist and are still built.
+        self._band = [tid for tid in self._band if tid in built]
         if not self._band:
-            self._band = list(turns)
-        self._record_band_heights(self._band)
+            self._band = list(built or turns)
+        self._fill_missing_heights(self._band)
         anchor = self._window_anchor(stage, turns)
         changed = self._cover_viewport(stage, turns)
         changed = self._band_thresholds(stage, turns) or changed
@@ -1539,17 +1608,21 @@ class NeoV7App(App):
                 release_below_height=self._turn_heights.get(self._band[-1], 0),
                 can_restore_above=self._band[0] > turns[0],
                 can_restore_below=self._band[-1] < turns[-1],
-                can_release_above=len(self._band) > 1 and not self._turn_is_protected(self._band[0]),
-                can_release_below=len(self._band) > 1 and not self._turn_is_protected(self._band[-1]),
+                can_release_above=len(self._band) > 1
+                and self._turn_is_settled(self._band[0])
+                and not self._turn_is_protected(self._band[0]),
+                can_release_below=len(self._band) > 1
+                and self._turn_is_settled(self._band[-1])
+                and not self._turn_is_protected(self._band[-1]),
             )
             if action == "restore_above":
                 self._restore_turn(self._band[0] - 1, at_top=True)
             elif action == "restore_below":
                 self._restore_turn(self._band[-1] + 1, at_top=False)
             elif action == "release_above":
-                self._release_turn(self._band[0], at_top=True)
+                self._release_turn(self._band[0], at_top=True, margin=built_above)
             elif action == "release_below":
-                self._release_turn(self._band[-1], at_top=False)
+                self._release_turn(self._band[-1], at_top=False, margin=built_below)
             else:
                 break
             changed = True
@@ -1557,25 +1630,314 @@ class NeoV7App(App):
 
     def _restore_turn(self, tid, at_top):
         """Show a released turn again and put it back at that end of the band."""
-        self._set_turn_built(tid, True)
+        if tid in self._released_turns:
+            self._rebuild_turn(tid, at_top)
+        else:
+            self._set_turn_built(tid, True)
         if at_top:
             self._band.insert(0, tid)
         else:
             self._band.append(tid)
 
-    def _release_turn(self, tid, at_top):
-        """Record a turn's height, then hide it and drop it from that end of the band."""
+    def _release_turn(self, tid, at_top, margin=0):
+        """Record a turn's height, then release it and drop it from that end of the band.
+
+        Two tiers, both driven by the same band. Near the reader a release only hides
+        the widgets, so a restore is a flag flip and nothing can replay the etch. Past
+        the far threshold (four buffers) the widgets are removed and the turn is
+        rebuilt from the model on the way back, which is what keeps memory flat on a
+        conversation with thousands of turns.
+        """
         height = self._turn_heights.get(tid, 0) or self._measure_turn(tid)
         if height <= 0:
             # A zero-height turn cannot be stood in for; hiding it would only cost
             # the reader a row without buying any memory back.
             return
         self._turn_heights[tid] = height
-        self._set_turn_built(tid, False)
+        if margin > self._window_buffer() * 4:
+            self._drop_turn_widgets(tid)
+        else:
+            self._set_turn_built(tid, False)
         if at_top:
             self._band.pop(0)
         else:
             self._band.pop()
+
+    def _drop_turn_widgets(self, tid):
+        """Remove a turn's widgets outright and remember that it needs rebuilding."""
+        for widget in self._turn_widgets.get(tid) or []:
+            if widget.parent is not None:
+                widget.remove()
+        self._turn_widgets[tid] = []
+        self._released_turns.add(tid)
+
+    def _rebuild_turn(self, tid, at_top):
+        """Build a far-released turn from the model and mount it in transcript order.
+
+        The rebuilt widgets are settled: no typing reveal and no etch. Fold state comes
+        from each segment's ``expanded`` flag, so a lane the person had opened comes
+        back open.
+        """
+        stage = self._stage()
+        if stage is None:
+            return
+        built = self._widgets_for_turn(tid)
+        self._turn_widgets[tid] = []
+        self._released_turns.discard(tid)
+        anchor = self._mount_anchor(stage, tid, at_top)
+        for widget in built:
+            # A turn that was released near the reader still has its widgets, and those
+            # were hidden rather than removed. A rebuilt turn always comes back shown.
+            widget.display = True
+            if anchor is not None:
+                stage.mount(widget, before=anchor)
+            else:
+                stage.mount_entry(widget)
+            self._turn_widgets[tid].append(widget)
+
+    def _mount_anchor(self, stage, tid, at_top):
+        """Return the widget a rebuilt turn should mount before, or None to append.
+
+        The stage keeps its children in transcript order with the two band spacers
+        around the band. A turn restored at the top mounts before its next neighbour
+        so it lands above the band; a turn restored at the bottom mounts before the
+        lower spacer so it lands at the tail.
+        """
+        if at_top:
+            later = [other for other in self._band if other > tid]
+            if later:
+                widgets = self._turn_widgets.get(min(later)) or []
+                if widgets:
+                    return widgets[0]
+        if stage.band_below.parent is stage:
+            return stage.band_below
+        return None
+
+    def _widgets_for_turn(self, turn_id):
+        """Build the stage widgets for ``turn_id`` from the model.
+
+        Used by the far tier of the window, where a released turn's widgets are gone
+        and the turn has to come back from ``self._segments``. Rebuilt widgets are
+        settled: no typing reveal and no etch. Fold state comes from each segment's
+        ``expanded`` flag, so a lane or diff the person had opened comes back open.
+
+        The order matches a live turn: a user card first, then one ``TurnPipe`` holding
+        the tools, lanes, cards, and prose, closed with the recorded footer.
+        """
+        tid = int(turn_id or 0)
+        pal = self._settings["palette"]
+        den = self._settings["density"]
+        mot = self._settings["motion"]
+        widgets = []
+        pipe = None
+        groups = {}
+        lanes = {}
+        footer = None
+        chips = None
+        chips_id = None
+        # Split replies are several prose segments that share one ``run``, so only the
+        # first of them builds a block. This remembers the run just built.
+        prose_run_built = None
+
+        def ensure_pipe():
+            """Return this turn's pipe, creating it on first use."""
+            nonlocal pipe
+            if pipe is None:
+                pipe = TurnPipe(turn_id=tid, palette_name=pal)
+                widgets.append(pipe)
+            return pipe
+
+        for segment in self._segments:
+            if int(segment.get("turn") or 0) != tid:
+                continue
+            kind = segment.get("kind")
+            data = segment.get("data") or {}
+            if kind == "user":
+                user = UserMessage(
+                    data.get("text") or "",
+                    turn_id=tid,
+                    stamp=data.get("stamp") or "",
+                    allow_undo=not str(data.get("text") or "").startswith("Selected:"),
+                )
+                user.segment_id = segment["id"]
+                widgets.append(user)
+            elif kind == "thought":
+                block = ThoughtBlock(
+                    role=data.get("role") or "strategist",
+                    hop=int(data.get("hop") or 0),
+                    palette_name=pal,
+                    turn_id=tid,
+                )
+                block.segment_id = segment["id"]
+                block.append_delta(str(data.get("text") or ""))
+                host = lanes.get(data.get("agent_id"))
+                if host is not None:
+                    host.mount_child(block)
+                else:
+                    ensure_pipe().mount_block(block)
+                if segment.get("expanded"):
+                    block._collapsed = False
+            elif kind == "prose":
+                # A split reply is several prose segments sharing one ``run``. Only the
+                # first one builds a block; the rest are that block's Markdown pieces,
+                # which ``restore_finished`` renders from the run text.
+                run = str(data.get("run") or data.get("text") or "")
+                if run and run == prose_run_built:
+                    continue
+                body = ProseBlock(turn_id=tid)
+                body.segment_id = segment["id"]
+                body.restore_finished(run)
+                ensure_pipe().mount_block(body)
+                prose_run_built = run
+            elif kind == "tool":
+                row = ToolRow(
+                    data.get("id") or data.get("name") or "tool",
+                    data.get("name") or "tool",
+                    data.get("detail") or "",
+                    palette_name=pal,
+                    motion=mot,
+                )
+                row.segment_id = segment["id"]
+                row.finish(data.get("summary") or "", ok=bool(data.get("ok", True)))
+                ensure_pipe().mount_block(row)
+            elif kind == "group":
+                group = DelegationGroup(data.get("id"), label=data.get("label") or "", palette_name=pal, turn_id=tid)
+                group.segment_id = segment["id"]
+                groups[data.get("id")] = group
+                ensure_pipe().mount_block(group)
+            elif kind == "lane":
+                lane = LaneCard(
+                    data.get("id"),
+                    data.get("role"),
+                    data.get("label"),
+                    palette_name=pal,
+                    density=den,
+                    motion=mot,
+                    turn_id=tid,
+                )
+                lane.segment_id = segment["id"]
+                lanes[data.get("id")] = lane
+                parent = lanes.get(data.get("parent"))
+                group = groups.get(data.get("group"))
+                if parent is not None:
+                    parent.mount_child(lane)
+                elif group is not None:
+                    group.add_lane(lane)
+                else:
+                    ensure_pipe().mount_block(lane)
+                for step in data.get("steps") or []:
+                    lane.add_step(step)
+            elif kind == "lane_text":
+                lane = lanes.get(data.get("agent_id"))
+                if lane is not None:
+                    lane.append_text(data.get("text") or "")
+            elif kind == "code":
+                card = CodeBlockCard(data.get("lang") or "text", data.get("text") or "", turn_id=tid)
+                card.segment_id = segment["id"]
+                ensure_pipe().mount_block(card)
+            elif kind == "diff":
+                card = DiffCard(
+                    data.get("path"),
+                    data.get("added") or 0,
+                    data.get("removed") or 0,
+                    list(data.get("lines") or []),
+                    palette_name=pal,
+                    turn_id=tid,
+                )
+                card.segment_id = segment["id"]
+                if segment.get("expanded"):
+                    card._expanded = True
+                ensure_pipe().mount_block(card)
+            elif kind == "notice":
+                notice = NoticeLine(data.get("text") or "")
+                notice.segment_id = segment["id"]
+                ensure_pipe().mount_block(notice)
+            elif kind == "artifact":
+                card = ArtifactCard(data.get("title"), data.get("content"), turn_id=tid)
+                card.segment_id = segment["id"]
+                ensure_pipe().mount_block(card)
+            elif kind == "plan":
+                card = PlanCard(data.get("path"), data.get("markdown"), palette_name=pal, turn_id=tid)
+                card.segment_id = segment["id"]
+                ensure_pipe().mount_block(card)
+            elif kind == "steer":
+                card = SteerCard(data.get("text") or "", turn_id=tid)
+                card.segment_id = segment["id"]
+                ensure_pipe().mount_block(card)
+            elif kind == "question":
+                options = data.get("choices") or data.get("options") or []
+                card = QuestionCard(
+                    data.get("prompt"),
+                    options,
+                    lambda ans, rid=data.get("request_id"): self._on_question_answered(ans, rid),
+                    turn_id=tid,
+                    answer_with_id=(data.get("kind") == "plan_approval"),
+                )
+                card.segment_id = segment["id"]
+                ensure_pipe().mount_block(card)
+            elif kind == "mode_switch":
+                choices = data.get("choices") or []
+                switch_label = t("Switch")
+                stay_label = t("Stay")
+                if len(choices) >= 2:
+                    switch_label = str(choices[0].get("label") or switch_label)
+                    stay_label = str(choices[1].get("label") or stay_label)
+                card = ModeSwitchCard(
+                    data.get("prompt"),
+                    switch_label,
+                    stay_label,
+                    lambda ans, rid=data.get("request_id"): self._on_question_answered(ans, rid),
+                    turn_id=tid,
+                )
+                card.segment_id = segment["id"]
+                ensure_pipe().mount_block(card)
+            elif kind == "footer":
+                footer = data
+            elif kind == "next_steps":
+                chips = data.get("steps") or []
+                chips_id = segment["id"]
+        if pipe is not None:
+            for lane in lanes.values():
+                if not lane.closed and (lane.summary or footer is not None):
+                    recorded = None
+                    for segment in self._segments:
+                        if segment.get("kind") == "lane" and (segment.get("data") or {}).get("id") == lane.lane_id:
+                            recorded = segment
+                            break
+                    data = (recorded or {}).get("data") or {}
+                    lane.finish_lane(
+                        summary=data.get("summary") or "done",
+                        duration=data.get("duration"),
+                        actions=data.get("actions"),
+                        ok=bool(data.get("ok", True)),
+                    )
+                    if recorded is not None and recorded.get("expanded"):
+                        lane.set_folded(False)
+            for group in groups.values():
+                group.finish_group()
+            if isinstance(footer, dict):
+                tail = TurnFooter(
+                    status=footer.get("status") or "Done",
+                    duration=int(footer.get("duration") or 0),
+                    turn_cost=float(footer.get("turn_cost") or 0.0),
+                    session_cost=float(footer.get("session_cost") or 0.0),
+                    trace_id=footer.get("trace_id") or "",
+                    ok=bool(footer.get("ok", True)),
+                    palette_name=pal,
+                    turn_id=tid,
+                    allow_fork=self._engine is not None and hasattr(self._engine, "fork"),
+                    turn_cost_known=bool(footer.get("turn_cost_known", True)),
+                    session_cost_known=bool(footer.get("session_cost_known", True)),
+                )
+                pipe.close_turn(footer.get("status") or "Done", ok=bool(footer.get("ok", True)), footer=tail)
+            else:
+                pipe.close_turn("Done", ok=True)
+        if chips:
+            row = NextStepChips(chips, self._pick_next_step, turn_id=tid)
+            if chips_id:
+                row.segment_id = chips_id
+            widgets.append(row)
+        return widgets
 
     def _settle_window(self, stage, anchor):
         """Measure the band after a slice, restate the spacers, and keep the reader's row.
@@ -1585,13 +1947,13 @@ class NeoV7App(App):
         spacers are restated from the measured heights, and the scroll position is
         moved by exactly the difference so the row under the reader does not jump.
         """
-        turns = self._built_turns()
+        turns = self._all_turns()
         if not turns:
             return
         self._band = [tid for tid in self._band if tid in self._turn_widgets]
         if not self._band:
-            self._band = list(turns)
-        self._record_band_heights(self._band)
+            self._band = list(self._built_turns() or turns)
+        self._remeasure_turns(self._band)
         above, below = self._band_sums(turns, self._band)
         stage.set_band_rows(above, below)
         if anchor is None:
@@ -2824,7 +3186,11 @@ class NeoV7App(App):
                         "status": ev.get("status") or "Done",
                         "duration": ev.get("duration"),
                         "turn_cost": turn_cost,
+                        "session_cost": self._state["cost_total"],
+                        "trace_id": ev.get("trace_id") or "",
                         "ok": bool(ev.get("ok", True)),
+                        "turn_cost_known": bool(ev.get("turn_cost_known", True)),
+                        "session_cost_known": bool(ev.get("session_cost_known", self._state.get("session_cost_known", True))),
                     },
                     turn=tid,
                 ),

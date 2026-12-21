@@ -13,7 +13,7 @@
 - **Transcript model (`neo_v7/model.py`)**: every mounted transcript event is also a segment dict. Copy Msg, Undo, Fork, and quoting read that list. Live Copy Chat still uses the engine transcript.
 - **Replies and thoughts split by Markdown block (`neo_v7`)**: a finished reply and an expanded thought render as one Markdown widget per block. Streaming still uses one document so the etch can append in place.
 - **Service registry (`skills/capabilities/services.json`)**: 21 services, each with a secret name, key shape, key page, and verify call. Interactive sessions pass `skill_dirs` and `credential_slots` to the harness.
-- **Transcript window (`neo_v7/window.py`)**: a long conversation keeps one contiguous band of turns built around the reader and stands in for the rest with two spacers, so the scrollbar still covers the whole chat. `transcript_window` turns it off; `transcript_buffer_lines` starts at 2,000.
+- **Transcript window (`neo_v7/window.py`)**: a long conversation keeps one contiguous band of turns built around the reader and stands in for the rest with two spacers, so the scrollbar still covers the whole chat. Past four buffers a release removes the widgets and a restore rebuilds them from the model, so memory stays flat over thousands of turns. `transcript_window` turns it off; `transcript_buffer_lines` starts at 2,000.
 
 ### Changed
 

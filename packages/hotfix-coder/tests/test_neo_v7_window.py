@@ -60,18 +60,23 @@ def _built_rows(stage):
     return total
 
 
-def _virtual_height(app, window):
+def _virtual_height(app_window, window):
     """Return the stage's scrollbar height for the same session with the window on or off."""
 
     async def run():
-        app_window = _app(window=window)
-        async with app_window.run_test(size=(120, 40)) as pilot:
+        app = _app(window=window)
+        async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause(0.1)
-            build_synthetic_session(app_window, TURNS)
+            build_synthetic_session(app, TURNS)
             await pilot.pause(0.2)
-            stage = app_window.query_one("#neo-stage", TranscriptScroll)
+            stage = app.query_one("#neo-stage", TranscriptScroll)
             if window:
-                await _settle(pilot, app_window)
+                await _settle(pilot, app)
+            else:
+                # Settle the finished-block splits the same way, so both cases measure
+                # the same rendering and only the window differs.
+                for _ in range(8):
+                    await pilot.pause(0.05)
             return stage.virtual_size.height
 
     return asyncio.run(run())
@@ -165,9 +170,11 @@ def test_jump_to_top_shows_the_first_turn():
             await pilot.pause(0.2)
             stage = app.query_one("#neo-stage", TranscriptScroll)
             await _settle(pilot, app)
+            # A real Home press also releases follow, so the window does not drag the
+            # reader back to the tail while it restores turns.
+            stage._set_follow(False)
             stage.scroll_home(animate=False)
-            await pilot.pause(0)
-            await pilot.pause(0)
+            await pilot.pause(0.05)
             app.sync_transcript_window()
             await pilot.pause(0.05)
             app.sync_transcript_window()
@@ -297,3 +304,87 @@ def test_idle_queries_stay_at_zero_with_the_window_on():
             assert counter["queries"] == 0
 
     asyncio.run(run())
+
+
+def _widget_lines(widget):
+    """Return every rendered line of ``widget`` and its children, in draw order."""
+    lines = []
+    for y in range(max(widget.size.height, 0)):
+        lines.append(widget.render_line(y).text)
+    for child in widget.children:
+        lines.extend(_widget_lines(child))
+    return lines
+
+
+def _turn_lines(stage, tid):
+    """Return the rendered lines of every widget belonging to ``tid``, in order."""
+    lines = []
+    for widget in stage.band_turns():
+        if getattr(widget, "turn_id", None) != tid:
+            continue
+        lines.extend(_widget_lines(widget))
+    return lines
+
+
+def test_far_release_and_restore_are_identical():
+    """A turn released far from the reader comes back with the same rendered text.
+
+    This is the WP-15B fidelity gate. The far tier removes a turn's widgets and
+    rebuilds them from the model, so the only acceptable outcome is that the stage
+    draws exactly what it drew before, and Copy Msg returns the same text.
+    """
+    from hotfix_coder.neo_v7.model import reply_text_for_turn
+
+    async def run():
+        app = _app()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.1)
+            build_synthetic_session(app, TURNS)
+            await pilot.pause(0.2)
+            stage = app.query_one("#neo-stage", TranscriptScroll)
+            await _settle(pilot, app)
+            # Hold the band still while the far tier is exercised by hand, so the policy
+            # cannot release the rebuilt turn again before it has laid out.
+            app._window_enabled = lambda: False
+            target = app._band[0]
+            before_lines = _turn_lines(stage, target)
+            before_copy = reply_text_for_turn(app._segments, target)
+            app._turn_heights[target] = app._measure_turn(target)
+            app._drop_turn_widgets(target)
+            await pilot.pause(0.05)
+            app._rebuild_turn(target, at_top=True)
+            await pilot.pause(0.2)
+            after_lines = _turn_lines(stage, target)
+            after_copy = reply_text_for_turn(app._segments, target)
+            assert after_copy == before_copy
+            assert after_lines == before_lines
+
+    asyncio.run(run())
+
+
+def test_far_tier_removes_widgets_and_near_tier_only_hides():
+    """Past four buffers a release frees the widgets; nearer than that it only hides."""
+
+    async def run():
+        app = _app()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.1)
+            build_synthetic_session(app, TURNS)
+            await pilot.pause(0.2)
+            stage = app.query_one("#neo-stage", TranscriptScroll)
+            await _settle(pilot, app)
+            near = app._band[0]
+            app._turn_heights[near] = app._measure_turn(near)
+            app._release_turn(near, at_top=True, margin=BUFFER)
+            assert app._turn_widgets[near], "near release keeps the widgets"
+            assert not any(widget.display for widget in app._turn_widgets[near])
+            assert near not in app._released_turns
+
+            far = app._band[0]
+            app._turn_heights[far] = app._measure_turn(far)
+            app._release_turn(far, at_top=True, margin=BUFFER * 5)
+            assert app._turn_widgets[far] == [], "far release removes the widgets"
+            assert far in app._released_turns
+
+    asyncio.run(run())
+
