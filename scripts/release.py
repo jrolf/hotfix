@@ -217,7 +217,7 @@ def build_generation_bundles(root, version_str, python_bin, run_tests=False):
     different ``HARNESS_ID``, or when its tree holds a forbidden personal token.
     A frozen generation keeps the version it was frozen with, so the release
     version is not required to match. The live tree's suites are the release
-    tests. A frozen folder's own suites stay with that snapshot: they cannot be
+    tests. A frozen folder's own suites stay with that folder: they cannot be
     edited later, and some of them still pin the package version or the timeout
     the generation shipped with. ``run_tests`` can still run those suites on a
     temporary copy when a caller asks. Old bundles are removed first so a
@@ -459,8 +459,8 @@ def main(argv=None):
             sys.stderr.write("Refusing to publish without generation bundles (--skip-generations).\n")
             return 1
     elif not args.reserve_pypi:
-        # Live-tree suites already ran above. Frozen folders are hash-verified
-        # snapshots, so packing them does not re-run tests that cannot be edited.
+        # Live-tree suites already ran above. Frozen folders are hash-verified,
+        # so packing them does not re-run tests that cannot be edited.
         bundles = build_generation_bundles(root, active_version, python_bin, run_tests=False)
 
     default_subdir = "reservation-0.0.1a0" if args.reserve_pypi else ("release-%s" % active_version)
