@@ -434,7 +434,12 @@ class HarnessSwitchTests(unittest.TestCase):
         ]
         engine = _SwitchEngine([], "hosted", harness={"id": "hfx-v8d", "label": "HFX-V8D"})
         shown = []
-        stub = SimpleNamespace(_engine=engine, _settings={"motion": "off"}, push_screen=shown.append)
+        stub = SimpleNamespace(
+            _engine=engine,
+            _settings={"motion": "off"},
+            _focus_composer=mock.Mock(),
+            push_screen=lambda screen, on_close: shown.append(on_close),
+        )
 
         with mock.patch.object(config, "list_tfc_harnesses", return_value=rows), \
                 mock.patch.object(generations, "current_pin", return_value="hfx-v8d"), \
@@ -443,6 +448,9 @@ class HarnessSwitchTests(unittest.TestCase):
 
         self.assertEqual("hfx-v8d", modal.call_args[1]["active_id"])
         self.assertEqual(1, len(shown))
+        # However the picker closes, the next keystroke belongs to the composer.
+        shown[0](None)
+        stub._focus_composer.assert_called_once_with()
 
 
 if __name__ == "__main__":

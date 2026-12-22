@@ -4271,6 +4271,11 @@ class NeoV7App(App):
         def _on_pick(row):
             self._pick_harness(row["id"])
 
+        def _on_close(_result):
+            # The picker was opened from the badge, which would otherwise keep
+            # focus: typing would go nowhere and Enter would reopen the picker.
+            self._focus_composer()
+
         self.push_screen(
             TablePickerModal(
                 t("Select Harness"),
@@ -4280,7 +4285,8 @@ class NeoV7App(App):
                 on_select=_on_pick,
                 motion=self._settings["motion"],
                 cursor_id=pinned if pinned in set(row["id"] for row in rows) else None,
-            )
+            ),
+            _on_close,
         )
 
     def _pick_harness(self, name):
