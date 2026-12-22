@@ -1365,35 +1365,54 @@ def format_plain_failure(failure):
     return "\n".join(lines)
 
 
-def format_cli_readiness_help(readiness, local_options=None):
-    """Format actionable non-interactive CLI instructions when ``hotfix -p`` lacks a model connection."""
+def format_cli_readiness_help(readiness, local_options=None, found_routes=None):
+    """Format actionable non-interactive CLI instructions when ``hotfix -p`` lacks a model connection.
+
+    When ``found_routes`` is non-empty, the first step names a command that can run
+    right now. The numbered wizard and the secrets step follow. The older live-local
+    pointer is skipped in that case, because the found route already covers it.
+    """
     locals_list = local_options if local_options is not None else []
     live_locals = [row for row in locals_list if row.get("ready")]
+    found = list(found_routes or [])
 
     lines = [
         "Hotfix is not connected to a ready AI model yet.",
         "  %s" % readiness.get("headline", ""),
         "",
         "How to connect:",
-        "  1. Interactive setup wizard (OpenRouter or Local Model):",
-        "       hotfix setup",
     ]
+    step = 1
+    if found:
+        top = found[0]
+        lines.extend([
+            "  %d. Already set up on this machine (%s):" % (step, top.get("detail") or ""),
+            "       hotfix --provider %s --model %s -p \"your prompt\"" % (top["provider"], top["model"]),
+        ])
+        step += 1
+    lines.extend([
+        "  %d. Interactive setup wizard (any cloud provider or a local model server):" % step,
+        "       hotfix setup",
+    ])
+    step += 1
     slot = readiness.get("secret_slot") or "OPENROUTER_API_KEY"
     lines.extend([
-        "  2. Save %s directly (stored in %s, mode 0600):" % (slot, secrets_file_path()),
+        "  %d. Save %s directly (stored in %s, mode 0600):" % (step, slot, secrets_file_path()),
         "       hotfix secrets set %s" % slot,
     ])
-    if live_locals:
-        top = live_locals[0]
-        lines.extend([
-            "  3. Live local server detected at %s (%s):" % (top["base_url"], top["name"]),
-            "       hotfix --provider %s --model %s -p \"your prompt\"" % (top["provider"], top["default_model"]),
-        ])
-    else:
-        lines.extend([
-            "  3. Or point at a running OpenAI-compatible local server:",
-            "       hotfix --provider ai-server-01 --model default -p \"your prompt\"",
-        ])
+    if not found:
+        step += 1
+        if live_locals:
+            top = live_locals[0]
+            lines.extend([
+                "  %d. Live local server detected at %s (%s):" % (step, top["base_url"], top["name"]),
+                "       hotfix --provider %s --model %s -p \"your prompt\"" % (top["provider"], top["default_model"]),
+            ])
+        else:
+            lines.extend([
+                "  %d. Or point at a running OpenAI-compatible local server:" % step,
+                "       hotfix --provider ai-server-01 --model default -p \"your prompt\"",
+            ])
     return "\n".join(lines)
 
 

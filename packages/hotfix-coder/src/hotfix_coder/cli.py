@@ -12,6 +12,7 @@ from hotfix_coder.engine_client import open_engine
 from hotfix_coder.onboarding import (
     check_model_readiness,
     classify_turn_failure,
+    discover_ready_routes,
     format_cli_readiness_help,
     format_plain_failure,
     list_local_provider_options,
@@ -515,6 +516,7 @@ def main(argv=None):
         readiness = check_model_readiness(engine, probe_local=True)
         if not readiness.get("ready", True):
             local_opts = list_local_provider_options(config=config, probe=True, cwd=cwd)
+            found = discover_ready_routes(config=config, cwd=cwd, local_options=local_opts)
             if args.mode == "json":
                 payload = {
                     "type": "turn_result",
@@ -525,7 +527,7 @@ def main(argv=None):
                 sys.stdout.write(json.dumps(payload, sort_keys=True) + "\n")
                 sys.stdout.flush()
             else:
-                sys.stderr.write(format_cli_readiness_help(readiness, local_opts) + "\n")
+                sys.stderr.write(format_cli_readiness_help(readiness, local_opts, found_routes=found) + "\n")
             return 1
 
         out = engine.run_turn_sync(prompt_text)

@@ -446,6 +446,102 @@ class OnboardingCoreTests(unittest.TestCase):
             self.assertFalse(res_bad["configured"])
             self.assertEqual(get_secret("OPENAI_API_KEY", home_dir=self._home.name, check_keychain=False), "")
 
+    def _found_anthropic_row(self):
+        """A hand-written discovery row. Tests patch discovery so no host port is probed."""
+        return {
+            "kind": "cloud",
+            "provider": "anthropic",
+            "provider_name": "Anthropic",
+            "model": "claude-sonnet-5-5",
+            "base_url": "https://api.anthropic.com",
+            "secret_slot": "ANTHROPIC_API_KEY",
+            "source": "environment",
+            "detail": "ANTHROPIC_API_KEY found in environment",
+        }
+
+    def test_cli_setup_wizard_offers_a_found_route_first_and_copies_no_key(self):
+        """Enter accepts the lettered found route, certifies it, and copies no key into secrets.json."""
+        cfg = load_config(cwd=self._cwd.name)
+        engine = _DummyEngine(cfg, self._cwd.name)
+        row = self._found_anthropic_row()
+        recorded = mock.Mock(return_value={
+            "ok": True,
+            "levels": ["medium"],
+            "provider": row["provider"],
+            "model": row["model"],
+        })
+        out = io.StringIO()
+        with mock.patch("hotfix_coder.onboarding.list_local_provider_options", return_value=[]), mock.patch(
+            "hotfix_coder.onboarding.discover_ready_routes",
+            return_value=[row],
+        ), mock.patch("hotfix_coder.onboarding.connect_provider", recorded):
+            result = onboarding.run_cli_setup_wizard(
+                engine=engine,
+                home_dir=self._home.name,
+                input_fn=lambda prompt="": "",
+                out=out,
+            )
+        self.assertTrue(result["configured"])
+        self.assertEqual(result["provider"], row["provider"])
+        self.assertEqual(result["model"], row["model"])
+        text = out.getvalue()
+        self.assertIn("Already set up on this machine", text)
+        self.assertIn("[a]", text)
+        self.assertEqual(recorded.call_args.kwargs.get("api_key", ""), "")
+        self.assertEqual(engine.saved_models[-1], (row["provider"], row["model"]))
+        self.assertEqual(
+            get_secret("ANTHROPIC_API_KEY", home_dir=self._home.name, check_keychain=False, env={}),
+            "",
+        )
+
+    def test_cli_setup_numbers_stay_stable_when_routes_are_found(self):
+        """Choosing 5 still cancels, even when a found route is offered as [a]."""
+        cfg = load_config(cwd=self._cwd.name)
+        engine = _DummyEngine(cfg, self._cwd.name)
+        row = self._found_anthropic_row()
+        recorded = mock.Mock()
+        with mock.patch("hotfix_coder.onboarding.list_local_provider_options", return_value=[]), mock.patch(
+            "hotfix_coder.onboarding.discover_ready_routes",
+            return_value=[row],
+        ), mock.patch("hotfix_coder.onboarding.connect_provider", recorded):
+            result = onboarding.run_cli_setup_wizard(
+                engine=engine,
+                home_dir=self._home.name,
+                input_fn=lambda prompt="": "5",
+                out=io.StringIO(),
+            )
+        self.assertFalse(result["configured"])
+        recorded.assert_not_called()
+
+    def test_headless_hint_and_doctor_name_a_found_route(self):
+        """The headless hint and doctor name a found route before asking for a new key."""
+        row = self._found_anthropic_row()
+        found_help = onboarding.format_cli_readiness_help(
+            {"headline": "x", "secret_slot": "OPENROUTER_API_KEY"},
+            found_routes=[row],
+        )
+        self.assertIn("hotfix --provider anthropic --model", found_help)
+        self.assertLess(found_help.index("hotfix --provider anthropic --model"), found_help.index("hotfix setup"))
+        plain_help = onboarding.format_cli_readiness_help(
+            {"headline": "x", "secret_slot": "OPENROUTER_API_KEY"},
+        )
+        self.assertIn("hotfix setup", plain_help)
+        self.assertIn("hotfix secrets set OPENROUTER_API_KEY", plain_help)
+
+        doc_out = io.StringIO()
+        with mock.patch("hotfix_coder.onboarding.list_local_provider_options", return_value=[]), mock.patch(
+            "hotfix_coder.onboarding.discover_ready_routes",
+            return_value=[row],
+        ):
+            rc = onboarding.run_cli_doctor(
+                config={"default_provider": "openrouter", "default_model": "deepseek/deepseek-v4.1-flash-1017"},
+                home_dir=self._home.name,
+                out=doc_out,
+                current_version="0.13.0",
+            )
+        self.assertEqual(rc, 1)
+        self.assertIn("[INFO] Ready to connect: anthropic/", doc_out.getvalue())
+
     def test_clipboard_detection_smart_default_and_update_doctor(self):
         self.assertEqual(
             onboarding.detect_clipboard_openrouter_key(read_fn=lambda: "sk-or-v1-abc123456789"),
