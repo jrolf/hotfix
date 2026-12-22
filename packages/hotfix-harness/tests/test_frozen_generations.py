@@ -129,6 +129,50 @@ class CommittedGenerationInventoryTests(unittest.TestCase):
             with self.subTest(generation=doc["id"]):
                 self.assertEqual(compute_source_tree_hash(os.path.join(folder, "tfc")), doc["source_hash"])
 
+    def test_every_shipped_non_installed_generation_has_a_frozen_folder(self):
+        """A registry row that a release packs must resolve to generations/<id>/.
+
+        The installed ``HARNESS_ID`` is the wheel itself and needs no frozen
+        folder. Every other registered id ships as a bundle, including V7A
+        while V7C is the installed harness.
+        """
+        registry_path = os.path.join(
+            REPO_ROOT,
+            "packages",
+            "hotfix-harness",
+            "src",
+            "hotfix_harness",
+            "data",
+            "generations.json",
+        )
+        init_path = os.path.join(
+            REPO_ROOT,
+            "packages",
+            "hotfix-harness",
+            "src",
+            "hotfix_harness",
+            "__init__.py",
+        )
+        if not os.path.isfile(registry_path) or not os.path.isfile(init_path):
+            self.skipTest("no generations.json beside packages/")
+        with open(registry_path, "r", encoding="utf-8") as handle:
+            registry = json.load(handle)
+        installed_id = ""
+        with open(init_path, "r", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("HARNESS_ID"):
+                    installed_id = line.split("=", 1)[1].strip().strip("\"'")
+                    break
+        self.assertTrue(installed_id, "HARNESS_ID is missing from the live harness")
+        for entry in registry.get("generations") or []:
+            gen_id = entry.get("id")
+            if not gen_id or gen_id == installed_id:
+                continue
+            folder = os.path.join(REPO_ROOT, "generations", gen_id)
+            with self.subTest(generation=gen_id):
+                self.assertTrue(os.path.isdir(folder), folder)
+                read_generation_folder(folder)
+
     def test_no_generation_carries_a_private_path(self):
         for folder in self._folders():
             for dirpath, _dirs, files in os.walk(folder):

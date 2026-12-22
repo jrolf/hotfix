@@ -75,8 +75,13 @@ def repo_root():
 
 
 def _copy_workspace_to_staging(src_root, dst_root):
-    """Copy workspace packages and metadata to a clean staging directory."""
-    ignore_fn = shutil.ignore_patterns(
+    """Copy workspace packages and metadata to a clean staging directory.
+
+    The repo-root ``generations/`` tree is frozen history. Wheel staging does
+    not need those folders: the coder wheel only ships the already-packed
+    ``.tar.gz`` bundles under ``packages/hotfix-coder/src/hotfix_coder/generations/``.
+    """
+    ignored_names = shutil.ignore_patterns(
         ".git",
         ".venv",
         "dist",
@@ -89,6 +94,14 @@ def _copy_workspace_to_staging(src_root, dst_root):
         ".DS_Store",
         ".hotfix",
     )
+    src_root = Path(src_root)
+
+    def ignore_fn(directory, names):
+        skipped = set(ignored_names(directory, names))
+        if Path(directory).resolve() == src_root.resolve() and "generations" in names:
+            skipped.add("generations")
+        return skipped
+
     shutil.copytree(src_root, dst_root, ignore=ignore_fn, dirs_exist_ok=True)
     license_src = src_root / "LICENSE"
     if license_src.is_file():
@@ -162,6 +175,7 @@ def _run_uv_build(staged_root, out_dir):
             cwd=str(staged_root),
             capture_output=True,
             text=True,
+            timeout=120,
         )
         if completed.returncode != 0:
             # Fallback to building directly inside package folder if workspace flags vary by uv version.
@@ -178,6 +192,7 @@ def _run_uv_build(staged_root, out_dir):
                 cwd=str(pkg_dir),
                 capture_output=True,
                 text=True,
+                timeout=120,
             )
             if completed.returncode != 0:
                 raise RuntimeError(
@@ -257,6 +272,7 @@ def _smoke_verify_wheels_with_base_env(wheels, base_python):
             check=True,
             capture_output=True,
             text=True,
+            timeout=120,
         )
         # Expose base_python's site-packages via a .pth file, then install our 3 wheels on top
         # with --no-deps so we verify the exact built wheel contents and entry points offline.
@@ -312,7 +328,7 @@ def _smoke_verify_wheels_with_base_env(wheels, base_python):
             str(venv_python),
             "--no-deps",
         ] + [str(w) for w in wheels]
-        subprocess.run(install_cmd, check=True, capture_output=True, text=True)
+        subprocess.run(install_cmd, check=True, capture_output=True, text=True, timeout=120)
 
         checks = [
             [str(venv_dir / "bin" / "hotfix-harness"), "--self-check", "--bare"],
@@ -428,7 +444,7 @@ def main(argv=None):
             return 2
         uv_bin = shutil.which("uv")
         pub_cmd = [uv_bin, "publish"] + [str(p) for p in built_files]
-        subprocess.run(pub_cmd, check=True)
+        subprocess.run(pub_cmd, check=True, timeout=180)
     return 0
 
 
