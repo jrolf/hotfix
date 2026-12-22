@@ -172,11 +172,26 @@ def _picker_route_label(item):
     return label
 
 
+def _thinking_cell(item):
+    """Return the Thinking column text for one catalog or picker row.
+
+    Certified levels are joined by spaces. A certified model with no level is
+    ``NA``. Anything else is ``not certified``.
+    """
+    if not item.get("certified"):
+        return t("not certified")
+    levels = list(item.get("thinking_levels") or [])
+    if not levels:
+        return "NA"
+    return " ".join(str(level) for level in levels)
+
+
 def _model_picker_row(item, live=False):
     """Turn one catalog row into a model picker row (``None`` without an id).
 
-    Cells: display name, route, wire id, ``$in / $out`` per million tokens, and context
-    window. ``live`` marks a model a running local server reported (not in the catalog).
+    Cells: display name, route, wire id, ``$in / $out`` per million tokens,
+    context window, and certified thinking levels. ``live`` marks a model a
+    running local server reported (not in the catalog).
     """
     model_id = str(item.get("id") or "")
     if not model_id:
@@ -193,15 +208,19 @@ def _model_picker_row(item, live=False):
     route = _picker_route_label(item)
     if live:
         route = "%s (%s)" % (route, t("live"))
+    thinking = _thinking_cell(item)
     return {
         "id": _model_row_id(provider, model_id),
         "provider": provider,
         "model": model_id,
-        "cells": [name, route, model_id, price, context_label],
+        "cells": [name, route, model_id, price, context_label, thinking],
         "name": name,
         "price_in": ("$%.2f" % float(cost["input"])) if cost.get("input") is not None else "",
         "price_out": ("$%.2f" % float(cost["output"])) if cost.get("output") is not None else "",
         "context": context_label if context else "",
+        "thinking": thinking,
+        "certified": bool(item.get("certified")),
+        "thinking_levels": list(item.get("thinking_levels") or []),
         "shortName": str(item.get("shortName") or item.get("provider_name") or provider),
     }
 
@@ -375,6 +394,8 @@ class NeoV7App(App):
         # never walks the tree.
         self._animated = set()
         self._anim_timer = None
+        # Routes already asked to certify in this session, so launch does not loop.
+        self._certify_attempted = set()
         self._stage_widget = None
         self._header_name_btn = None
         self._header_clock = None
@@ -476,6 +497,8 @@ class NeoV7App(App):
             self._state["thinking_levels"] = list(current.get("thinking_levels") or [])
         if "thinking_reason" in current:
             self._state["thinking_reason"] = str(current.get("thinking_reason") or "")
+        if "certified" in current:
+            self._state["certified"] = bool(current.get("certified"))
 
     def _initial_state(self):
         """Build initial state dict from ``self._engine`` when present."""
@@ -635,6 +658,7 @@ class NeoV7App(App):
         # From here the screen is usable, so later errors are contained, not fatal.
         self._ui_ready = True
 
+        opening_onboarding = False
         if self._start_scenario:
             self._run_starter(self._start_scenario)
         elif not self._skip_onboarding:
@@ -649,6 +673,7 @@ class NeoV7App(App):
                     start_step = "language"
                 else:
                     start_step = "route"
+                opening_onboarding = True
                 self.push_screen(
                     OnboardingScreen(
                         self._settings,
@@ -660,6 +685,8 @@ class NeoV7App(App):
                     ),
                     self._on_onboarding_done,
                 )
+        if not opening_onboarding:
+            self._certify_active_model_if_needed()
 
     def on_unmount(self):
         """Detach engine listener cleanly."""
@@ -762,7 +789,9 @@ class NeoV7App(App):
             if isinstance(added, dict) and "switched" in result:
                 route = (added.get("provider"), added.get("model"))
                 self.call_after_refresh(lambda: self.open_model_modal(cursor_route=route))
+                self._certify_active_model_if_needed()
                 return
+        self._certify_active_model_if_needed()
         self.query_one("#neo-composer", NeoComposer).focus()
 
     def _set_palette(self, name, persist=True, apply=True):
@@ -3396,6 +3425,7 @@ class NeoV7App(App):
                     line = NoticeLine(text)
                     self._bind_segment(line, self._record_segment("notice", {"text": text}, turn=0))
                     self._mount_to_stage(line)
+                self._certify_active_model_if_needed()
         elif kind == "theme_changed":
             # The sender already saved its choice; only follow it here.
             self._set_palette(ev.get("theme"), persist=False)
@@ -3686,7 +3716,10 @@ class NeoV7App(App):
                     "id": provider_id,
                     "shortName": short_names.get(provider_id) or row.get("shortName") or provider_id,
                     "is_local": bool(item.get("is_local")),
+                    "certified": False,
                 }
+            if item.get("certified"):
+                meta[provider_id]["certified"] = True
         current = (str(self._state.get("provider") or "openrouter"), str(self._state.get("model") or ""))
         if current[1] and current[0] not in models:
             models[current[0]] = []
@@ -3714,6 +3747,9 @@ class NeoV7App(App):
         rest = [meta[pid] for pid in meta if pid not in seen]
         rest.sort(key=lambda item: (0 if item.get("is_local") else 1, str(item.get("shortName") or "")))
         providers.extend(rest)
+        for item in providers:
+            if not item.get("certified"):
+                item["shortName"] = "%s  %s" % (item.get("shortName") or item.get("id"), t("not certified"))
         return providers, models
 
     def open_model_modal(self, cursor_route=None):
@@ -3721,10 +3757,12 @@ class NeoV7App(App):
 
         Left: connected providers by short name, then local servers and custom
         providers, then Refresh and Add provider. Right: that provider's models
-        with Model, ID, price in and out, and Context. The filter is focused on
-        open. A typed id that matches nothing offers ``Use: <provider>, <id>``
-        and runs ``probe_model`` before anything is saved. Local servers are
-        probed on a worker thread so opening never waits on the network.
+        with Model, ID, price in and out, Context, and Thinking. The filter is
+        focused on open. A typed id that matches nothing offers
+        ``Use: <provider>, <id>`` and certifies that model before switching.
+        An uncertified row is certified first and switches only on success.
+        Local servers are probed on a worker thread so opening never waits
+        on the network.
 
         ``cursor_route`` (``(provider, model)``) starts on that row instead; the
         add flow uses it so the picker reopens on the model that was just added.
@@ -3740,6 +3778,9 @@ class NeoV7App(App):
 
         def _on_pick(row):
             route = (row["provider"], row["model"])
+            if not row.get("certified"):
+                self._probe_picker_model(row["provider"], row["model"], picker)
+                return
             if route == current:
                 return
             self._set_model(row["provider"], row["model"])
@@ -3752,6 +3793,8 @@ class NeoV7App(App):
             on_add=self.open_add_connection,
             on_refresh=self._refresh_picker_provider,
             on_probe=self._probe_picker_model,
+            on_certify=self._certify_picker_target,
+            on_remove=self._remove_picker_target,
             motion=self._settings["motion"],
             cursor_route=cursor_route,
         )
@@ -3788,8 +3831,77 @@ class NeoV7App(App):
 
         self.run_worker(_run, thread=True, exclusive=True, group="model-picker-refresh")
 
+    def _certify_active_model_if_needed(self):
+        """Certify the active model in the background when it has no record yet.
+
+        Runs once per route in this session. A visible status line reports the
+        start and the result. Fixture sessions and eval builders skip this.
+        """
+        if self._engine is None:
+            return
+        try:
+            from hotfix_harness.onboarding import uses_runtime_llm_builder
+
+            if not uses_runtime_llm_builder(self._engine):
+                return
+        except Exception:
+            return
+        current = self._engine_current_model() or {}
+        if current.get("certified"):
+            return
+        provider_id = str(current.get("provider") or "")
+        model_id = str(current.get("model") or "")
+        if not provider_id or not model_id:
+            return
+        route = (provider_id, model_id)
+        if route in self._certify_attempted:
+            return
+        self._certify_attempted.add(route)
+        start = t("Certifying %(model)s and its thinking levels...", model=model_id)
+        line = NoticeLine(start)
+        self._bind_segment(line, self._record_segment("notice", {"text": start}, turn=0))
+        self._mount_to_stage(line)
+
+        def _run():
+            try:
+                from hotfix_harness.certification import certify_saved_model
+
+                home_dir = None
+                config = None
+                if getattr(self._engine, "session", None) is not None:
+                    home_dir = getattr(self._engine.session, "home_dir", None)
+                    config = getattr(self._engine.session, "config", None)
+                result = certify_saved_model(provider_id, model_id, home_dir=home_dir, config=config)
+            except Exception as exc:
+                result = {"ok": False, "message": str(exc)}
+            try:
+                self.call_from_thread(self._after_active_certify, model_id, result)
+            except Exception:
+                return
+
+        self.run_worker(_run, thread=True, exclusive=True, group="certify-active")
+
+    def _after_active_certify(self, model_id, result):
+        """Refresh chips after a background certification and post the result line."""
+        levels = list(result.get("levels") or [])
+        level_text = ", ".join(levels) if levels else "NA"
+        if result.get("ok"):
+            text = t("%(model)s is certified. Thinking levels: %(levels)s.", model=model_id, levels=level_text)
+        else:
+            text = t(
+                "%(model)s could not be certified: %(reason)s",
+                model=model_id,
+                reason=str(result.get("message") or "certification failed"),
+            )
+        line = NoticeLine(text)
+        self._bind_segment(line, self._record_segment("notice", {"text": text}, turn=0))
+        self._mount_to_stage(line)
+        self._refresh_from_engine()
+        self._sync_chips()
+        self._sync_rail()
+
     def _probe_picker_model(self, provider_id, model_id, picker):
-        """Typed-id row: one small call; save and switch only when the provider answers."""
+        """Certify a typed id or an uncertified row; switch only when it answers."""
         engine = self._engine
 
         def _run():
@@ -3824,6 +3936,81 @@ class NeoV7App(App):
         except Exception:
             pass
         self._set_model(provider_id, model_id)
+
+    def _certify_picker_target(self, provider_id, model_id, picker):
+        """Rerun certification for the highlighted model, or for every saved model of a provider."""
+        engine = self._engine
+
+        def _run():
+            try:
+                from hotfix_harness.certification import certify_provider, certify_saved_model
+
+                home_dir = None
+                config = None
+                if engine is not None and getattr(engine, "session", None) is not None:
+                    home_dir = getattr(engine.session, "home_dir", None)
+                    config = getattr(engine.session, "config", None)
+                if model_id:
+                    result = certify_saved_model(provider_id, model_id, home_dir=home_dir, config=config)
+                    message = result.get("message") or ""
+                else:
+                    results = certify_provider(provider_id, home_dir=home_dir, config=config)
+                    message = "\n".join(item.get("message") or "" for item in results) or ("No saved models for %s." % provider_id)
+            except Exception as exc:
+                message = str(exc)
+            try:
+                catalog = list(engine.list_models() or []) if engine is not None and hasattr(engine, "list_models") else []
+                providers, models = self._model_picker_maps(catalog)
+                self.call_from_thread(picker.reload, providers, models)
+                self.call_from_thread(picker.set_status, message)
+            except Exception:
+                return
+
+        self.run_worker(_run, thread=True, exclusive=True, group="model-picker-certify")
+
+    def _remove_picker_target(self, provider_id, model_id, picker):
+        """Delete the highlighted model or provider, then switch away if it was active."""
+        engine = self._engine
+        try:
+            from hotfix_harness.certification import remove_model, remove_provider
+
+            home_dir = None
+            config = None
+            if engine is not None and getattr(engine, "session", None) is not None:
+                home_dir = getattr(engine.session, "home_dir", None)
+                config = getattr(engine.session, "config", None)
+            if model_id:
+                remove_model(provider_id, model_id, home_dir=home_dir, config=config)
+            else:
+                remove_provider(provider_id, home_dir=home_dir, config=config)
+        except Exception as exc:
+            picker.set_status(str(exc))
+            return
+        current = (str(self._state.get("provider") or ""), str(self._state.get("model") or ""))
+        removed_active = current[0] == provider_id and (not model_id or current[1] == model_id)
+        catalog = []
+        if engine is not None and hasattr(engine, "list_models"):
+            try:
+                catalog = list(engine.list_models() or [])
+            except Exception:
+                catalog = []
+        providers, models = self._model_picker_maps(catalog)
+        picker.reload(providers, models)
+        if not removed_active:
+            return
+        certified = None
+        for row in catalog:
+            if row.get("certified"):
+                certified = row
+                break
+        if certified is None:
+            try:
+                picker.dismiss(None)
+            except Exception:
+                pass
+            self.open_add_connection()
+            return
+        self._set_model(certified.get("provider"), certified.get("id"))
 
     def _typed_model_row(self, text, provider_names=None):
         """Build the ``Use: <route> - <id>`` commit row for typed ``text``, or ``None``.
@@ -4041,36 +4228,30 @@ class NeoV7App(App):
         level shows a single ``NA`` row and does not offer the seven levels.
         """
         levels = list(self._state.get("thinking_levels") or [])
-        if not levels and self._state.get("thinking") == "NA":
+        if not levels:
             items = [
                 {
                     "id": "NA",
                     "label": t("NA"),
                     "hint": t("No thinking level is certified for this model."),
                     "on_select": lambda picked: None,
-                }
+                },
+                {
+                    "id": "certify",
+                    "label": t("Certify again"),
+                    "hint": t("Certifying %(model)s and its thinking levels...", model=self._state.get("model") or ""),
+                    "on_select": lambda picked: self._certify_active_from_picker(),
+                },
             ]
             self.push_screen(OptionPickerModal(t("Thinking Depth"), items, active_id="NA", motion=self._settings["motion"]))
             return
         catalog = {item["id"]: item for item in THINK_LEVELS}
-        # Extra high and max are offered when the model has them, even though
-        # THINK_LEVELS historically listed only off/low/medium/high.
-        extra = {
-            "minimal": {"id": "minimal", "label": mark("Minimal"), "hint": mark("The lightest thinking this model offers.")},
-            "xhigh": {"id": "xhigh", "label": mark("Extra high"), "hint": mark("Very deep reasoning. Remembered when you pick it.")},
-            "max": {"id": "max", "label": mark("Max"), "hint": mark("The model's highest thinking level.")},
-        }
-        if levels:
-            source = []
-            for level_id in levels:
-                if level_id in catalog:
-                    source.append(catalog[level_id])
-                elif level_id in extra:
-                    source.append(extra[level_id])
-                else:
-                    source.append({"id": level_id, "label": level_id, "hint": ""})
-        else:
-            source = list(THINK_LEVELS)
+        source = []
+        for level_id in levels:
+            if level_id in catalog:
+                source.append(catalog[level_id])
+            else:
+                source.append({"id": level_id, "label": level_id, "hint": ""})
         items = [
             {
                 "id": item["id"],
@@ -4081,6 +4262,14 @@ class NeoV7App(App):
             for item in source
         ]
         self.push_screen(OptionPickerModal(t("Thinking Depth"), items, active_id=self._state["thinking"], motion=self._settings["motion"]))
+
+    def _certify_active_from_picker(self):
+        """Certify again from the thinking picker, even if this session already tried."""
+        current = self._engine_current_model() or {}
+        route = (str(current.get("provider") or ""), str(current.get("model") or ""))
+        self._certify_attempted.discard(route)
+        self._state["certified"] = False
+        self._certify_active_model_if_needed()
 
     def open_shortcuts_modal(self):
         """Open the static Shortcuts guide modal."""

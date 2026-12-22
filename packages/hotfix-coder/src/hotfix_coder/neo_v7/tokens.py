@@ -115,9 +115,12 @@ STREAM_TICK_SECONDS = 0.05
 
 THINK_LEVELS = [
     {"id": "none", "label": mark("None"), "hint": mark("Fastest response with minimal reasoning tokens.")},
+    {"id": "minimal", "label": mark("Minimal"), "hint": mark("The lightest thinking this model offers.")},
     {"id": "low", "label": mark("Low"), "hint": mark("Light reasoning for straightforward edits.")},
     {"id": "medium", "label": mark("Medium"), "hint": mark("Balanced depth for everyday engineering tasks.")},
     {"id": "high", "label": mark("High"), "hint": mark("Deep reasoning for complex debugging and refactors.")},
+    {"id": "xhigh", "label": mark("Extra high"), "hint": mark("Very deep reasoning. Remembered when you pick it.")},
+    {"id": "max", "label": mark("Max"), "hint": mark("The model's highest thinking level.")},
 ]
 
 # Cloud providers the add-model flow offers, in display order. Every ``id`` except
