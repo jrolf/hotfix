@@ -19,4 +19,4 @@ The governing rule for what may enter this suite is [`docs/TESTING.md`](../../..
 - [`test_capabilities_skill.py`](test_capabilities_skill.py): Each service guide follows the fixed template, and the capabilities skill is discovered through the harness `skill_dirs` seam.
 - [`test_v7a_workspace.py`](test_v7a_workspace.py): Remaining Textual pilots for `/cd` and `/pwd`. Named exception in [`docs/TESTING.md`](../../../docs/TESTING.md).
 - [`test_v7a_identity.py`](test_v7a_identity.py): Remaining Textual pilots for the banner, badge, `/self`, and picker. Named exception in [`docs/TESTING.md`](../../../docs/TESTING.md).
-- [`neo_v7_fixtures.py`](neo_v7_fixtures.py): Shared `FakeEngine` stub and synthetic-session helper. Not a test module.
+- [`neo_v7_fixtures.py`](neo_v7_fixtures.py): Shared `FakeEngine` stub. Not a test module.

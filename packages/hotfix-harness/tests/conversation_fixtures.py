@@ -5,12 +5,10 @@ remaining unit tests can build a tiny repo, a scripted fake model, and an
 interactive session without importing a conversation suite.
 """
 
-import io
 import json
 import os
 import subprocess
 import threading
-import time
 
 from hotfix_harness.conversation import INTERACTIVE_CONFIG
 from hotfix_harness.roles.strategist import StrategistSession
@@ -209,84 +207,6 @@ def _make_session(tmp, llm, extra_config=None):
         cancel_event=threading.Event(),
         stream_events=True,
     )
-
-
-class RPCClient:
-    """Drive a ``StudioRPCServer`` the way the IDE does: commands in, JSONL records out."""
-
-    def __init__(self, server, out_buf):
-        self.server = server
-        self.out_buf = out_buf
-        self.counter = 0
-
-    def records(self):
-        lines = self.out_buf.getvalue().splitlines()
-        return [json.loads(line) for line in lines if line.strip()]
-
-    def send(self, command):
-        """Send one command and return its ``response`` record."""
-        self.counter += 1
-        cmd_id = "c%d" % self.counter
-        payload = dict(command)
-        payload["id"] = cmd_id
-        self.server.handle_command(payload)
-        deadline = time.time() + 5.0
-        while time.time() < deadline:
-            for rec in self.records():
-                if rec.get("type") == "response" and rec.get("id") == cmd_id:
-                    return rec
-            time.sleep(0.01)
-        raise AssertionError("No response for %r" % command)
-
-    def settled_count(self):
-        return sum(1 for r in self.records() if r.get("type") == "agent_settled")
-
-    def wait_settled(self, before, timeout=120.0):
-        # The timeout only bounds a hung turn; a passing turn returns as soon as
-        # it settles, so a generous bound costs nothing and survives a loaded machine.
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            if self.settled_count() > before:
-                return
-            time.sleep(0.02)
-        raise AssertionError("Turn did not settle in time.")
-
-    def turn(self, text):
-        """Send a prompt and wait until the turn settles; return the records it produced."""
-        start = len(self.records())
-        before = self.settled_count()
-        self.send({"type": "prompt", "message": text})
-        self.wait_settled(before)
-        return self.records()[start:]
-
-    def answer(self, request_id, value):
-        """Answer a pending question card and wait for the resulting turn to settle."""
-        start = len(self.records())
-        before = self.settled_count()
-        self.send({"type": "extension_ui_response", "id": request_id, "value": value})
-        self.wait_settled(before)
-        return self.records()[start:]
-
-
-def _final_reply(records):
-    """Return the assistant text of the last ``message_end`` in ``records``."""
-    reply = None
-    for rec in records:
-        if rec.get("type") == "message_end" and (rec.get("message") or {}).get("role") == "assistant":
-            parts = rec["message"].get("content") or []
-            reply = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
-    return reply
-
-
-def _streamed_text(records):
-    """Join the Strategist's streamed text deltas in ``records``."""
-    chunks = []
-    for rec in records:
-        if rec.get("type") == "message_update":
-            event = rec.get("assistantMessageEvent") or {}
-            if event.get("type") == "text_delta":
-                chunks.append(event.get("delta") or "")
-    return "".join(chunks)
 
 
 CONVERSATION_SCRIPT = [
