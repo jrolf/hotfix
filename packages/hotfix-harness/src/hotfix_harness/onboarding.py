@@ -913,21 +913,11 @@ def save_custom_local_provider(provider_id, base_url, model_id, name="", api_key
         raise ValueError("Base URL must start with http:// or https:// (for example http://localhost:8000/v1).")
 
     mod = str(model_id or "default").strip() or "default"
-    # Local servers get the OpenAI-compatible defaults that suit MLX, vLLM, and SGLang
-    # serving Qwen; an existing provider keeps whatever compat block it already has.
-    provider_fields = {
-        "name": str(name or ("Local (%s)" % clean_url)),
-        "api": "openai-completions",
-        "apiKey": ("$%s" % api_key_slot.lstrip("$")) if api_key_slot else "local",
-        "compat": {
-            "supportsStore": False,
-            "supportsDeveloperRole": False,
-            "supportsStrictMode": False,
-            "supportsUsageInStreaming": True,
-            "maxTokensField": "max_tokens",
-            "thinkingFormat": "qwen-chat-template",
-        },
-    }
+    # The record that is certified is the record that is saved.
+    from hotfix_harness.certification import custom_provider_fields
+    provider_fields = custom_provider_fields(clean_url, name=name, api_key_slot=api_key_slot, local=True)
+    if not name:
+        provider_fields["name"] = "Local (%s)" % clean_url
     models_path = save_model_connection(
         prov,
         mod,
@@ -1556,9 +1546,10 @@ def _write_home_models_doc(doc, path):
 def _packaged_models_by_id(provider_id):
     """Return packaged catalog models for ``provider_id``, keyed by id.
 
-    Price and thinking levels come from this map when a detected id is already
-    known. The home overlay is not read here, so a person's earlier save cannot
-    hide the packaged price.
+    The display name comes from this map when a detected id is already known.
+    The home overlay is not read here, so a person's earlier save cannot hide
+    the packaged name. Price and other shipped fields stay on the packaged
+    entry and arrive through the field-level catalog merge.
     """
     path = os.path.join(packaged_data_dir(), "models.json")
     try:
@@ -1619,11 +1610,12 @@ def register_detected_models(
     """Save each detected chat model under ``provider_id`` in home ``models.json``.
 
     Context and output limits come from the provider row when it sent them.
-    Price, thinking levels, display name, and reasoning come from the packaged
-    catalog when the id is known there. An unknown id is still saved and still
-    works. When ``mark_missing`` is true, a model already saved for this provider
-    that is absent from ``rows`` is marked ``unavailable: true`` and is never
-    deleted. ``last_detected`` is stamped on the provider entry.
+    The display name comes from the packaged catalog when the id is known
+    there. Thinking levels are not copied: live certification is the only
+    source. An unknown id is still saved and still works. When
+    ``mark_missing`` is true, a model already saved for this provider that is
+    absent from ``rows`` is marked ``unavailable: true`` and is never deleted.
+    ``last_detected`` is stamped on the provider entry.
 
     Returns the list of registered ids.
 
@@ -1645,18 +1637,6 @@ def register_detected_models(
         extra = _limits_from_provider_row(row)
         packaged = known.get(model_id) or {}
         name = str(packaged.get("name") or row.get("name") or model_id)
-        if packaged.get("cost"):
-            extra["cost"] = dict(packaged["cost"])
-        if "thinkingLevels" in packaged:
-            extra["thinkingLevels"] = list(packaged.get("thinkingLevels") or [])
-        if "reasoning" in packaged:
-            extra["reasoning"] = bool(packaged.get("reasoning"))
-        if packaged.get("thinkingLevelMap"):
-            extra["thinkingLevelMap"] = dict(packaged["thinkingLevelMap"])
-        if "contextWindow" not in extra and packaged.get("contextWindow"):
-            extra["contextWindow"] = int(packaged["contextWindow"])
-        if "maxTokens" not in extra and packaged.get("maxTokens"):
-            extra["maxTokens"] = int(packaged["maxTokens"])
         extra["unavailable"] = False
         save_model_connection(
             prov,
@@ -1668,29 +1648,6 @@ def register_detected_models(
             home_dir=home_dir,
             extra=extra,
         )
-        # Unknown ids have no catalog levels. Probe each candidate once and
-        # write whatever the provider accepted. Known ids already took the
-        # packaged list above.
-        if model_id not in known:
-            detected = detect_thinking_levels(
-                prov,
-                model_id,
-                base_url=base_url,
-                home_dir=home_dir,
-            )
-            if detected is not None:
-                extra["thinkingLevels"] = list(detected)
-                extra["reasoning"] = bool(detected)
-                save_model_connection(
-                    prov,
-                    model_id,
-                    base_url=base_url,
-                    name=name,
-                    api_key_slot=api_key_slot,
-                    config=config,
-                    home_dir=home_dir,
-                    extra=extra,
-                )
         live_ids.append(model_id)
 
     doc, path = _read_home_models_doc(home_dir)
@@ -1759,444 +1716,6 @@ def apply_detected_models(
     entry["last_detected"] = int(time.time())
     _write_home_models_doc(doc, path)
     return chat
-
-
-def _provider_key_and_url(provider_id, home_dir=None, api_key="", base_url=""):
-    """Return ``(api_key, base_url, api, compat)`` for a catalog provider."""
-    from hotfix_harness.llm_factory import (
-        load_models_catalog,
-        provider_api,
-        provider_base_url,
-        resolve_secret,
-        _cloud_key_reference,
-    )
-
-    catalog = load_models_catalog(home_dir=home_dir)
-    entry = catalog.get(provider_id) or {}
-    url = str(base_url or provider_base_url(provider_id, entry) or "").rstrip("/")
-    key = str(api_key or "").strip()
-    if not key:
-        ref = _cloud_key_reference(provider_id, entry)
-        if str(ref).startswith("$"):
-            key = resolve_secret(ref, home_dir=home_dir)
-        elif ref and ref != "local":
-            key = str(ref)
-    return key, url, provider_api(entry), dict(entry.get("compat") or {})
-
-
-def _http_post_stream(url, headers, body, timeout):
-    """POST JSON and return ``(status, error_text)``. A 2xx stream counts as success.
-
-    The body is read only far enough to confirm the provider started answering.
-    A non-2xx response is read in full so the provider's error text can be shown.
-    """
-    raw_body = json.dumps(body).encode("utf-8")
-    req_headers = {"Accept": "text/event-stream, application/json", "Content-Type": "application/json"}
-    if isinstance(headers, dict):
-        req_headers.update(headers)
-    request = urllib.request.Request(url, data=raw_body, headers=req_headers, method="POST")
-    try:
-        with urllib.request.urlopen(request, timeout=float(timeout)) as response:
-            status = int(getattr(response, "status", 200) or 200)
-            # Drain a little so the connection can close cleanly; the content is unused.
-            response.read(256)
-            return status, ""
-    except urllib.error.HTTPError as exc:
-        err_body = ""
-        try:
-            err_body = exc.read().decode("utf-8", "replace")
-        except OSError:
-            err_body = ""
-        parsed = None
-        if err_body.strip():
-            try:
-                parsed = json.loads(err_body)
-            except ValueError:
-                parsed = None
-        detail = _extract_clean_error_message(parsed, err_body)
-        return int(exc.code), detail or err_body or str(exc)
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        reason = getattr(exc, "reason", exc)
-        return 0, str(reason)
-
-
-DETECT_CANDIDATE_LEVELS = ("none", "low", "medium", "high", "xhigh")
-
-
-def _http_post_read(url, headers, body, timeout):
-    """POST JSON and return ``(status, error_text, response_text)``.
-
-    Unlike ``_http_post_stream``, the success body is read in full so a thinking
-    probe can see whether the provider returned reasoning tokens or thought text.
-    """
-    raw_body = json.dumps(body).encode("utf-8")
-    req_headers = {"Accept": "text/event-stream, application/json", "Content-Type": "application/json"}
-    if isinstance(headers, dict):
-        req_headers.update(headers)
-    request = urllib.request.Request(url, data=raw_body, headers=req_headers, method="POST")
-    try:
-        with urllib.request.urlopen(request, timeout=float(timeout)) as response:
-            status = int(getattr(response, "status", 200) or 200)
-            text = response.read().decode("utf-8", "replace")
-            return status, "", text
-    except urllib.error.HTTPError as exc:
-        err_body = ""
-        try:
-            err_body = exc.read().decode("utf-8", "replace")
-        except OSError:
-            err_body = ""
-        parsed = None
-        if err_body.strip():
-            try:
-                parsed = json.loads(err_body)
-            except ValueError:
-                parsed = None
-        detail = _extract_clean_error_message(parsed, err_body)
-        return int(exc.code), detail or err_body or str(exc), err_body
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        reason = getattr(exc, "reason", exc)
-        return 0, str(reason), ""
-
-
-def _response_shows_thinking(text):
-    """True when a probe body carries reasoning tokens or thought text."""
-    raw = str(text or "")
-    if not raw.strip():
-        return False
-    lowered = raw.lower()
-    if "reasoning_content" in lowered or "reasoning_tokens" in lowered:
-        # A zero count is not thinking. Any positive count is.
-        if '"reasoning_tokens": 0' in lowered or '"reasoning_tokens":0' in lowered:
-            if "reasoning_content" not in lowered and '"thinking"' not in lowered:
-                return False
-        return True
-    if '"thinking"' in lowered or "thought" in lowered:
-        return True
-    if '"reasoning"' in lowered and '"reasoning": ""' not in lowered and '"reasoning":""' not in lowered:
-        return True
-    return False
-
-
-def _detect_request(api, compat, model_id, level, url, key):
-    """Return ``(endpoint, headers, body)`` for one thinking-level probe call."""
-    token_field = str((compat or {}).get("maxTokensField") or "max_tokens")
-    if api == "anthropic-messages":
-        endpoint = url.rstrip("/") + "/v1/messages"
-        headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
-        body = {
-            "model": model_id,
-            "max_tokens": 8,
-            "stream": True,
-            "messages": [{"role": "user", "content": "ping"}],
-        }
-        if level == "none":
-            return endpoint, headers, body
-        body["thinking"] = {"type": "enabled", "budget_tokens": 1024}
-        return endpoint, headers, body
-    if api == "google-generative-ai":
-        endpoint = url.rstrip("/") + "/models/%s:streamGenerateContent" % model_id
-        headers = {"x-goog-api-key": key}
-        generation = {"maxOutputTokens": 8}
-        if level == "none":
-            if str(model_id).startswith("gemini-2"):
-                generation["thinkingConfig"] = {"thinkingBudget": 0, "includeThoughts": False}
-        else:
-            generation["thinkingConfig"] = {"thinkingLevel": level, "includeThoughts": True}
-        body = {
-            "contents": [{"parts": [{"text": "ping"}]}],
-            "generationConfig": generation,
-        }
-        return endpoint, headers, body
-    endpoint = url.rstrip("/") + "/chat/completions"
-    headers = {"Authorization": "Bearer %s" % key} if key else {}
-    body = {
-        "model": model_id,
-        "messages": [{"role": "user", "content": "ping"}],
-        "stream": True,
-        token_field: 8,
-    }
-    thinking_format = str((compat or {}).get("thinkingFormat") or "")
-    if thinking_format == "reasoning-effort":
-        body["reasoning_effort"] = "none" if level == "none" else level
-        reasoning_format = (compat or {}).get("reasoningFormat")
-        if reasoning_format:
-            body["reasoning_format"] = reasoning_format
-    elif thinking_format == "qwen-chat-template":
-        body["chat_template_kwargs"] = {"enable_thinking": level != "none"}
-    elif level == "none":
-        body["reasoning"] = {"enabled": False}
-    else:
-        body["reasoning"] = {"effort": level}
-    return endpoint, headers, body
-
-
-def detect_thinking_levels(provider_id, model_id, api_key="", base_url="", timeout=8.0, home_dir=None):
-    """Probe which thinking levels ``model_id`` accepts.
-
-    One small call is made per candidate (``none``, ``low``, ``medium``, ``high``,
-    ``xhigh``). A level is recorded when the provider returns HTTP 200. ``none``
-    is recorded only when that call also came back with no reasoning tokens and
-    no thought text.
-
-    Returns the list of accepted levels, or ``None`` when the provider could not
-    be reached at all (so the caller can leave levels unset).
-
-    Example::
-
-        >>> detect_thinking_levels("groq", "openai/gpt-oss-20b")  # doctest: +SKIP
-        ['low', 'medium', 'high']
-    """
-    prov = str(provider_id or "").strip()
-    mid = str(model_id or "").strip()
-    if not prov or not mid:
-        return None
-    key, url, api, compat = _provider_key_and_url(prov, home_dir=home_dir, api_key=api_key, base_url=base_url)
-    if not url:
-        return None
-
-    accepted = []
-    reached = False
-    for level in DETECT_CANDIDATE_LEVELS:
-        endpoint, headers, body = _detect_request(api, compat, mid, level, url, key)
-        status, _err, text = _http_post_read(endpoint, headers, body, timeout)
-        if status == 0:
-            if not reached:
-                return None
-            continue
-        reached = True
-        if not (200 <= status < 300):
-            continue
-        if level == "none" and _response_shows_thinking(text):
-            continue
-        accepted.append(level)
-    if not reached:
-        return None
-    return accepted
-
-
-# The wake check is the only proof that a chosen model can answer. A reachable
-# URL or a saved key is not enough: setup used to say "connected" after that
-# handshake, and the first chat turn then failed because the model id was wrong
-# or the endpoint returned no text. The prompt is fixed so every caller asks
-# the same question. A decent model answers with the digits 12 somewhere in
-# its text, even if it adds a few extra words.
-WAKE_PROMPT = (
-    "This is a simple test to see if you are awake. "
-    "Answer this question with only your numeric response: 5 + 7 ="
-)
-WAKE_TOKEN_CAP = 64
-WAKE_TIMEOUT = 20.0
-
-
-def _wake_request(api, compat, model_id, url, key):
-    """Return ``(endpoint, headers, body)`` for one non-stream wake call.
-
-    Thinking is turned off where the dialect allows it, so the short output
-    budget is spent on the answer rather than on reasoning. The body is not
-    streamed: the wake check needs the model's text, not merely a 2xx start.
-    """
-    token_field = str((compat or {}).get("maxTokensField") or "max_tokens")
-    if api == "anthropic-messages":
-        endpoint = url.rstrip("/") + "/v1/messages"
-        headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
-        body = {
-            "model": model_id,
-            "max_tokens": WAKE_TOKEN_CAP,
-            "messages": [{"role": "user", "content": WAKE_PROMPT}],
-        }
-        return endpoint, headers, body
-    if api == "google-generative-ai":
-        endpoint = url.rstrip("/") + "/models/%s:generateContent" % model_id
-        headers = {"x-goog-api-key": key}
-        generation = {"maxOutputTokens": WAKE_TOKEN_CAP}
-        if str(model_id).startswith("gemini-2"):
-            generation["thinkingConfig"] = {"thinkingBudget": 0, "includeThoughts": False}
-        body = {
-            "contents": [{"parts": [{"text": WAKE_PROMPT}]}],
-            "generationConfig": generation,
-        }
-        return endpoint, headers, body
-    if api == "openai-responses":
-        endpoint = url.rstrip("/") + "/responses"
-        headers = {"Authorization": "Bearer %s" % key} if key else {}
-        body = {
-            "model": model_id,
-            "input": WAKE_PROMPT,
-            "max_output_tokens": WAKE_TOKEN_CAP,
-            "store": False,
-            "reasoning": {"effort": "none"},
-        }
-        return endpoint, headers, body
-    endpoint = url.rstrip("/") + "/chat/completions"
-    headers = {"Authorization": "Bearer %s" % key} if key else {}
-    body = {
-        "model": model_id,
-        "messages": [{"role": "user", "content": WAKE_PROMPT}],
-        token_field: WAKE_TOKEN_CAP,
-    }
-    thinking_format = str((compat or {}).get("thinkingFormat") or "")
-    if thinking_format == "reasoning-effort":
-        body["reasoning_effort"] = "none"
-        reasoning_format = (compat or {}).get("reasoningFormat")
-        if reasoning_format:
-            body["reasoning_format"] = reasoning_format
-    elif thinking_format == "qwen-chat-template":
-        body["chat_template_kwargs"] = {"enable_thinking": False}
-    elif thinking_format:
-        body["reasoning"] = {"enabled": False}
-    return endpoint, headers, body
-
-
-def _response_objects(raw):
-    """Return the JSON objects in a provider body, including SSE ``data:`` lines.
-
-    A gateway may answer with one JSON document, a JSON array, or an event
-    stream even when the request did not ask for a stream. Non-JSON lines are
-    skipped so a stray comment cannot hide the model's text.
-    """
-    text = str(raw or "").strip()
-    if not text:
-        return []
-    if text[:1] in ("{", "["):
-        try:
-            parsed = json.loads(text)
-        except ValueError:
-            parsed = None
-        if isinstance(parsed, dict):
-            return [parsed]
-        if isinstance(parsed, list):
-            return [item for item in parsed if isinstance(item, dict)]
-    objects = []
-    for line in text.splitlines():
-        piece = line.strip()
-        if piece.startswith("data:"):
-            piece = piece[5:].strip()
-        if not piece or piece == "[DONE]":
-            continue
-        try:
-            parsed = json.loads(piece)
-        except ValueError:
-            continue
-        if isinstance(parsed, dict):
-            objects.append(parsed)
-    return objects
-
-
-def _collect_text(parts, value):
-    """Append plain text from a string, or from a list of strings and ``text`` parts."""
-    if isinstance(value, str):
-        if value:
-            parts.append(value)
-        return
-    if not isinstance(value, list):
-        return
-    for item in value:
-        if isinstance(item, str) and item:
-            parts.append(item)
-        elif isinstance(item, dict):
-            _collect_text(parts, item.get("text"))
-
-
-def wake_reply_text(raw):
-    """Return the model text carried by a wake-check body.
-
-    Only assistant content is collected: OpenAI ``message`` or ``delta``
-    content, Anthropic ``content`` text, Gemini candidate parts, and Responses
-    ``output_text``. Usage counters, ids, and the raw envelope are ignored,
-    because those fields can contain the digits ``12`` even when the model
-    returned no answer.
-    """
-    parts = []
-    for obj in _response_objects(raw):
-        _collect_text(parts, obj.get("output_text"))
-        for choice in obj.get("choices") or []:
-            if not isinstance(choice, dict):
-                continue
-            _collect_text(parts, choice.get("text"))
-            message = choice.get("message")
-            if isinstance(message, dict):
-                _collect_text(parts, message.get("content"))
-            delta = choice.get("delta")
-            if isinstance(delta, dict):
-                _collect_text(parts, delta.get("content"))
-        content = obj.get("content")
-        if isinstance(content, str):
-            _collect_text(parts, content)
-        else:
-            for block in content or []:
-                if isinstance(block, dict):
-                    if block.get("type") in (None, "text", "output_text"):
-                        _collect_text(parts, block.get("text"))
-                else:
-                    _collect_text(parts, block)
-        delta = obj.get("delta")
-        if isinstance(delta, dict):
-            _collect_text(parts, delta.get("text"))
-        for candidate in obj.get("candidates") or []:
-            if not isinstance(candidate, dict):
-                continue
-            content = candidate.get("content")
-            if isinstance(content, dict):
-                _collect_text(parts, content.get("parts"))
-        for item in obj.get("output") or []:
-            if isinstance(item, dict):
-                _collect_text(parts, item.get("content"))
-                _collect_text(parts, item.get("text"))
-    return "".join(parts)
-
-
-def probe_model(provider_id, model_id, api_key="", base_url="", timeout=WAKE_TIMEOUT, home_dir=None, config=None):
-    """Ask ``model_id`` the wake question and register it only when the reply contains ``12``.
-
-    The user message is ``WAKE_PROMPT``. The output cap is ``WAKE_TOKEN_CAP``
-    tokens, enough for a short sentence if the model ignores the request to
-    answer with digits only. Success requires the extracted model text to
-    contain the consecutive digits ``12``. Extra words are allowed. A 2xx
-    response with empty text, or with text that never says 12, is a failure
-    and writes nothing.
-
-    ``api_key`` and ``base_url`` may be passed before the provider is saved,
-    which is how a custom endpoint is checked. On success the model is saved
-    through ``register_detected_models``.
-
-    Returns ``{"ok": bool, "message": str}``.
-
-    Example::
-
-        >>> probe_model("groq", "openai/gpt-oss-20b")  # doctest: +SKIP
-        {'ok': True, 'message': 'openai/gpt-oss-20b answered.'}
-    """
-    prov = str(provider_id or "").strip()
-    mid = str(model_id or "").strip()
-    if not prov or not mid:
-        return {"ok": False, "message": "A provider and a model id are both required."}
-    key, url, api, compat = _provider_key_and_url(prov, home_dir=home_dir, api_key=api_key, base_url=base_url)
-    if not url:
-        return {"ok": False, "message": "No base URL is known for %s." % prov}
-
-    endpoint, headers, body = _wake_request(api, compat, mid, url, key)
-    status, err_text, raw = _http_post_read(endpoint, headers, body, timeout)
-    if not (200 <= status < 300):
-        if status == 0:
-            return {"ok": False, "message": "Could not reach %s (%s)." % (prov, err_text)}
-        return {"ok": False, "message": err_text or ("%s returned HTTP %d." % (prov, status))}
-
-    reply = wake_reply_text(raw)
-    if "12" not in reply:
-        return {
-            "ok": False,
-            "message": "%s did not answer the wake check with 12." % mid,
-        }
-    register_detected_models(
-        prov,
-        [{"id": mid}],
-        home_dir=home_dir,
-        config=config,
-        base_url=base_url,
-        mark_missing=False,
-    )
-    return {"ok": True, "message": "%s answered." % mid}
-
 
 def refresh_detected_models(
     provider_id,

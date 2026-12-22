@@ -40,7 +40,6 @@ from hotfix_harness.onboarding import (
     filter_chat_models,
     register_detected_models,
     apply_detected_models,
-    probe_model,
     refresh_detected_models,
     maybe_refresh_detected_models,
     save_custom_local_provider,
@@ -62,6 +61,7 @@ from hotfix_harness.onboarding import (
     custom_provider_id,
     custom_secret_slot,
 )
+from hotfix_harness.certification import certify_model, certify_saved_model, connect_provider
 from hotfix_harness.llm_factory import load_models_catalog, save_model_connection
 
 # The cloud providers ``hotfix setup`` offers besides OpenRouter, in the same order as the
@@ -326,7 +326,8 @@ def _cli_wake_check(provider_id, model_id, emit, api_key="", base_url="", home_d
     reachable endpoint.
     """
     emit("  Checking that %s answers..." % model_id)
-    result = probe_model(
+    from hotfix_harness.certification import certify_model
+    result = certify_model(
         provider_id,
         model_id,
         api_key=api_key,

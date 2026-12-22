@@ -1354,9 +1354,9 @@ class OnboardingScreen(CenteredModal):
     def _probe_in_thread(self, provider_id, model_id, api_key, base_url, home_dir, attempt):
         """Worker body: run the wake check and hand the answer back to the UI thread."""
         try:
-            from hotfix_harness.onboarding import probe_model
+            from hotfix_harness.certification import certify_model
 
-            result = probe_model(
+            result = certify_model(
                 provider_id,
                 model_id,
                 api_key=api_key,

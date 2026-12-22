@@ -31,9 +31,9 @@ from hotfix_harness.config import STRICT_AI_SERVER_POLICY, load_config
 from hotfix_harness.sovereignty.secrets import get_secret, set_secret
 
 
-def _wake_ok(provider_id, model_id, api_key="", base_url="", timeout=20.0, home_dir=None, config=None):
-    """Stand in for ``probe_model`` so setup tests never call a live cloud model."""
-    return {"ok": True, "message": "%s answered." % model_id}
+def _wake_ok(provider_id, model_id, api_key="", base_url="", timeout=20.0, home_dir=None, config=None, provider_entry=None, cwd=None):
+    """Stand in for certification so setup tests never call a live cloud model."""
+    return {"ok": True, "message": "%s answered." % model_id, "levels": ["medium"], "provider": provider_id, "model": model_id}
 
 
 class _FakeLocalModelHandler(BaseHTTPRequestHandler):
@@ -332,7 +332,7 @@ class OnboardingCoreTests(unittest.TestCase):
             with mock.patch(
                 "hotfix_coder.onboarding.verify_provider_connection",
                 return_value={"ok": True, "message": "OpenRouter key verified.", "models": [], "network_error": False, "auth_required": False},
-            ), mock.patch("hotfix_coder.onboarding.probe_model", side_effect=_wake_ok):
+            ), mock.patch("hotfix_harness.certification.certify_model", side_effect=_wake_ok):
                 res_or = onboarding.run_cli_setup_wizard(
                     engine=engine,
                     home_dir=self._home.name,
@@ -386,7 +386,7 @@ class OnboardingCoreTests(unittest.TestCase):
         }
         with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": ""}):
             with mock.patch("hotfix_coder.onboarding.verify_provider_connection", return_value=verified) as verify, mock.patch(
-                "hotfix_coder.onboarding.probe_model",
+                "hotfix_harness.certification.certify_model",
                 side_effect=_wake_ok,
             ):
                 answers = iter(["4", "1", "2"])
@@ -644,7 +644,7 @@ class FullStackOnboardingTests(unittest.TestCase):
                 with mock.patch(
                     "hotfix_coder.interface.verify_provider_connection",
                     return_value={"ok": True, "message": "Verified", "models": [], "network_error": False, "auth_required": False},
-                ), mock.patch("hotfix_coder.interface.probe_model", side_effect=_wake_ok):
+                ), mock.patch("hotfix_harness.certification.certify_model", side_effect=_wake_ok):
                     await pilot.press(*"sk-or-tui-test-123456")
                     await pilot.press("enter")
                     deadline = time.monotonic() + 10.0
@@ -752,7 +752,7 @@ class FullStackOnboardingTests(unittest.TestCase):
             with mock.patch(
                 "hotfix_coder.onboarding.verify_provider_connection",
                 return_value={"ok": True, "message": "Verified", "models": [], "network_error": False, "auth_required": False},
-            ), mock.patch("hotfix_coder.onboarding.probe_model", side_effect=_wake_ok):
+            ), mock.patch("hotfix_harness.certification.certify_model", side_effect=_wake_ok):
                 run_repl(
                     engine,
                     input_fn=lambda prompt="": next(wizard_steps),
@@ -799,7 +799,7 @@ class FullStackOnboardingTests(unittest.TestCase):
                 with mock.patch(
                     "hotfix_coder.interface.verify_provider_connection",
                     return_value={"ok": True, "message": "Verified", "models": [], "network_error": False, "auth_required": False},
-                ), mock.patch("hotfix_coder.interface.probe_model", side_effect=_wake_ok):
+                ), mock.patch("hotfix_harness.certification.certify_model", side_effect=_wake_ok):
                     app.screen.query_one("#setup-or-use-clipboard", Button).press()
                     await pilot.pause(0.15)
                     deadline = time.monotonic() + 10.0
@@ -834,7 +834,7 @@ class FullStackOnboardingTests(unittest.TestCase):
                     await pilot.pause(0.2)
                 self.assertIsInstance(app.screen, SetupModal)
                 with mock.patch("hotfix_coder.interface.run_openrouter_oauth_flow", side_effect=fake_flow), mock.patch(
-                    "hotfix_coder.interface.probe_model",
+                    "hotfix_harness.certification.certify_model",
                     side_effect=_wake_ok,
                 ):
                     app.screen.query_one("#setup-or-oauth", Button).press()

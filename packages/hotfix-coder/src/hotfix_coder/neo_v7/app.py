@@ -3794,14 +3794,14 @@ class NeoV7App(App):
 
         def _run():
             try:
-                from hotfix_harness.onboarding import probe_model
+                from hotfix_harness.certification import certify_saved_model
 
                 home_dir = None
                 config = None
                 if engine is not None and getattr(engine, "session", None) is not None:
                     home_dir = getattr(engine.session, "home_dir", None)
                     config = getattr(engine.session, "config", None)
-                result = probe_model(provider_id, model_id, home_dir=home_dir, config=config)
+                result = certify_saved_model(provider_id, model_id, home_dir=home_dir, config=config)
             except Exception as exc:
                 result = {"ok": False, "message": str(exc)}
             if not result.get("ok"):

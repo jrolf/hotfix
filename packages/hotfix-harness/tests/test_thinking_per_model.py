@@ -1,15 +1,13 @@
 """Interactive thinking is resolved per model. Eval request bodies stay unchanged.
 
 Every test is offline. Native adapters are asked to build a request; no provider
-is called except the loopback stub used by thinking-level detection.
+is called.
 """
 
 import json
 import os
 import tempfile
-import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 from hotfix_harness.config import DEFAULT_CONFIG, merge_config
@@ -21,7 +19,6 @@ from hotfix_harness.llm_factory import (
     resolve_thinking,
 )
 from hotfix_harness.native_chat import AnthropicChatLLM, GeminiChatLLM, OpenAIResponsesLLM
-from hotfix_harness.onboarding import detect_thinking_levels, register_detected_models
 
 
 def _interactive(**extra):
@@ -324,90 +321,6 @@ class PerModelMemoryTests(unittest.TestCase):
         self.assertEqual(view["thinking_effective"], spec["thinking_effective"])
         self.assertEqual(params.get("reasoning"), {"effort": view["thinking_effective"]})
         self.assertEqual(engine.state()["thinking_effective"], view["thinking_effective"])
-
-
-class _ThinkHandler(BaseHTTPRequestHandler):
-    """Loopback stub: Off returns plain text; other levels include a thought."""
-
-    reject_levels = set()
-
-    def log_message(self, fmt, *args):
-        return
-
-    def do_POST(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(length) if length else b"{}"
-        try:
-            payload = json.loads(raw.decode("utf-8"))
-        except ValueError:
-            payload = {}
-        effort = str(payload.get("reasoning_effort") or "")
-        reasoning = payload.get("reasoning") if isinstance(payload.get("reasoning"), dict) else {}
-        level = effort or str(reasoning.get("effort") or "")
-        if reasoning.get("enabled") is False or effort in ("none", "off"):
-            level = "none"
-        if level in self.reject_levels:
-            body = json.dumps({"error": {"message": "level not supported"}}).encode("utf-8")
-            self.send_response(400)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        if level == "none":
-            body = b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n'
-        else:
-            body = b'data: {"choices":[{"delta":{"reasoning":"hmm","content":"ok"}}]}\n\ndata: [DONE]\n\n'
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-
-class DetectThinkingLevelsTests(unittest.TestCase):
-    """Unknown ids record the levels the stub accepts. Off needs a thought-free body."""
-
-    def setUp(self):
-        self._home = tempfile.TemporaryDirectory()
-        self._env = mock.patch.dict(os.environ, {"HOTFIX_HOME": self._home.name})
-        self._env.start()
-        handler = type("BoundThinkHandler", (_ThinkHandler,), {"reject_levels": {"xhigh"}})
-        self._server = HTTPServer(("127.0.0.1", 0), handler)
-        thread = threading.Thread(target=self._server.serve_forever, daemon=True)
-        thread.start()
-        host, port = self._server.server_address
-        self._base_url = "http://%s:%s/v1" % (host, port)
-
-    def tearDown(self):
-        self._server.shutdown()
-        self._server.server_close()
-        self._env.stop()
-        self._home.cleanup()
-
-    def test_detect_records_accepted_levels_and_off_when_no_thoughts(self):
-        levels = detect_thinking_levels(
-            "cerebras",
-            "unknown-thinker",
-            api_key="c-test",
-            base_url=self._base_url,
-            home_dir=self._home.name,
-        )
-        self.assertEqual(levels, ["none", "low", "medium", "high"])
-
-    def test_register_unknown_id_writes_detected_levels(self):
-        register_detected_models(
-            "cerebras",
-            [{"id": "unknown-thinker"}],
-            home_dir=self._home.name,
-            base_url=self._base_url,
-        )
-        path = os.path.join(self._home.name, "models.json")
-        with open(path, encoding="utf-8") as handle:
-            doc = json.load(handle)
-        saved = doc["providers"]["cerebras"]["models"][0]
-        self.assertEqual(saved["id"], "unknown-thinker")
-        self.assertEqual(saved.get("thinkingLevels"), ["none", "low", "medium", "high"])
 
 
 if __name__ == "__main__":

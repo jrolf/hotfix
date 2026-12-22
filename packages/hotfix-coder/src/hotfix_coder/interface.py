@@ -85,7 +85,7 @@ from hotfix_coder.onboarding import (
     read_clipboard_text,
     recommended_openrouter_model,
     run_openrouter_oauth_flow,
-    probe_model,
+    certify_saved_model,
     save_custom_local_provider,
     uses_runtime_llm_builder,
     verify_provider_connection,
@@ -1870,7 +1870,8 @@ class SetupModal(DismissibleModal):
         woke = False
         if check.get("ok"):
             self._set_status("Checking that %s answers..." % chosen_mod, "muted")
-            probe = probe_model("openrouter", chosen_mod, api_key=raw_key)
+            from hotfix_harness.certification import certify_model
+            probe = certify_model("openrouter", chosen_mod, api_key=raw_key)
             if not probe.get("ok"):
                 self._set_status(probe.get("message") or "The model did not answer.", "err")
                 return
@@ -1940,7 +1941,8 @@ class SetupModal(DismissibleModal):
         woke = False
         if check.get("ok"):
             self._set_status("Checking that %s answers..." % model_id, "muted")
-            probe = probe_model(
+            from hotfix_harness.certification import certify_model
+            probe = certify_model(
                 prov_id,
                 model_id,
                 api_key=raw_key,
@@ -1995,7 +1997,7 @@ class SetupModal(DismissibleModal):
                 if result.get("configured"):
                     model_id = result.get("model") or ""
                     provider_id = result.get("provider") or "openrouter"
-                    probe = probe_model(provider_id, model_id)
+                    probe = certify_saved_model(provider_id, model_id)
                     if not probe.get("ok"):
                         self._set_status(probe.get("message") or "The model did not answer.", "err")
                         return
