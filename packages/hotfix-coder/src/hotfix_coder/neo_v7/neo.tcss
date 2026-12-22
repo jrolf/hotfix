@@ -87,6 +87,14 @@ Screen {
     background: $neo-void;
 }
 
+/* Hover explanations. One compact row in the theme's raised color. */
+Tooltip {
+    padding: 0 1;
+    max-width: 60;
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
 #neo-heatline {
     height: 1;
     width: 100%;
@@ -398,6 +406,26 @@ Screen.narrow.rail-slideover #neo-rail {
 .neo-chip-btn:hover {
     background: $neo-lift;
     color: $neo-paper;
+}
+
+/* The mode chip is a solid block in the active mode's color (tokens.MODE_COLORS) with a
+   dark label. app._sync_chips sets exactly one -mode-<id> class on it. */
+#neo-mode-btn {
+    color: $neo-void;
+    text-style: bold;
+}
+
+#neo-mode-btn.-mode-coder { background: $neo-mode-coder; }
+#neo-mode-btn.-mode-thinker { background: $neo-mode-thinker; }
+#neo-mode-btn.-mode-planner { background: $neo-mode-planner; }
+#neo-mode-btn.-mode-inventor { background: $neo-mode-inventor; }
+#neo-mode-btn.-mode-explorer { background: $neo-mode-explorer; }
+#neo-mode-btn.-mode-executor { background: $neo-mode-executor; }
+#neo-mode-btn.-mode-breaker { background: $neo-mode-breaker; }
+
+#neo-mode-btn:hover {
+    color: $neo-void;
+    text-style: bold underline;
 }
 
 #neo-controls-spacer {
@@ -913,13 +941,19 @@ Screen.narrow.rail-slideover #neo-rail {
     text-style: underline;
 }
 
-/* Next-step chips under a finished turn. One full-width row per step, never two
-   side by side. A label that does not fit ends in "..." on screen; the click still
-   sends the full text. */
+/* Next-step rows under a finished turn. The header and every label start in the same
+   column as the reply text: margin 2 plus the one blank cell a Button keeps before its
+   label. Never write a zero line-pad here; Textual refuses it. */
 .neo-next-steps {
     width: 1fr;
     height: auto;
-    margin: 0 0 1 0;
+    margin: 0 0 1 2;
+}
+
+.neo-next-steps-head {
+    height: 1;
+    padding: 0 1;
+    color: $neo-muted;
 }
 
 .neo-next-step {
@@ -931,6 +965,7 @@ Screen.narrow.rail-slideover #neo-rail {
     background: transparent;
     color: $neo-brass;
     content-align: left middle;
+    text-align: left;
 }
 
 .neo-next-step:hover {
