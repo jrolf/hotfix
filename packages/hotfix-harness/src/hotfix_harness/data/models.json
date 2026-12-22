@@ -28,13 +28,7 @@
             "temperature": 0.1,
             "top_k": 50,
             "repetition_penalty": 1.05
-          },
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          }
         }
       ],
       "shortName": "AI-SERVER-01"
@@ -50,7 +44,7 @@
           "name": "GLM-5.3 (Z.AI FP8)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -71,19 +65,14 @@
             "cacheWrite": 0
           },
           "contextWindow": 1048576,
-          "maxTokens": 131072,
-          "thinkingLevels": [
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 131072
         },
         {
           "id": "qwen/qwen3.8-flash",
           "name": "Qwen 3.8 Flash (Alibaba US-East-1)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -104,19 +93,14 @@
             "cacheWrite": 0
           },
           "contextWindow": 1000000,
-          "maxTokens": 131072,
-          "thinkingLevels": [
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 131072
         },
         {
           "id": "deepseek/deepseek-v4.1-flash-1017",
           "name": "DeepSeek V4.1 Flash 1017 (DeepInfra FP8)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -137,19 +121,14 @@
             "cacheWrite": 0
           },
           "contextWindow": 1048576,
-          "maxTokens": 393216,
-          "thinkingLevels": [
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 393216
         },
         {
           "id": "minimax/minimax-m3.1-flash",
           "name": "MiniMax M3.1 Flash (Parasail FP8)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -170,19 +149,14 @@
             "cacheWrite": 0
           },
           "contextWindow": 1048576,
-          "maxTokens": 524288,
-          "thinkingLevels": [
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 524288
         },
         {
           "id": "xiaomi/mimo-v2.6-pro",
           "name": "MiMo V2.6 Pro (Xiaomi FP8)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -203,19 +177,14 @@
             "cacheWrite": 0
           },
           "contextWindow": 1048576,
-          "maxTokens": 131072,
-          "thinkingLevels": [
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 131072
         },
         {
           "id": "nvidia/nemotron-3-ultra-550b-a55b",
           "name": "Nemotron 3 Ultra 550B (DeepInfra FP4)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -236,19 +205,14 @@
             "cacheWrite": 0
           },
           "contextWindow": 262144,
-          "maxTokens": 235929,
-          "thinkingLevels": [
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 235929
         },
         {
           "id": "amazon/ergo-1.0",
           "name": "Amazon Ergo 1.0 (Amazon Bedrock Global)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -269,19 +233,14 @@
             "cacheWrite": 0
           },
           "contextWindow": 1048568,
-          "maxTokens": 131072,
-          "thinkingLevels": [
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 131072
         },
         {
           "id": "openai/gpt-6.1-terra",
           "name": "GPT-6.1 Terra (OpenAI)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -302,19 +261,14 @@
             "cacheWrite": 1.25
           },
           "contextWindow": 1050000,
-          "maxTokens": 128000,
-          "thinkingLevels": [
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 128000
         },
         {
           "id": "anthropic/claude-sonnet-5.5",
           "name": "Claude Sonnet 5.5 (Anthropic)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -335,19 +289,14 @@
             "cacheWrite": 2.5
           },
           "contextWindow": 1000000,
-          "maxTokens": 128000,
-          "thinkingLevels": [
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 128000
         },
         {
           "id": "google/gemini-4-neon",
           "name": "Gemini 4 Neon (Google Vertex Global)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -368,19 +317,14 @@
             "cacheWrite": 0.08
           },
           "contextWindow": 1048576,
-          "maxTokens": 943718,
-          "thinkingLevels": [
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 943718
         },
         {
           "id": "thinkingmachines/inkling-2-mini",
           "name": "Inkling 2 Mini (Prime Intellect FP4)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -401,19 +345,14 @@
             "cacheWrite": 0
           },
           "contextWindow": 200000,
-          "maxTokens": 8192,
-          "thinkingLevels": [
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 8192
         },
         {
           "id": "google/gemma-4-31b-it",
           "name": "Gemma 4 31B Instruct (CoreWeave FP4)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -434,19 +373,14 @@
             "cacheWrite": 0
           },
           "contextWindow": 200000,
-          "maxTokens": 8192,
-          "thinkingLevels": [
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 8192
         },
         {
           "id": "qwen/qwen3.8-27b",
           "name": "Qwen 3.8 27B (Modal)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -467,19 +401,14 @@
             "cacheWrite": 0
           },
           "contextWindow": 200000,
-          "maxTokens": 8192,
-          "thinkingLevels": [
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 8192
         },
         {
           "id": "qwen/qwen4-35b-a3b",
           "name": "Qwen4 35B A3B (Prime Intellect FP8)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": "none"
+            "none": "none"
           },
           "input": [
             "text"
@@ -500,13 +429,7 @@
             "cacheWrite": 0
           },
           "contextWindow": 1048576,
-          "maxTokens": 65536,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 65536
         }
       ],
       "shortName": "OpenRouter"
@@ -531,13 +454,7 @@
             "cacheWrite": 2.5
           },
           "contextWindow": 1000000,
-          "maxTokens": 128000,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 128000
         },
         {
           "id": "claude-opus-5-5",
@@ -553,13 +470,7 @@
             "cacheWrite": 5.0
           },
           "contextWindow": 1000000,
-          "maxTokens": 128000,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 128000
         },
         {
           "id": "claude-haiku-5-5",
@@ -575,13 +486,7 @@
             "cacheWrite": 0.125
           },
           "contextWindow": 1000000,
-          "maxTokens": 128000,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 128000
         },
         {
           "id": "claude-fable-5-2",
@@ -597,13 +502,7 @@
             "cacheWrite": 10.0
           },
           "contextWindow": 1000000,
-          "maxTokens": 128000,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 128000
         }
       ],
       "shortName": "Anthropic"
@@ -628,13 +527,7 @@
             "cacheWrite": 0
           },
           "contextWindow": 1048576,
-          "maxTokens": 65536,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 65536
         },
         {
           "id": "gemini-4-hydrogen",
@@ -650,13 +543,7 @@
             "cacheWrite": 0
           },
           "contextWindow": 1048576,
-          "maxTokens": 65536,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 65536
         },
         {
           "id": "gemini-4-carbon",
@@ -672,13 +559,7 @@
             "cacheWrite": 0
           },
           "contextWindow": 1048576,
-          "maxTokens": 32768,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 32768
         },
         {
           "id": "gemini-3.5-flash",
@@ -694,13 +575,7 @@
             "cacheWrite": 0
           },
           "contextWindow": 1048576,
-          "maxTokens": 65536,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 65536
         }
       ],
       "shortName": "Google"
@@ -725,13 +600,7 @@
             "cacheWrite": 0
           },
           "contextWindow": 1050000,
-          "maxTokens": 128000,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 128000
         },
         {
           "id": "gpt-6.2-sol",
@@ -747,13 +616,7 @@
             "cacheWrite": 0
           },
           "contextWindow": 1050000,
-          "maxTokens": 128000,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 128000
         },
         {
           "id": "gpt-6-luna",
@@ -769,13 +632,7 @@
             "cacheWrite": 0
           },
           "contextWindow": 1050000,
-          "maxTokens": 128000,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 128000
         }
       ],
       "shortName": "OpenAI"
@@ -800,13 +657,8 @@
           "id": "gpt-oss-120b",
           "name": "GPT OSS 120B",
           "reasoning": true,
-          "thinkingLevels": [
-            "low",
-            "medium",
-            "high"
-          ],
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -824,14 +676,8 @@
           "id": "qwen-3.8-27b",
           "name": "Qwen 3.8 27B",
           "reasoning": true,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ],
           "thinkingLevelMap": {
-            "off": "none"
+            "none": "none"
           },
           "input": [
             "text"
@@ -849,16 +695,8 @@
           "id": "inkling-2-small",
           "name": "Inkling 2 Small",
           "reasoning": true,
-          "thinkingLevels": [
-            "off",
-            "minimal",
-            "low",
-            "medium",
-            "high",
-            "xhigh"
-          ],
           "thinkingLevelMap": {
-            "off": "none"
+            "none": "none"
           },
           "input": [
             "text"
@@ -894,13 +732,8 @@
           "id": "openai/gpt-oss-120b",
           "name": "GPT OSS 120B",
           "reasoning": true,
-          "thinkingLevels": [
-            "low",
-            "medium",
-            "high"
-          ],
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -918,13 +751,8 @@
           "id": "openai/gpt-oss-20b",
           "name": "GPT OSS 20B",
           "reasoning": true,
-          "thinkingLevels": [
-            "low",
-            "medium",
-            "high"
-          ],
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -942,14 +770,8 @@
           "id": "qwen/qwen3.8-27b",
           "name": "Qwen 3.8 27B",
           "reasoning": true,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ],
           "thinkingLevelMap": {
-            "off": "none"
+            "none": "none"
           },
           "input": [
             "text"
@@ -979,13 +801,7 @@
             "text"
           ],
           "contextWindow": 1048576,
-          "maxTokens": 65536,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 65536
         },
         {
           "id": "deepseek-v4-pro",
@@ -995,13 +811,7 @@
             "text"
           ],
           "contextWindow": 1048576,
-          "maxTokens": 65536,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 65536
         }
       ],
       "shortName": "DeepSeek"
@@ -1025,13 +835,7 @@
           "name": "Qwen 4",
           "reasoning": true,
           "contextWindow": 32768,
-          "maxTokens": 8192,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 8192
         }
       ],
       "shortName": "vLLM"
@@ -1055,13 +859,7 @@
           "name": "Qwen 3.8",
           "reasoning": true,
           "contextWindow": 32768,
-          "maxTokens": 8192,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 8192
         }
       ],
       "shortName": "SGLang"
@@ -1085,13 +883,7 @@
           "name": "Local model",
           "reasoning": true,
           "contextWindow": 32768,
-          "maxTokens": 4096,
-          "thinkingLevels": [
-            "off",
-            "low",
-            "medium",
-            "high"
-          ]
+          "maxTokens": 4096
         }
       ],
       "shortName": "llama.cpp"
@@ -1115,8 +907,7 @@
           "name": "Qwen coder",
           "reasoning": false,
           "contextWindow": 32768,
-          "maxTokens": 4096,
-          "thinkingLevels": []
+          "maxTokens": 4096
         }
       ],
       "shortName": "Ollama"

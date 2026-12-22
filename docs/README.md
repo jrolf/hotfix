@@ -12,6 +12,7 @@ A generation is a complete Hotfix harness. `develop` is the development line. Sh
 
 - `hfx-v7c` - **V7C**, the installed harness on `develop`. A plain launch runs this tree and reports `HFX-V7C`.
 - `hfx-v7a` through `hfx-v7h`, and `hfx-v8a` through `hfx-v8d` - pinnable frozen folders. The registry lists each one. Pinning any id other than `hfx-v7c` runs that folder.
+- `neo-01a` - **NEO-01A**, the first NEO family member. Certified on `SAGE-50-V1` Qwen 4 at hash `23910959`. Frozen folder `generations/neo-01a`. Family: [`NEO_FAMILY.md`](NEO_FAMILY.md). The pin does not take `neo-` ids yet, so it runs from its forged folder.
 
 Later generations never land on `develop` as edits to the shared harness. They ship beside the installed tree so they can be evaluated against it on equal terms. The next promotion is two edits: set `HARNESS_ID` to the new id, and move `default` in `generations.json`. The previous id stays in the registry and launches from its frozen folder.
 
@@ -74,6 +75,7 @@ To preserve it, merge the feature branch into `develop` and write the frozen fol
 - [`SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md`](SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md) - **1,750-Trial `SAGE-50 v2` Forensic Audit**: Exact structural slice breakdown and root-cause analysis of the six V4c pathologies (`draft_gate` tool hiding, `828k` double token haircut & `59.9%` `0.0 s` dead repairs, `378` aborted `45 s` streams, `80.2%` KV-cache erosion, `56%` false-green cold LLM verifier + `partial` bug, and `bigcodebench` spec drift) and the V5 Warm Spine execution specification.
 - [`FILESYSTEM_RECONNAISSANCE_PLAYBOOK.md`](FILESYSTEM_RECONNAISSANCE_PLAYBOOK.md) - **30-Command Progressive Context Acquisition Specification**: Coarse-to-fine repository discovery, syntactic AST search, structured `jq` querying, and upward specialist evidence handoff conventions.
 - [`LOCAL_MODELS_AND_QWEN.md`](LOCAL_MODELS_AND_QWEN.md) - **Local Inference & Qwen 3.8 / Qwen 4 Guide**: Pre-tuned `qwen-chat-template` profiles, OpenAI-compatible local presets (`mlx-local` `:8741`, `vllm`, `sglang`, `llamacpp`, `ollama`), and opt-in `STRICT_AI_SERVER_POLICY`.
+- [`MODEL_CERTIFICATION.md`](MODEL_CERTIFICATION.md) - **Model certification**: a provider is connected only after a model answers the wake question and its thinking levels are resolved by live calls. The record, the three wire rules, and `/connections`.
 
 ## Unit tests
 

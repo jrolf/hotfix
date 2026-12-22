@@ -180,6 +180,39 @@ class NeoV7UnitTests(unittest.TestCase):
         self.assertEqual(detail, "Terminal")
         self.assertFalse(open_terminal_window(argv, "/repo", platform="linux", environ={}, which=lambda name: None)[0])
 
+    def test_think_chip_label_shows_na_when_no_level_is_certified(self):
+        from hotfix_coder.neo_v7.tokens import think_chip_label
+
+        self.assertEqual(think_chip_label({"thinking": "NA"}), "Think: NA")
+        self.assertEqual(think_chip_label({}), "Think: NA")
+
+    def test_picker_row_thinking_cell_reports_certified_levels_na_or_missing(self):
+        from hotfix_coder.neo_v7.app import _model_picker_row
+
+        certified = _model_picker_row({
+            "id": "stub-model",
+            "provider": "openrouter",
+            "certified": True,
+            "thinking_levels": ["none", "medium"],
+        })
+        self.assertEqual(certified["cells"][-1], "none medium")
+
+        na_row = _model_picker_row({
+            "id": "plain-model",
+            "provider": "openrouter",
+            "certified": True,
+            "thinking_levels": [],
+        })
+        self.assertEqual(na_row["cells"][-1], "NA")
+
+        missing = _model_picker_row({
+            "id": "new-model",
+            "provider": "openrouter",
+            "certified": False,
+            "thinking_levels": [],
+        })
+        self.assertEqual(missing["cells"][-1], "not certified")
+
 
 if __name__ == "__main__":
     unittest.main()

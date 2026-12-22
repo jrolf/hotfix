@@ -2,11 +2,26 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
-## Unreleased
+## [0.16.1] - 2026-12-22
+
+### Added
+
+- **Certified model connections (`hotfix-harness`, `hotfix-coder`)**: a provider is saved only after a model answers the wake question. Certification sends one plain call and the seven thinking levels through the same request builder real turns use. Levels that answer are registered. When none answer and the model still works, thinking is `NA`. `/connections` and `hotfix connections` list, show, recertify, and remove a provider or a model. See [`docs/MODEL_CERTIFICATION.md`](docs/MODEL_CERTIFICATION.md).
+- **Hover explanations on the top bar (`hotfix-coder`)**: each top-bar control shows a one-line tooltip on hover.
+- **Vivid code colors tuned per theme (`hotfix-coder`)**: fenced code, new-file cards, diff cards, and the Review window use the active theme's code colors.
 
 ### Changed
 
+- **`none` is a thinking level, and `NA` is the absence (`hotfix-harness`, `hotfix-coder`)**: the old spelling `off` is still accepted on input. Interactive turns read levels only from the certification record. The shipped catalog no longer lists `thinkingLevels`.
 - **Unit-test doctrine and a time-bounded release gate**: [`docs/TESTING.md`](docs/TESTING.md) is the governing rule for the live three-package `unittest discover` battery, which must finish in under 4 minutes. Historical Textual pilots, scripted RPC conversations, and Studio child-process roundtrips left the default gate. Cheap remaining contracts are `unittest.TestCase` methods. `scripts/release.py` isolates `HOTFIX_HOME`, times each step, and packs frozen folders by hash without re-running their historical suites. `hotfix generation test` uses a 12-minute hang ceiling on the live tree.
+- **A click outside the setup box cancels setup (`hotfix-coder`)**: setup now closes on an outside click, like every other pop-up.
+- **The Think chip shows only the level (`hotfix-coder`)**: the chip no longer appends extra wording after the level.
+- **The mode chip is a solid block in the mode's color (`hotfix-coder`)**: Coder is a quiet steel blue.
+- **Next steps are left-aligned under an `Optional Next Steps:` line (`hotfix-coder`)**: the header and every label start in the same column as the reply text.
+
+### Fixed
+
+- **Pop-up titles, step dots, and key hints no longer sit on a dark patch after the box fades in (`hotfix-coder`)**.
 
 ## [0.16.0] - 2026-12-21
 

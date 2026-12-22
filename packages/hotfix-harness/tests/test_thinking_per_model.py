@@ -1,15 +1,13 @@
 """Interactive thinking is resolved per model. Eval request bodies stay unchanged.
 
 Every test is offline. Native adapters are asked to build a request; no provider
-is called except the loopback stub used by thinking-level detection.
+is called.
 """
 
 import json
 import os
 import tempfile
-import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 from hotfix_harness.config import DEFAULT_CONFIG, merge_config
@@ -21,7 +19,6 @@ from hotfix_harness.llm_factory import (
     resolve_thinking,
 )
 from hotfix_harness.native_chat import AnthropicChatLLM, GeminiChatLLM, OpenAIResponsesLLM
-from hotfix_harness.onboarding import detect_thinking_levels, register_detected_models
 
 
 def _interactive(**extra):
@@ -31,10 +28,35 @@ def _interactive(**extra):
     return merge_config(DEFAULT_CONFIG, patch)
 
 
+def _certify(home, provider, model, levels):
+    """Write a certification record so interactive resolution can see ``levels``."""
+    path = os.path.join(home, "models.json")
+    doc = {"providers": {}}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as handle:
+            doc = json.load(handle)
+    entry = doc.setdefault("providers", {}).setdefault(provider, {})
+    models = [row for row in (entry.get("models") or []) if isinstance(row, dict)]
+    found = False
+    for row in models:
+        if row.get("id") == model:
+            row["certification"] = {"at": 1, "levels": list(levels), "plain": True, "notes": {}}
+            found = True
+            break
+    if not found:
+        models.append({
+            "id": model,
+            "certification": {"at": 1, "levels": list(levels), "plain": True, "notes": {}},
+        })
+    entry["models"] = models
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(doc, handle)
+
+
 class ResolveThinkingTests(unittest.TestCase):
     """The Pseudo ladder, remembered choice, and the none case."""
 
-    def test_ladder_prefers_medium_then_high_then_low_then_off(self):
+    def test_ladder_prefers_medium_then_high_then_low_then_none(self):
         self.assertEqual(
             resolve_thinking({"thinking_levels": ["low", "medium", "high"]}, None)["level"],
             "medium",
@@ -48,21 +70,21 @@ class ResolveThinkingTests(unittest.TestCase):
             "low",
         )
         self.assertEqual(
-            resolve_thinking({"thinking_levels": ["off"]}, None)["level"],
-            "off",
+            resolve_thinking({"thinking_levels": ["none"]}, None)["level"],
+            "none",
         )
 
     def test_remembered_xhigh_wins_and_ladder_never_picks_it(self):
-        levels = ["off", "low", "medium", "high", "xhigh"]
+        levels = ["none", "low", "medium", "high", "xhigh"]
         self.assertEqual(resolve_thinking({"thinking_levels": levels}, None)["level"], "medium")
         remembered = resolve_thinking({"thinking_levels": levels}, "xhigh")
         self.assertEqual(remembered["level"], "xhigh")
         self.assertEqual(remembered["reason"], "remembered")
 
-    def test_empty_levels_return_none(self):
+    def test_empty_levels_return_na(self):
         resolved = resolve_thinking({"thinking_levels": []}, "high")
-        self.assertEqual(resolved["level"], "none")
-        self.assertEqual(resolved["reason"], "this model does not think")
+        self.assertEqual(resolved["level"], "NA")
+        self.assertEqual(resolved["reason"], "no thinking level is certified for this model")
 
     def test_cannot_be_off_returns_the_lowest_supported_level(self):
         resolved = resolve_thinking({"thinking_levels": ["xhigh", "max"]}, None)
@@ -77,6 +99,9 @@ class InteractiveCallParamTests(unittest.TestCase):
         self._home = tempfile.TemporaryDirectory()
         self._env = mock.patch.dict(os.environ, {"HOTFIX_HOME": self._home.name})
         self._env.start()
+        _certify(self._home.name, "openrouter", "deepseek/deepseek-v4.1-flash-1017", ["low", "medium", "high"])
+        _certify(self._home.name, "cerebras", "qwen-3.8-27b", ["none", "low", "medium", "high"])
+        _certify(self._home.name, "cerebras", "gpt-oss-120b", ["low", "medium", "high"])
 
     def tearDown(self):
         self._env.stop()
@@ -91,7 +116,7 @@ class InteractiveCallParamTests(unittest.TestCase):
             DEFAULT_CONFIG,
             provider="openrouter",
             model="z-ai/glm-5.3",
-            thinking="off",
+            thinking="none",
         )
         off_params = default_call_params(off_spec)
         self.assertNotIn("reasoning", off_params)
@@ -107,7 +132,7 @@ class InteractiveCallParamTests(unittest.TestCase):
         config = _interactive(
             default_provider="cerebras",
             default_model="qwen-3.8-27b",
-            model_thinking={"cerebras/qwen-3.8-27b": "off"},
+            model_thinking={"cerebras/qwen-3.8-27b": "none"},
         )
         spec = resolve_model_spec(config)
         params = default_call_params(spec)
@@ -130,17 +155,17 @@ class InteractiveCallParamTests(unittest.TestCase):
         config = _interactive(
             default_provider="cerebras",
             default_model="gpt-oss-120b",
-            model_thinking={"cerebras/gpt-oss-120b": "off"},
+            model_thinking={"cerebras/gpt-oss-120b": "none"},
         )
         spec = resolve_model_spec(config)
         self.assertEqual(spec["thinking_effective"], "medium")
-        self.assertNotIn("off", spec["thinking_levels"])
+        self.assertNotIn("none", spec["thinking_levels"])
 
     def test_openrouter_off_sends_reasoning_enabled_false(self):
         config = _interactive(
             default_provider="openrouter",
             default_model="deepseek/deepseek-v4.1-flash-1017",
-            model_thinking={"openrouter/deepseek/deepseek-v4.1-flash-1017": "off"},
+            model_thinking={"openrouter/deepseek/deepseek-v4.1-flash-1017": "none"},
         )
         spec = resolve_model_spec(config)
         # DeepSeek catalog levels are low/medium/high, so Off is not supported
@@ -150,8 +175,8 @@ class InteractiveCallParamTests(unittest.TestCase):
             "provider": "openrouter",
             "base_url": "https://openrouter.ai/api/v1",
             "reasoning": True,
-            "thinking": "off",
-            "thinking_effective": "off",
+            "thinking": "none",
+            "thinking_effective": "none",
             "interactive_thinking": True,
             "max_tokens": 128,
             "compat": {},
@@ -162,8 +187,8 @@ class InteractiveCallParamTests(unittest.TestCase):
     def test_qwen_template_off_and_on(self):
         off_spec = {
             "reasoning": True,
-            "thinking": "off",
-            "thinking_effective": "off",
+            "thinking": "none",
+            "thinking_effective": "none",
             "interactive_thinking": True,
             "max_tokens": 64,
             "compat": {"thinkingFormat": "qwen-chat-template"},
@@ -180,6 +205,39 @@ class InteractiveCallParamTests(unittest.TestCase):
             default_call_params(on_spec)["chat_template_kwargs"],
             {"enable_thinking": True},
         )
+
+    def test_native_adapters_keep_minimal_xhigh_and_max_unchanged(self):
+        """Interactive native turns send the level name. They do not rewrite it."""
+        for level in ("minimal", "xhigh", "max"):
+            anthropic = AnthropicChatLLM("claude-sonnet-5-5", key="sk-test")
+            _url, _headers, payload = anthropic._build_request(
+                [{"role": "user", "content": "hi"}],
+                [],
+                {"max_tokens": 32, "reasoning": {"effort": level}},
+                False,
+            )
+            self.assertEqual(payload["output_config"], {"effort": level})
+
+            gemini = GeminiChatLLM("gemini-4-carbon", key="g-test")
+            _url, _headers, payload = gemini._build_request(
+                [{"role": "user", "content": "hi"}],
+                [],
+                {"max_tokens": 32, "reasoning": {"effort": level}},
+                False,
+            )
+            self.assertEqual(
+                payload["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+                level,
+            )
+
+            openai = OpenAIResponsesLLM("gpt-6.3-astra", key="sk-test")
+            _url, _headers, payload = openai._build_request(
+                [{"role": "user", "content": "hi"}],
+                [],
+                {"max_tokens": 32, "reasoning": {"effort": level}},
+                False,
+            )
+            self.assertEqual(payload["reasoning"]["effort"], level)
 
     def test_anthropic_off_request_has_no_thinking_block(self):
         llm = AnthropicChatLLM("claude-sonnet-5-5", key="sk-test")
@@ -228,8 +286,8 @@ class InteractiveCallParamTests(unittest.TestCase):
             "provider": "openrouter",
             "base_url": "https://openrouter.ai/api/v1",
             "reasoning": True,
-            "thinking": "off",
-            "thinking_effective": "off",
+            "thinking": "none",
+            "thinking_effective": "none",
             "interactive_thinking": True,
             "max_tokens": 32000,
             "compat": {},
@@ -257,6 +315,9 @@ class PerModelMemoryTests(unittest.TestCase):
         self._cwd = tempfile.TemporaryDirectory()
         self._env = mock.patch.dict(os.environ, {"HOTFIX_HOME": self._home.name})
         self._env.start()
+        _certify(self._home.name, "anthropic", "claude-sonnet-5-5", ["none", "low", "medium", "high"])
+        _certify(self._home.name, "cerebras", "gpt-oss-120b", ["low", "medium", "high"])
+        _certify(self._home.name, "openrouter", "deepseek/deepseek-v4.1-flash-1017", ["low", "medium", "high"])
 
     def tearDown(self):
         self._env.stop()
@@ -293,90 +354,6 @@ class PerModelMemoryTests(unittest.TestCase):
         self.assertEqual(view["thinking_effective"], spec["thinking_effective"])
         self.assertEqual(params.get("reasoning"), {"effort": view["thinking_effective"]})
         self.assertEqual(engine.state()["thinking_effective"], view["thinking_effective"])
-
-
-class _ThinkHandler(BaseHTTPRequestHandler):
-    """Loopback stub: Off returns plain text; other levels include a thought."""
-
-    reject_levels = set()
-
-    def log_message(self, fmt, *args):
-        return
-
-    def do_POST(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(length) if length else b"{}"
-        try:
-            payload = json.loads(raw.decode("utf-8"))
-        except ValueError:
-            payload = {}
-        effort = str(payload.get("reasoning_effort") or "")
-        reasoning = payload.get("reasoning") if isinstance(payload.get("reasoning"), dict) else {}
-        level = effort or str(reasoning.get("effort") or "")
-        if reasoning.get("enabled") is False or effort in ("none", "off"):
-            level = "off"
-        if level in self.reject_levels:
-            body = json.dumps({"error": {"message": "level not supported"}}).encode("utf-8")
-            self.send_response(400)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        if level == "off":
-            body = b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n'
-        else:
-            body = b'data: {"choices":[{"delta":{"reasoning":"hmm","content":"ok"}}]}\n\ndata: [DONE]\n\n'
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-
-class DetectThinkingLevelsTests(unittest.TestCase):
-    """Unknown ids record the levels the stub accepts. Off needs a thought-free body."""
-
-    def setUp(self):
-        self._home = tempfile.TemporaryDirectory()
-        self._env = mock.patch.dict(os.environ, {"HOTFIX_HOME": self._home.name})
-        self._env.start()
-        handler = type("BoundThinkHandler", (_ThinkHandler,), {"reject_levels": {"xhigh"}})
-        self._server = HTTPServer(("127.0.0.1", 0), handler)
-        thread = threading.Thread(target=self._server.serve_forever, daemon=True)
-        thread.start()
-        host, port = self._server.server_address
-        self._base_url = "http://%s:%s/v1" % (host, port)
-
-    def tearDown(self):
-        self._server.shutdown()
-        self._server.server_close()
-        self._env.stop()
-        self._home.cleanup()
-
-    def test_detect_records_accepted_levels_and_off_when_no_thoughts(self):
-        levels = detect_thinking_levels(
-            "cerebras",
-            "unknown-thinker",
-            api_key="c-test",
-            base_url=self._base_url,
-            home_dir=self._home.name,
-        )
-        self.assertEqual(levels, ["off", "low", "medium", "high"])
-
-    def test_register_unknown_id_writes_detected_levels(self):
-        register_detected_models(
-            "cerebras",
-            [{"id": "unknown-thinker"}],
-            home_dir=self._home.name,
-            base_url=self._base_url,
-        )
-        path = os.path.join(self._home.name, "models.json")
-        with open(path, encoding="utf-8") as handle:
-            doc = json.load(handle)
-        saved = doc["providers"]["cerebras"]["models"][0]
-        self.assertEqual(saved["id"], "unknown-thinker")
-        self.assertEqual(saved["thinkingLevels"], ["off", "low", "medium", "high"])
 
 
 if __name__ == "__main__":

@@ -1118,6 +1118,56 @@ class NeoInput(Input):
         super().__init__(*args, **kwargs)
 
 
+# How many opacity steps a pop-up fade takes. Six steps over EASE reads as a smooth
+# fade and costs six cheap repaints.
+FADE_STEPS = 6
+
+
+def refresh_text_backgrounds(root):
+    """Make ``root`` and every widget inside it recompute the color painted behind its text.
+
+    Textual works out the background behind a widget's text once, from the backgrounds
+    and opacities of the widget and its ancestors, and keeps that answer until the
+    stylesheet touches the widget again. An inline style change on an ancestor does not
+    count, so after an opacity fade the text kept the dark color it was first painted
+    on and looked highlighted. ``notify_style_update`` is Textual's own "your styles
+    changed" hook and drops the kept answer.
+    """
+    for node in root.walk_children(with_self=True):
+        node.notify_style_update()
+        node.refresh()
+
+
+def fade_in(widget, duration=EASE, steps=FADE_STEPS):
+    """Fade ``widget`` in from invisible to fully visible with correct text colors.
+
+    This is the only supported way to fade a container in Neo V7. Never call
+    ``styles.animate("opacity", ...)`` on a container: every label inside it is then
+    painted on a stale dark background (see ``refresh_text_backgrounds``).
+
+    A timer steps the opacity. After each step the text backgrounds under ``widget``
+    are recomputed, so every frame is right, and the last step always lands on an
+    opacity of exactly 1.0. The timer belongs to ``widget``, so it stops by itself if
+    the widget is removed mid-fade.
+
+    Example::
+
+        fade_in(self.query_one("#onb-shell"), duration=0.25)
+    """
+    state = {"step": 0, "timer": None}
+    widget.styles.opacity = 0.0
+
+    def _tick():
+        state["step"] += 1
+        finished = state["step"] >= steps
+        widget.styles.opacity = 1.0 if finished else state["step"] / float(steps)
+        refresh_text_backgrounds(widget)
+        if finished and state["timer"] is not None:
+            state["timer"].stop()
+
+    state["timer"] = widget.set_interval(duration / float(steps), _tick)
+
+
 class CenteredModal(ModalScreen):
     """Consistent centered, rounded modal base that closes on Escape or backdrop click.
 
@@ -1138,8 +1188,7 @@ class CenteredModal(ModalScreen):
         """Fade in gently in ``full`` motion."""
         if self._motion == "full":
             for shell in self.query(".modal-shell-picker, .modal-shell-models, .modal-shell-shortcuts, .modal-shell-settings, .modal-shell-logs"):
-                shell.styles.opacity = 0.0
-                shell.styles.animate("opacity", value=1.0, duration=EASE)
+                fade_in(shell)
 
     def on_click(self, event):
         """Dismiss when clicking outside the centered shell."""
@@ -1532,13 +1581,14 @@ class ModelPickerModal(CenteredModal):
 
     ``providers`` is a list of dicts with ``id``, ``shortName``, and optional
     ``is_local``. ``models_by_provider`` maps a provider id to row dicts with
-    ``id``, ``provider``, ``model``, ``name``, ``price_in``, ``price_out``, and
-    ``context``. The current route opens highlighted. The filter is focused on
-    open and narrows models; while it is non-empty each provider shows its match
-    count. A typed id that matches nothing becomes ``Use: <provider>, <id>`` and
-    is handed to ``on_probe``. A Refresh row re-runs detection for the highlighted
-    provider.     Below 90 columns the left pane narrows and the right pane keeps
-    Model and price.
+    ``id``, ``provider``, ``model``, ``name``, ``price_in``, ``price_out``,
+    ``context``, ``thinking``, and ``certified``. The current route opens
+    highlighted. The filter is focused on open and narrows models; while it
+    is non-empty each provider shows its match count. A typed id that matches
+    nothing becomes ``Use: <provider>, <id>`` and is handed to ``on_probe``.
+    A Refresh row re-runs detection for the highlighted provider. Certify
+    again and Remove act on the last focused pane. Below 90 columns the left
+    pane narrows and the right pane keeps Model and price.
     """
 
     BINDINGS = [
@@ -1546,6 +1596,8 @@ class ModelPickerModal(CenteredModal):
         Binding("left", "pane_left", "Providers", priority=True, show=False),
         Binding("right", "pane_right", "Models", priority=True, show=False),
         Binding("tab", "pane_toggle", "Switch pane", priority=True, show=False),
+        Binding("ctrl+e", "certify_again", "Certify again", priority=True, show=False),
+        Binding("ctrl+d", "remove_target", "Remove", priority=True, show=False),
     ]
 
     def __init__(
@@ -1557,6 +1609,8 @@ class ModelPickerModal(CenteredModal):
         on_add=None,
         on_refresh=None,
         on_probe=None,
+        on_certify=None,
+        on_remove=None,
         motion="full",
         cursor_route=None,
     ):
@@ -1570,7 +1624,11 @@ class ModelPickerModal(CenteredModal):
         self._on_add = on_add
         self._on_refresh = on_refresh
         self._on_probe = on_probe
+        self._on_certify = on_certify
+        self._on_remove = on_remove
         self._cursor_route = tuple(cursor_route) if cursor_route else None
+        self._focus_pane = "models"
+        self._remove_armed = ""
         self._provider_id = str(self._current[0] or "")
         if self._cursor_route:
             self._provider_id = str(self._cursor_route[0] or self._provider_id)
@@ -1592,6 +1650,8 @@ class ModelPickerModal(CenteredModal):
                 classes="modal-hints",
             )
             with Horizontal(classes="modal-footer"):
+                yield Button(t("Certify again"), id="mdl-certify", classes="modal-close-btn")
+                yield Button(t("Remove"), id="mdl-remove", classes="modal-close-btn")
                 yield Button(t("Close"), id="mdl-close", classes="modal-close-btn")
 
     def on_mount(self):
@@ -1603,6 +1663,7 @@ class ModelPickerModal(CenteredModal):
         table.add_column(t("$ in"), key="price_in")
         table.add_column(t("$ out"), key="price_out")
         table.add_column(t("Context"), key="context")
+        table.add_column(t("Thinking"), key="thinking")
         self._apply_width()
         self._paint_providers()
         self._paint_models()
@@ -1666,7 +1727,7 @@ class ModelPickerModal(CenteredModal):
         except Exception:
             return
         show_extra = not narrow
-        for key in ("id", "context"):
+        for key in ("id", "context", "thinking"):
             try:
                 column = table.columns.get(key)
             except Exception:
@@ -1729,6 +1790,8 @@ class ModelPickerModal(CenteredModal):
                 "price_in": "",
                 "price_out": "",
                 "context": "",
+                "thinking": t("not certified"),
+                "certified": False,
                 "probe": True,
             })
         self._visible_rows = rows
@@ -1748,7 +1811,7 @@ class ModelPickerModal(CenteredModal):
             if want_cursor and row_id == want_cursor:
                 cursor_row = index
             if narrow:
-                table.add_row(name, "", str(row.get("price_in") or ""), str(row.get("price_out") or ""), "", key=row_id)
+                table.add_row(name, "", str(row.get("price_in") or ""), str(row.get("price_out") or ""), "", "", key=row_id)
             else:
                 table.add_row(
                     name,
@@ -1756,6 +1819,7 @@ class ModelPickerModal(CenteredModal):
                     str(row.get("price_in") or ""),
                     str(row.get("price_out") or ""),
                     str(row.get("context") or ""),
+                    str(row.get("thinking") or t("not certified")),
                     key=row_id,
                 )
         if rows:
@@ -1767,8 +1831,8 @@ class ModelPickerModal(CenteredModal):
         self._paint_models()
 
     def _pick_visible(self, row):
-        """Select a model row, or probe a typed id."""
-        if row.get("probe"):
+        """Select a model row, or certify a typed id or an uncertified row first."""
+        if row.get("probe") or not row.get("certified"):
             if callable(self._on_probe):
                 self._on_probe(row["provider"], row["model"], self)
             return
@@ -1784,6 +1848,7 @@ class ModelPickerModal(CenteredModal):
         if event.option_list.id != "mdl-providers":
             return
         option_id = str(event.option.id or "")
+        self._focus_pane = "providers"
         if option_id.startswith("p:"):
             self._highlight_provider(option_id[2:])
 
@@ -1823,6 +1888,7 @@ class ModelPickerModal(CenteredModal):
 
     def on_data_table_row_selected(self, event):
         """Enter or click on a model row."""
+        self._focus_pane = "models"
         row_id = str(event.row_key.value)
         row = next((item for item in self._visible_rows if item.get("id") == row_id), None)
         if row is not None:
@@ -1841,20 +1907,24 @@ class ModelPickerModal(CenteredModal):
         """Move focus to the provider list, unless the filter caret is moving."""
         if self._filter_is_editing():
             return
+        self._focus_pane = "providers"
         self.query_one("#mdl-providers", OptionList).focus()
 
     def action_pane_right(self):
         """Move focus to the model table, unless the filter caret is moving."""
         if self._filter_is_editing():
             return
+        self._focus_pane = "models"
         self.query_one("#mdl-models", DataTable).focus()
 
     def action_pane_toggle(self):
         """Tab switches between the provider list and the model table."""
         focused = self.focused
         if isinstance(focused, DataTable):
+            self._focus_pane = "providers"
             self.query_one("#mdl-providers", OptionList).focus()
         else:
+            self._focus_pane = "models"
             self.query_one("#mdl-models", DataTable).focus()
 
     def on_key(self, event):
@@ -1868,10 +1938,60 @@ class ModelPickerModal(CenteredModal):
                 event.stop()
                 self.query_one("#mdl-filter", NeoInput).focus()
 
+    def _highlighted_model_row(self):
+        """Return the highlighted model row, or ``None``."""
+        if not self._visible_rows:
+            return None
+        table = self.query_one("#mdl-models", DataTable)
+        index = min(max(table.cursor_row, 0), len(self._visible_rows) - 1)
+        return self._visible_rows[index]
+
+    def _action_target(self):
+        """Return ``(provider_id, model_id, label)`` for Certify again or Remove.
+
+        The model table acts on the highlighted model. The provider list acts
+        on the highlighted provider, with an empty model id.
+        """
+        if self._focus_pane == "providers":
+            label = self._provider_id
+            for item in self._providers:
+                if item.get("id") == self._provider_id:
+                    label = str(item.get("shortName") or label)
+                    break
+            return self._provider_id, "", label
+        row = self._highlighted_model_row()
+        if row is None:
+            return self._provider_id, "", self._provider_id
+        return str(row.get("provider") or self._provider_id), str(row.get("model") or ""), str(row.get("name") or row.get("model") or "")
+
+    def action_certify_again(self):
+        """Rerun certification for the last focused model or provider."""
+        provider_id, model_id, _label = self._action_target()
+        if callable(self._on_certify):
+            self._on_certify(provider_id, model_id, self)
+
+    def action_remove_target(self):
+        """Ask once, then remove the last focused model or provider."""
+        provider_id, model_id, label = self._action_target()
+        token = "%s/%s" % (provider_id, model_id)
+        if self._remove_armed != token:
+            self._remove_armed = token
+            self.set_status(t("Press Remove again to delete %(name)s.", name=label))
+            return
+        self._remove_armed = ""
+        if callable(self._on_remove):
+            self._on_remove(provider_id, model_id, self)
+
     def on_button_pressed(self, event):
-        """Close the picker."""
+        """Close the picker, or run Certify again / Remove."""
         if event.button.id == "mdl-close":
             self.dismiss(None)
+            return
+        if event.button.id == "mdl-certify":
+            self.action_certify_again()
+            return
+        if event.button.id == "mdl-remove":
+            self.action_remove_target()
 
 
 class SettingsModal(CenteredModal):

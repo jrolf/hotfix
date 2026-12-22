@@ -1,5 +1,25 @@
 # Changelog (`hotfix-coder`)
 
+## [0.16.1] - 2026-12-22
+
+### Added
+
+- **Certified connections in setup and the picker (`neo_v7`, CLI, classic UI)**: setup names a custom provider or uses the reduced address, then calls `connect_provider`. The model picker shows certified thinking levels, and can certify again or remove a provider or a model. An uncertified active model is certified in the background at launch.
+- **Hover explanations on the top bar (`neo_v7`)**: each top-bar control shows a one-line tooltip on hover.
+- **Vivid code colors tuned per theme (`neo_v7`)**: fenced code, new-file cards, diff cards, and the Review window use the active theme's code colors.
+
+### Changed
+
+- **Think chip and classic thinking cycle**: a model with no certified level shows `Think: NA`. The classic cycle walks the certified list and shows `NA` when that list is empty.
+- **A click outside the setup box cancels setup (`neo_v7`)**: setup now closes on an outside click, like every other pop-up.
+- **The Think chip shows only the level (`neo_v7`)**: the chip no longer appends extra wording after the level.
+- **The mode chip is a solid block in the mode's color (`neo_v7`)**: Coder is a quiet steel blue.
+- **Next steps are left-aligned under an `Optional Next Steps:` line (`neo_v7`)**: the header and every label start in the same column as the reply text.
+
+### Fixed
+
+- **Pop-up titles, step dots, and key hints no longer sit on a dark patch after the box fades in (`neo_v7`)**.
+
 ## [0.16.0] - 2026-12-20
 
 ### Added

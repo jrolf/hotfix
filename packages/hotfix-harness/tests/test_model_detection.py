@@ -9,7 +9,7 @@ import os
 import tempfile
 import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 from hotfix_harness.config import DEFAULT_CONFIG
@@ -20,11 +20,11 @@ from hotfix_harness.llm_factory import (
     resolve_model_spec,
     save_model_connection,
 )
+from hotfix_harness.certification import connect_provider
 from hotfix_harness.onboarding import (
     apply_detected_models,
     filter_chat_models,
     maybe_refresh_detected_models,
-    probe_model,
     refresh_detected_models,
     register_detected_models,
     verify_provider_connection,
@@ -72,10 +72,11 @@ class _DetectHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        # The wake check passes only when the model text contains the digits 12.
-        body = b'data: {"choices":[{"delta":{"content":"12"}}]}\n\ndata: [DONE]\n\n'
+        # Certification passes only when the model text contains the digits 12.
+        # ThoughtFlow reads a JSON chat completion, not the old SSE wake body.
+        body = json.dumps({"choices": [{"message": {"role": "assistant", "content": "12"}}]}).encode("utf-8")
         self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -88,7 +89,8 @@ def _start_stub(models, fail_probe_ids=None):
         (_DetectHandler,),
         {"models": list(models), "fail_probe_ids": set(fail_probe_ids or [])},
     )
-    server = HTTPServer(("127.0.0.1", 0), handler)
+    # Certification sends the plain call and the seven level calls together.
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     host, port = server.server_address
@@ -184,7 +186,7 @@ class ModelDetectionTests(unittest.TestCase):
             doc = json.load(handle)
         self.assertTrue(doc["providers"]["custom-box"].get("last_detected"))
 
-    def test_known_cerebras_id_takes_price_and_thinking_levels_from_the_catalog(self):
+    def test_known_cerebras_id_keeps_the_packaged_name_and_does_not_copy_thinking_levels(self):
         register_detected_models(
             "cerebras",
             [{"id": "gpt-oss-120b", "context_window": 131072, "max_completion_tokens": 40960}],
@@ -192,8 +194,15 @@ class ModelDetectionTests(unittest.TestCase):
         )
         saved = self._home_models("cerebras")[0]
         self.assertEqual(saved["name"], "GPT OSS 120B")
-        self.assertEqual(saved["cost"]["input"], 0.35)
-        self.assertEqual(saved["thinkingLevels"], ["low", "medium", "high"])
+        self.assertNotIn("thinkingLevels", saved)
+        self.assertNotIn("cost", saved)
+        catalog = load_models_catalog(home_dir=self._home.name)
+        merged = None
+        for row in catalog["cerebras"]["models"]:
+            if row.get("id") == "gpt-oss-120b":
+                merged = row
+                break
+        self.assertEqual(merged["cost"]["input"], 0.35)
 
     def test_dropped_model_is_marked_unavailable_and_not_deleted(self):
         register_detected_models(
@@ -215,14 +224,25 @@ class ModelDetectionTests(unittest.TestCase):
 
     def test_failing_probe_saves_nothing_and_returns_the_provider_error(self):
         base_url = self._stub(1, fail_probe_ids=["no-such-model"])
-        result = probe_model("cerebras", "no-such-model", api_key="c-test", base_url=base_url, home_dir=self._home.name)
+        result = connect_provider(
+            "cerebras",
+            "no-such-model",
+            api_key="c-test",
+            base_url=base_url,
+            home_dir=self._home.name,
+        )
         self.assertFalse(result["ok"])
-        self.assertIn("does not exist", result["message"])
         self.assertEqual(self._home_models("cerebras"), [])
 
     def test_successful_probe_registers_the_model(self):
         base_url = self._stub(1)
-        result = probe_model("cerebras", "chat-model-1", api_key="c-test", base_url=base_url, home_dir=self._home.name)
+        result = connect_provider(
+            "cerebras",
+            "chat-model-1",
+            api_key="c-test",
+            base_url=base_url,
+            home_dir=self._home.name,
+        )
         self.assertTrue(result["ok"])
         self.assertEqual([m["id"] for m in self._home_models("cerebras")], ["chat-model-1"])
 

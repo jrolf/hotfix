@@ -24,6 +24,7 @@ from hotfix_harness.config import (
     assert_policy_safe_provider,
     hotfix_home,
     is_local_provider,
+    normalize_thinking_level,
     packaged_data_dir,
     project_hotfix_dir,
     project_legacy_tfc_dir,
@@ -31,10 +32,16 @@ from hotfix_harness.config import (
 )
 
 
-THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+THINKING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+# Shown when certification found no thinking level that this model accepts.
+# ``NA`` is not a level and is never sent to a provider. ``none`` is a real
+# level (thinking turned off) and must not be used for this absence.
+THINKING_NA = "NA"
 
 # Lowest to highest. Used when a retry may lower thinking and must never raise it.
 THINKING_RANK = {
+    "NA": 0,
     "none": 0,
     "off": 0,
     "minimal": 1,
@@ -510,10 +517,12 @@ def merge_provider_entry(base, overlay):
     """Return ``overlay`` layered onto ``base`` with the ``models`` lists merged by id.
 
     Provider fields (``name``, ``baseUrl``, ``apiKey``, ``compat``...) in ``overlay`` win.
-    Models are merged rather than replaced: a model id present in both takes the overlay's
-    entry in the base's position, and new ids are appended in overlay order. This is what
-    lets a person save one extra OpenRouter model into ``~/.hotfix/models.json`` without
-    hiding every packaged OpenRouter model.
+    Models are merged rather than replaced. When a model id is in both layers, the overlay
+    is applied field by field onto the base entry, so a home record that only adds
+    ``certification`` keeps the shipped ``compat``, including an OpenRouter routing pin.
+    New ids are appended in overlay order. This is what lets a person save one extra
+    OpenRouter model into ``~/.hotfix/models.json`` without hiding every packaged
+    OpenRouter model.
 
     Example::
 
@@ -541,7 +550,15 @@ def merge_provider_entry(base, overlay):
     seen = set()
     for model in base_models:
         model_id = str(model.get("id") or "")
-        combined.append(overlay_by_id.get(model_id, model))
+        overlay_model = overlay_by_id.get(model_id)
+        if overlay_model is None:
+            combined.append(model)
+        else:
+            # Field merge, not replacement: a certification-only home entry must
+            # not drop shipped compat, cost, or limits.
+            merged_model = dict(model)
+            merged_model.update(overlay_model)
+            combined.append(merged_model)
         seen.add(model_id)
     for model in overlay_models:
         model_id = str(model.get("id") or "")
@@ -821,6 +838,8 @@ def list_catalog_models(home_dir=None, config=None, cwd=None):
     - ``api``: the wire protocol (see ``provider_api``)
     - ``pinned_providers``: on OpenRouter, the upstream providers the catalog pins this model
       to (``compat.openRouterRouting.only``, for example ``["z-ai/fp8"]``), else ``[]``
+    - ``certified``: True when the merged model entry carries a certification record
+    - ``thinking_levels``: the certified levels, or ``[]`` when the model is not certified
     """
     catalog = load_models_catalog(home_dir=home_dir, cwd=cwd)
     preferred = ("openrouter", "ai-server-01", "ai-server-mbp")
@@ -856,6 +875,7 @@ def list_catalog_models(home_dir=None, config=None, cwd=None):
             pinned = []
             if _is_openrouter_route({"provider": provider_id, "base_url": base_url}) and isinstance(routing, dict):
                 pinned = [str(name) for name in routing.get("only") or []]
+            certification = model.get("certification") if isinstance(model.get("certification"), dict) else {}
             items.append({
                 "provider": provider_id,
                 "provider_name": provider_name,
@@ -868,6 +888,8 @@ def list_catalog_models(home_dir=None, config=None, cwd=None):
                 "is_local": is_local,
                 "api": api,
                 "pinned_providers": pinned,
+                "certified": bool(certification),
+                "thinking_levels": list(certification.get("levels") or []),
             })
     return items
 
@@ -1010,6 +1032,42 @@ def adopt_saved_cloud_provider(provider_id, catalog):
     return adopted, merged
 
 
+def route_fields(provider_id, provider_entry, model_id, home_dir=None):
+    """Return the route a real turn and a certification call both use.
+
+    ``provider_entry`` is the merged catalog record for ``provider_id``. The
+    return value has ``model_entry``, ``compat``, ``api_key``, ``base_url``,
+    and ``api``. Certification builds its requests from this same route, so a
+    level that certifies is the level a later turn will send.
+
+    Example::
+
+        >>> route_fields("openrouter", {"baseUrl": "https://openrouter.ai/api/v1", "models": []}, "x")  # doctest: +SKIP
+        {'base_url': 'https://openrouter.ai/api/v1', ...}
+    """
+    entry = provider_entry if isinstance(provider_entry, dict) else {}
+    model_entry = {}
+    for candidate in entry.get("models") or []:
+        if isinstance(candidate, dict) and candidate.get("id") == model_id:
+            model_entry = dict(candidate)
+            break
+    compat = dict(entry.get("compat") or {})
+    if isinstance(model_entry.get("compat"), dict):
+        compat.update(model_entry["compat"])
+    base_url = provider_base_url(provider_id, entry)
+    api_key_ref = _cloud_key_reference(provider_id, entry)
+    api_key = api_key_ref
+    if str(api_key_ref).startswith("$"):
+        api_key = resolve_secret(api_key_ref, home_dir=home_dir)
+    return {
+        "model_entry": model_entry,
+        "compat": compat,
+        "api_key": api_key,
+        "base_url": base_url,
+        "api": provider_api(entry),
+    }
+
+
 def resolve_model_spec(config, role=None, provider=None, model=None, thinking=None, home_dir=None, cwd=None):
     """Resolve the concrete provider/model/compat/cost/cap dictionary for ``role`` or explicit args.
 
@@ -1029,13 +1087,13 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
 
       1. Explicit ``thinking`` caller override (such as CLI ``--thinking high``)
       2. Role-specific ``role_models[role]['thinking']``
-      3. User-chosen ``default_thinking_level`` (including explicit ``'off'`` when
-         ``config['thinking_explicit']`` is True, or any non-``'off'`` level)
+      3. User-chosen ``default_thinking_level`` (including explicit ``'none'`` when
+         ``config['thinking_explicit']`` is True, or any non-``'none'`` level)
       4. Role-scoped ``role_reasoning_effort[role]`` (defaults to ``'low'`` in V2a so
          reasoning models never fall back to unbounded default CoT)
 
     On the interactive profile, ``resolve_thinking`` picks the level from the
-    model's ``thinkingLevels`` and the per-model ``model_thinking`` map. The
+    model's certification record and the per-model ``model_thinking`` map. The
     eval precedence above is left unchanged.
     """
     role_override = {}
@@ -1062,13 +1120,17 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
     # Eval keeps the V2a precedence below. Interactive overwrites ``chosen_thinking``
     # after the catalog row is known, because the ladder needs that model's levels.
     interactive = str(config.get("profile") or "eval") == "interactive"
-    cfg_default_thinking = config.get("default_thinking_level") or "off"
+    cfg_default_thinking = normalize_thinking_level(config.get("default_thinking_level")) or "none"
     explicit_thinking = thinking or role_override.get("thinking")
-    if not explicit_thinking and (cfg_default_thinking != "off" or config.get("thinking_explicit")):
+    if explicit_thinking:
+        explicit_thinking = normalize_thinking_level(explicit_thinking) or explicit_thinking
+    if not explicit_thinking and (cfg_default_thinking != "none" or config.get("thinking_explicit")):
         explicit_thinking = cfg_default_thinking
 
     role_efforts = config.get("role_reasoning_effort") or {}
     role_effort = role_efforts.get(role) if role else None
+    if role_effort:
+        role_effort = normalize_thinking_level(role_effort) or role_effort
     chosen_thinking = explicit_thinking or role_effort or cfg_default_thinking
 
     catalog = load_models_catalog(home_dir=home_dir, cwd=cwd)
@@ -1079,16 +1141,11 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
 
     assert_policy_safe_provider(chosen_provider, base_url=base_url, model_id=chosen_model, config=config)
 
-    model_entry = {}
-    for candidate in provider_entry.get("models") or []:
-        if candidate.get("id") == chosen_model:
-            model_entry = dict(candidate)
-            break
-
-    api_key_ref = _cloud_key_reference(chosen_provider, provider_entry)
-    api_key = api_key_ref
-    if str(api_key_ref).startswith("$"):
-        api_key = resolve_secret(api_key_ref, home_dir=home_dir)
+    route = route_fields(chosen_provider, provider_entry, chosen_model, home_dir=home_dir)
+    model_entry = route["model_entry"]
+    api_key = route["api_key"]
+    # ``base_url`` was already resolved above, including the OpenRouter env override.
+    # ``route_fields`` is still the source of the key, the model entry, and compat.
 
     budgets = scaled_budgets(config)
     role_max_map = config.get("role_max_output_tokens") or {}
@@ -1102,11 +1159,16 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
     if role_override.get("max_tokens"):
         effective_max_tokens = min(declared_max_tokens, int(role_override["max_tokens"]))
 
-    merged_compat = dict(provider_entry.get("compat") or {})
-    if isinstance(model_entry.get("compat"), dict):
-        merged_compat.update(model_entry["compat"])
+    merged_compat = route["compat"]
 
-    thinking_levels = list(model_entry.get("thinkingLevels") or [])
+    # Interactive levels come only from a certification record. The shipped
+    # catalog no longer lists which levels a model has.
+    certification = model_entry.get("certification") if isinstance(model_entry.get("certification"), dict) else {}
+    thinking_levels = []
+    for item in certification.get("levels") or []:
+        level = normalize_thinking_level(item)
+        if level and level != THINKING_NA:
+            thinking_levels.append(level)
     thinking_effective = chosen_thinking
     thinking_reason = ""
     if interactive:
@@ -1118,12 +1180,12 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
         # this call, so a one-shot CLI flag still works. The retired global
         # ``default_thinking_level`` is not consulted.
         if thinking:
-            remembered = thinking
+            remembered = normalize_thinking_level(thinking) or thinking
         resolved = resolve_thinking({"thinking_levels": thinking_levels}, remembered)
         thinking_effective = resolved["level"]
         thinking_reason = resolved["reason"]
-        if thinking_effective == "none":
-            chosen_thinking = "off"
+        if thinking_effective == THINKING_NA:
+            chosen_thinking = "none"
         else:
             chosen_thinking = thinking_effective
         explicit_thinking = chosen_thinking
@@ -1137,7 +1199,7 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
         "api_key": api_key,
         "compat": merged_compat,
         "reasoning": bool(model_entry.get("reasoning", False)),
-        "thinking_level_map": dict(model_entry.get("thinkingLevelMap") or {}),
+        "thinking_level_map": _normalized_thinking_map(model_entry.get("thinkingLevelMap")),
         "thinking": chosen_thinking,
         "explicit_thinking": explicit_thinking,
         "sampling_params": dict(model_entry.get("samplingParams") or {}),
@@ -1150,7 +1212,22 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
         spec["thinking_levels"] = thinking_levels
         spec["thinking_effective"] = thinking_effective
         spec["thinking_reason"] = thinking_reason
+        spec["certified"] = bool(certification)
     return spec
+
+
+def _normalized_thinking_map(raw):
+    """Return a thinkingLevelMap whose keys use the current level spellings.
+
+    User catalog files may still key the map with the retired spelling ``off``.
+    Those keys are rewritten to ``none`` so eval lookups keep working.
+    """
+    mapped = {}
+    if not isinstance(raw, dict):
+        return mapped
+    for key, value in raw.items():
+        mapped[normalize_thinking_level(key) or str(key)] = value
+    return mapped
 
 
 def resolve_thinking(spec, remembered):
@@ -1158,8 +1235,8 @@ def resolve_thinking(spec, remembered):
 
     ``spec`` carries ``thinking_levels`` (or ``thinkingLevels``). ``remembered``
     is the level last chosen for this exact model, or nothing. The return value
-    is ``{"level": ..., "reason": ...}``. ``level`` is ``none`` when the model
-    does not think.
+    is ``{"level": ..., "reason": ...}``. ``level`` is ``NA`` when no thinking
+    level is certified for this model. ``NA`` is not a level and is never sent.
 
     The ladder is medium, then high, then low, then off. Extra high and max are
     never chosen automatically. A remembered level wins when the model supports
@@ -1170,13 +1247,19 @@ def resolve_thinking(spec, remembered):
         >>> resolve_thinking({"thinking_levels": ["low", "medium", "high"]}, None)
         {'level': 'medium', 'reason': 'ladder'}
         >>> resolve_thinking({"thinking_levels": []}, "high")
-        {'level': 'none', 'reason': 'this model does not think'}
+        {'level': 'NA', 'reason': 'no thinking level is certified for this model'}
     """
     levels = list(spec.get("thinking_levels") or spec.get("thinkingLevels") or [])
     if not levels:
-        return {"level": "none", "reason": "this model does not think"}
+        return {"level": THINKING_NA, "reason": "no thinking level is certified for this model"}
 
-    remembered_level = str(remembered or "").strip().lower()
+    remembered_level = normalize_thinking_level(remembered)
+    normalized_levels = []
+    for item in levels:
+        level = normalize_thinking_level(item)
+        if level:
+            normalized_levels.append(level)
+    levels = normalized_levels
     if remembered_level and remembered_level in levels:
         return {"level": remembered_level, "reason": "remembered"}
 
@@ -1184,8 +1267,8 @@ def resolve_thinking(spec, remembered):
         if level in levels:
             return {"level": level, "reason": "ladder"}
 
-    if "off" in levels:
-        return {"level": "off", "reason": "ladder"}
+    if "none" in levels:
+        return {"level": "none", "reason": "ladder"}
 
     lowest = levels[0]
     for candidate in THINKING_LEVELS:
@@ -1218,6 +1301,65 @@ def _takes_effort_param(spec):
     return compat.get("thinkingFormat") == "reasoning-effort"
 
 
+def thinking_wire_params(spec, level):
+    """Return the thinking fields a real turn sends for ``level`` on ``spec``.
+
+    This is the only place that writes a level onto the wire. Certification
+    and interactive turns both call it, so a level that answered is the level
+    the next request will send.
+
+    Rules:
+    - ``compat.thinkingFormat == "qwen-chat-template"``: ``chat_template_kwargs``
+      with ``enable_thinking`` true unless the level is ``none``.
+    - OpenRouter, or a native Anthropic / Gemini / OpenAI Responses route:
+      ``none`` sends ``reasoning: {"enabled": false}``; any other level sends
+      ``reasoning: {"effort": level}``.
+    - Everything else (Cerebras, Groq, DeepSeek, a custom cloud endpoint):
+      ``reasoning_effort`` set to the level, ``none`` included, plus
+      ``reasoning_format`` when compat names one.
+
+    ``NA`` is not a level. Callers must not pass it here.
+
+    Example::
+
+        >>> thinking_wire_params({"provider": "cerebras", "compat": {"thinkingFormat": "reasoning-effort"}}, "none")
+        {'reasoning_effort': 'none'}
+    """
+    level = normalize_thinking_level(level) or str(level or "")
+    compat = spec.get("compat") or {}
+    if compat.get("thinkingFormat") == "qwen-chat-template":
+        return {"chat_template_kwargs": {"enable_thinking": level != "none"}}
+    if _is_openrouter_route(spec) or spec.get("api") in NATIVE_APIS:
+        if level == "none":
+            return {"reasoning": {"enabled": False}}
+        return {"reasoning": {"effort": level}}
+    params = {"reasoning_effort": level}
+    reasoning_format = compat.get("reasoningFormat")
+    if reasoning_format:
+        params["reasoning_format"] = reasoning_format
+    return params
+
+
+def _eval_native_effort(api, level):
+    """Map a thinking level onto the scale eval native adapters used to receive.
+
+    Interactive turns send the level name unchanged. Eval keeps the older
+    mapping so a frozen generation's request stays valid: ``minimal`` becomes
+    ``low``, ``xhigh`` becomes ``high``, and ``max`` stays ``max`` on Anthropic
+    and becomes ``high`` on Gemini and OpenAI.
+    """
+    level = normalize_thinking_level(level) or str(level or "")
+    if level == "minimal":
+        return "low"
+    if level == "xhigh":
+        return "high"
+    if level == "max":
+        if api == "anthropic-messages":
+            return "max"
+        return "high"
+    return level
+
+
 def default_call_params(spec):
     """Build default wire parameters (max_tokens, sampling, reasoning effort) for ``spec``.
 
@@ -1243,64 +1385,43 @@ def default_call_params(spec):
     if _is_openrouter_route(spec) and isinstance(routing, dict) and routing:
         params["provider"] = dict(routing)
 
-    thinking = spec.get("thinking") or "off"
+    thinking = normalize_thinking_level(spec.get("thinking")) or "none"
     level_map = spec.get("thinking_level_map") or {}
     mapped_thinking = level_map.get(thinking, thinking)
     interactive = bool(spec.get("interactive_thinking"))
     effective = spec.get("thinking_effective") or thinking
 
-    if interactive and effective == "none":
-        # The model does not think. Send no thinking field at all.
-        return params
-
-    if interactive and thinking in ("off", "none"):
-        # Off used to send nothing, so the provider fell back to its own default.
-        # Interactive Off is an explicit disable in each dialect.
-        _apply_explicit_thinking_off(params, spec)
+    if interactive:
+        # Interactive turns send the certified level, or nothing when the
+        # model is NA. They do not consult ``reasoning`` or ``thinkingLevelMap``.
+        if effective == THINKING_NA:
+            return params
+        params.update(thinking_wire_params(spec, effective))
         return params
 
     if spec.get("reasoning"):
+        wire_level = mapped_thinking
+        if spec.get("api") in NATIVE_APIS and wire_level and wire_level != "none":
+            wire_level = _eval_native_effort(spec.get("api"), wire_level)
         if compat.get("thinkingFormat") == "reasoning-effort":
             # Cerebras and Groq take a flat ``reasoning_effort`` string, and
             # ``reasoning_format: parsed`` so thoughts arrive beside the answer.
-            if mapped_thinking and mapped_thinking != "off":
-                params["reasoning_effort"] = mapped_thinking
+            if wire_level and wire_level != "none":
+                params["reasoning_effort"] = wire_level
             reasoning_format = compat.get("reasoningFormat")
             if reasoning_format:
                 params["reasoning_format"] = reasoning_format
         elif _takes_effort_param(spec):
-            if mapped_thinking and mapped_thinking != "off":
-                params["reasoning"] = {"effort": mapped_thinking}
+            if wire_level and wire_level != "none":
+                params["reasoning"] = {"effort": wire_level}
         elif compat.get("thinkingFormat") == "qwen-chat-template":
             # Binary Qwen template flag activates only when user explicitly requested thinking.
             explicit_t = spec.get("explicit_thinking")
             mapped_explicit = level_map.get(explicit_t, explicit_t) if explicit_t else None
             params["chat_template_kwargs"] = {
-                "enable_thinking": bool(mapped_explicit and mapped_explicit != "off")
+                "enable_thinking": bool(mapped_explicit and mapped_explicit != "none")
             }
     return params
-
-
-def _apply_explicit_thinking_off(params, spec):
-    """Write the dialect's explicit Off instruction into ``params``.
-
-    Cerebras and Groq take ``reasoning_effort: "none"``. OpenRouter takes
-    ``reasoning: {"enabled": false}``. The Qwen template flag is set false.
-    Native Anthropic, Gemini, and OpenAI adapters read ``reasoning.enabled``
-    false and emit their own Off form (no thinking block, a zero Gemini 2.x
-    budget, or ``reasoning.effort: "none"``).
-    """
-    compat = spec.get("compat") or {}
-    if compat.get("thinkingFormat") == "reasoning-effort":
-        params["reasoning_effort"] = "none"
-        reasoning_format = compat.get("reasoningFormat")
-        if reasoning_format:
-            params["reasoning_format"] = reasoning_format
-        return
-    if compat.get("thinkingFormat") == "qwen-chat-template":
-        params["chat_template_kwargs"] = {"enable_thinking": False}
-        return
-    params["reasoning"] = {"enabled": False}
 
 
 def reduced_thinking_params(spec, config, task_text=""):
@@ -1329,22 +1450,21 @@ def reduced_thinking_params(spec, config, task_text=""):
     preserve_math = bool(cfg.get("preserve_math_reasoning", True)) and is_math_or_algo_task(task_text)
     if spec.get("interactive_thinking"):
         # A retry may lower thinking. It must never raise it, and Off stays Off.
-        current = str(spec.get("thinking_effective") or spec.get("thinking") or "off")
+        current = normalize_thinking_level(spec.get("thinking_effective") or spec.get("thinking")) or "none"
         current_rank = THINKING_RANK.get(current, 0)
         if current_rank <= 0:
-            _apply_explicit_thinking_off(overrides, spec)
+            overrides.update(thinking_wire_params(spec, "none"))
             return overrides
-        if spec.get("reasoning") and not preserve_math:
+        if not preserve_math:
             retry_level = str(cfg.get("ceiling_retry_reasoning_effort", "low"))
             retry_rank = THINKING_RANK.get(retry_level, THINKING_RANK["low"])
             if retry_rank > current_rank:
                 retry_level = current
-            if compat.get("thinkingFormat") == "reasoning-effort":
-                overrides["reasoning_effort"] = retry_level
-            elif compat.get("thinkingFormat") == "qwen-chat-template":
-                overrides["chat_template_kwargs"] = {"enable_thinking": False}
-            elif _takes_effort_param(spec):
-                overrides["reasoning"] = {"effort": retry_level}
+            # Lower only when the retry level is one this model certified.
+            # Otherwise leave the current thinking fields alone.
+            certified = list(spec.get("thinking_levels") or [])
+            if retry_level in certified and retry_level != current:
+                overrides.update(thinking_wire_params(spec, retry_level))
         return overrides
     if spec.get("reasoning") and not preserve_math:
         if _takes_effort_param(spec):
@@ -1352,6 +1472,58 @@ def reduced_thinking_params(spec, config, task_text=""):
         elif compat.get("thinkingFormat") == "qwen-chat-template":
             overrides["chat_template_kwargs"] = {"enable_thinking": False}
     return overrides
+
+
+def build_raw_llm(spec, params, sock_timeout):
+    """Return the unwrapped chat client for ``spec``, with ``params`` as wire defaults.
+
+    Certification uses this client directly so a provider refusal is not hidden
+    by ``ResilientTimeoutLLM``, which strips ``reasoning`` after an HTTP 400
+    that mentions reasoning. ``build_llm`` calls this and wraps the result.
+    """
+    if spec.get("api") == "anthropic-messages":
+        return AnthropicChatLLM(
+            spec["model"],
+            key=spec["api_key"],
+            base_url=spec.get("base_url") or "",
+            default_params=params,
+            request_timeout=sock_timeout,
+        )
+    if spec.get("api") == "google-generative-ai":
+        return GeminiChatLLM(
+            spec["model"],
+            key=spec["api_key"],
+            base_url=spec.get("base_url") or "",
+            default_params=params,
+            request_timeout=sock_timeout,
+        )
+    if spec.get("api") == "openai-responses":
+        return OpenAIResponsesLLM(
+            spec["model"],
+            key=spec["api_key"],
+            base_url=spec.get("base_url") or "",
+            default_params=params,
+            request_timeout=sock_timeout,
+        )
+    if spec["provider"] == "openrouter" and "openrouter.ai" in str(spec.get("base_url") or "https://openrouter.ai"):
+        # ThoughtFlow stores constructor keyword arguments as wire defaults, so the params
+        # are spread here and below. Passing ``default_params=params`` would nest them under
+        # a literal "default_params" body field that servers reject (OpenAI, HTTP 400) or
+        # silently ignore (OpenRouter), and with it max_tokens, sampling, thinking, and the
+        # provider pin.
+        return OpenRouterLLM(
+            model=spec["model"],
+            key=spec["api_key"],
+            request_timeout=sock_timeout,
+            **params,
+        )
+    return OpenAICompatibleLLM(
+        model=spec["model"],
+        base_url=spec["base_url"],
+        key=spec["api_key"] or "local",
+        request_timeout=sock_timeout,
+        **params,
+    )
 
 
 def build_llm(config, role=None, provider=None, model=None, thinking=None, cassette_path=None, home_dir=None, cwd=None):
@@ -1393,50 +1565,7 @@ def build_llm(config, role=None, provider=None, model=None, thinking=None, casse
     sock_timeout = max(15, wall_timeout - 10)
     # The provider's ``api`` picks the wire protocol: the three native adapters, OpenRouter's
     # own client (pinned routing headers), or the generic OpenAI-compatible client.
-    if spec.get("api") == "anthropic-messages":
-        raw_llm = AnthropicChatLLM(
-            spec["model"],
-            key=spec["api_key"],
-            base_url=spec.get("base_url") or "",
-            default_params=params,
-            request_timeout=sock_timeout,
-        )
-    elif spec.get("api") == "google-generative-ai":
-        raw_llm = GeminiChatLLM(
-            spec["model"],
-            key=spec["api_key"],
-            base_url=spec.get("base_url") or "",
-            default_params=params,
-            request_timeout=sock_timeout,
-        )
-    elif spec.get("api") == "openai-responses":
-        raw_llm = OpenAIResponsesLLM(
-            spec["model"],
-            key=spec["api_key"],
-            base_url=spec.get("base_url") or "",
-            default_params=params,
-            request_timeout=sock_timeout,
-        )
-    elif spec["provider"] == "openrouter" and "openrouter.ai" in str(spec.get("base_url") or "https://openrouter.ai"):
-        # ThoughtFlow stores constructor keyword arguments as wire defaults, so the params
-        # are spread here and below. Passing ``default_params=params`` would nest them under
-        # a literal "default_params" body field that servers reject (OpenAI, HTTP 400) or
-        # silently ignore (OpenRouter), and with it max_tokens, sampling, thinking, and the
-        # provider pin.
-        raw_llm = OpenRouterLLM(
-            model=spec["model"],
-            key=spec["api_key"],
-            request_timeout=sock_timeout,
-            **params,
-        )
-    else:
-        raw_llm = OpenAICompatibleLLM(
-            model=spec["model"],
-            base_url=spec["base_url"],
-            key=spec["api_key"] or "local",
-            request_timeout=sock_timeout,
-            **params,
-        )
+    raw_llm = build_raw_llm(spec, params, sock_timeout)
     max_field = str((spec.get("compat") or {}).get("maxTokensField") or "max_tokens")
     wrapped = ResilientTimeoutLLM(raw_llm, wall_timeout_s=wall_timeout, max_retries=2, max_tokens_field=max_field)
     return wrapped, spec
