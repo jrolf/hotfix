@@ -1627,6 +1627,7 @@ ReviewModal .modal-shell-logs {
 #onb-get-started,
 #onb-lang-continue,
 #onb-connect,
+#onb-found-connect,
 #onb-done {
     background: $neo-heat-1;
     border: round $neo-heat-2;
@@ -1636,13 +1637,15 @@ ReviewModal .modal-shell-logs {
 #onb-get-started:hover,
 #onb-lang-continue:hover,
 #onb-connect:hover,
+#onb-found-connect:hover,
 #onb-done:hover {
     background: $neo-heat-2;
     border: round $neo-heat-3;
     color: $neo-void;
 }
 
-#onb-connect:disabled {
+#onb-connect:disabled,
+#onb-found-connect:disabled {
     background: $neo-raised;
     border: round $neo-line;
     color: $neo-muted;
@@ -1670,7 +1673,7 @@ ReviewModal .modal-shell-logs {
 }
 
 /* Status wraps: an error must be readable to the end, never cut off at the box edge. */
-#onb-status {
+#onb-status, #onb-found-status {
     height: auto;
     margin: 1 0 0 0;
 }
@@ -1681,7 +1684,7 @@ ReviewModal .modal-shell-logs {
     margin-bottom: 1;
 }
 
-#onb-model-list, #onb-provider-list {
+#onb-model-list, #onb-provider-list, #onb-found-list {
     height: auto;
     max-height: 12;
     margin: 1 0;
@@ -1691,7 +1694,7 @@ ReviewModal .modal-shell-logs {
     margin-top: 1;
 }
 
-#onb-links {
+#onb-links, #onb-found-links {
     height: 1;
     margin: 1 0 0 0;
 }
