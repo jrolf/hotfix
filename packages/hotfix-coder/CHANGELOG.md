@@ -4,12 +4,15 @@
 
 ### Added
 
+- **Harness badge and live switch (`neo_v7`)**: the top bar names the running generation, and choosing another one moves the saved conversation, model, mode, and thinking level to it without restarting. A harness that cannot start leaves the current one in place.
+- **Hosted generations (`engine_host.py`, `engine_client.py`)**: the installed interface runs another generation's harness in a child process over JSON lines. `scripts/check_hosted_generations.py` opens every registered generation.
 - **Certified connections in setup and the picker (`neo_v7`, CLI, classic UI)**: setup names a custom provider or uses the reduced address, then calls `connect_provider`. The model picker shows certified thinking levels, and can certify again or remove a provider or a model. An uncertified active model is certified in the background at launch.
 - **Hover explanations on the top bar (`neo_v7`)**: each top-bar control shows a one-line tooltip on hover.
 - **Vivid code colors tuned per theme (`neo_v7`)**: fenced code, new-file cards, diff cards, and the Review window use the active theme's code colors.
 
 ### Changed
 
+- **A pinned or `--harness` generation opens in the installed interface**: the full-screen `hotfix` no longer runs that folder's copy of the TUI. Headless, RPC, REPL, classic, workbench, and team runs still do.
 - **Think chip and classic thinking cycle**: a model with no certified level shows `Think: NA`. The classic cycle walks the certified list and shows `NA` when that list is empty.
 - **A click outside the setup box cancels setup (`neo_v7`)**: setup now closes on an outside click, like every other pop-up.
 - **The Think chip shows only the level (`neo_v7`)**: the chip no longer appends extra wording after the level.

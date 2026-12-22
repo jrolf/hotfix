@@ -45,6 +45,10 @@ Modules: `cli`, `onboarding`, `interface`, `panels`, `workbench`, `repl`, `rich_
 - **Copy** is everywhere it is useful: per message (header and footer), per code block, per event, the whole chat as Markdown, and the whole run as machine-readable metadata. Highlighting text auto-copies it and offers `Copy` and `Quote & Reply` in the selection bar.
 - **Keys.** Enter send, Shift+Enter / Option+Enter / Ctrl+J newline, Shift+Tab next mode, Ctrl+G quote, Ctrl+V paste, Esc stop, Ctrl+Q quit. Terminal.app and iTerm2 intercept `Cmd+S` and `Cmd+L` before they reach the app, so the buttons are the reliable path there; the Settings Environment tab lists the exact remap for each.
 
+## Switching harness
+
+The badge beside the Hotfix Coder name shows the running harness generation. Click it, or type `/harness`, to continue the conversation in another generation without leaving the window. The choice is saved, so the next `hotfix` launch starts on it. See [Harness generations](../../docs/README.md#harness-generations).
+
 ## Neo interfaces
 
 The Neo interfaces are the next-generation full-screen UI, built side by side so each version can be compared with the one before it. The engine-bound versions run a live `SessionEngine` and are listed in `ENGINE_BOUND_NEO` in `cli.py`:

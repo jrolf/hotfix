@@ -6,6 +6,8 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 ### Added
 
+- **Switch harness generation mid-conversation (`hotfix-coder`)**: a badge beside the Hotfix Coder name shows the running generation. Clicking it, or `/harness`, continues the conversation in another one in the same window, and the choice is remembered for new launches. The default interface now runs every registered generation under itself, in a child process when it is not the installed harness.
+- **`neo-01a` pins and switches like any other generation (`hotfix-harness`)**.
 - **Certified model connections (`hotfix-harness`, `hotfix-coder`)**: a provider is saved only after a model answers the wake question. Certification sends one plain call and the seven thinking levels through the same request builder real turns use. Levels that answer are registered. When none answer and the model still works, thinking is `NA`. `/connections` and `hotfix connections` list, show, recertify, and remove a provider or a model. See [`docs/MODEL_CERTIFICATION.md`](docs/MODEL_CERTIFICATION.md).
 - **Hover explanations on the top bar (`hotfix-coder`)**: each top-bar control shows a one-line tooltip on hover.
 - **Vivid code colors tuned per theme (`hotfix-coder`)**: fenced code, new-file cards, diff cards, and the Review window use the active theme's code colors.

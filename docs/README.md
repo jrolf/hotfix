@@ -12,7 +12,7 @@ A generation is a complete Hotfix harness. `develop` is the development line. Sh
 
 - `hfx-v7c` - **V7C**, the installed harness on `develop`. A plain launch runs this tree and reports `HFX-V7C`.
 - `hfx-v7a` through `hfx-v7h`, and `hfx-v8a` through `hfx-v8d` - pinnable frozen folders. The registry lists each one. Pinning any id other than `hfx-v7c` runs that folder.
-- `neo-01a` - **NEO-01A**, the first NEO family member. Certified on `SAGE-50-V1` Qwen 4 at hash `23910959`. Frozen folder `generations/neo-01a`. Family: [`NEO_FAMILY.md`](NEO_FAMILY.md). The pin does not take `neo-` ids yet, so it runs from its forged folder.
+- `neo-01a` - **NEO-01A**, the first NEO family member. Certified on `SAGE-50-V1` Qwen 4 at hash `23910959`. Frozen folder `generations/neo-01a`. Family: [`NEO_FAMILY.md`](NEO_FAMILY.md). It pins and switches like any other registered generation.
 
 Later generations never land on `develop` as edits to the shared harness. They ship beside the installed tree so they can be evaluated against it on equal terms. The next promotion is two edits: set `HARNESS_ID` to the new id, and move `default` in `generations.json`. The previous id stays in the registry and launches from its frozen folder.
 
@@ -27,11 +27,13 @@ hotfix generation use default            pin the default (V7C) again
 hotfix --harness hfx-v7a                 one launch on the frozen V7A folder; the pin is unchanged
 ```
 
-Inside the TUI, bare `/harness` (or Settings > Model > Switch harness...) opens a picker of the same rows. Choosing a row pins it, so it is also what the next launch runs. If it is not the harness running now, the session is saved and resumes in the chosen one at once. `/harness hfx-v7b` does the same from the prompt, and the classic interface's picker (`Ctrl+O`) and RPC `switch_harness` use the same engine call.
+Inside the TUI, the badge beside the Hotfix Coder name shows the running generation. Clicking it, typing bare `/harness`, or Settings > Model > Switch harness... opens a picker of the same rows. Choosing a row pins it, so it is also what the next launch runs. If it is not the harness running now, the session is saved and resumes in the chosen one at once, in the same window. `/harness hfx-v7b` does the same from the prompt. The classic interface's picker (`Ctrl+O`) and RPC `switch_harness` exec the chosen build instead.
 
 ### How a generation runs
 
 V7C is the installed package. Every other generation runs from its own folder, `~/.hotfix/versions/hotfix-<gen>` (for example `hotfix-v7a`), never as an edit to the installed harness. Harness, coder, studio, and harness tests all come from one frozen generation folder (or from one git commit while a generation is still being built), so the folder is a complete, internally consistent build with its own `bin/hotfix`. Two terminals can run two generations at once.
+
+The default full-screen `hotfix` (Neo V7) is the exception to "the folder runs itself": it stays on screen and runs the folder's harness in a child process, so every registered generation is used through the current interface. Every other surface execs the folder's `bin/hotfix`. [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md) section 3.2 has the rule.
 
 The folder comes from one of two places:
 

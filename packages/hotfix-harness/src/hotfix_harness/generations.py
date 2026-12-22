@@ -25,6 +25,10 @@ Launch and switch flow::
     inside a folder, switch     ->  save the pin  ->  exec <folder>/bin/hotfix-home (home_launcher)
                                 ->  the installed hotfix resolves the new pin
 
+The Neo V7 interface does not exec: it keeps itself on screen and runs the
+folder's harness in a child process (``hotfix_coder/engine_client.py``), using
+``resolve_launch_build`` to find the folder.
+
 Everything here is plain data (dicts and strings) so the CLI, the TUI pickers,
 RPC, and tests all read the same rows.
 """

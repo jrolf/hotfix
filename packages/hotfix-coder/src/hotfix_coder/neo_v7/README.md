@@ -129,6 +129,12 @@ This boundary is for interface bugs only. The agent's own failures (a failing te
 
 `hotfix neo-v7` is registered in the `ENGINE_BOUND_NEO` table in `cli.py`, next to `neo-v5` and `neo-v6`. A new engine-bound Neo version is one more line in that table.
 
+## Harness badge and live switch
+
+The badge after the brand (`HFX-V7C`) names the harness answering this window. Clicking it, `/harness`, or Settings opens the picker; `/harness neo-01a` switches directly. `_switch_harness` in `app.py` is the whole sequence: refuse while a turn runs, save, open the new engine on a worker (`open_engine`, passed in by `launch_neo_v7`), and only when it has started pin it, move the bridge to it, redraw from its saved messages, and close the old one. `running_harness` in `kit.py` is the one place that answers which harness is running; do not read `HARNESS_ID` for that in the interface.
+
+The installed generation runs in this process. Any other runs behind `engine_client.RemoteEngine`, which offers only the members the hosted engine has, so guard optional engine members with `hasattr` or `getattr` as the rest of `app.py` does. If the hosted process dies, the person is told, typed text stays in the composer, and `/harness` or the badge is the way out. For a hosted harness, Settings and `/self` show its identity and folder; its skills and MCP servers read as `-`.
+
 ## Known gaps
 
 - Hotfix Studio and the rich REPL ignore `hotfix_next_steps` for now, so sessions there simply show no chips.
