@@ -64,7 +64,8 @@ class RemoteEngine:
 
     Attributes:
         session: a ``SessionView`` of the hosted session.
-        harness: ``{"id", "label", "version"}`` of the harness actually running.
+        harness: ``{"id", "label", "version"}`` of the harness actually running;
+            ``open_engine`` adds ``path``, the folder it imports from.
 
     Example::
 
@@ -367,7 +368,7 @@ def open_engine(generation_id, cwd, overrides=None, resume="", session_id="defau
 
     log_path = os.path.join(hotfix_home(), "logs", "engine-host-%s.log" % wanted)
     process = spawn_host(build["pythonpath"], log_path)
-    return RemoteEngine(
+    engine = RemoteEngine(
         wanted,
         process.stdout,
         process.stdin,
@@ -375,3 +376,5 @@ def open_engine(generation_id, cwd, overrides=None, resume="", session_id="defau
         process=process,
         expected_harness_id=wanted if is_generation_id(wanted) else "",
     )
+    engine.harness["path"] = build["pythonpath"]
+    return engine

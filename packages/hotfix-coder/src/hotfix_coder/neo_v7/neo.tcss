@@ -40,6 +40,24 @@ Screen {
     color: $neo-heat-3;
 }
 
+/* The harness badge: which generation is answering, and the way to change it. */
+#neo-harness-btn {
+    width: auto;
+    min-width: 7;
+    height: 1;
+    margin: 0 1 0 0;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-heat-3;
+    text-style: bold;
+}
+
+#neo-harness-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
 #neo-header-name {
     width: auto;
     height: 1;

@@ -53,6 +53,7 @@ from hotfix_coder.neo_v7.kit import (
     copy_native_clipboard,
     flash_press,
     open_terminal_window,
+    running_harness,
 )
 from hotfix_coder.neo_v7.onboarding import (
     OnboardingScreen,
@@ -333,6 +334,8 @@ class NeoV7App(App):
         """
         self._engine = engine
         self._open_engine = open_engine
+        # The id being switched to while its engine starts; empty otherwise.
+        self._switching_harness = ""
         self._save_settings = save_settings
         self._settings = dict(DEFAULT_SETTINGS)
         self._saved_language = None
@@ -580,6 +583,7 @@ class NeoV7App(App):
         with Horizontal(id="neo-header"):
             yield Button(GLYPHS["panel"], id="neo-rail-btn")
             yield _BrandLink("", id="neo-brand")
+            yield Button(running_harness(self._engine)["label"], id="neo-harness-btn")
             yield Button(_format_header_date(), id="neo-header-name")
             yield Static(_format_header_time(), id="neo-header-clock")
             yield NeoInput(id="neo-header-rename", classes="neo-header-rename")
@@ -654,7 +658,7 @@ class NeoV7App(App):
 
         if self._bridge is not None:
             self._bridge.attach()
-            self.set_interval(0.03, self._bridge.drain)
+            self.set_interval(0.03, self._drain_bridge)
             self._rebuild_history()
 
         setter = getattr(self._engine, "set_language", None)
@@ -696,6 +700,11 @@ class NeoV7App(App):
                 )
         if not opening_onboarding:
             self._certify_active_model_if_needed()
+
+    def _drain_bridge(self):
+        """Flush streamed text from the bridge in use now; a harness switch replaces it."""
+        if self._bridge is not None:
+            self._bridge.drain()
 
     def on_unmount(self):
         """Detach engine listener cleanly."""
@@ -916,15 +925,17 @@ class NeoV7App(App):
             return
         label = self._header_label()
         width = int(self.size.width or 80)
-        # Leave room for the rail button, brand, clock, and the four header buttons.
-        reserved = 62
+        # Leave room for the rail button, brand, clock, and the four header buttons,
+        # plus the harness badge (its label, one cell of padding each side, a margin).
+        badge = len(running_harness(self._engine)["label"]) + 3
+        reserved = 62 + badge
         room = max(8, width - reserved)
         shown = label
         seconds = True
         if len(shown) > room:
             keep = max(8, room - 3)
             shown = shown[:keep] + "..."
-        if len(shown) + 10 > width - 52:
+        if len(shown) + 10 > width - 52 - badge:
             seconds = False
         button.label = shown
         clock.update(_format_header_time(seconds=seconds))
@@ -2531,6 +2542,10 @@ class NeoV7App(App):
                 self.notify(str(exc), severity="error")
                 return
         self._refresh_from_engine()
+        self._clear_conversation_view()
+
+    def _clear_conversation_view(self):
+        """Forget the transcript on screen and show the welcome card."""
         self._active_turn_pipe = None
         self._active_prose = None
         self._active_thought = None
@@ -2566,10 +2581,26 @@ class NeoV7App(App):
             )
         )
 
+    def _cannot_send(self, text):
+        """Return True, and say why, when ``text`` cannot be sent right now.
+
+        ``/harness`` always goes through: it is the way out of a harness that stopped.
+        """
+        if text.lower().startswith("/harness"):
+            return False
+        if self._switching_harness:
+            self.notify(t("Switching harness. Send again in a moment."))
+            return True
+        stopped = getattr(self._engine, "stopped", "")
+        if isinstance(stopped, str) and stopped:
+            self.notify(t("This harness stopped. Pick another one from the top bar."), severity="error")
+            return True
+        return False
+
     def _submit_prompt(self, prompt):
         """Handle slash commands or submit a real prompt to ``SessionEngine``."""
         text = str(prompt or "").strip()
-        if not text:
+        if not text or self._cannot_send(text):
             return
         self._last_prompt = text
         self._resume_follow()
@@ -2580,11 +2611,18 @@ class NeoV7App(App):
         if text.lower() == "/new":
             self._new_session()
             return
-        # Bare ``/harness`` opens the picker; ``/harness <id>`` still goes to the
-        # engine, which pins and switches the same way the picker does.
-        if text.lower() == "/harness" and self._engine is not None and hasattr(self._engine, "switch_harness"):
-            self.open_harness_modal()
-            return
+        # Bare ``/harness`` opens the picker. ``/harness <id>`` is switched here when
+        # this window can host harnesses; otherwise it goes on to the engine, which
+        # pins and execs the other build.
+        words = text.split()
+        if words[0].lower() == "/harness" and self._engine is not None:
+            can_switch = self._open_engine is not None or hasattr(self._engine, "switch_harness")
+            if len(words) == 1 and can_switch:
+                self.open_harness_modal()
+                return
+            if len(words) == 2 and self._open_engine is not None:
+                self._pick_harness(words[1])
+                return
         if text.lower() == "/self":
             from hotfix_coder.neo_v7.kit import format_self_report
 
@@ -3463,7 +3501,7 @@ class NeoV7App(App):
             self._sync_chips()
             self._sync_rail()
         elif kind == "harness_switch":
-            self.exit()
+            self._on_harness_switch(ev)
 
     def _steer_card_for(self, text):
         """Return the oldest not-yet-received steer card (preferring one whose text matches)."""
@@ -4187,11 +4225,8 @@ class NeoV7App(App):
 
         Rows come from ``list_tfc_harnesses`` (the registry's generations, default
         first, then locally forged builds), the same list ``/harness`` prints and the
-        classic picker shows. Enter pins the choice through ``engine.switch_harness``,
-        so it is also what the next plain ``hotfix`` launch runs. When the choice is
-        not the harness running now, the engine saves the session and emits
-        ``harness_switch``; this app exits and the launcher resumes the conversation
-        in the chosen harness. Choosing the running harness only moves the pin.
+        classic picker shows. Enter switches through ``_pick_harness``, which also
+        pins the choice for the next plain ``hotfix`` launch.
         """
         from hotfix_harness.config import list_tfc_harnesses
         from hotfix_harness.generations import current_pin
@@ -4203,13 +4238,19 @@ class NeoV7App(App):
         except Exception as exc:
             self.notify(str(exc), severity="error")
             return
+        # A hosted harness is not the installed one, so the list's own ``active``
+        # flag (which describes the installed tree) would mark the wrong row.
+        hosted_id = running_harness(self._engine)["id"] if isinstance(
+            getattr(self._engine, "harness", None), dict
+        ) else ""
         rows = []
         running_id = None
         for build in builds:
-            if build.get("active"):
+            is_running = build["id"] == hosted_id if hosted_id else bool(build.get("active"))
+            if is_running:
                 running_id = build["id"]
             marks = []
-            if build.get("active"):
+            if is_running:
                 marks.append(t("running"))
             if build["id"] == pinned:
                 marks.append(t("pinned"))
@@ -4228,14 +4269,7 @@ class NeoV7App(App):
             })
 
         def _on_pick(row):
-            try:
-                result = self._engine.switch_harness(row["id"])
-            except (ValueError, RuntimeError) as exc:
-                self.notify(str(exc), severity="error")
-                return
-            # A real switch arrives as ``harness_switch`` and exits the app.
-            if not result.get("switched"):
-                self.notify(t("Next launch: %(id)s", id=result["id"]))
+            self._pick_harness(row["id"])
 
         self.push_screen(
             TablePickerModal(
@@ -4248,6 +4282,214 @@ class NeoV7App(App):
                 cursor_id=pinned if pinned in set(row["id"] for row in rows) else None,
             )
         )
+
+    def _pick_harness(self, name):
+        """Run the harness a person picked or typed.
+
+        With an opener, any generation or forged build is switched to in this
+        window. Everything else (legacy builds, or no opener) goes through
+        ``engine.switch_harness``, which pins the choice and, for a different
+        build, emits ``harness_switch`` so the app exits and execs it.
+        """
+        from hotfix_harness.config import normalize_harness_id
+        from hotfix_harness.generations import is_generation_id
+
+        wanted = normalize_harness_id(name)
+        hostable = is_generation_id(wanted) or wanted.startswith("hotfix-")
+        if self._open_engine is not None and hostable:
+            self._switch_harness(wanted)
+            return
+        switcher = getattr(self._engine, "switch_harness", None)
+        if switcher is None:
+            self.notify(t("%(id)s cannot run inside this window.", id=wanted), severity="error")
+            return
+        try:
+            result = switcher(wanted)
+        except (ValueError, RuntimeError) as exc:
+            self.notify(str(exc), severity="error")
+            return
+        if not result.get("switched"):
+            self.notify(t("Next launch: %(id)s", id=result["id"]))
+
+    def _on_harness_switch(self, event):
+        """Act on an engine that asked to change harness (its own command or a tool)."""
+        from hotfix_harness.generations import is_generation_id
+
+        target = str(event.get("target") or "")
+        hostable = is_generation_id(target) or target.startswith("hotfix-")
+        if self._open_engine is not None and hostable:
+            # Switched here instead, so nothing is left to exec after the app closes.
+            self._engine.pending_switch = None
+            self._switch_harness(target)
+            return
+        self.exit()
+
+    def _pin_harness(self, generation_id):
+        """Save ``generation_id`` as what the next plain ``hotfix`` launch runs."""
+        from hotfix_harness.generations import save_harness_pin
+
+        home_dir = getattr(getattr(self._engine, "session", None), "home_dir", None)
+        try:
+            save_harness_pin(generation_id, home_dir=home_dir)
+        except Exception as exc:
+            self.notify(str(exc), severity="error")
+
+    def _switch_harness(self, generation_id):
+        """Continue this conversation in ``generation_id`` without closing the window.
+
+        The current engine stays in use until the new one has started, so a
+        failure costs nothing. The new engine starts on a worker (the first use of
+        a generation unpacks it and starts Python); ``_adopt_harness`` or
+        ``_harness_switch_failed`` finishes on the interface thread.
+        """
+        engine = self._engine
+        stopped = getattr(engine, "stopped", "")
+        stopped = stopped if isinstance(stopped, str) else ""
+        busy = self._switching_harness or (
+            not stopped and (self._state.get("running") or engine.is_running())
+        )
+        if busy:
+            self.notify(t("Finish or stop the turn before switching harness."), severity="warning")
+            return
+        if generation_id == running_harness(engine)["id"] and not stopped:
+            self._pin_harness(generation_id)
+            self.notify(t("Next launch: %(id)s", id=generation_id))
+            return
+
+        session_id = str(getattr(engine.session, "session_id", "") or "")
+        resume = ""
+        if stopped:
+            # Every finished turn was already saved by the harness that stopped.
+            resume = session_id if self._turn_prompts else ""
+        else:
+            try:
+                saved = engine.save()
+            except Exception as exc:
+                self.notify(str(exc), severity="error")
+                return
+            resume = session_id if saved else ""
+
+        # The model in use may be newer than any launch flag.
+        current = self._engine_current_model() or {}
+        carry = {}
+        if current.get("provider") and current.get("model"):
+            carry = {"default_provider": current["provider"], "default_model": current["model"]}
+
+        request = {
+            "generation_id": generation_id,
+            "resume": resume,
+            "workspace": str(getattr(engine.session, "cwd", "") or ""),
+            "carry": carry,
+            "session_id": session_id,
+            # A harness that stopped may never have saved; do not strand the person there.
+            "may_start_fresh": bool(stopped),
+        }
+        self._switching_harness = generation_id
+        self.notify(t("Switching to %(harness)s...", harness=generation_id.upper()))
+        self.run_worker(
+            lambda: self._open_harness(request),
+            thread=True,
+            exclusive=True,
+            group="harness-switch",
+        )
+
+    def _open_harness(self, request):
+        """Worker: start the requested engine, then hand it to the interface thread."""
+        def start(resume):
+            return self._open_engine(
+                request["generation_id"],
+                resume=resume,
+                workspace=request["workspace"],
+                carry=request["carry"],
+            )
+
+        try:
+            try:
+                engine = start(request["resume"])
+            except ValueError:
+                if not (request["may_start_fresh"] and request["resume"]):
+                    raise
+                engine = start("")
+        except Exception as exc:
+            self.call_from_thread(self._harness_switch_failed, request["generation_id"], str(exc))
+            return
+        try:
+            self.call_from_thread(self._adopt_harness, request, engine)
+        except RuntimeError:
+            # The app closed while the harness was starting.
+            self._close_engine(engine)
+
+    def _harness_switch_failed(self, generation_id, reason):
+        """Say why a switch did not happen; the current engine is untouched."""
+        self._switching_harness = ""
+        self.notify(
+            t("Could not start %(harness)s: %(detail)s", harness=generation_id.upper(), detail=reason),
+            severity="error",
+        )
+
+    def _close_engine(self, engine):
+        """Close an engine that is no longer used, if it can be closed."""
+        closer = getattr(engine, "close", None)
+        if callable(closer):
+            closer()
+
+    def _adopt_harness(self, request, engine):
+        """Move the interface from the current engine to ``engine``."""
+        old_engine = self._engine
+        stopped = getattr(old_engine, "stopped", "")
+        if not (isinstance(stopped, str) and stopped):
+            # A turn or a session change slipped in while the new harness started.
+            session_id = str(getattr(old_engine.session, "session_id", "") or "")
+            if old_engine.is_running() or session_id != request["session_id"]:
+                self._switching_harness = ""
+                self._close_engine(engine)
+                self.notify(t("The conversation changed while switching. Try again."), severity="warning")
+                return
+
+        self._pin_harness(request["generation_id"])
+        self._flush_stream_queues()
+        self._clear_live_row()
+        if self._bridge is not None:
+            self._bridge.detach()
+
+        # The mode is restored from the saved record; a mode picked before anything
+        # was saved has to be set again.
+        mode = self._state.get("mode")
+        if mode and canonical_mode(getattr(engine.session, "mode", None) or mode) != mode:
+            try:
+                engine.set_mode(mode)
+            except Exception as exc:
+                self._log("harness", "Could not keep %s mode: %s" % (mode, exc))
+
+        self._engine = engine
+        self._bridge = EngineBridge(engine, self)
+        self._bridge.attach()
+        setter = getattr(engine, "set_language", None)
+        if callable(setter):
+            setter(self._settings["language"])
+        for composer in self.query("#neo-composer"):
+            composer.mask_fn = getattr(engine, "mask_secrets", None)
+
+        self._set_running(False)
+        self._refresh_from_engine()
+        if list(engine.visible_messages() or []):
+            self._rebuild_history()
+        elif self._turn_prompts:
+            self._clear_conversation_view()
+        self._sync_chips()
+        self._sync_rail()
+        self._paint_harness_badge()
+
+        self._close_engine(old_engine)
+        self._switching_harness = ""
+        self.notify(t("Now running %(harness)s.", harness=running_harness(engine)["label"]))
+
+    def _paint_harness_badge(self):
+        """Put the running harness on the top-bar badge."""
+        label = running_harness(self._engine)["label"]
+        for button in self.query("#neo-harness-btn"):
+            button.label = label
+        self._paint_header_identity()
 
     def open_think_modal(self):
         """Open the keyboard-navigable Thinking depth picker.
@@ -4650,7 +4892,7 @@ class NeoV7App(App):
         """Send prompt when Enter is pressed in the composer."""
         comp = self.query_one("#neo-composer", NeoComposer)
         text = event.text.strip()
-        if not text:
+        if not text or self._cannot_send(text):
             return
         comp.record_sent(text)
         comp.clear()
@@ -4675,6 +4917,8 @@ class NeoV7App(App):
             self.open_settings_modal()
         elif bid == "neo-header-name":
             self._begin_header_rename()
+        elif bid == "neo-harness-btn":
+            self.open_harness_modal()
         elif bid == "neo-sel-copy":
             if self._selected_text:
                 self.copy_text_with_toast(self._selected_text, t("Selection copied"))
@@ -4693,7 +4937,7 @@ class NeoV7App(App):
             # Send always sends; during a run ``_submit_prompt`` turns it into a steer.
             comp = self.query_one("#neo-composer", NeoComposer)
             text = comp.text.strip()
-            if text:
+            if text and not self._cannot_send(text):
                 comp.record_sent(text)
                 comp.clear()
                 self._submit_prompt(text)
