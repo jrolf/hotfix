@@ -180,4 +180,5 @@ class HostedLaunchTests(unittest.TestCase):
 
         open_engine.assert_called_once_with(
             "hfx-v7a", "/other", overrides={"default_model": "now", "bare": True}, resume="s1",
+            session_id="default",
         )

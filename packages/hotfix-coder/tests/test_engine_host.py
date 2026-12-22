@@ -178,6 +178,17 @@ class HostedEngineTests(unittest.TestCase):
 
         self.assertEqual("plan", client.session.mode)
 
+    def test_the_saved_conversation_is_known_once_a_turn_finishes(self):
+        engine = FakeEngine()
+        client, _host, _hang_up = self.connect(engine)
+        _seen, full = self.collect(client, 1)
+        self.assertEqual("", client.saved_session_id)
+
+        engine.emit({"type": "hotfix_turn_result", "reply": "done"})
+
+        self.assertTrue(full.wait(WAIT_S))
+        self.assertEqual("s1", client.saved_session_id)
+
     def test_a_listener_waiting_on_a_call_does_not_block_its_reply(self):
         """The interface listener blocks on the UI thread, which may be mid-call."""
         client, _host, _hang_up = self.connect(FakeEngine())

@@ -360,6 +360,55 @@ class HarnessSwitchTests(unittest.TestCase):
         self.assertEqual("", stub._switching_harness)
         self.assertIn("not installed", stub.notices[-1])
 
+    def test_a_switch_with_nothing_said_keeps_the_session_id(self):
+        """After ``/new`` the next save must not land on the ``default`` conversation."""
+        journal = []
+        opened = []
+
+        def open_engine(_generation_id, **kwargs):
+            opened.append(kwargs)
+            return _SwitchEngine(journal, "new")
+
+        stub = _switch_stub(_SwitchEngine(journal, "old", messages=[]), open_engine)
+        self.run_switch(stub, "hfx-v8d", journal)
+
+        self.assertEqual("", opened[0]["resume"])
+        self.assertEqual("s1", opened[0]["session_id"])
+
+    def test_a_stopped_harness_resumes_only_what_it_saved(self):
+        for saved, expected in (("s1", "s1"), ("", "")):
+            journal = []
+            opened = []
+            old = _SwitchEngine(journal, "old")
+            old.stopped = "The HFX-V8D harness stopped."
+            old.saved_session_id = saved
+
+            def open_engine(_generation_id, **kwargs):
+                opened.append(kwargs["resume"])
+                return _SwitchEngine(journal, "new")
+
+            self.run_switch(_switch_stub(old, open_engine), "hfx-v8d", journal)
+
+            self.assertEqual([expected], opened)
+
+    def test_a_missing_record_after_a_stop_starts_fresh(self):
+        journal = []
+        old = _SwitchEngine(journal, "old")
+        old.stopped = "The HFX-V8D harness stopped."
+        old.saved_session_id = "s1"
+        new = _SwitchEngine(journal, "new")
+
+        def open_engine(_generation_id, **kwargs):
+            if kwargs["resume"]:
+                # What the installed engine raises; a hosted one raises ValueError.
+                raise FileNotFoundError("s1.json")
+            return new
+
+        stub = _switch_stub(old, open_engine)
+        self.run_switch(stub, "hfx-v8d", journal)
+
+        self.assertIs(new, stub._engine)
+
     def test_a_turn_started_meanwhile_cancels_the_switch(self):
         journal = []
         old = _SwitchEngine(journal, "old")

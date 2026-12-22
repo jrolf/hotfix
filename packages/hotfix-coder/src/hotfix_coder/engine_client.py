@@ -112,6 +112,10 @@ class RemoteEngine:
         self._closing = False
         # Empty while the harness is alive; afterwards the reason shown to the person.
         self.stopped = ""
+        # The conversation this harness is known to have on disk. It is what is
+        # safe to resume once the process is gone and can no longer be asked.
+        self.saved_session_id = ""
+        self._resumed = bool(request.get("resume"))
 
         threading.Thread(target=self._read, daemon=True).start()
         threading.Thread(target=self._deliver, daemon=True).start()
@@ -143,6 +147,8 @@ class RemoteEngine:
         self.harness["version"] = hello.get("version") or ""
         self.session.update(hello.get("session") or {})
         self._members = frozenset(hello.get("members") or ())
+        if self._resumed:
+            self.saved_session_id = self.session.session_id
 
     def __getattr__(self, name):
         """Return a forwarding callable for members the hosted engine has."""
@@ -248,6 +254,11 @@ class RemoteEngine:
                 self._turn_open = True
             elif kind == "hotfix_turn_result":
                 self._turn_open = False
+                # The engine saves a finished turn before it reports it.
+                self.saved_session_id = self.session.session_id
+            elif kind == "session_changed" and event.get("title"):
+                # Only a saved conversation that was just loaded has a title.
+                self.saved_session_id = str(event.get("sessionId") or "")
             self._events.put(event)
         elif "session" in record:
             self.session.update(record["session"])

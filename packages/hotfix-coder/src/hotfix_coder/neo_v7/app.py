@@ -4365,8 +4365,11 @@ class NeoV7App(App):
         session_id = str(getattr(engine.session, "session_id", "") or "")
         resume = ""
         if stopped:
-            # Every finished turn was already saved by the harness that stopped.
-            resume = session_id if self._turn_prompts else ""
+            # Resume only what that harness is known to have saved. A first turn
+            # that never finished left nothing, and an older conversation may sit
+            # under the same id.
+            if getattr(engine, "saved_session_id", "") == session_id:
+                resume = session_id
         else:
             try:
                 saved = engine.save()
@@ -4407,12 +4410,15 @@ class NeoV7App(App):
                 resume=resume,
                 workspace=request["workspace"],
                 carry=request["carry"],
+                # A harness that opens with nothing to resume keeps this id, so it
+                # cannot save over another conversation.
+                session_id=request["session_id"],
             )
 
         try:
             try:
                 engine = start(request["resume"])
-            except ValueError:
+            except (OSError, ValueError):
                 if not (request["may_start_fresh"] and request["resume"]):
                     raise
                 engine = start("")

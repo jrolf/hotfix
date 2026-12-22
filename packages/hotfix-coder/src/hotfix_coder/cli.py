@@ -179,16 +179,22 @@ def _is_hosted_launch(args, neo_package):
 
 
 def _generation_opener(cwd, client_overrides):
-    """Return ``opener(generation_id, resume="", workspace="", carry=None)`` for Neo V7.
+    """Return the function Neo V7 calls to open another harness.
+
+    It takes ``(generation_id, resume="", workspace="", carry=None,
+    session_id="default")``.
 
     The interface calls it to switch harness mid-conversation. It reapplies this
     launch's settings, then ``carry`` (the model and mode in use right now, which
-    are newer than any launch flag), in the current ``workspace``.
+    are newer than any launch flag), in the current ``workspace``. ``session_id``
+    names the new session when there is nothing to ``resume``.
     """
-    def opener(generation_id, resume="", workspace="", carry=None):
+    def opener(generation_id, resume="", workspace="", carry=None, session_id="default"):
         overrides = dict(client_overrides)
         overrides.update(carry or {})
-        return open_engine(generation_id, workspace or cwd, overrides=overrides, resume=resume)
+        return open_engine(
+            generation_id, workspace or cwd, overrides=overrides, resume=resume, session_id=session_id,
+        )
 
     return opener
 
