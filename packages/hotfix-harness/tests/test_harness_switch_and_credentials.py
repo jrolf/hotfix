@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from tests.test_v4b_conversation import CONVERSATION_SCRIPT, PLAN_SCRIPT, ScriptedConversationLLM, _make_repo, _make_session
+from tests.conversation_fixtures import CONVERSATION_SCRIPT, PLAN_SCRIPT, ScriptedConversationLLM, _make_repo, _make_session
 from hotfix_harness.session_factory import switch_argv
 from hotfix_harness.config import list_tfc_harnesses, normalize_harness_id
 from hotfix_harness import HARNESS_ID
@@ -89,11 +89,17 @@ class EngineSwitchTests(unittest.TestCase):
     def setUp(self):
         self._home = tempfile.TemporaryDirectory()
         self._repo = tempfile.TemporaryDirectory()
+        self._saved_hotfix_home = os.environ.get("HOTFIX_HOME")
         self._saved_home = os.environ.get("TFC_HOME")
+        os.environ["HOTFIX_HOME"] = self._home.name
         os.environ["TFC_HOME"] = self._home.name
         _make_repo(self._repo.name)
 
     def tearDown(self):
+        if self._saved_hotfix_home is None:
+            os.environ.pop("HOTFIX_HOME", None)
+        else:
+            os.environ["HOTFIX_HOME"] = self._saved_hotfix_home
         if self._saved_home is None:
             os.environ.pop("TFC_HOME", None)
         else:

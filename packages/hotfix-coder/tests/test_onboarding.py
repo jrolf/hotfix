@@ -579,7 +579,7 @@ class FullStackOnboardingTests(unittest.TestCase):
         harness_tests = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "hotfix-harness", "tests"))
         if harness_tests not in sys.path:
             sys.path.insert(0, harness_tests)
-        from test_v4b_conversation import CONVERSATION_SCRIPT, ScriptedConversationLLM, _make_repo, _make_session
+        from conversation_fixtures import CONVERSATION_SCRIPT, ScriptedConversationLLM, _make_repo, _make_session
         from hotfix_harness.conversation import SessionEngine
 
         _make_repo(self._repo.name)

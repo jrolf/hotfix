@@ -20,7 +20,7 @@ _HARNESS_TESTS = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "
 if _HARNESS_TESTS not in sys.path:
     sys.path.insert(0, _HARNESS_TESTS)
 
-from test_v4b_conversation import (  # noqa: E402
+from conversation_fixtures import (  # noqa: E402
     CONVERSATION_SCRIPT,
     ScriptedConversationLLM,
     _make_repo,
@@ -56,12 +56,18 @@ class WorkspaceCommandTests(unittest.TestCase):
         self._home = tempfile.TemporaryDirectory()
         self._repo = tempfile.TemporaryDirectory()
         self._other = tempfile.TemporaryDirectory()
+        self._saved_hotfix_home = os.environ.get("HOTFIX_HOME")
         self._saved_home = os.environ.get("TFC_HOME")
+        os.environ["HOTFIX_HOME"] = self._home.name
         os.environ["TFC_HOME"] = self._home.name
         _make_repo(self._repo.name)
         _git_repo(self._other.name)
 
     def tearDown(self):
+        if self._saved_hotfix_home is None:
+            os.environ.pop("HOTFIX_HOME", None)
+        else:
+            os.environ["HOTFIX_HOME"] = self._saved_hotfix_home
         if self._saved_home is None:
             os.environ.pop("TFC_HOME", None)
         else:

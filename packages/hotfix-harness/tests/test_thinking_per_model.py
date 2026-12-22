@@ -264,7 +264,7 @@ class PerModelMemoryTests(unittest.TestCase):
         self._cwd.cleanup()
 
     def _engine(self, provider, model):
-        from tests.test_v4b_conversation import CONVERSATION_SCRIPT, ScriptedConversationLLM, _make_repo, _make_session
+        from tests.conversation_fixtures import CONVERSATION_SCRIPT, ScriptedConversationLLM, _make_repo, _make_session
         from hotfix_harness.conversation import SessionEngine
 
         repo = tempfile.mkdtemp(dir=self._cwd.name)

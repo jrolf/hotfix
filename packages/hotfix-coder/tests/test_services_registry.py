@@ -15,36 +15,44 @@ REQUIRED = ("id", "name", "tier", "purpose", "secrets", "key_pattern", "key_url"
 PRIORITY = ["github", "brave", "jina", "hindsight", "elevenlabs", "telegram", "todoist", "trello", "linear"]
 SECONDARY = ["agentmail", "context7", "apify", "openalex", "browserbase", "composio", "supadata", "e2b", "n8n", "huggingface", "firecrawl", "diffbot"]
 
-
-def test_registry_has_twenty_one_complete_entries():
-    """Every entry names a guide, a secret, a key pattern, and a verify call."""
-    entries = load_services()
-    assert len(entries) == 21
-    ids = [entry["id"] for entry in entries]
-    assert ids == PRIORITY + SECONDARY
-    for entry in entries:
-        for key in REQUIRED:
-            assert key in entry, entry.get("id")
-        assert entry["tier"] in ("priority", "secondary")
-        assert entry["secrets"]
-        assert entry["key_pattern"]
-        re.compile(entry["key_pattern"])
-        verify = entry["verify"]
-        assert verify.get("method")
-        assert verify.get("url")
-        assert int(verify.get("status") or 0) > 0
-        assert entry["connect"] in ("native", "mcp", "http")
-        assert str(entry["guide"]).endswith(".md")
-        assert entry["key_url"].startswith("https://")
+import unittest
 
 
-def test_client_session_settings_point_at_the_skills_root():
-    """Interactive sessions receive the skills root and the registry slots."""
-    settings = client_session_settings()
-    assert settings["skill_dirs"] == client_skill_dirs()
-    assert os.path.isdir(settings["skill_dirs"][0])
-    names = [slot["name"] for slot in client_credential_slots()]
-    assert "GITHUB_TOKEN" in names
-    assert "BRAVE_API_KEY" in names
-    assert "HF_TOKEN" in names
-    assert settings["credential_slots"]
+class ServicesRegistryTests(unittest.TestCase):
+    """Capabilities registry completeness and session settings."""
+
+    def test_registry_has_twenty_one_complete_entries(self):
+        """Every entry names a guide, a secret, a key pattern, and a verify call."""
+        entries = load_services()
+        assert len(entries) == 21
+        ids = [entry["id"] for entry in entries]
+        assert ids == PRIORITY + SECONDARY
+        for entry in entries:
+            for key in REQUIRED:
+                assert key in entry, entry.get("id")
+            assert entry["tier"] in ("priority", "secondary")
+            assert entry["secrets"]
+            assert entry["key_pattern"]
+            re.compile(entry["key_pattern"])
+            verify = entry["verify"]
+            assert verify.get("method")
+            assert verify.get("url")
+            assert int(verify.get("status") or 0) > 0
+            assert entry["connect"] in ("native", "mcp", "http")
+            assert str(entry["guide"]).endswith(".md")
+            assert entry["key_url"].startswith("https://")
+
+    def test_client_session_settings_point_at_the_skills_root(self):
+        """Interactive sessions receive the skills root and the registry slots."""
+        settings = client_session_settings()
+        assert settings["skill_dirs"] == client_skill_dirs()
+        assert os.path.isdir(settings["skill_dirs"][0])
+        names = [slot["name"] for slot in client_credential_slots()]
+        assert "GITHUB_TOKEN" in names
+        assert "BRAVE_API_KEY" in names
+        assert "HF_TOKEN" in names
+        assert settings["credential_slots"]
+
+
+if __name__ == "__main__":
+    unittest.main()
