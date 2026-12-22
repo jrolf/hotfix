@@ -83,6 +83,7 @@ from hotfix_coder.neo_v7.tokens import (
     BRAND_GRADIENT,
     DEFAULT_SETTINGS,
     GLYPHS,
+    HEADER_TOOLTIPS,
     HOTFIX_URL,
     LINKEDIN_URL,
     MODES,
@@ -1179,6 +1180,7 @@ class NeoV7App(App):
         self._sync_chips()
         self._sync_rail()
         self._paint_credit()
+        self._sync_tooltips()
 
     # Credit variants, richest first. Each is shown whole or not at all: if "James
     # Rolfsen" does not fit, "Rolfsen" is dropped; if "James" does not fit, the whole
@@ -1298,8 +1300,12 @@ class NeoV7App(App):
 
     def _sync_chips(self):
         """Refresh mode, model, thinking, and inline session cost labels inside the composer."""
+        mode_id = canonical_mode(self._state["mode"])
         for btn in self.query("#neo-mode-btn"):
-            btn.label = self._mode_label(self._state["mode"]) + " " + GLYPHS["caret"]
+            btn.label = self._mode_label(mode_id) + " " + GLYPHS["caret"]
+            # Exactly one -mode-<id> class is set; neo.tcss paints the chip in that color.
+            for known in MODES:
+                btn.set_class(known["id"] == mode_id, "-mode-" + known["id"])
         for btn in self.query("#neo-model-btn"):
             btn.label = model_chip_label(self._state) + " " + GLYPHS["caret"]
             prov = str(self._state.get("provider") or "openrouter")
@@ -1323,6 +1329,20 @@ class NeoV7App(App):
                 motion=self._settings["motion"],
             )
         self._paint_credit()
+
+    def _sync_tooltips(self):
+        """Give each top-bar control its hover explanation in the active language.
+
+        The top bar lives on the base screen, so it is looked up there. ``self.query``
+        would search whatever pop-up is open and miss it.
+        """
+        stack = getattr(self, "_screen_stack", None)
+        if not stack:
+            return
+        base = stack[0]
+        for widget_id, source in HEADER_TOOLTIPS.items():
+            for widget in base.query("#" + widget_id):
+                widget.tooltip = t(source)
 
     def _sync_rail(self):
         """Refresh the left rail from ``self._state``."""

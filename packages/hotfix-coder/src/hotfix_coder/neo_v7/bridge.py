@@ -3,6 +3,7 @@
 import threading
 import time
 
+from hotfix_coder.neo_v7.syntax import language_for_path
 from hotfix_coder.repl import short_args
 from hotfix_coder.rich_repl import edit_diff_lines
 
@@ -23,24 +24,6 @@ def _first_line(text, limit=140):
         if clean:
             return clean[:limit]
     return ""
-
-
-def _lang_from_path(path):
-    """Infer a syntax language tag from a file path."""
-    ext = str(path or "").rsplit(".", 1)[-1].lower() if "." in str(path or "") else ""
-    mapping = {
-        "py": "python",
-        "js": "javascript",
-        "ts": "typescript",
-        "tsx": "tsx",
-        "json": "json",
-        "md": "markdown",
-        "sh": "bash",
-        "tcss": "css",
-        "css": "css",
-        "html": "html",
-    }
-    return mapping.get(ext, ext or "text")
 
 
 class EngineBridge:
@@ -407,7 +390,7 @@ class EngineBridge:
                 self._emit_ui({"type": "diff_open", "id": did, "path": path, "added": added, "removed": removed})
                 # ``edit_diff_lines`` already prefixes each line ("+ ", "- ", "  ", "..."),
                 # and that string is the one diff-line shape every reader accepts
-                # (``tokens.diff_line_style``).
+                # (``syntax.diff_content``).
                 for _kind, text in diff_lines:
                     self._emit_ui({"type": "diff_line", "id": did, "line": text})
                 self._emit_ui({"type": "diff_end", "id": did})
@@ -419,7 +402,7 @@ class EngineBridge:
             lines = content.splitlines()
             if content:
                 cid = tcid or ("code-%s" % path)
-                self._emit_ui({"type": "code_open", "id": cid, "lang": _lang_from_path(path), "title": path})
+                self._emit_ui({"type": "code_open", "id": cid, "lang": language_for_path(path), "title": path})
                 self._emit_ui({"type": "code_delta", "id": cid, "delta": "\n".join(lines[:40])})
                 self._emit_ui({"type": "code_end", "id": cid})
             self._emit_ui({"type": "file_changed", "path": path, "added": len(lines), "removed": 0})

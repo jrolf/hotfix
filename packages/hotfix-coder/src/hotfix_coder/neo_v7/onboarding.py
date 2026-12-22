@@ -7,6 +7,7 @@ from rich.cells import cell_len
 from rich.text import Text
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.content import Content
 from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
@@ -21,7 +22,8 @@ from hotfix_coder.neo_v7.i18n import (
     t,
 )
 
-from hotfix_coder.neo_v7.kit import CenteredModal, NeoInput, TablePickerModal
+from hotfix_coder.neo_v7.kit import CenteredModal, NeoInput, TablePickerModal, fade_in, refresh_text_backgrounds
+from hotfix_coder.neo_v7.syntax import diff_content
 from hotfix_coder.neo_v7.tokens import (
     API_PROVIDERS,
     BRAND_GRADIENT,
@@ -30,7 +32,6 @@ from hotfix_coder.neo_v7.tokens import (
     MODE_COLORS,
     MODES,
     PALETTES,
-    diff_line_style,
     get_palette,
     gradient_text,
     lerp_hex,
@@ -284,9 +285,7 @@ class OnboardingScreen(CenteredModal):
         """Render the initial step and fade the box in."""
         super().on_mount()
         if self._motion == "full":
-            shell = self.query_one("#onb-shell")
-            shell.styles.opacity = 0.0
-            shell.styles.animate("opacity", value=1.0, duration=0.25)
+            fade_in(self.query_one("#onb-shell"), duration=0.25)
         self._render_step()
 
     def on_unmount(self):
@@ -300,14 +299,23 @@ class OnboardingScreen(CenteredModal):
         self._fit_body()
 
     def on_click(self, event):
-        """Keep setup open on stray clicks and make each route card clickable as a whole.
+        """Cancel setup on a click outside the box; pick a route card on a click inside it.
 
-        ``CenteredModal`` closes on a backdrop click. During setup one stray click must
-        never throw away the steps a person already went through, so the base handler is
-        suppressed. Buttons stop their own clicks, so a click that reaches here on the
+        A click that lands on the dimmed area reaches this screen itself
+        (``event.widget is self``). It does what Esc does (``action_skip_onboarding``):
+        setup closes, and on the switch question the current model is kept. A check
+        that is still running is dropped when its answer arrives, because the screen
+        is no longer attached.
+
+        Buttons stop their own clicks, so any other click that reaches here on the
         route step landed on a card's text or padding and picks that card.
         """
+        # The base class would also close on an outside click; this handler decides instead.
         event.prevent_default()
+        if event.widget is self:
+            event.stop()
+            self.action_skip_onboarding()
+            return
         if self._step != "route":
             return
         widget = event.widget
@@ -348,7 +356,7 @@ class OnboardingScreen(CenteredModal):
             if self._step != "language" or not self.is_mounted:
                 return
             greeting_widget.update(next_text)
-            greeting_widget.styles.animate("opacity", value=1.0, duration=0.3)
+            greeting_widget.styles.animate("opacity", value=1.0, duration=0.3, on_complete=lambda: refresh_text_backgrounds(greeting_widget))
 
         greeting_widget.styles.animate("opacity", value=0.0, duration=0.3, on_complete=_swap_and_fade_in)
 
@@ -1822,7 +1830,7 @@ class WelcomeForge(Vertical):
 
     def _mode_label(self, mode_id):
         """Return the colored chip label for ``mode_id`` (bold when it is the active mode)."""
-        color = MODE_COLORS.get(mode_id, "#67c8ff")
+        color = MODE_COLORS.get(mode_id, MODE_COLORS["coder"])
         text = next((m["label"] for m in MODES if m["id"] == mode_id), mode_id)
         style = ("bold " + color) if mode_id == self._mode else color
         return Text(text, style=style)
@@ -1972,18 +1980,13 @@ class ReviewModal(CenteredModal):
 
     def _paint_diff(self):
         """Render the currently selected file's hunks."""
-        pal = get_palette(self._palette_name)
         target = self.query_one("#rev-diff-text", Static)
         if not self._diffs:
             target.update(t("No edited files in this turn yet."))
             return
         item = self._diffs[self._active_idx]
-        text = Text()
-        text.append(item["path"] + "\n\n", style="bold " + pal["paper"])
-        for raw in item.get("hunks") or []:
-            line = str(raw)
-            text.append(line + "\n", style=diff_line_style(line, pal))
-        target.update(text)
+        header = Content.styled(item["path"] + "\n\n", "bold $neo-paper")
+        target.update(Content.assemble(header, diff_content(item.get("hunks") or [], item["path"])))
 
     def on_option_list_option_highlighted(self, event):
         """Switch diff preview as selection moves."""

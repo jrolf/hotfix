@@ -51,6 +51,7 @@ from textual.widgets._markdown import (
     MarkdownParagraph,
 )
 
+from hotfix_coder.neo_v7.syntax import code_content
 from hotfix_coder.neo_v7.tokens import STREAM_CHARS_PER_TICK, STREAM_TICK_SECONDS, lerp_hex
 
 # Visible characters covered by the etch tail at the steady reveal rate, and where the
@@ -206,6 +207,19 @@ class SnipFence(MarkdownFence):
         with Horizontal(classes="neo-snip-head"):
             yield Button("Copy Snip", classes="neo-inline-btn neo-snip-copy")
         yield from super().compose()
+
+    @classmethod
+    def highlight(cls, code, language, ansi=False, dark=False):
+        """Color the fence with the active theme's code colors (see ``syntax.py``).
+
+        Textual 6 calls this with two arguments and Textual 8 also passes ``ansi`` and
+        ``dark``; both are accepted and ignored, because the colors come from theme
+        variables. One trailing newline is dropped so a fence has no blank last row.
+        """
+        text = str(code or "")
+        if text.endswith("\n"):
+            text = text[:-1]
+        return code_content(text, language)
 
     def _copy_context(self, block):
         """Take the streamed-in block's code too, so Copy Snip copies the latest snippet.
