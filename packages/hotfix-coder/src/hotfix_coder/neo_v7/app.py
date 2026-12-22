@@ -321,15 +321,18 @@ class NeoV7App(App):
         speed=1.0,
         start_scenario=None,
         save_settings=None,
+        open_engine=None,
     ):
         """Build the app.
 
         ``save_settings`` is a callable taking an updates dict (normally the harness
         ``save_user_settings``) used to persist the chosen theme as ``neo_palette``. It
         is None by default so tests and fixture runs never write the real settings file;
-        ``launch_neo_v7`` passes the real writer.
+        ``launch_neo_v7`` passes the real writer. ``open_engine`` opens another
+        harness's engine for a live switch (see ``launch_neo_v7``).
         """
         self._engine = engine
+        self._open_engine = open_engine
         self._save_settings = save_settings
         self._settings = dict(DEFAULT_SETTINGS)
         self._saved_language = None
@@ -566,6 +569,11 @@ class NeoV7App(App):
             except Exception:
                 return []
         return []
+
+    @property
+    def engine(self):
+        """The engine in use now; a live harness switch replaces it."""
+        return self._engine
 
     def compose(self):
         """Compose top bar with centered clock, heat line, left rail, stage, and aligned dock."""
@@ -4693,12 +4701,19 @@ class NeoV7App(App):
             self.action_jump_latest()
 
 
-def launch_neo_v7(engine):
-    """Run the live Neo V7 interface bound to ``engine`` with ``TerminalInputGuard``."""
+def launch_neo_v7(engine, open_engine=None):
+    """Run the live Neo V7 interface bound to ``engine`` with ``TerminalInputGuard``.
+
+    ``open_engine(generation_id, resume="", workspace="", carry=None)`` lets the
+    interface switch harness while it stays open; without it a switch exits and
+    execs the other build. Returns the engine that was current at exit.
+    """
     with TerminalInputGuard():
         from hotfix_harness.config import save_user_settings
 
-        NeoV7App(engine=engine, save_settings=save_user_settings).run()
+        app = NeoV7App(engine=engine, save_settings=save_user_settings, open_engine=open_engine)
+        app.run()
+    return app.engine
 
 
 def _parse_args(argv):
