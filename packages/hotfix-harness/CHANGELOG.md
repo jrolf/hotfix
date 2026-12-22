@@ -5,6 +5,11 @@
 ### Added
 
 - **Generation ids without an `hfx-` prefix (`generations.py`)**: `is_generation_id` accepts any registry row, so `neo-01a` can be pinned, launched, and switched to. `neo-01a` is registered as certified.
+
+## [0.16.1] - 2026-12-22
+
+### Added
+
 - **Model certification (`certification.py`)**: `connect_provider` certifies a model and its thinking levels, then saves the key, the provider, and the model. `certify_saved_model`, `certify_provider`, `remove_model`, `remove_provider`, `list_connections`, and `connections_command` cover reruns and removal. The wake prompt is unchanged.
 
 ### Changed
