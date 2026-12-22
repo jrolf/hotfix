@@ -22,6 +22,28 @@ from hotfix_harness.ext.version_forge import (
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 PRIVATE_PATH = "/Users/" + "jar"
 
+# The members the installed Neo V7 interface cannot do without when it hosts a
+# generation in a child process (``hotfix_coder/engine_host.py``). It guards the
+# rest with ``hasattr``, so older trees may lack them.
+HOSTED_CORE = (
+    "add_listener",
+    "remove_listener",
+    "submit",
+    "abort",
+    "answer",
+    "is_running",
+    "state",
+    "visible_messages",
+    "handle_slash",
+    "set_mode",
+    "set_model",
+    "list_models",
+    "list_sessions",
+    "load_session",
+    "new_session",
+    "save",
+)
+
 
 def _write_fake_generation(root, gen="hfx-v7z"):
     """Write a minimal valid frozen folder under ``root`` and return its path."""
@@ -128,6 +150,36 @@ class CommittedGenerationInventoryTests(unittest.TestCase):
                 continue
             with self.subTest(generation=doc["id"]):
                 self.assertEqual(compute_source_tree_hash(os.path.join(folder, "tfc")), doc["source_hash"])
+
+    def test_every_registered_generation_can_be_hosted(self):
+        """Being registered means the current interface can run it.
+
+        A source scan, not an import: two ``hotfix_harness`` trees cannot share a
+        process. ``scripts/check_hosted_generations.py`` opens them for real.
+        """
+        registry_path = os.path.join(
+            REPO_ROOT, "packages", "hotfix-harness", "src", "hotfix_harness", "data", "generations.json",
+        )
+        if not os.path.isfile(registry_path):
+            self.skipTest("no generations.json beside packages/")
+        with open(registry_path, "r", encoding="utf-8") as handle:
+            registry = json.load(handle)
+
+        folders = {os.path.basename(folder) for folder in self._folders()}
+        for entry in registry.get("generations") or []:
+            gen_id = entry.get("id")
+            if gen_id not in folders:
+                continue
+            package = os.path.join(
+                REPO_ROOT, "generations", gen_id, "packages", "hotfix-harness", "src", "hotfix_harness",
+            )
+            with self.subTest(generation=gen_id):
+                with open(os.path.join(package, "conversation", "engine.py"), "r", encoding="utf-8") as handle:
+                    engine_source = handle.read()
+                missing = [name for name in HOSTED_CORE if "def %s(" % name not in engine_source]
+                self.assertEqual([], missing)
+                with open(os.path.join(package, "session_factory.py"), "r", encoding="utf-8") as handle:
+                    self.assertIn("def build_session(", handle.read())
 
     def test_every_shipped_non_installed_generation_has_a_frozen_folder(self):
         """A registry row that a release packs must resolve to generations/<id>/.
