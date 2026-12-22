@@ -55,6 +55,7 @@ from hotfix_harness.onboarding import (
     build_openrouter_auth_url,
     exchange_openrouter_oauth_code,
     activate_openrouter_key,
+    request_openrouter_oauth_key,
     run_openrouter_oauth_flow,
     RECOMMENDED_OPENROUTER_MODELS,
     recommended_openrouter_model,

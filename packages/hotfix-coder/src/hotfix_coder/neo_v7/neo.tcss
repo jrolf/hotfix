@@ -1699,6 +1699,11 @@ ReviewModal .modal-shell-logs {
     margin: 1 0 0 0;
 }
 
+#onb-signin-links {
+    height: 1;
+    margin: 0;
+}
+
 .onb-link-btn {
     width: auto;
     height: 1;

@@ -1,6 +1,7 @@
 """First-run onboarding (splash, language, route, connect, theme), the welcome forge, and pickers for Neo V7."""
 
 import os
+import threading
 import urllib.parse
 
 from rich.cells import cell_len
@@ -285,6 +286,8 @@ class OnboardingScreen(CenteredModal):
             self._found_routes = None
         # True after the person connects from the found step, so Back returns there.
         self._via_found = False
+        # A threading.Event while a browser sign-in is waiting for OpenRouter.
+        self._signin_cancel = None
         self._selected_language = normalize_language(settings.get("language")) or detect_system_language()
         self._greeting_index = 0
         self._greeting_timer = None
@@ -338,8 +341,15 @@ class OnboardingScreen(CenteredModal):
         self._render_step()
 
     def on_unmount(self):
-        """Stop the greeting and ember timers when the modal closes."""
+        """Stop the greeting and ember timers, and any browser sign-in, when the modal closes."""
+        self._cancel_signin()
         self._stop_greeting_timer()
+
+    def _cancel_signin(self):
+        """Stop a waiting browser sign-in so the loopback listener does not outlive the step."""
+        if self._signin_cancel is not None:
+            self._signin_cancel.set()
+            self._signin_cancel = None
 
     def on_resize(self, event):
         """Re-fit the splash wordmark to the new window size."""
@@ -502,6 +512,8 @@ class OnboardingScreen(CenteredModal):
         # Any rebuild replaces the Connect widgets, so a check still in flight is stale
         # (``_after_verify`` drops it) and the offline retry offer starts over.
         self._connect_attempt += 1
+        # Back, or any other step change, stops a browser sign-in that is still waiting.
+        self._cancel_signin()
         self._connecting = False
         self._allow_offline = False
         pal = get_palette(self._selected_palette)
@@ -802,6 +814,12 @@ class OnboardingScreen(CenteredModal):
             else:
                 link_label = t("Get a key at %(site)s", site=_url_site(keys_url))
             links.mount(Button(link_label, id="onb-get-key", classes="onb-link-btn"))
+        # Browser sign-in is a second way to connect OpenRouter, and only on this step.
+        # It gets its own row because two links on one row clip at 80 columns in longer languages.
+        if pid == "openrouter" and self._engine is not None:
+            signin = Horizontal(id="onb-signin-links")
+            body.mount(signin)
+            signin.mount(Button(t("Or sign in with your browser"), id="onb-browser-signin", classes="onb-link-btn"))
         hints.update(t("Enter connect") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
         first = "#onb-api-url" if pid == "custom_api" else "#onb-api-key"
         self.call_after_refresh(lambda: self.query_one(first, Input).focus())
@@ -1094,6 +1112,66 @@ class OnboardingScreen(CenteredModal):
         timeout = 3.0 if pending["local"] else 8.0
         self._run_check(pending["provider"], pending["base_url"], key, timeout)
 
+    def _start_browser_signin(self):
+        """Open OpenRouter in the browser and wait for the returned key.
+
+        The key is held in memory only. It is checked the same way a pasted key is,
+        and it is saved only after a model answers.
+        """
+        if self._connecting or self._engine is None:
+            return
+        self._signin_cancel = threading.Event()
+        self._set_connecting(True)
+        self._set_status(t("Your browser is opening OpenRouter. Approve Hotfix there, then return here."))
+        attempt = self._connect_attempt
+        worker = threading.Thread(
+            target=self._signin_in_thread,
+            args=(self._signin_cancel, attempt),
+            daemon=True,
+        )
+        worker.start()
+
+    def _signin_in_thread(self, cancel, attempt):
+        """Ask the harness for an OpenRouter key, then hand the result back to the interface thread."""
+        try:
+            from hotfix_harness.onboarding import request_openrouter_oauth_key
+
+            result = request_openrouter_oauth_key(
+                timeout=180.0,
+                cancel_event=cancel,
+            )
+        except Exception as exc:
+            result = {"ok": False, "key": "", "message": str(exc)}
+        try:
+            self.app.call_from_thread(self._after_signin, result, attempt)
+        except Exception:
+            # The app closed while sign-in was still waiting. The answer has nowhere to go.
+            pass
+
+    def _after_signin(self, result, attempt):
+        """Treat a returned browser key exactly like a pasted key, or show why sign-in failed."""
+        if not self.is_mounted or attempt != self._connect_attempt:
+            return
+        self._signin_cancel = None
+        self._set_connecting(False)
+        if not result.get("ok") or not result.get("key"):
+            message = str(result.get("message") or "") or t("The key could not be checked. Click Connect to try again.")
+            self._set_status(message, "err")
+            return
+        # From here the key is treated exactly like a pasted key. It is never shown or logged.
+        key = str(result.get("key") or "")
+        self._pending = {
+            "provider": "openrouter",
+            "base_url": "",
+            "raw_key": key,
+            "slot": self._secret_slot("openrouter"),
+            "label": self._provider_name(),
+            "custom": False,
+            "local": False,
+            "default_model": "",
+        }
+        self._run_check("openrouter", "", key, timeout=8.0)
+
     def _load_local_options(self):
         """Probe policy-allowed local servers via ``hotfix_harness.onboarding.list_local_provider_options``.
 
@@ -1146,6 +1224,8 @@ class OnboardingScreen(CenteredModal):
         for btn in self.query("#onb-found-connect"):
             btn.disabled = self._connecting
             btn.label = t("Checking...") if self._connecting else t("Connect")
+        for btn in self.query("#onb-browser-signin"):
+            btn.disabled = self._connecting
         if not self._connecting:
             return
         if self._route == "local":
@@ -1788,6 +1868,8 @@ class OnboardingScreen(CenteredModal):
             self._choose_provider(self._provider["id"])
         elif bid == "onb-connect":
             self._start_connect()
+        elif bid == "onb-browser-signin":
+            self._start_browser_signin()
         elif bid == "onb-get-key":
             keys_url = self._keys_url(self._provider["id"])
             self.app.open_url(keys_url)

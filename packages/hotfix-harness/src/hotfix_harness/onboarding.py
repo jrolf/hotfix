@@ -1524,22 +1524,22 @@ def activate_openrouter_key(raw_key, engine=None, config=None, home_dir=None):
     return {"configured": True, "provider": current_prov, "model": current_mod, "message": "OpenRouter connected."}
 
 
-def run_openrouter_oauth_flow(
+def request_openrouter_oauth_key(
     on_status=None,
     timeout=180.0,
     open_browser=True,
     opener=None,
     browser_open=None,
-    engine=None,
-    config=None,
-    home_dir=None,
     cancel_event=None,
 ):
-    """Run localhost OpenRouter OAuth PKCE and save the resulting API key.
+    """Run localhost OpenRouter OAuth PKCE and return the key in memory. Writes nothing.
 
     Binds ``127.0.0.1`` on an ephemeral port, opens the OpenRouter consent page,
-    waits for ``GET /callback?code=...&state=...``, exchanges the code, and writes
-    the key to mode-0600 ``secrets.json``. The returned dict never contains the key.
+    waits for ``GET /callback?code=...&state=...``, and exchanges the code. The
+    returned dict is ``{"ok": bool, "key": str, "message": str}``. The key is
+    returned only to the caller, which must not print or log it. Nothing is
+    saved here: a caller that wants the key stored does so only after a model
+    answers, or through ``run_openrouter_oauth_flow``.
     """
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -1624,17 +1624,50 @@ def run_openrouter_oauth_flow(
             message = "OpenRouter did not finish sign-in. Start setup again."
         else:
             message = "Sign-in timed out before OpenRouter redirected back."
-        return {"configured": False, "provider": "", "model": "", "message": message}
+        return {"ok": False, "key": "", "message": message}
 
     exchanged = exchange_openrouter_oauth_code(
         captured["code"],
         pair["code_verifier"],
         opener=opener,
     )
-    if not exchanged["ok"]:
-        return {"configured": False, "provider": "", "model": "", "message": exchanged["message"]}
+    return exchanged
+
+
+def run_openrouter_oauth_flow(
+    on_status=None,
+    timeout=180.0,
+    open_browser=True,
+    opener=None,
+    browser_open=None,
+    engine=None,
+    config=None,
+    home_dir=None,
+    cancel_event=None,
+):
+    """Run localhost OpenRouter OAuth PKCE and save the resulting API key.
+
+    Asks ``request_openrouter_oauth_key`` for the key, then writes it to mode-0600
+    ``secrets.json`` through ``activate_openrouter_key``. The returned dict never
+    contains the key. A failed or cancelled sign-in writes nothing.
+    """
+    requested = request_openrouter_oauth_key(
+        on_status=on_status,
+        timeout=timeout,
+        open_browser=open_browser,
+        opener=opener,
+        browser_open=browser_open,
+        cancel_event=cancel_event,
+    )
+    if not requested.get("ok"):
+        return {
+            "configured": False,
+            "provider": "",
+            "model": "",
+            "message": requested.get("message") or "",
+        }
     return activate_openrouter_key(
-        exchanged["key"],
+        requested["key"],
         engine=engine,
         config=config,
         home_dir=home_dir,

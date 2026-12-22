@@ -669,6 +669,44 @@ class OnboardingCoreTests(unittest.TestCase):
             "sk-or-oauth-loopback-123456",
         )
 
+    def test_browser_sign_in_key_request_writes_nothing_when_cancelled(self):
+        """A cancelled browser sign-in returns no key and writes no secrets.json."""
+        event = threading.Event()
+        event.set()
+        result = onboarding.request_openrouter_oauth_key(
+            open_browser=False,
+            timeout=2.0,
+            cancel_event=event,
+        )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["message"], "Sign-in cancelled.")
+        self.assertFalse(os.path.exists(os.path.join(self._home.name, "secrets.json")))
+
+    def test_browser_sign_in_flow_saves_only_after_a_key_is_returned(self):
+        """The saving flow writes nothing on failure, and saves the key only after one is returned."""
+        cfg = load_config(cwd=self._cwd.name)
+        engine = _DummyEngine(cfg, self._cwd.name)
+        with mock.patch(
+            "hotfix_harness.onboarding.request_openrouter_oauth_key",
+            return_value={"ok": False, "key": "", "message": "Sign-in cancelled."},
+        ):
+            failed = onboarding.run_openrouter_oauth_flow(engine=engine, home_dir=self._home.name)
+        self.assertFalse(failed["configured"])
+        self.assertEqual(get_secret("OPENROUTER_API_KEY", home_dir=self._home.name, check_keychain=False, env={}), "")
+
+        fake_key = "sk-or-v1-test-not-a-real-key"
+        with mock.patch(
+            "hotfix_harness.onboarding.request_openrouter_oauth_key",
+            return_value={"ok": True, "key": fake_key, "message": "OpenRouter connected."},
+        ):
+            result = onboarding.run_openrouter_oauth_flow(engine=engine, home_dir=self._home.name)
+        self.assertTrue(result["configured"])
+        self.assertEqual(
+            get_secret("OPENROUTER_API_KEY", home_dir=self._home.name, check_keychain=False, env={}),
+            fake_key,
+        )
+        self.assertNotIn("sk-or-", json.dumps(result))
+
 
 class FullStackOnboardingTests(unittest.TestCase):
     """End-to-end Textual TUI, REPL, and CLI tests once ``hotfix_harness`` imports cleanly."""
