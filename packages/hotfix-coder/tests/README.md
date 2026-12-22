@@ -11,6 +11,7 @@ The governing rule for what may enter this suite is [`docs/TESTING.md`](../../..
 - [`test_cli_studio_dispatch.py`](test_cli_studio_dispatch.py): Entry-point discovery and fallback guidance for `hotfix studio`.
 - [`test_playtest.py`](test_playtest.py): Closed worlds, the scripted and persona policies, the fact sheet, the debrief (including a rejected score), and the random scenario draw. Docker is skipped when the daemon is down.
 - [`test_neo_v7_unit.py`](test_neo_v7_unit.py): Unit-speed Neo V7 checks for fixture diff-line shape, bridge forwarding, OpenRouter key-copy mistakes, picker route labels, terminal-window commands, the ban on importing the legacy interface, `think_chip_label` showing `Think: NA`, and the picker Thinking cell (`none medium`, `NA`, or `not certified`).
+- [`test_neo_v7_ui_rules.py`](test_neo_v7_ui_rules.py): Theme code-color rules, the calm Coder color, shared code and diff coloring, the pop-up fade helper, the outside-click cancel, and top-bar tooltip ids.
 - [`test_neo_v7_i18n.py`](test_neo_v7_i18n.py): Catalog completeness, placeholder parity, sheet-match, language normalization, and harness `LANGUAGE_NAMES` sync tests for Neo V7 localization.
 - [`test_neo_v7_window_math.py`](test_neo_v7_window_math.py): The band arithmetic as pure functions: offsets, straddling-turn margins, the build and release thresholds, the half-buffer floor that stops oscillation, and the contiguity invariant.
 - [`test_neo_v7_animation_frames.py`](test_neo_v7_animation_frames.py): Golden pulse frames for Neo V7 ambient animation.
