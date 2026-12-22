@@ -93,7 +93,7 @@ GEMINI_SKIP_SIGNATURE = "skip_thought_signature_validator"
 SIGNATURE_MEMORY = 512
 
 # Thinking-token budgets for models that take a numeric budget (Claude 4.5 and older,
-# Gemini 2.x). Newer models take an effort level instead (see ``_effort_level``).
+# Gemini 2.x). Newer models take the level name unchanged.
 THINKING_BUDGETS = {
     "minimal": 1024,
     "low": 2048,
@@ -178,17 +178,6 @@ def thinking_explicitly_off(wire_params):
         if effort in ("off", "none"):
             return True
     return False
-
-
-def _effort_level(effort):
-    """Map Hotfix's seven thinking levels onto the providers' low / medium / high (/ max) scale."""
-    if effort in ("minimal", "low"):
-        return "low"
-    if effort == "medium":
-        return "medium"
-    if effort == "max":
-        return "max"
-    return "high"
 
 
 def _content_parts(content):
@@ -558,7 +547,7 @@ class AnthropicChatLLM(_NativeChatBase):
             # signature); "summarized" streams a readable summary onto the thinking channel.
             return {
                 "thinking": {"type": "adaptive", "display": "summarized"},
-                "output_config": {"effort": _effort_level(effort)},
+                "output_config": {"effort": effort},
             }
         budget = THINKING_BUDGETS.get(effort, THINKING_BUDGETS["high"])
         budget = max(1024, min(budget, max(1024, max_tokens - 1024)))
@@ -885,10 +874,7 @@ class GeminiChatLLM(_NativeChatBase):
             return None
         if self.model.startswith("gemini-2"):
             return {"thinkingBudget": THINKING_BUDGETS.get(effort, THINKING_BUDGETS["high"]), "includeThoughts": True}
-        level = _effort_level(effort)
-        if level == "max":
-            level = "high"
-        return {"thinkingLevel": level, "includeThoughts": True}
+        return {"thinkingLevel": effort, "includeThoughts": True}
 
     def _build_request(self, messages, tools, wire, stream):
         """Build ``(url, headers, payload)`` for one Gemini call."""
@@ -1111,10 +1097,7 @@ class OpenAIResponsesLLM(_NativeChatBase):
         if explicit_off:
             payload["reasoning"] = {"effort": "none"}
         elif effort:
-            level = _effort_level(effort)
-            if level == "max":
-                level = "high"
-            payload["reasoning"] = {"effort": level, "summary": "auto"}
+            payload["reasoning"] = {"effort": effort, "summary": "auto"}
             payload["include"] = ["reasoning.encrypted_content"]
         else:
             # Reasoning models reject sampling knobs, so only send them without reasoning.

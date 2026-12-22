@@ -1,4 +1,4 @@
-"""Packaged catalog schema: shortName on every provider, thinkingLevels on every model."""
+"""Packaged catalog schema: shortName on every provider, and no shipped thinking levels."""
 
 import json
 import os
@@ -17,9 +17,9 @@ def _packaged_catalog():
 
 
 class CatalogSchemaTests(unittest.TestCase):
-    """The 0.16 catalog names every provider briefly and lists each model's thinking levels."""
+    """The catalog names every provider briefly and ships no thinking-level lists."""
 
-    def test_every_provider_has_short_name_and_every_model_has_thinking_levels(self):
+    def test_every_provider_has_short_name_and_no_model_ships_thinking_levels(self):
         catalog = _packaged_catalog()
         self.assertIn("cerebras", catalog)
         self.assertIn("groq", catalog)
@@ -28,8 +28,7 @@ class CatalogSchemaTests(unittest.TestCase):
             models = entry.get("models") or []
             self.assertTrue(models, provider_id)
             for model in models:
-                self.assertIn("thinkingLevels", model, "%s/%s" % (provider_id, model.get("id")))
-                self.assertIsInstance(model["thinkingLevels"], list)
+                self.assertNotIn("thinkingLevels", model, "%s/%s" % (provider_id, model.get("id")))
 
     def test_cerebras_and_groq_rows_match_the_batch_spec(self):
         catalog = _packaged_catalog()
@@ -44,12 +43,6 @@ class CatalogSchemaTests(unittest.TestCase):
         self.assertEqual(cerebras_ids, ["gpt-oss-120b", "qwen-3.8-27b", "inkling-2-small"])
         self.assertEqual(groq_ids, ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"])
         by_id = {m["id"]: m for m in cerebras["models"]}
-        self.assertEqual(by_id["gpt-oss-120b"]["thinkingLevels"], ["low", "medium", "high"])
-        self.assertEqual(by_id["qwen-3.8-27b"]["thinkingLevels"], ["none", "low", "medium", "high"])
-        self.assertEqual(
-            by_id["inkling-2-small"]["thinkingLevels"],
-            ["none", "minimal", "low", "medium", "high", "xhigh"],
-        )
         groq_by_id = {m["id"]: m for m in groq["models"]}
         self.assertEqual(groq_by_id["openai/gpt-oss-120b"]["cost"]["input"], 0.33)
         self.assertEqual(groq_by_id["openai/gpt-oss-120b"]["cost"]["output"], 0.71)

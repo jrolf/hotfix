@@ -193,7 +193,7 @@ class ModelDetectionTests(unittest.TestCase):
         saved = self._home_models("cerebras")[0]
         self.assertEqual(saved["name"], "GPT OSS 120B")
         self.assertEqual(saved["cost"]["input"], 0.35)
-        self.assertEqual(saved["thinkingLevels"], ["low", "medium", "high"])
+        self.assertNotIn("thinkingLevels", saved)
 
     def test_dropped_model_is_marked_unavailable_and_not_deleted(self):
         register_detected_models(

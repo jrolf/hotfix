@@ -31,6 +31,31 @@ def _interactive(**extra):
     return merge_config(DEFAULT_CONFIG, patch)
 
 
+def _certify(home, provider, model, levels):
+    """Write a certification record so interactive resolution can see ``levels``."""
+    path = os.path.join(home, "models.json")
+    doc = {"providers": {}}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as handle:
+            doc = json.load(handle)
+    entry = doc.setdefault("providers", {}).setdefault(provider, {})
+    models = [row for row in (entry.get("models") or []) if isinstance(row, dict)]
+    found = False
+    for row in models:
+        if row.get("id") == model:
+            row["certification"] = {"at": 1, "levels": list(levels), "plain": True, "notes": {}}
+            found = True
+            break
+    if not found:
+        models.append({
+            "id": model,
+            "certification": {"at": 1, "levels": list(levels), "plain": True, "notes": {}},
+        })
+    entry["models"] = models
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(doc, handle)
+
+
 class ResolveThinkingTests(unittest.TestCase):
     """The Pseudo ladder, remembered choice, and the none case."""
 
@@ -77,6 +102,9 @@ class InteractiveCallParamTests(unittest.TestCase):
         self._home = tempfile.TemporaryDirectory()
         self._env = mock.patch.dict(os.environ, {"HOTFIX_HOME": self._home.name})
         self._env.start()
+        _certify(self._home.name, "openrouter", "deepseek/deepseek-v4.1-flash-1017", ["low", "medium", "high"])
+        _certify(self._home.name, "cerebras", "qwen-3.8-27b", ["none", "low", "medium", "high"])
+        _certify(self._home.name, "cerebras", "gpt-oss-120b", ["low", "medium", "high"])
 
     def tearDown(self):
         self._env.stop()
@@ -257,6 +285,9 @@ class PerModelMemoryTests(unittest.TestCase):
         self._cwd = tempfile.TemporaryDirectory()
         self._env = mock.patch.dict(os.environ, {"HOTFIX_HOME": self._home.name})
         self._env.start()
+        _certify(self._home.name, "anthropic", "claude-sonnet-5-5", ["none", "low", "medium", "high"])
+        _certify(self._home.name, "cerebras", "gpt-oss-120b", ["low", "medium", "high"])
+        _certify(self._home.name, "openrouter", "deepseek/deepseek-v4.1-flash-1017", ["low", "medium", "high"])
 
     def tearDown(self):
         self._env.stop()
@@ -376,7 +407,7 @@ class DetectThinkingLevelsTests(unittest.TestCase):
             doc = json.load(handle)
         saved = doc["providers"]["cerebras"]["models"][0]
         self.assertEqual(saved["id"], "unknown-thinker")
-        self.assertEqual(saved["thinkingLevels"], ["none", "low", "medium", "high"])
+        self.assertEqual(saved.get("thinkingLevels"), ["none", "low", "medium", "high"])
 
 
 if __name__ == "__main__":
