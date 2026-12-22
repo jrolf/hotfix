@@ -61,8 +61,13 @@ from hotfix_harness.onboarding import (
     custom_provider_id,
     custom_secret_slot,
 )
-from hotfix_harness.certification import certify_model, certify_saved_model, connect_provider
-from hotfix_harness.llm_factory import load_models_catalog, save_model_connection
+from hotfix_harness.certification import (
+    certify_model,
+    certify_saved_model,
+    connect_provider,
+    provider_label_from_url,
+)
+from hotfix_harness.llm_factory import load_models_catalog
 
 # The cloud providers ``hotfix setup`` offers besides OpenRouter, in the same order as the
 # Neo V7 add flow. Each id is a harness catalog provider; "custom" is any other
@@ -113,7 +118,16 @@ def _run_cli_openrouter_paste(engine, config, home_dir, getpass_fn, emit):
         if current_prov == "openrouter" and current_mod and current_mod != "default":
             model_id = current_mod
     if not check.get("network_error"):
-        if not _cli_wake_check("openrouter", model_id, emit, api_key=raw_key, home_dir=home_dir, config=config):
+        connected = _cli_connect_model(
+            "openrouter",
+            model_id,
+            emit,
+            api_key=raw_key,
+            api_key_slot="OPENROUTER_API_KEY",
+            home_dir=home_dir,
+            config=config,
+        )
+        if connected is None:
             return {"configured": False, "provider": "", "model": "", "message": "The model did not answer."}
     result = activate_openrouter_key(raw_key, engine=engine, config=config, home_dir=home_dir)
     if check.get("network_error"):
@@ -216,8 +230,11 @@ def run_cli_setup_wizard(
         else:
             model_id = result.get("model") or DEFAULT_OPENROUTER_MODEL
             provider_id = result.get("provider") or "openrouter"
-            if not _cli_wake_check(provider_id, model_id, emit, home_dir=home_dir, config=cfg):
+            certified = certify_saved_model(provider_id, model_id, home_dir=home_dir, config=cfg)
+            if not certified.get("ok"):
+                emit("  ! %s" % (certified.get("message") or "The model did not answer."))
                 return {"configured": False, "provider": "", "model": "", "message": "The model did not answer."}
+            _cli_print_levels(certified, emit)
             emit("  Connected OpenRouter as %s/%s." % (provider_id, model_id))
         return result
 
@@ -260,22 +277,21 @@ def _run_cli_local_branch(engine, config, local_opts, home_dir, input_fn, getpas
             probe_res = probe_local_endpoint(base_url, timeout=1.5)
             suggested = probe_res["models"][0] if probe_res["models"] else "default"
             model_id = str(input_fn("  Model ID (default %s): " % suggested) or suggested).strip()
-            if not _cli_wake_check(
+            reduced = provider_label_from_url(base_url)
+            typed_name = str(input_fn("  Name for this provider [%s]: " % reduced) or "").strip()
+            connected = _cli_connect_model(
                 "local-custom",
                 model_id,
                 emit,
                 base_url=base_url,
+                name=typed_name or reduced,
+                local=True,
                 home_dir=home_dir,
                 config=config,
-            ):
-                return {"configured": False, "provider": "", "model": ""}
-            saved = save_custom_local_provider(
-                "local-custom",
-                base_url=base_url,
-                model_id=model_id,
-                config=config,
-                home_dir=home_dir,
             )
+            if connected is None:
+                return {"configured": False, "provider": "", "model": ""}
+            saved = {"provider": connected["provider"], "model": connected["model"]}
         except (EOFError, KeyboardInterrupt, ValueError) as exc:
             emit("  Could not configure custom endpoint: %s" % exc)
             return {"configured": False, "provider": "", "model": ""}
@@ -305,40 +321,51 @@ def _run_cli_local_branch(engine, config, local_opts, home_dir, input_fn, getpas
                 "  Note: %s is not currently responding at %s. Saved selection so it is ready once started."
                 % (chosen["name"], chosen["base_url"])
             )
-        elif not _cli_wake_check(
+        elif _cli_connect_model(
             chosen_prov,
             chosen_mod,
             emit,
             base_url=chosen.get("base_url") or "",
+            local=True,
+            api_key_slot=chosen.get("secret_slot") or "",
             home_dir=home_dir,
             config=config,
-        ):
+        ) is None:
             return {"configured": False, "provider": "", "model": ""}
 
     return _activate_cli_model(engine, config, home_dir, chosen_prov, chosen_mod, emit)
 
 
-def _cli_wake_check(provider_id, model_id, emit, api_key="", base_url="", home_dir=None, config=None):
-    """Return True only when ``model_id`` answers the wake check with 12.
+def _cli_print_levels(result, emit):
+    """Print the certified thinking levels, or ``NA`` when none were certified."""
+    levels = list(result.get("levels") or [])
+    emit("  Thinking levels: %s" % (", ".join(levels) if levels else "NA"))
 
-    Setup must not print a saved or connected line before this passes. The
-    provider URL check is not enough: a wrong model id can still sit behind a
-    reachable endpoint.
+
+def _cli_connect_model(provider_id, model_id, emit, api_key="", base_url="", name="", api_key_slot="", local=False, listed_models=None, home_dir=None, config=None):
+    """Certify ``model_id`` and save the connection. Returns the result, or ``None`` on failure.
+
+    Nothing is written until the model answers. Setup must not print a saved
+    or connected line before this passes.
     """
-    emit("  Checking that %s answers..." % model_id)
-    from hotfix_harness.certification import certify_model
-    result = certify_model(
+    emit("  Certifying %s and its thinking levels..." % model_id)
+    result = connect_provider(
         provider_id,
         model_id,
         api_key=api_key,
         base_url=base_url,
+        name=name,
+        api_key_slot=api_key_slot,
+        local=local,
+        listed_models=listed_models,
         home_dir=home_dir,
         config=config,
     )
     if result.get("ok"):
-        return True
+        _cli_print_levels(result, emit)
+        return result
     emit("  ! %s" % (result.get("message") or "The model did not answer."))
-    return False
+    return None
 
 
 def _activate_cli_model(engine, config, home_dir, provider_id, model_id, emit):
@@ -415,7 +442,13 @@ def _run_cli_cloud_branch(engine, config, home_dir, input_fn, getpass_fn, emit):
             return cancelled
         provider_id = custom_provider_id(base_url)
         slot = custom_secret_slot(provider_id)
-        label = base_url
+        reduced = provider_label_from_url(base_url)
+        try:
+            typed_name = str(input_fn("  Name for this provider [%s]: " % reduced) or "").strip()
+        except (EOFError, KeyboardInterrupt):
+            emit("")
+            return cancelled
+        label = typed_name or reduced
     else:
         provider_id = pick_id
         entry = load_models_catalog(home_dir=home_dir).get(provider_id) or {}
@@ -469,41 +502,19 @@ def _run_cli_cloud_branch(engine, config, home_dir, input_fn, getpass_fn, emit):
         return cancelled
 
     # The URL check only proved the endpoint. The model itself has to answer before anything is saved.
-    if not _cli_wake_check(
+    connected = _cli_connect_model(
         provider_id,
         model_id,
         emit,
         api_key=use_key,
         base_url=base_url,
+        name=label if pick_id == "custom" else "",
+        api_key_slot=slot if use_key else "",
+        listed_models=[{"id": mid} for mid in (check.get("models") or [])],
         home_dir=home_dir,
         config=config,
-    ):
-        return cancelled
-
-    # The connection is written before the key, so a refused connection leaves no orphan key.
-    try:
-        if pick_id == "custom":
-            save_model_connection(
-                provider_id,
-                model_id,
-                base_url=base_url,
-                api_key_slot=slot if use_key else "",
-                config=config,
-                home_dir=home_dir,
-                provider_fields={"name": label, "api": "openai-completions"},
-                keep_existing_fields=("name",),
-            )
-        else:
-            # A model the catalog already lists needs no write; a new id is added so it
-            # shows up in the model picker next time.
-            entry = load_models_catalog(home_dir=home_dir).get(provider_id) or {}
-            known = set(str(m.get("id") or "") for m in entry.get("models") or [] if isinstance(m, dict))
-            if model_id not in known:
-                save_model_connection(provider_id, model_id, config=config, home_dir=home_dir)
-        if raw_key:
-            save_credential(slot, raw_key, home_dir=home_dir)
-    except ValueError as exc:
-        emit("  Could not save %s/%s: %s" % (provider_id, model_id, exc))
+    )
+    if connected is None:
         return cancelled
     emit("  Saved %s for %s." % (slot, label) if raw_key else "  Using the saved %s." % slot)
     return _activate_cli_model(engine, config, home_dir, provider_id, model_id, emit)
