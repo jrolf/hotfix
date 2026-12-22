@@ -59,10 +59,10 @@ class ResolveThinkingTests(unittest.TestCase):
         self.assertEqual(remembered["level"], "xhigh")
         self.assertEqual(remembered["reason"], "remembered")
 
-    def test_empty_levels_return_none(self):
+    def test_empty_levels_return_na(self):
         resolved = resolve_thinking({"thinking_levels": []}, "high")
-        self.assertEqual(resolved["level"], "none")
-        self.assertEqual(resolved["reason"], "this model does not think")
+        self.assertEqual(resolved["level"], "NA")
+        self.assertEqual(resolved["reason"], "no thinking level is certified for this model")
 
     def test_cannot_be_off_returns_the_lowest_supported_level(self):
         resolved = resolve_thinking({"thinking_levels": ["xhigh", "max"]}, None)

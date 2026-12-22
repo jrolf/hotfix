@@ -471,7 +471,7 @@ class NeoV7App(App):
         self._state["model_name"] = str(current.get("name") or current.get("model") or "")
         self._state["is_local"] = bool(current.get("is_local"))
         if "thinking_effective" in current:
-            self._state["thinking"] = str(current.get("thinking_effective") or "none")
+            self._state["thinking"] = str(current.get("thinking_effective") or "NA")
         if "thinking_levels" in current:
             self._state["thinking_levels"] = list(current.get("thinking_levels") or [])
         if "thinking_reason" in current:
@@ -4037,20 +4037,20 @@ class NeoV7App(App):
     def open_think_modal(self):
         """Open the keyboard-navigable Thinking depth picker.
 
-        Only the active model's levels are listed. A model with no levels
-        shows a single ``none`` row and does not offer Off, Low, Medium, High.
+        Only the active model's levels are listed. A model with no certified
+        level shows a single ``NA`` row and does not offer the seven levels.
         """
         levels = list(self._state.get("thinking_levels") or [])
-        if not levels and self._state.get("thinking") == "none":
+        if not levels and self._state.get("thinking") == "NA":
             items = [
                 {
-                    "id": "none",
-                    "label": t("none"),
-                    "hint": t("This model does not think."),
+                    "id": "NA",
+                    "label": t("NA"),
+                    "hint": t("No thinking level is certified for this model."),
                     "on_select": lambda picked: None,
                 }
             ]
-            self.push_screen(OptionPickerModal(t("Thinking Depth"), items, active_id="none", motion=self._settings["motion"]))
+            self.push_screen(OptionPickerModal(t("Thinking Depth"), items, active_id="NA", motion=self._settings["motion"]))
             return
         catalog = {item["id"]: item for item in THINK_LEVELS}
         # Extra high and max are offered when the model has them, even though

@@ -1119,7 +1119,7 @@ class SessionEngine:
             view = self.thinking_view()
             levels = list(view.get("thinking_levels") or [])
             if not levels:
-                raise ValueError("This model does not think.")
+                raise ValueError("No thinking level is certified for this model.")
             if lvl not in levels:
                 raise ValueError("Thinking level must be one of: %s" % ", ".join(levels))
             current = self.current_model()
@@ -1729,7 +1729,12 @@ class SessionEngine:
         if not arg:
             view = self.thinking_view()
             current = view["thinking_effective"]
-            levels = view["thinking_levels"] or THINKING_LEVELS
+            levels = list(view["thinking_levels"] or [])
+            interactive = str(getattr(self.session, "profile", "") or self.session.config.get("profile") or "") == "interactive"
+            if interactive and not levels:
+                return "Thinking: NA (no level is certified for this model)"
+            if not levels:
+                levels = list(THINKING_LEVELS)
             return "Thinking: %s  (levels: %s)" % (current, ", ".join(levels))
         try:
             lvl = self.set_thinking_level(arg)

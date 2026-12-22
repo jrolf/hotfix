@@ -33,8 +33,14 @@ from hotfix_harness.config import (
 
 THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 
+# Shown when certification found no thinking level that this model accepts.
+# ``NA`` is not a level and is never sent to a provider. ``none`` is a real
+# level (thinking turned off) and must not be used for this absence.
+THINKING_NA = "NA"
+
 # Lowest to highest. Used when a retry may lower thinking and must never raise it.
 THINKING_RANK = {
+    "NA": 0,
     "none": 0,
     "off": 0,
     "minimal": 1,
@@ -1122,7 +1128,7 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
         resolved = resolve_thinking({"thinking_levels": thinking_levels}, remembered)
         thinking_effective = resolved["level"]
         thinking_reason = resolved["reason"]
-        if thinking_effective == "none":
+        if thinking_effective == THINKING_NA:
             chosen_thinking = "off"
         else:
             chosen_thinking = thinking_effective
@@ -1158,8 +1164,8 @@ def resolve_thinking(spec, remembered):
 
     ``spec`` carries ``thinking_levels`` (or ``thinkingLevels``). ``remembered``
     is the level last chosen for this exact model, or nothing. The return value
-    is ``{"level": ..., "reason": ...}``. ``level`` is ``none`` when the model
-    does not think.
+    is ``{"level": ..., "reason": ...}``. ``level`` is ``NA`` when no thinking
+    level is certified for this model. ``NA`` is not a level and is never sent.
 
     The ladder is medium, then high, then low, then off. Extra high and max are
     never chosen automatically. A remembered level wins when the model supports
@@ -1170,11 +1176,11 @@ def resolve_thinking(spec, remembered):
         >>> resolve_thinking({"thinking_levels": ["low", "medium", "high"]}, None)
         {'level': 'medium', 'reason': 'ladder'}
         >>> resolve_thinking({"thinking_levels": []}, "high")
-        {'level': 'none', 'reason': 'this model does not think'}
+        {'level': 'NA', 'reason': 'no thinking level is certified for this model'}
     """
     levels = list(spec.get("thinking_levels") or spec.get("thinkingLevels") or [])
     if not levels:
-        return {"level": "none", "reason": "this model does not think"}
+        return {"level": THINKING_NA, "reason": "no thinking level is certified for this model"}
 
     remembered_level = str(remembered or "").strip().lower()
     if remembered_level and remembered_level in levels:
@@ -1249,11 +1255,11 @@ def default_call_params(spec):
     interactive = bool(spec.get("interactive_thinking"))
     effective = spec.get("thinking_effective") or thinking
 
-    if interactive and effective == "none":
-        # The model does not think. Send no thinking field at all.
+    if interactive and effective == THINKING_NA:
+        # No level is certified. Send no thinking field at all.
         return params
 
-    if interactive and thinking in ("off", "none"):
+    if interactive and thinking in ("off", THINKING_NA):
         # Off used to send nothing, so the provider fell back to its own default.
         # Interactive Off is an explicit disable in each dialect.
         _apply_explicit_thinking_off(params, spec)

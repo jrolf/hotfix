@@ -408,19 +408,19 @@ def think_chip_label(state):
     """Return the Think chip text for the resolved level on ``state``.
 
     The chip, the rail, and Settings all call this so they cannot disagree with
-    the level the next request will send. A model with no thinking modes reads
-    ``Think: none``. A model that cannot turn thinking off appends that fact.
+    the level the next request will send. A model with no certified level reads
+    ``Think: NA``. A model that cannot turn thinking off appends that fact.
 
     Example::
 
         >>> think_chip_label({"thinking": "medium"})
         'Think: medium'
-        >>> think_chip_label({"thinking": "none"})
-        'Think: none'
+        >>> think_chip_label({"thinking": "NA"})
+        'Think: NA'
     """
-    level = str(state.get("thinking") or "none")
-    if level == "none":
-        return t("Think: none")
+    level = str(state.get("thinking") or "NA")
+    if level == "NA":
+        return t("Think: NA")
     levels = list(state.get("thinking_levels") or [])
     if levels and "off" not in levels:
         return t("Think: %(level)s (cannot be off)", level=level)
