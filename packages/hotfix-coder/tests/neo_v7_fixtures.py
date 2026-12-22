@@ -108,6 +108,7 @@ class FakeEngine:
             "thinking_effective": thinking,
             "thinking_levels": levels,
             "thinking_reason": "fixture",
+            "certified": True,
         }
 
     def set_thinking_level(self, level):
@@ -123,9 +124,9 @@ class FakeEngine:
 
     def list_models(self):
         return [
-            {"id": "deepseek/deepseek-v4.1-flash-1017", "provider": "openrouter", "provider_name": "OpenRouter", "cost": {"input": 0.14, "output": 0.28}, "contextWindow": 131072},
-            {"id": "anthropic/claude-sonnet-5.5", "provider": "openrouter", "provider_name": "OpenRouter", "cost": {"input": 3.0, "output": 15.0}, "contextWindow": 200000},
-            {"id": "claude-sonnet-5-5", "provider": "anthropic", "provider_name": "Anthropic", "name": "Claude Sonnet 5.5", "cost": {"input": 2.0, "output": 10.0}, "contextWindow": 1000000},
+            {"id": "deepseek/deepseek-v4.1-flash-1017", "provider": "openrouter", "provider_name": "OpenRouter", "cost": {"input": 0.14, "output": 0.28}, "contextWindow": 131072, "certified": True, "thinking_levels": ["none", "low", "medium", "high"]},
+            {"id": "anthropic/claude-sonnet-5.5", "provider": "openrouter", "provider_name": "OpenRouter", "cost": {"input": 3.0, "output": 15.0}, "contextWindow": 200000, "certified": True, "thinking_levels": ["low", "medium", "high"]},
+            {"id": "claude-sonnet-5-5", "provider": "anthropic", "provider_name": "Anthropic", "name": "Claude Sonnet 5.5", "cost": {"input": 2.0, "output": 10.0}, "contextWindow": 1000000, "certified": True, "thinking_levels": ["none", "low", "medium", "high"]},
         ]
 
     def list_sessions(self):

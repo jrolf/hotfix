@@ -206,6 +206,39 @@ class InteractiveCallParamTests(unittest.TestCase):
             {"enable_thinking": True},
         )
 
+    def test_native_adapters_keep_minimal_xhigh_and_max_unchanged(self):
+        """Interactive native turns send the level name. They do not rewrite it."""
+        for level in ("minimal", "xhigh", "max"):
+            anthropic = AnthropicChatLLM("claude-sonnet-5-5", key="sk-test")
+            _url, _headers, payload = anthropic._build_request(
+                [{"role": "user", "content": "hi"}],
+                [],
+                {"max_tokens": 32, "reasoning": {"effort": level}},
+                False,
+            )
+            self.assertEqual(payload["output_config"], {"effort": level})
+
+            gemini = GeminiChatLLM("gemini-4-carbon", key="g-test")
+            _url, _headers, payload = gemini._build_request(
+                [{"role": "user", "content": "hi"}],
+                [],
+                {"max_tokens": 32, "reasoning": {"effort": level}},
+                False,
+            )
+            self.assertEqual(
+                payload["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+                level,
+            )
+
+            openai = OpenAIResponsesLLM("gpt-6.3-astra", key="sk-test")
+            _url, _headers, payload = openai._build_request(
+                [{"role": "user", "content": "hi"}],
+                [],
+                {"max_tokens": 32, "reasoning": {"effort": level}},
+                False,
+            )
+            self.assertEqual(payload["reasoning"]["effort"], level)
+
     def test_anthropic_off_request_has_no_thinking_block(self):
         llm = AnthropicChatLLM("claude-sonnet-5-5", key="sk-test")
         _url, _headers, payload = llm._build_request(
