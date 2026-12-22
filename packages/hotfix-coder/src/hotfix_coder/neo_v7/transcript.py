@@ -7,7 +7,6 @@ import time
 from rich.cells import cell_len
 from rich.segment import Segment
 from rich.style import Style
-from rich.syntax import Syntax
 from rich.text import Text
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
@@ -15,16 +14,16 @@ from textual.strip import Strip
 from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
-from hotfix_coder.neo_v7.i18n import mark, t
+from hotfix_coder.neo_v7.i18n import localized, mark, t
 from hotfix_coder.neo_v7.kit import NeoInput
 from hotfix_coder.neo_v7.markdown import NeoMarkdown
 from hotfix_coder.neo_v7.model import split_markdown_blocks
+from hotfix_coder.neo_v7.syntax import code_content, diff_content
 from hotfix_coder.neo_v7.tokens import (
     GLYPHS,
     OUTER_PIPE_COLOR_KEY,
     STREAM_TICK_SECONDS,
     cyclic_gradient,
-    diff_line_style,
     get_palette,
     role_color,
     status_glyph,
@@ -840,7 +839,7 @@ class DiffCard(Vertical):
     """Rounded diff card that streams lines incrementally with tinted bands.
 
     Each hunk line is a plain string such as ``"+ new"`` or ``"- old"`` (see
-    ``tokens.diff_line_style`` for the shared contract).
+    ``syntax.diff_content`` for the shared contract).
     """
 
     def __init__(self, path, added, removed, hunks=None, palette_name="crimson", turn_id=0, **kwargs):
@@ -890,13 +889,7 @@ class DiffCard(Vertical):
         head.append("-%d" % self.removed, style=pal["error"])
         self.query_one(".neo-diff-title", Static).update(head)
         shown = self.hunks if self._expanded else self.hunks[:8]
-        lines = Text()
-        for idx, raw in enumerate(shown):
-            if idx:
-                lines.append("\n")
-            line = str(raw)
-            lines.append(line, style=diff_line_style(line, pal))
-        self.query_one(".neo-diff-lines", Static).update(lines)
+        self.query_one(".neo-diff-lines", Static).update(diff_content(shown, self.path))
         more_btn = self.query_one(".neo-diff-more", Button)
         if len(self.hunks) > 8:
             more_btn.display = True
@@ -953,9 +946,9 @@ class CodeBlockCard(Vertical):
             self._paint()
 
     def _paint(self):
-        """Render Rich ``Syntax`` for the accumulated code."""
+        """Render the accumulated code with the active theme's colors."""
         body = self.query_one(".neo-code-body", Static)
-        body.update(Syntax(self.code or " ", self.lang, theme="monokai", background_color="default"))
+        body.update(code_content(self.code or " ", self.lang))
 
     def on_button_pressed(self, event):
         """Copy the code block text."""
@@ -1200,7 +1193,8 @@ class NextStepChips(Vertical):
     so ignored suggestions simply disappear ("silence means drop it" from the identity
     layer's ``SOUL.md``).
 
-    Each step is one full-width row. A label that does not fit the row is shown
+    Each step is one full-width row under a muted ``Optional Next Steps:`` line,
+    left-aligned with the reply text. A label that does not fit the row is shown
     truncated with ``...``; the click still sends the full original text.
     """
 
@@ -1255,14 +1249,21 @@ class NextStepChips(Vertical):
         return prefix + clipped + ellipsis
 
     def _layout_rows(self):
-        """Rebuild one full-width button per step when the available width changes."""
-        if not self.is_attached:
+        """Rebuild the header and one full-width button per step when the width changes.
+
+        With no steps nothing is mounted, so neither the header nor a row is drawn.
+        """
+        if not self.is_attached or not self._steps:
             return
-        available = int(self.content_size.width or self.size.width or 80)
+        # A Button keeps one blank cell on each side of its label, so the label has two
+        # cells less than the row.
+        available = max(int(self.content_size.width or self.size.width or 80) - 2, 1)
         if available == self._drawn_width and list(self.children):
             return
         self._drawn_width = available
         self.remove_children()
+        # ``localized`` tags the header so a language switch relabels it in place.
+        self.mount(localized(Static("", classes="neo-next-steps-head"), "Optional Next Steps:"))
         for idx, step in enumerate(self._steps):
             label = self._visible_label(step, available)
             self.mount(Button(label, name="next-%d" % idx, classes="neo-next-step"))

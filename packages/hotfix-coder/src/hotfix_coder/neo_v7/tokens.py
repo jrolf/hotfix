@@ -84,6 +84,18 @@ MODE_PROMISE_SOURCES = {
     "breaker": mark("I will challenge your thinking in pursuit of a stronger result."),
 }
 
+# One-line hover explanations for the top bar, keyed by widget id. ``mark`` puts each
+# string in the translation catalogs; app._sync_tooltips applies them in the active language.
+HEADER_TOOLTIPS = {
+    "neo-rail-btn": mark("Show or hide the side panel"),
+    "neo-brand": mark("Open hotfixcoder.com in your browser"),
+    "neo-header-name": mark("Rename this chat"),
+    "neo-shortcuts-btn": mark("See every keyboard shortcut"),
+    "neo-copy-chat-btn": mark("Copy the whole conversation"),
+    "neo-logs-btn": mark("See what Hotfix has been doing"),
+    "neo-settings-btn": mark("Change theme, model, keys, and language"),
+}
+
 MODES = [
     {
         "id": m["id"],
@@ -95,8 +107,9 @@ MODES = [
     for m in public_mode_catalog()
 ]
 
+# Coder is the default mode, so its color is a quiet steel blue in every theme. It must never be a bright or loud hue (purple, pink, red, orange); a unit test holds it to that.
 MODE_COLORS = {
-    "coder": "#67c8ff",
+    "coder": "#9db4c8",
     "thinker": "#c4b5fd",
     "planner": "#7dd3fc",
     "inventor": "#f0abfc",
@@ -202,6 +215,9 @@ ROLE_COLORS = {
     "other": "#a5b4fc",
 }
 
+# The nine roles every theme colors. Plain names use the theme's ``paper`` color.
+CODE_ROLES = ("keyword", "function", "type", "string", "number", "builtin", "operator", "decorator", "comment")
+
 PALETTES = {
     "crimson": {
         "label": "Charcoal & Crimson (Default)",
@@ -226,6 +242,17 @@ PALETTES = {
         "diff_add_fg": "#a7f3c4",
         "diff_del_bg": "#2c1519",
         "diff_del_fg": "#fca5a5",
+        "code": {
+            "keyword": "#6cb6ff",
+            "function": "#63e2a2",
+            "type": "#b9a5ff",
+            "string": "#ffd166",
+            "number": "#ff9e64",
+            "builtin": "#4fdfd2",
+            "operator": "#f0abfc",
+            "decorator": "#b5e853",
+            "comment": "#8a91a6",
+        },
         "heat": ["#b91c1c", "#dc2626", "#ef4444", "#f87171", "#fecaca"],
         # Five colors the thinking animation glides through (ember, amber, green, ice, violet).
         "pulse": ["#ef4444", "#f59e0b", "#63e2a2", "#67c8ff", "#a78bfa"],
@@ -253,6 +280,17 @@ PALETTES = {
         "diff_add_fg": "#a7f3c4",
         "diff_del_bg": "#2a1316",
         "diff_del_fg": "#fca5a5",
+        "code": {
+            "keyword": "#8b9cf7",
+            "function": "#7dd3fc",
+            "type": "#f0abfc",
+            "string": "#f5c06b",
+            "number": "#fb923c",
+            "builtin": "#5eead4",
+            "operator": "#a3e635",
+            "decorator": "#c084fc",
+            "comment": "#8390aa",
+        },
         "heat": ["#6366f1", "#8b9cf7", "#7dd3fc", "#5cc8ff", "#e0f2fe"],
     },
     "arcade": {
@@ -278,6 +316,17 @@ PALETTES = {
         "diff_add_fg": "#8ef7c5",
         "diff_del_bg": "#2b1020",
         "diff_del_fg": "#ff99b8",
+        "code": {
+            "keyword": "#ff6ad5",
+            "function": "#19e3ff",
+            "type": "#b18cff",
+            "string": "#ffd166",
+            "number": "#ff9a4c",
+            "builtin": "#4ef2a6",
+            "operator": "#6e9bff",
+            "decorator": "#c6f135",
+            "comment": "#8e86ad",
+        },
         "heat": ["#ff2bd6", "#d93df0", "#b14dff", "#6e9bff", "#19e3ff"],
     },
     "emerald": {
@@ -303,6 +352,17 @@ PALETTES = {
         "diff_add_fg": "#86efac",
         "diff_del_bg": "#2b1417",
         "diff_del_fg": "#fca5a5",
+        "code": {
+            "keyword": "#5eead4",
+            "function": "#a3e635",
+            "type": "#7dd3fc",
+            "string": "#fde047",
+            "number": "#fb923c",
+            "builtin": "#b9a5ff",
+            "operator": "#f9a8d4",
+            "decorator": "#60a5fa",
+            "comment": "#84a097",
+        },
         "heat": ["#059669", "#10b981", "#34d399", "#6ee7b7", "#a7f3d0"],
     },
     "cobalt": {
@@ -328,6 +388,17 @@ PALETTES = {
         "diff_add_fg": "#86efac",
         "diff_del_bg": "#2d141c",
         "diff_del_fg": "#fda4af",
+        "code": {
+            "keyword": "#60a5fa",
+            "function": "#4ade80",
+            "type": "#e879f9",
+            "string": "#fbbf24",
+            "number": "#fb923c",
+            "builtin": "#22d3ee",
+            "operator": "#f472b6",
+            "decorator": "#a3e635",
+            "comment": "#7f8db3",
+        },
         "heat": ["#2563eb", "#3b82f6", "#60a5fa", "#fbbf24", "#fde68a"],
     },
     "rosewood": {
@@ -353,6 +424,17 @@ PALETTES = {
         "diff_add_fg": "#a7f3d0",
         "diff_del_bg": "#32151d",
         "diff_del_fg": "#fda4af",
+        "code": {
+            "keyword": "#f472b6",
+            "function": "#fdba74",
+            "type": "#b9a5ff",
+            "string": "#fde68a",
+            "number": "#f59e0b",
+            "builtin": "#6ee7b7",
+            "operator": "#7dd3fc",
+            "decorator": "#bef264",
+            "comment": "#a08c95",
+        },
         "heat": ["#be185d", "#db2777", "#ec4899", "#f472b6", "#fbcfe8"],
     },
     "nordic": {
@@ -378,6 +460,17 @@ PALETTES = {
         "diff_add_fg": "#b8d4a3",
         "diff_del_bg": "#2c181b",
         "diff_del_fg": "#e2959c",
+        "code": {
+            "keyword": "#8fb6e8",
+            "function": "#6fdcd8",
+            "type": "#cf9bea",
+            "string": "#b3dc8f",
+            "number": "#f0936f",
+            "builtin": "#ebcb8b",
+            "operator": "#8fe3bd",
+            "decorator": "#f2c14e",
+            "comment": "#8794ad",
+        },
         "heat": ["#5e81ac", "#81a1c1", "#88c0d0", "#8fbcbb", "#d8dee9"],
     },
 }
@@ -412,7 +505,7 @@ def think_chip_label(state):
 
     The chip, the rail, and Settings all call this so they cannot disagree with
     the level the next request will send. A model with no certified level reads
-    ``Think: NA``. A model that cannot turn thinking off appends that fact.
+    ``Think: NA``. Nothing else is ever appended: a model that cannot turn thinking off simply has no ``none`` row in the picker.
 
     Example::
 
@@ -424,9 +517,6 @@ def think_chip_label(state):
     level = str(state.get("thinking") or "NA")
     if level == "NA":
         return t("Think: NA")
-    levels = list(state.get("thinking_levels") or [])
-    if levels and "none" not in levels:
-        return t("Think: %(level)s (cannot be off)", level=level)
     return t("Think: %(level)s", level=level)
 
 
@@ -569,28 +659,6 @@ def get_palette(name):
     return PALETTES.get(str(name or "").strip().lower(), PALETTES["crimson"])
 
 
-def diff_line_style(line, pal):
-    """Return the Rich style for one diff line string, keyed on its first character.
-
-    Diff lines cross the whole interface as plain strings, exactly as
-    ``rich_repl.edit_diff_lines`` builds them: ``"+ new"``, ``"- old"``, ``"  context"``,
-    and ``"..."`` between hunks. The bridge emits them, ``DiffCard`` streams them, the
-    Files rail stores them, and ``ReviewModal`` paints them, so every reader must go
-    through this one helper rather than assume a richer shape. A non-string line (a
-    stray tuple from an old fixture) is coerced with ``str`` by the callers so a bad
-    line degrades to muted text instead of raising inside a widget.
-
-    Example: ``diff_line_style("+ x = 2", get_palette("crimson"))`` is the add band.
-    """
-    if line.startswith("+"):
-        return "%s on %s" % (pal["diff_add_fg"], pal["diff_add_bg"])
-    if line.startswith("-"):
-        return "%s on %s" % (pal["diff_del_fg"], pal["diff_del_bg"])
-    if line.startswith("@@"):
-        return pal["ice"]
-    return pal["muted"]
-
-
 def role_color(role):
     """Return the fixed role hue for a specialist name."""
     return ROLE_COLORS.get(str(role or "").strip().lower(), ROLE_COLORS["other"])
@@ -627,7 +695,7 @@ def palette_css_variables(name):
     heat = pal["heat"]
     accents = accent_roles(name)
     headings = heading_colors(name)
-    return {
+    variables = {
         "neo-h1": headings["h1"],
         "neo-h2": headings["h2"],
         "neo-h3": headings["h3"],
@@ -665,6 +733,13 @@ def palette_css_variables(name):
         "neo-diff-del-bg": pal["diff_del_bg"],
         "neo-diff-del-fg": pal["diff_del_fg"],
     }
+    # One variable per mode, so neo.tcss can paint the mode chip without naming a color.
+    for mode_id, color in MODE_COLORS.items():
+        variables["neo-mode-" + mode_id] = color
+    # One variable per code role; syntax.py names these variables, never a hex color.
+    for role in CODE_ROLES:
+        variables["neo-code-" + role] = pal["code"][role]
+    return variables
 
 
 def build_textual_theme(name):
