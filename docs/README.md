@@ -4,6 +4,8 @@ Engineering design specifications, empirical `SAGE` benchmark forensics, and the
 
 The governing rule for harness generations is [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md). Read that document before creating, preserving, scoring, shipping, or switching a generation. A generation is a folder, not a git branch.
 
+The governing rule for unit tests is [`TESTING.md`](TESTING.md). Read that document before writing, converting, deleting, or claiming coverage from a Hotfix unit test. The live three-package `unittest discover` battery must finish in under 4 minutes.
+
 ## Harness generations
 
 A generation is a complete Hotfix harness. `develop` is the development line. Short-lived feature branches are fine for active work and merge back into `develop`. Every preserved generation lives as a frozen folder under [`generations/<id>`](../generations/README.md) on `develop`. The registry, [`hotfix_harness/data/generations.json`](../packages/hotfix-harness/src/hotfix_harness/data/generations.json), lists every generation a release ships and names the default. The full rule, including why a generation is never a long-lived branch, is [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md).
@@ -32,8 +34,8 @@ V7C is the installed package. Every other generation runs from its own folder, `
 
 The folder comes from one of two places:
 
-- **A release bundle.** Every PyPI release carries every registered generation that is not the installed package. For each of those ids, `scripts/release.py` reads `generations/<id>/` on the release checkout, verifies `GENERATION.json`, packs the tree into `hotfix_coder/generations/<id>.tar.gz` inside the `hotfix-coder` wheel (see [its README](../packages/hotfix-coder/src/hotfix_coder/generations/README.md)), and with `--tag` tags the release commit `gen/<id>/v<version>`. The live tree's suites are the release tests. A frozen folder is hash-verified, so the release does not re-run suites that cannot be edited after the folder is written. The first time someone pins or switches to that generation, Hotfix unpacks the bundle into the folder; after an upgrade it replaces a folder left by an earlier release. The folder is a cache, and deleting it is safe.
-- **A git checkout.** `hotfix generation forge hfx-v7b --ref <commit>` builds the folder from a git ref (`--repo`, `--force`), and `hotfix generation test hfx-v7b` runs its self-check and unit tests. This is how a developer runs an exact commit, or a generation no release ships yet. A folder forged from git is left alone by the bundle refresh. After the generation is frozen, evals and later releases use the committed folder.
+- **A release bundle.** Every PyPI release carries every registered generation that is not the installed package. For each of those ids, `scripts/release.py` reads `generations/<id>/` on the release checkout, verifies `GENERATION.json` and `source_hash`, checks identity and forbidden tokens, and packs the tree into `hotfix_coder/generations/<id>.tar.gz` inside the `hotfix-coder` wheel (see [its README](../packages/hotfix-coder/src/hotfix_coder/generations/README.md)), and with `--tag` tags the release commit `gen/<id>/v<version>`. The live tree's suites are the release tests. A frozen folder is hash-verified, so the release does not re-run suites that cannot be edited after the folder is written. The first time someone pins or switches to that generation, Hotfix unpacks the bundle into the folder; after an upgrade it replaces a folder left by an earlier release. The folder is a cache, and deleting it is safe.
+- **A git checkout.** `hotfix generation forge hfx-v7b --ref <commit>` builds the folder from a git ref (`--repo`, `--force`), and `hotfix generation test hfx-v7b` runs its self-check and unit tests. This is how a developer runs an exact commit, or a generation no release ships yet. A folder forged from git is left alone by the bundle refresh. After the generation is frozen, evals and later releases use the committed folder. Live-package unit tests follow [`TESTING.md`](TESTING.md).
 
 The rules that keep generations separate:
 
@@ -72,6 +74,10 @@ To preserve it, merge the feature branch into `develop` and write the frozen fol
 - [`SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md`](SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md) - **1,750-Trial `SAGE-50 v2` Forensic Audit**: Exact structural slice breakdown and root-cause analysis of the six V4c pathologies (`draft_gate` tool hiding, `828k` double token haircut & `59.9%` `0.0 s` dead repairs, `378` aborted `45 s` streams, `80.2%` KV-cache erosion, `56%` false-green cold LLM verifier + `partial` bug, and `bigcodebench` spec drift) and the V5 Warm Spine execution specification.
 - [`FILESYSTEM_RECONNAISSANCE_PLAYBOOK.md`](FILESYSTEM_RECONNAISSANCE_PLAYBOOK.md) - **30-Command Progressive Context Acquisition Specification**: Coarse-to-fine repository discovery, syntactic AST search, structured `jq` querying, and upward specialist evidence handoff conventions.
 - [`LOCAL_MODELS_AND_QWEN.md`](LOCAL_MODELS_AND_QWEN.md) - **Local Inference & Qwen 3.8 / Qwen 4 Guide**: Pre-tuned `qwen-chat-template` profiles, OpenAI-compatible local presets (`mlx-local` `:8741`, `vllm`, `sglang`, `llamacpp`, `ollama`), and opt-in `STRICT_AI_SERVER_POLICY`.
+
+## Unit tests
+
+- [`TESTING.md`](TESTING.md) - **Unit-test doctrine**. The live three-package `unittest discover` battery must finish in under 4 minutes. Default-gate tests are `unittest.TestCase` methods. Textual pilots, scripted RPC conversations, child-process driver roundtrips, per-test forge copies, and performance benchmarks stay out of that battery. SAGE, playtests, and generation self-checks are different layers.
 
 ## Coder interface
 

@@ -17,7 +17,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from test_v4b_conversation import CONVERSATION_SCRIPT, ScriptedConversationLLM, _make_repo, _make_session
+from conversation_fixtures import CONVERSATION_SCRIPT, ScriptedConversationLLM, _make_repo, _make_session
 
 from hotfix_harness.conversation import SessionEngine, store
 from hotfix_harness.conversation.turns import add_control_record, rewind_memory, visible_messages
@@ -29,12 +29,18 @@ class SessionRewindTests(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.TemporaryDirectory()
         self.repo = tempfile.TemporaryDirectory()
+        self._saved_hotfix_home = os.environ.get("HOTFIX_HOME")
         self._saved_home = os.environ.get("TFC_HOME")
+        os.environ["HOTFIX_HOME"] = self.home.name
         os.environ["TFC_HOME"] = self.home.name
         _make_repo(self.repo.name)
         self.sessions_dir = os.path.join(self.home.name, "sessions")
 
     def tearDown(self):
+        if self._saved_hotfix_home is None:
+            os.environ.pop("HOTFIX_HOME", None)
+        else:
+            os.environ["HOTFIX_HOME"] = self._saved_hotfix_home
         if self._saved_home is None:
             os.environ.pop("TFC_HOME", None)
         else:

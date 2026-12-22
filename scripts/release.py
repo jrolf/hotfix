@@ -11,9 +11,11 @@ id is the product default and needs no bundle. For each other id,
 `build_generation_bundles` reads the frozen folder `generations/<id>/` on this checkout,
 verifies its `GENERATION.json` hash and identity, and packs its tree into
 `packages/hotfix-coder/src/hotfix_coder/generations/<id>.tar.gz` (gitignored, shipped as
-a hatch artifact). Installed Hotfix unpacks a bundle into its own folder the first time
-someone pins that generation. With `--tag`, each bundled generation is also tagged
-`gen/<id>/v<version>` on the release commit.
+a hatch artifact). Frozen folders keep the package version and tests they shipped with.
+The live battery already proved the tree being released, so the packer does not re-run
+a generation's historical suites. Installed Hotfix unpacks a bundle into its own folder
+the first time someone pins that generation. With `--tag`, each bundled generation is
+also tagged `gen/<id>/v<version>` on the release commit.
 """
 
 import argparse
@@ -26,6 +28,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 import build_and_verify_pypi as builder
 
@@ -35,6 +38,12 @@ FORBIDDEN_TOKENS = (
     "AI-" + "EMPIRE",
     "taile" + "0825f",
 )
+
+# Hang ceilings. They sit above the documented budgets and well below a silent stall.
+UNIT_TEST_TIMEOUT_S = 360
+UV_PUBLISH_TIMEOUT_S = 180
+GIT_TIMEOUT_S = 120
+GH_RELEASE_TIMEOUT_S = 120
 
 
 def repo_root():
@@ -130,8 +139,34 @@ def run_sanitization_audit(root):
     return problems
 
 
-def run_all_unit_tests(root, python_bin):
-    """Run `unittest discover` across `hotfix-harness`, `hotfix-coder`, and `hotfix-studio`."""
+def run_timed(step, cmd, timeout_s, durations, **kwargs):
+    """Run ``cmd`` with a hard timeout, print the wall time, and record it.
+
+    ``durations`` is the release report map. A timeout raises ``RuntimeError``
+    naming ``step`` so a hang cannot sit silently behind captured output.
+    """
+    started = time.monotonic()
+    try:
+        proc = subprocess.run(cmd, timeout=timeout_s, **kwargs)
+    except subprocess.TimeoutExpired as exc:
+        elapsed = time.monotonic() - started
+        durations[step] = round(elapsed, 3)
+        sys.stderr.write("%s timed out after %.1fs (limit %ss)\n" % (step, elapsed, timeout_s))
+        raise RuntimeError("%s timed out after %s seconds." % (step, timeout_s)) from exc
+    elapsed = time.monotonic() - started
+    durations[step] = round(elapsed, 3)
+    sys.stderr.write("%s: %.1fs\n" % (step, elapsed))
+    return proc
+
+
+def run_all_unit_tests(root, python_bin, durations=None):
+    """Run `unittest discover` across `hotfix-harness`, `hotfix-coder`, and `hotfix-studio`.
+
+    The battery runs against a throwaway ``HOTFIX_HOME`` so a developer's
+    personal agents, pins, or settings cannot fail the ship gate. Each package
+    has a 6-minute hang ceiling, above the 4-minute combined doctrine budget.
+    """
+    durations = durations if durations is not None else {}
     results = {}
     src_paths = [
         str(root / "packages" / "hotfix-harness" / "src"),
@@ -141,27 +176,42 @@ def run_all_unit_tests(root, python_bin):
     env = dict(os.environ)
     existing_pp = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = os.pathsep.join(src_paths + ([existing_pp] if existing_pp else []))
-    for pkg_name in ("hotfix-harness", "hotfix-coder", "hotfix-studio"):
-        pkg_dir = root / "packages" / pkg_name
-        proc = subprocess.run(
-            [str(python_bin), "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"],
-            cwd=str(pkg_dir),
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-        if proc.returncode != 0:
-            raise RuntimeError(
-                "Unit tests failed in %s:\n%s\n%s" % (pkg_name, proc.stdout, proc.stderr)
+    home = tempfile.mkdtemp(prefix="hotfix-unit-home-")
+    env["HOTFIX_HOME"] = home
+    env["TFC_HOME"] = home
+    try:
+        for pkg_name in ("hotfix-harness", "hotfix-coder", "hotfix-studio"):
+            pkg_dir = root / "packages" / pkg_name
+            proc = run_timed(
+                "unittest:%s" % pkg_name,
+                [str(python_bin), "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"],
+                UNIT_TEST_TIMEOUT_S,
+                durations,
+                cwd=str(pkg_dir),
+                env=env,
+                capture_output=True,
+                text=True,
             )
-        match = re.search(r"Ran (\d+) tests?", proc.stderr)
-        results[pkg_name] = int(match.group(1)) if match else 0
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    "Unit tests failed in %s:\n%s\n%s" % (pkg_name, proc.stdout, proc.stderr)
+                )
+            match = re.search(r"Ran (\d+) tests?", proc.stderr)
+            results[pkg_name] = int(match.group(1)) if match else 0
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
     return results
 
 
 def _git(root, *args):
     """Run one git command in ``root`` and return stripped stdout (raises on failure)."""
-    proc = subprocess.run(["git", "-C", str(root)] + list(args), capture_output=True, text=True, check=True)
+    proc = subprocess.run(
+        ["git", "-C", str(root)] + list(args),
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=GIT_TIMEOUT_S,
+    )
     return proc.stdout.strip()
 
 
@@ -207,7 +257,7 @@ def _read_frozen_generation(root, gen_id):
         raise RuntimeError("Frozen generation %s is not usable: %s" % (gen_id, exc))
 
 
-def build_generation_bundles(root, version_str, python_bin, run_tests=False):
+def build_generation_bundles(root, version_str, python_bin=None, run_tests=False):
     """Pack every registered generation that is not this install; return one row per bundle.
 
     The installed generation is ``HARNESS_ID`` on this checkout, which can differ
@@ -217,14 +267,16 @@ def build_generation_bundles(root, version_str, python_bin, run_tests=False):
     different ``HARNESS_ID``, or when its tree holds a forbidden personal token.
     A frozen generation keeps the version it was frozen with, so the release
     version is not required to match. The live tree's suites are the release
-    tests. A frozen folder's own suites stay with that folder: they cannot be
-    edited later, and some of them still pin the package version or the timeout
-    the generation shipped with. ``run_tests`` can still run those suites on a
-    temporary copy when a caller asks. Old bundles are removed first so a
-    generation dropped from the registry never ships by accident.
+    tests. Frozen folders are historical bytes: the packer proves them by
+    ``GENERATION.json`` and ``source_hash``, not by re-running the suites they
+    shipped with. ``python_bin`` and ``run_tests`` are kept so older callers
+    still match this signature; they are ignored. Old bundles are removed first
+    so a generation dropped from the registry never ships by accident.
 
-    Each row: ``{"id", "commit", "tests", "path"}``.
+    Each row: ``{"id", "commit", "source_hash", "path"}``.
     """
+    del python_bin
+    del run_tests
     registry_path = root / "packages" / "hotfix-harness" / "src" / "hotfix_harness" / "data" / "generations.json"
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
     out_dir = generation_bundles_dir(root)
@@ -238,35 +290,32 @@ def build_generation_bundles(root, version_str, python_bin, run_tests=False):
     for entry in registry.get("generations") or []:
         gen_id = entry["id"]
         # The installed tree is the wheel itself. Every other registered
-        # generation, including the product default when it is not this tree,
-        # ships as a bundle packed from its frozen folder.
+        # generation, including V7A while V7C is installed, ships as a bundle
+        # packed from its frozen folder.
         if gen_id == installed_id:
             continue
         doc, folder = _read_frozen_generation(root, gen_id)
         source = doc.get("source") or {}
         commit = str(source.get("commit") or release_commit)
-        rows.append(
-            _test_and_pack_generation(
-                folder, gen_id, commit, version_str, python_bin, run_tests, out_dir
-            )
-        )
+        rows.append(_pack_frozen_generation(folder, gen_id, commit, version_str, doc, out_dir))
     return rows
 
 
 def _skip_caches(info):
-    """Leave bytecode and test caches the suite run wrote out of a bundle."""
+    """Leave bytecode and test caches out of a bundle."""
     parts = info.name.split("/")
     if "__pycache__" in parts or ".pytest_cache" in parts or info.name.endswith(".pyc"):
         return None
     return info
 
 
-def _test_and_pack_generation(tree, gen_id, commit, version_str, python_bin, run_tests, out_dir):
+def _pack_frozen_generation(tree, gen_id, commit, version_str, doc, out_dir):
     """Check one frozen generation folder's identity and tokens, and write its bundle row.
 
-    The committed folder is never written. When ``run_tests`` is true, suites
-    run on a temporary copy. ``generation.json`` is staged beside the bundle
-    rather than inside the folder.
+    The committed folder is never written. ``generation.json`` is staged beside
+    the bundle rather than inside the folder, because a write would change the
+    recorded hash. A historical folder may omit a later package tree, such as
+    Studio on ``hfx-v7a``; missing members are skipped rather than rewritten.
     """
     init_text = (tree / "packages" / "hotfix-harness" / "src" / "hotfix_harness" / "__init__.py").read_text(encoding="utf-8")
     declared_id = re.search(r'(?m)^HARNESS_ID\s*=\s*"([^"]*)"', init_text)
@@ -283,20 +332,12 @@ def _test_and_pack_generation(tree, gen_id, commit, version_str, python_bin, run
                 if tok in text:
                     raise RuntimeError("Forbidden token %r in %s for %s." % (tok, fn, gen_id))
 
-    test_counts = {}
-    if run_tests:
-        # Suites write bytecode and may assume a full checkout. Run them on a
-        # copy so the hash-verified folder stays byte-identical.
-        with tempfile.TemporaryDirectory(prefix="hotfix-bundle-") as tmp:
-            work = Path(tmp) / "tree"
-            shutil.copytree(tree, work)
-            test_counts = run_all_unit_tests(work, python_bin)
-
     metadata = {
         "id": gen_id,
         "release": version_str,
         "git_ref": "generations/%s" % gen_id,
         "git_commit": commit,
+        "source_hash": str(doc.get("source_hash") or ""),
     }
     bundle_path = out_dir / ("%s.tar.gz" % gen_id)
     with tempfile.TemporaryDirectory(prefix="hotfix-bundle-meta-") as tmp:
@@ -305,10 +346,17 @@ def _test_and_pack_generation(tree, gen_id, commit, version_str, python_bin, run
         with tarfile.open(bundle_path, "w:gz") as tar:
             tar.add(meta_path, arcname="generation.json")
             for member in BUNDLE_MEMBERS:
+                # Historical folders such as hfx-v7a shipped without Studio.
+                # Pack whatever members exist; do not rewrite a frozen folder.
                 member_path = tree / member
                 if member_path.exists():
                     tar.add(member_path, arcname=member, filter=_skip_caches)
-    return {"id": gen_id, "commit": commit, "tests": test_counts, "path": str(bundle_path)}
+    return {
+        "id": gen_id,
+        "commit": commit,
+        "source_hash": metadata["source_hash"],
+        "path": str(bundle_path),
+    }
 
 
 def _tag_generation_commits(root, version_str, bundles):
@@ -367,7 +415,10 @@ def _publish_distributions(dist_dir, token, testpypi=False):
     cmd.extend(files)
     env = dict(os.environ)
     env["UV_PUBLISH_TOKEN"] = token
-    proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    try:
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=UV_PUBLISH_TIMEOUT_S)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("uv publish timed out after %s seconds." % UV_PUBLISH_TIMEOUT_S) from exc
     if proc.returncode != 0:
         raise RuntimeError("uv publish failed (exit %d):\n%s" % (proc.returncode, proc.stderr))
     return [Path(f).name for f in files]
@@ -381,11 +432,13 @@ def _create_git_tag_and_github_release(root, version_str, dist_dir, create_gh_re
         capture_output=True,
         text=True,
         check=True,
+        timeout=GIT_TIMEOUT_S,
     ).stdout.strip()
     if not existing:
         subprocess.run(
             ["git", "-C", str(root), "tag", "-a", tag_name, "-m", "Hotfix %s" % tag_name],
             check=True,
+            timeout=GIT_TIMEOUT_S,
         )
     if create_gh_release:
         gh_bin = shutil.which("gh")
@@ -406,7 +459,7 @@ def _create_git_tag_and_github_release(root, version_str, dist_dir, create_gh_re
             "--notes",
             "Release %s of hotfix-harness, hotfix-coder, and hotfix-studio. See CHANGELOG.md for details." % tag_name,
         ] + assets
-        subprocess.run(cmd, cwd=str(root), check=True)
+        subprocess.run(cmd, cwd=str(root), check=True, timeout=GH_RELEASE_TIMEOUT_S)
     return tag_name
 
 
@@ -435,13 +488,17 @@ def main(argv=None):
 
     root = repo_root()
     python_bin = Path(os.path.abspath(os.path.expanduser(args.base_python))) if args.base_python else Path(sys.executable)
+    durations = {}
 
     if args.set_version.strip():
         set_workspace_version(root, args.set_version.strip())
 
     active_version = "0.0.1a0" if args.reserve_pypi else read_workspace_version(root)
+    started = time.monotonic()
     sanitization_issues = run_sanitization_audit(root)
     changelog_issues = check_changelogs_for_version(root, active_version)
+    durations["sanitization_and_changelog"] = round(time.monotonic() - started, 3)
+    sys.stderr.write("sanitization_and_changelog: %.1fs\n" % durations["sanitization_and_changelog"])
     gate_issues = sanitization_issues + changelog_issues
     if gate_issues:
         sys.stderr.write("Pre-release gate FAILED:\n")
@@ -451,7 +508,7 @@ def main(argv=None):
 
     test_counts = {}
     if not args.skip_tests:
-        test_counts = run_all_unit_tests(root, python_bin)
+        test_counts = run_all_unit_tests(root, python_bin, durations=durations)
 
     bundles = []
     if args.skip_generations:
@@ -461,7 +518,10 @@ def main(argv=None):
     elif not args.reserve_pypi:
         # Live-tree suites already ran above. Frozen folders are hash-verified,
         # so packing them does not re-run tests that cannot be edited.
+        started = time.monotonic()
         bundles = build_generation_bundles(root, active_version, python_bin, run_tests=False)
+        durations["generation_bundles"] = round(time.monotonic() - started, 3)
+        sys.stderr.write("generation_bundles: %.1fs\n" % durations["generation_bundles"])
 
     default_subdir = "reservation-0.0.1a0" if args.reserve_pypi else ("release-%s" % active_version)
     out_dir = (
@@ -473,7 +533,10 @@ def main(argv=None):
     build_argv = ["--out-dir", str(out_dir), "--base-python", str(python_bin)]
     if args.reserve_pypi:
         build_argv.extend(["--version-override", "0.0.1a0"])
+    started = time.monotonic()
     rc = builder.main(build_argv)
+    durations["wheel_build_and_smoke"] = round(time.monotonic() - started, 3)
+    sys.stderr.write("wheel_build_and_smoke: %.1fs\n" % durations["wheel_build_and_smoke"])
     if rc != 0:
         return rc
 
@@ -486,7 +549,10 @@ def main(argv=None):
                 "Artifacts are verified at %s\n" % out_dir
             )
             return 2
+        started = time.monotonic()
         published = _publish_distributions(out_dir, token, testpypi=bool(args.testpypi))
+        durations["publish"] = round(time.monotonic() - started, 3)
+        sys.stderr.write("publish: %.1fs\n" % durations["publish"])
 
     if args.homebrew_tap_dir.strip():
         import update_homebrew_formula
@@ -515,6 +581,7 @@ def main(argv=None):
         "git_tag": created_tag,
         "generation_bundles": bundles,
         "generation_tags": generation_tags,
+        "durations": durations,
     }
     print(json.dumps(report, indent=2))
     return 0
