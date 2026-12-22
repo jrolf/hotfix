@@ -409,6 +409,7 @@ def _generation_subcommand(rest):
         ensure_generation_folder,
         format_harness_listing,
         generation_folder_id,
+        is_generation_id,
         save_harness_pin,
     )
 
@@ -435,7 +436,7 @@ def _generation_subcommand(rest):
         return 0 if result.get("ok") else 1
 
     build_id = normalize_harness_id(target)
-    folder_id = generation_folder_id(build_id) if build_id.startswith("hfx-") else build_id
+    folder_id = generation_folder_id(build_id) if is_generation_id(build_id) else build_id
 
     if action == "test":
         if not folder_id.startswith("hotfix-"):
@@ -446,7 +447,7 @@ def _generation_subcommand(rest):
         return 0 if report.get("ok") else 1
 
     if action == "use":
-        if build_id.startswith("hfx-"):
+        if is_generation_id(build_id):
             if build_id != HARNESS_ID:
                 folder = ensure_generation_folder(build_id)
                 if not folder.get("ok"):

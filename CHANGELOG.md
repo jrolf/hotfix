@@ -2,6 +2,13 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## Unreleased
+
+### Added
+
+- **Switch harness generation mid-conversation (`hotfix-coder`)**: a badge beside the Hotfix Coder name shows the running generation. Clicking it, or `/harness`, continues the conversation in another one in the same window, and the choice is remembered for new launches. The default interface now runs every registered generation under itself, in a child process when it is not the installed harness.
+- **`neo-01a` pins and switches like any other generation (`hotfix-harness`)**.
+
 ## [0.16.1] - 2026-12-22
 
 ### Added

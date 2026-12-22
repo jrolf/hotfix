@@ -1251,7 +1251,26 @@ class OptionPickerModal(CenteredModal):
             self.dismiss(None)
 
 
-def _harness_summary():
+def running_harness(engine):
+    """Return ``{"id", "label", "version"}`` of the harness answering in ``engine``.
+
+    A hosted engine (``engine_client.RemoteEngine``) carries its own identity,
+    plus ``path`` for the folder it was imported from. Anything else runs the
+    installed harness, so the installed constants answer.
+
+    Example::
+
+        running_harness(None)["label"]   # "HFX-V7C"
+    """
+    harness = getattr(engine, "harness", None)
+    if isinstance(harness, dict):
+        return harness
+    from hotfix_harness import HARNESS_GENERATION, HARNESS_ID, __version__
+
+    return {"id": HARNESS_ID, "label": HARNESS_GENERATION, "version": __version__}
+
+
+def _harness_summary(engine=None):
     """Return the Settings line for the harness: running generation, plus the pin when it differs.
 
     Example: ``HFX-V7C`` or ``HFX-V7C (pinned: hfx-v7b)``. The pin is what the
@@ -1259,15 +1278,15 @@ def _harness_summary():
     only takes effect on restart, or when another window changed the pin.
     """
     try:
-        from hotfix_harness import HARNESS_GENERATION, HARNESS_ID
         from hotfix_harness.generations import current_pin
 
+        running = running_harness(engine)
         pinned = current_pin()
     except Exception:
         return "-"
-    if pinned == HARNESS_ID:
-        return HARNESS_GENERATION
-    return "%s (%s: %s)" % (HARNESS_GENERATION, t("pinned"), pinned)
+    if pinned == running["id"]:
+        return running["label"]
+    return "%s (%s: %s)" % (running["label"], t("pinned"), pinned)
 
 
 def format_self_report(engine):
@@ -1277,22 +1296,27 @@ def format_self_report(engine):
     identity facts classic ``/self`` prints, then adds the three-speed map.
     """
     from hotfix_coder import __version__ as coder_version
-    from hotfix_harness import HARNESS_GENERATION, HARNESS_ID
     from hotfix_harness.tools.common import coder_package_root, harness_package_root
     from hotfix_harness.tools.introspect import build_self_introspection_report
 
-    session = getattr(engine, "session", None)
+    running = running_harness(engine)
+    # A hosted harness is another tree in another process, so the installed
+    # introspection cannot describe it; its own identity and folder can.
+    hosted = isinstance(getattr(engine, "harness", None), dict)
+    session = None if hosted else getattr(engine, "session", None)
     identity = {}
-    if session is not None:
+    if hosted:
+        identity = {"harness_version": running.get("version") or "?"}
+    elif session is not None:
         try:
             report = build_self_introspection_report(session, section="summary")
             identity = report.get("identity") or {}
         except Exception as exc:
             identity = {"error": "%s: %s" % (type(exc).__name__, exc)}
-    engine_root = harness_package_root()
+    engine_root = running.get("path") or harness_package_root()
     coder_root = coder_package_root() or ""
     lines = [
-        "Harness %s (%s)" % (HARNESS_GENERATION, HARNESS_ID),
+        "Harness %s (%s)" % (running["label"], running["id"]),
         "hotfix-harness %s | hotfix-coder %s" % (identity.get("harness_version", "?"), coder_version),
         "Engine %s" % engine_root,
         "Interface %s" % coder_root,
@@ -1330,7 +1354,17 @@ def customize_inventory_rows(engine):
     identity = {}
     extensions = {}
     versions = {}
-    if session is not None:
+    # The installed introspection cannot look inside a hosted harness, so its
+    # skills and servers read as unknown (``-``) rather than as none.
+    hosted = isinstance(getattr(engine, "harness", None), dict)
+    if hosted:
+        from hotfix_harness.tools.common import coder_package_root
+
+        identity = {
+            "active_build_source": engine.harness.get("path"),
+            "coder_source_root": coder_package_root(),
+        }
+    elif session is not None:
         try:
             summary = build_self_introspection_report(session, section="summary")
             identity = summary.get("identity") or {}
@@ -1343,7 +1377,7 @@ def customize_inventory_rows(engine):
         except Exception:
             versions = {}
 
-    rows.append((t("Harness"), _harness_summary()))
+    rows.append((t("Harness"), _harness_summary(engine)))
     try:
         pinned = current_pin(home_dir=home_dir) or "-"
     except Exception:
@@ -1358,10 +1392,11 @@ def customize_inventory_rows(engine):
             skill_names.append(str(item["name"]))
         elif item:
             skill_names.append(str(item))
-    rows.append((t("Skills"), ", ".join(skill_names) if skill_names else t("none")))
+    missing = "-" if hosted else t("none")
+    rows.append((t("Skills"), ", ".join(skill_names) if skill_names else missing))
 
     mcp_names = [str(name) for name in (extensions.get("mcp_servers") or []) if name]
-    rows.append((t("MCP servers"), ", ".join(mcp_names) if mcp_names else t("none")))
+    rows.append((t("MCP servers"), ", ".join(mcp_names) if mcp_names else missing))
 
     overlay_bits = []
     try:
@@ -2118,7 +2153,7 @@ class SettingsModal(CenteredModal):
         tbl.add_row(t("Model route"), route)
         tbl.add_row(t("Mode"), get_mode_spec(self._state["mode"])["label"])
         tbl.add_row(t("Thinking depth"), think_chip_label(self._state))
-        tbl.add_row(t("Harness"), _harness_summary())
+        tbl.add_row(t("Harness"), _harness_summary(self._engine))
         acts = self.query_one("#set-model-actions", OptionList)
         acts.clear_options()
         acts.add_option(Option(t("Switch model..."), id="open_model"))

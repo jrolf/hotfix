@@ -1,5 +1,11 @@
 # Changelog (`hotfix-harness`)
 
+## Unreleased
+
+### Added
+
+- **Generation ids without an `hfx-` prefix (`generations.py`)**: `is_generation_id` accepts any registry row, so `neo-01a` can be pinned, launched, and switched to. `neo-01a` is registered as certified.
+
 ## [0.16.1] - 2026-12-22
 
 ### Added

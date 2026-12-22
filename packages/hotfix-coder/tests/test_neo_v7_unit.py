@@ -6,6 +6,8 @@ They are ``unittest.TestCase`` methods so ``unittest discover`` collects them.
 """
 
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 from neo_v7_fixtures import FakeEngine
 
@@ -212,6 +214,292 @@ class NeoV7UnitTests(unittest.TestCase):
             "thinking_levels": [],
         })
         self.assertEqual(missing["cells"][-1], "not certified")
+
+
+
+class _SwitchEngine:
+    """The engine members a harness switch calls, recording the order of the important ones."""
+
+    def __init__(self, journal, name, harness=None, messages=None):
+        self.journal = journal
+        self.name = name
+        self.session = SimpleNamespace(session_id="s1", cwd="/work", home_dir=None, mode="coder")
+        self.messages = messages if messages is not None else [{"role": "user", "content": "hi"}]
+        self.running = False
+        if harness is not None:
+            self.harness = harness
+
+    def is_running(self):
+        return self.running
+
+    def save(self):
+        return {"session_id": "s1"} if self.messages else None
+
+    def visible_messages(self):
+        return self.messages
+
+    def close(self):
+        self.journal.append("close " + self.name)
+
+
+def _switch_stub(engine, open_engine):
+    """Return the slice of ``NeoV7App`` a harness switch touches, with nothing painted.
+
+    The switch methods are the real ones; painting is replaced by no-ops and the
+    worker runs at once, so the whole sequence happens inside one call.
+    """
+    from hotfix_coder.neo_v7.app import NeoV7App
+
+    class SwitchStub:
+        _switch_harness = NeoV7App._switch_harness
+        _open_harness = NeoV7App._open_harness
+        _adopt_harness = NeoV7App._adopt_harness
+        _harness_switch_failed = NeoV7App._harness_switch_failed
+        _close_engine = NeoV7App._close_engine
+        _pin_harness = NeoV7App._pin_harness
+        _on_harness_switch = NeoV7App._on_harness_switch
+        _cannot_send = NeoV7App._cannot_send
+
+        def __getattr__(self, name):
+            if name.startswith("_"):
+                return lambda *args, **kwargs: None
+            raise AttributeError(name)
+
+        def notify(self, message, **_kwargs):
+            self.notices.append(message)
+
+        def run_worker(self, work, **_kwargs):
+            work()
+
+        def call_from_thread(self, fn, *args):
+            fn(*args)
+
+        def query(self, _selector):
+            return []
+
+    stub = SwitchStub()
+    stub._engine = engine
+    stub._open_engine = open_engine
+    stub._switching_harness = ""
+    stub._bridge = None
+    stub._state = {"running": False, "mode": "coder"}
+    stub._settings = {"language": "en"}
+    stub._turn_prompts = {1: "hi"}
+    stub.notices = []
+    return stub
+
+
+class HarnessSwitchTests(unittest.TestCase):
+    def run_switch(self, stub, target, journal):
+        """Switch ``stub`` to ``target`` with the pin writer and bridge recording into ``journal``."""
+        from hotfix_coder.neo_v7 import app as app_module
+        from hotfix_harness import generations
+
+        class Bridge:
+            def __init__(self, engine, _app):
+                self.engine = engine
+
+            def attach(self):
+                journal.append("attach " + self.engine.name)
+
+        def pin(generation_id, home_dir=None):
+            journal.append("pin " + generation_id)
+
+        with mock.patch.object(generations, "save_harness_pin", side_effect=pin), \
+                mock.patch.object(app_module, "EngineBridge", Bridge):
+            stub._switch_harness(target)
+
+    def test_running_harness_is_the_installed_one_unless_the_engine_says(self):
+        from hotfix_coder.neo_v7.kit import format_self_report, running_harness
+        from hotfix_harness import HARNESS_GENERATION, HARNESS_ID
+
+        self.assertEqual(HARNESS_ID, running_harness(None)["id"])
+        self.assertEqual(HARNESS_GENERATION, running_harness(mock.Mock(spec=[]))["label"])
+
+        hosted = SimpleNamespace(
+            harness={"id": "neo-01a", "label": "NEO-01A", "version": "0.1.0", "path": "/forge/neo"},
+            session=None,
+        )
+        self.assertEqual("NEO-01A", running_harness(hosted)["label"])
+        report = format_self_report(hosted)
+        self.assertIn("Harness NEO-01A (neo-01a)", report)
+        self.assertIn("Engine /forge/neo", report)
+
+    def test_a_switch_pins_rebinds_then_closes_the_old_engine(self):
+        journal = []
+        old = _SwitchEngine(journal, "old")
+        new = _SwitchEngine(journal, "new", harness={"id": "hfx-v8d", "label": "HFX-V8D"})
+        opened = []
+
+        def open_engine(generation_id, **kwargs):
+            opened.append((generation_id, kwargs))
+            return new
+
+        stub = _switch_stub(old, open_engine)
+        self.run_switch(stub, "hfx-v8d", journal)
+
+        self.assertIs(new, stub._engine)
+        self.assertEqual(["pin hfx-v8d", "attach new", "close old"], journal)
+        self.assertEqual("hfx-v8d", opened[0][0])
+        self.assertEqual("s1", opened[0][1]["resume"])
+        self.assertEqual("/work", opened[0][1]["workspace"])
+        self.assertEqual("", stub._switching_harness)
+
+    def test_a_harness_that_cannot_start_leaves_everything_as_it_was(self):
+        journal = []
+        old = _SwitchEngine(journal, "old")
+
+        def open_engine(_generation_id, **_kwargs):
+            raise ValueError("hfx-v8d is not installed.")
+
+        stub = _switch_stub(old, open_engine)
+        self.run_switch(stub, "hfx-v8d", journal)
+
+        self.assertIs(old, stub._engine)
+        self.assertEqual([], journal)
+        self.assertEqual("", stub._switching_harness)
+        self.assertIn("not installed", stub.notices[-1])
+
+    def test_a_switch_with_nothing_said_keeps_the_session_id(self):
+        """After ``/new`` the next save must not land on the ``default`` conversation."""
+        journal = []
+        opened = []
+
+        def open_engine(_generation_id, **kwargs):
+            opened.append(kwargs)
+            return _SwitchEngine(journal, "new")
+
+        stub = _switch_stub(_SwitchEngine(journal, "old", messages=[]), open_engine)
+        self.run_switch(stub, "hfx-v8d", journal)
+
+        self.assertEqual("", opened[0]["resume"])
+        self.assertEqual("s1", opened[0]["session_id"])
+
+    def test_a_stopped_harness_resumes_only_what_it_saved(self):
+        for saved, expected in (("s1", "s1"), ("", "")):
+            journal = []
+            opened = []
+            old = _SwitchEngine(journal, "old")
+            old.stopped = "The HFX-V8D harness stopped."
+            old.saved_session_id = saved
+
+            def open_engine(_generation_id, **kwargs):
+                opened.append(kwargs["resume"])
+                return _SwitchEngine(journal, "new")
+
+            self.run_switch(_switch_stub(old, open_engine), "hfx-v8d", journal)
+
+            self.assertEqual([expected], opened)
+
+    def test_a_missing_record_after_a_stop_starts_fresh(self):
+        journal = []
+        old = _SwitchEngine(journal, "old")
+        old.stopped = "The HFX-V8D harness stopped."
+        old.saved_session_id = "s1"
+        new = _SwitchEngine(journal, "new")
+
+        def open_engine(_generation_id, **kwargs):
+            if kwargs["resume"]:
+                # What the installed engine raises; a hosted one raises ValueError.
+                raise FileNotFoundError("s1.json")
+            return new
+
+        stub = _switch_stub(old, open_engine)
+        self.run_switch(stub, "hfx-v8d", journal)
+
+        self.assertIs(new, stub._engine)
+
+    def test_a_turn_started_meanwhile_cancels_the_switch(self):
+        journal = []
+        old = _SwitchEngine(journal, "old")
+        new = _SwitchEngine(journal, "new")
+
+        def open_engine(_generation_id, **_kwargs):
+            old.running = True
+            return new
+
+        stub = _switch_stub(old, open_engine)
+        self.run_switch(stub, "hfx-v8d", journal)
+
+        self.assertIs(old, stub._engine)
+        self.assertEqual(["close new"], journal)
+
+    def test_a_running_turn_refuses_the_switch(self):
+        journal = []
+        old = _SwitchEngine(journal, "old")
+        old.running = True
+        stub = _switch_stub(old, mock.Mock())
+
+        self.run_switch(stub, "hfx-v8d", journal)
+
+        stub._open_engine.assert_not_called()
+        self.assertEqual([], journal)
+
+    def test_picking_the_running_harness_only_moves_the_pin(self):
+        from hotfix_harness import HARNESS_ID
+
+        journal = []
+        stub = _switch_stub(_SwitchEngine(journal, "old"), mock.Mock())
+
+        self.run_switch(stub, HARNESS_ID, journal)
+
+        stub._open_engine.assert_not_called()
+        self.assertEqual(["pin " + HARNESS_ID], journal)
+
+    def test_text_is_held_while_the_harness_is_stopped_but_harness_still_works(self):
+        engine = _SwitchEngine([], "old")
+        engine.stopped = "The HFX-V8D harness stopped."
+        stub = _switch_stub(engine, mock.Mock())
+
+        self.assertTrue(stub._cannot_send("hello"))
+        self.assertFalse(stub._cannot_send("/harness hfx-v7c"))
+
+    def test_an_engine_request_to_switch_is_handled_in_this_window(self):
+        journal = []
+        old = _SwitchEngine(journal, "old")
+        old.pending_switch = {"id": "hfx-v8d"}
+        new = _SwitchEngine(journal, "new")
+        stub = _switch_stub(old, lambda _id, **_kwargs: new)
+        stub.exit = mock.Mock()
+
+        from hotfix_coder.neo_v7 import app as app_module
+        from hotfix_harness import generations
+
+        with mock.patch.object(generations, "save_harness_pin"), \
+                mock.patch.object(app_module, "EngineBridge"):
+            stub._on_harness_switch({"type": "harness_switch", "target": "hfx-v8d"})
+
+        self.assertIsNone(old.pending_switch)
+        self.assertIs(new, stub._engine)
+        stub.exit.assert_not_called()
+
+    def test_the_picker_marks_the_hosted_generation_as_running(self):
+        from hotfix_coder.neo_v7.app import NeoV7App
+        from hotfix_harness import config, generations
+
+        rows = [
+            {"id": "hfx-v7c", "generation": "HFX-V7C", "status": "certified", "active": True},
+            {"id": "hfx-v8d", "generation": "HFX-V8D", "status": "experimental", "active": False},
+        ]
+        engine = _SwitchEngine([], "hosted", harness={"id": "hfx-v8d", "label": "HFX-V8D"})
+        shown = []
+        stub = SimpleNamespace(
+            _engine=engine,
+            _settings={"motion": "off"},
+            _focus_composer=mock.Mock(),
+            push_screen=lambda screen, on_close: shown.append(on_close),
+        )
+
+        with mock.patch.object(config, "list_tfc_harnesses", return_value=rows), \
+                mock.patch.object(generations, "current_pin", return_value="hfx-v8d"), \
+                mock.patch("hotfix_coder.neo_v7.app.TablePickerModal") as modal:
+            NeoV7App.open_harness_modal(stub)
+
+        self.assertEqual("hfx-v8d", modal.call_args[1]["active_id"])
+        self.assertEqual(1, len(shown))
+        # However the picker closes, the next keystroke belongs to the composer.
+        shown[0](None)
+        stub._focus_composer.assert_called_once_with()
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ import sys
 import threading
 
 from hotfix_coder import __version__
+from hotfix_coder.engine_client import open_engine
 from hotfix_coder.onboarding import (
     check_model_readiness,
     classify_turn_failure,
@@ -123,6 +124,81 @@ def _without_option(args, flag):
     return kept
 
 
+def _launch_choice(requested):
+    """Return ``(choice, exit_code)`` for this launch, reporting a target that cannot run.
+
+    ``choice`` is a ``generations.resolve_launch_build`` result. ``exit_code`` is
+    2 when an explicit ``--harness`` cannot be honored and ``None`` otherwise: a
+    pin that cannot be honored only warns, because a stale or broken pin must
+    never lock a person out of Hotfix.
+    """
+    from hotfix_harness.generations import resolve_launch_build
+
+    choice = resolve_launch_build(requested or "")
+    if not choice["error"]:
+        return choice, None
+    if requested:
+        sys.stderr.write("hotfix: %s\n" % choice["error"])
+        return choice, 2
+    sys.stderr.write("hotfix: %s Starting the installed harness.\n" % choice["error"])
+    return choice, None
+
+
+def _is_hosted_launch(args, neo_package):
+    """True when this launch opens Neo V7, the one surface that hosts other harnesses.
+
+    A hosted launch keeps the installed interface on screen and runs a pinned
+    generation's harness under it (see ``engine_client``). Every other surface
+    (headless, JSON, RPC, REPL, classic, the workbench, team runs) execs the
+    generation's own folder, unchanged.
+    """
+    if neo_package not in (None, "neo_v7"):
+        return False
+    other_surface = (
+        args.version or args.self_check or args.team or args.tui
+        or args.repl or args.plain or args.classic
+        or args.print_prompt or args.prompt_words
+        or args.mode in ("json", "rpc")
+        or args.profile != "interactive"
+    )
+    if other_surface or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+
+    # A side-by-side build runs its own tree only, so it keeps the exec path.
+    from hotfix_harness.generations import forged_manifest_for
+
+    if forged_manifest_for(None) is not None:
+        return False
+
+    # Without its dependencies Neo V7 falls back to the REPL, which cannot host.
+    try:
+        importlib.import_module("hotfix_coder.neo_v7.app")
+    except ImportError:
+        return False
+    return True
+
+
+def _generation_opener(cwd, client_overrides):
+    """Return the function Neo V7 calls to open another harness.
+
+    It takes ``(generation_id, resume="", workspace="", carry=None,
+    session_id="default")``.
+
+    The interface calls it to switch harness mid-conversation. It reapplies this
+    launch's settings, then ``carry`` (the model and mode in use right now, which
+    are newer than any launch flag), in the current ``workspace``. ``session_id``
+    names the new session when there is nothing to ``resume``.
+    """
+    def opener(generation_id, resume="", workspace="", carry=None, session_id="default"):
+        overrides = dict(client_overrides)
+        overrides.update(carry or {})
+        return open_engine(
+            generation_id, workspace or cwd, overrides=overrides, resume=resume, session_id=session_id,
+        )
+
+    return opener
+
+
 def exec_launch_build(requested, launch_args):
     """Exec a side-by-side harness build when one is requested or pinned.
 
@@ -132,19 +208,12 @@ def exec_launch_build(requested, launch_args):
     live in ``generations.resolve_launch_build``; this function only acts.
 
     Returns ``None`` to keep running the built-in harness, or an exit code when
-    an explicit ``--harness`` cannot be honored. A pin that cannot be honored
-    only warns: a stale or broken pin must never lock a person out of Hotfix.
-    On success it never returns, because ``os.execv`` replaces this process.
+    an explicit ``--harness`` cannot be honored (see ``_launch_choice``). On
+    success it never returns, because ``os.execv`` replaces this process.
     """
-    from hotfix_harness.generations import resolve_launch_build
-
-    choice = resolve_launch_build(requested or "")
-    if choice["error"]:
-        if requested:
-            sys.stderr.write("hotfix: %s\n" % choice["error"])
-            return 2
-        sys.stderr.write("hotfix: %s Starting the installed harness.\n" % choice["error"])
-        return None
+    choice, rc = _launch_choice(requested)
+    if rc is not None:
+        return rc
     build = choice["build"]
     if build is None:
         return None
@@ -225,6 +294,20 @@ def _dispatch_removal(mode, rest):
     return run_cli_removal(mode=mode, yes="--yes" in rest, dry_run="--dry-run" in rest)
 
 
+def _run_neo_v7(engine, opener, cwd):
+    """Run Neo V7 with harness switching; return the exit code.
+
+    The launcher returns the engine that was current when the window closed,
+    which may not be the one it started with, so a pending exec switch is read
+    from that one.
+    """
+    from hotfix_coder.neo_v7.app import launch_neo_v7
+
+    final_engine = launch_neo_v7(engine, open_engine=opener)
+    exec_pending_switch(final_engine, cwd)
+    return 0
+
+
 def main(argv=None):
     """Main CLI entrypoint."""
     raw_args = list(sys.argv[1:] if argv is None else argv)
@@ -298,7 +381,15 @@ def main(argv=None):
     # always run in the built-in install, so `hotfix generation use hfx-v7c` can
     # undo a pin even when the pinned build is broken. ``--version`` comes after
     # this on purpose, so it names the generation that would actually run.
-    rc = exec_launch_build(args.harness, launch_args)
+    # Neo V7 does not exec: it hosts the chosen generation under this interface.
+    hosted = _is_hosted_launch(args, neo_package)
+    hosted_id = ""
+    if hosted:
+        choice, rc = _launch_choice(args.harness)
+        if choice["build"] is not None:
+            hosted_id = choice["id"]
+    else:
+        rc = exec_launch_build(args.harness, launch_args)
     if rc is not None:
         return rc
 
@@ -307,31 +398,48 @@ def main(argv=None):
         return 0
 
     cwd = os.path.abspath(args.cwd)
-    overrides = {}
+    # What this launch adds on top of the profile. Kept apart from
+    # ``INTERACTIVE_CONFIG`` because a hosted generation supplies its own.
+    client_overrides = {}
     if args.profile == "interactive":
-        overrides.update(INTERACTIVE_CONFIG)
         # Client skills and key slots ride on the session config. Eval stays
         # untouched because this branch is interactive only.
         from hotfix_coder.skills.capabilities import client_session_settings
 
-        overrides.update(client_session_settings())
+        client_overrides.update(client_session_settings())
     else:
-        overrides["profile"] = "eval"
+        client_overrides["profile"] = "eval"
     if args.session_mode:
-        overrides["session_mode"] = args.session_mode
+        client_overrides["session_mode"] = args.session_mode
     if args.provider:
-        overrides["default_provider"] = args.provider
+        client_overrides["default_provider"] = args.provider
     if args.model:
-        overrides["default_model"] = args.model
+        client_overrides["default_model"] = args.model
     if args.thinking:
-        overrides["default_thinking_level"] = args.thinking
+        client_overrides["default_thinking_level"] = args.thinking
     if args.cap_tokens:
-        overrides["per_agent_context_cap_tokens"] = int(args.cap_tokens)
+        client_overrides["per_agent_context_cap_tokens"] = int(args.cap_tokens)
     if args.monolithic:
-        overrides["force_strategist_delegation"] = False
+        client_overrides["force_strategist_delegation"] = False
     if args.bare:
-        overrides["bare"] = True
+        client_overrides["bare"] = True
 
+    opener = _generation_opener(cwd, client_overrides) if hosted else None
+    if hosted_id:
+        try:
+            engine = open_engine(
+                hosted_id, cwd, overrides=client_overrides, resume=args.resume, session_id=args.session,
+            )
+        except (OSError, ValueError) as exc:
+            if args.harness:
+                sys.stderr.write("hotfix: %s\n" % exc)
+                return 2
+            sys.stderr.write("hotfix: %s Starting the installed harness.\n" % exc)
+        else:
+            return _run_neo_v7(engine, opener, cwd)
+
+    overrides = dict(INTERACTIVE_CONFIG) if args.profile == "interactive" else {}
+    overrides.update(client_overrides)
     config = load_config(cwd=cwd, overrides=overrides)
     team_cfg = None
     hermetic_team = False
@@ -438,6 +546,9 @@ def main(argv=None):
             return 1
         print(out.get("reply") or "")
         return 0
+
+    if hosted:
+        return _run_neo_v7(engine, opener, cwd)
 
     if neo_package:
         neo_app = importlib.import_module("hotfix_coder.%s.app" % neo_package)

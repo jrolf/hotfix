@@ -89,6 +89,7 @@ MODE_PROMISE_SOURCES = {
 HEADER_TOOLTIPS = {
     "neo-rail-btn": mark("Show or hide the side panel"),
     "neo-brand": mark("Open hotfixcoder.com in your browser"),
+    "neo-harness-btn": mark("Switch harness"),
     "neo-header-name": mark("Rename this chat"),
     "neo-shortcuts-btn": mark("See every keyboard shortcut"),
     "neo-copy-chat-btn": mark("Copy the whole conversation"),
