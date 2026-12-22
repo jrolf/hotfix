@@ -1118,6 +1118,56 @@ class NeoInput(Input):
         super().__init__(*args, **kwargs)
 
 
+# How many opacity steps a pop-up fade takes. Six steps over EASE reads as a smooth
+# fade and costs six cheap repaints.
+FADE_STEPS = 6
+
+
+def refresh_text_backgrounds(root):
+    """Make ``root`` and every widget inside it recompute the color painted behind its text.
+
+    Textual works out the background behind a widget's text once, from the backgrounds
+    and opacities of the widget and its ancestors, and keeps that answer until the
+    stylesheet touches the widget again. An inline style change on an ancestor does not
+    count, so after an opacity fade the text kept the dark color it was first painted
+    on and looked highlighted. ``notify_style_update`` is Textual's own "your styles
+    changed" hook and drops the kept answer.
+    """
+    for node in root.walk_children(with_self=True):
+        node.notify_style_update()
+        node.refresh()
+
+
+def fade_in(widget, duration=EASE, steps=FADE_STEPS):
+    """Fade ``widget`` in from invisible to fully visible with correct text colors.
+
+    This is the only supported way to fade a container in Neo V7. Never call
+    ``styles.animate("opacity", ...)`` on a container: every label inside it is then
+    painted on a stale dark background (see ``refresh_text_backgrounds``).
+
+    A timer steps the opacity. After each step the text backgrounds under ``widget``
+    are recomputed, so every frame is right, and the last step always lands on an
+    opacity of exactly 1.0. The timer belongs to ``widget``, so it stops by itself if
+    the widget is removed mid-fade.
+
+    Example::
+
+        fade_in(self.query_one("#onb-shell"), duration=0.25)
+    """
+    state = {"step": 0, "timer": None}
+    widget.styles.opacity = 0.0
+
+    def _tick():
+        state["step"] += 1
+        finished = state["step"] >= steps
+        widget.styles.opacity = 1.0 if finished else state["step"] / float(steps)
+        refresh_text_backgrounds(widget)
+        if finished and state["timer"] is not None:
+            state["timer"].stop()
+
+    state["timer"] = widget.set_interval(duration / float(steps), _tick)
+
+
 class CenteredModal(ModalScreen):
     """Consistent centered, rounded modal base that closes on Escape or backdrop click.
 
@@ -1138,8 +1188,7 @@ class CenteredModal(ModalScreen):
         """Fade in gently in ``full`` motion."""
         if self._motion == "full":
             for shell in self.query(".modal-shell-picker, .modal-shell-models, .modal-shell-shortcuts, .modal-shell-settings, .modal-shell-logs"):
-                shell.styles.opacity = 0.0
-                shell.styles.animate("opacity", value=1.0, duration=EASE)
+                fade_in(shell)
 
     def on_click(self, event):
         """Dismiss when clicking outside the centered shell."""
