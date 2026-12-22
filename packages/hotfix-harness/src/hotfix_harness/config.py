@@ -36,6 +36,57 @@ BANNED_PROVIDER_WORDS = ("ollama", "llama.cpp", "llamacpp", "llama-server")
 DEFAULT_OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 
 
+def normalize_thinking_level(value):
+    """Return a thinking level spelling, rewriting the legacy ``off`` to ``none``.
+
+    Empty input returns ``""``. ``NA`` is the absence marker, not a level, and is
+    kept as ``NA``. Every other value is stripped and lowercased. Saved settings,
+    ``--thinking``, and user catalog files may still say ``off``; callers that
+    read those inputs run them through this function so the rest of the harness
+    only ever sees ``none``.
+
+    Example::
+
+        >>> normalize_thinking_level(" Off ")
+        'none'
+        >>> normalize_thinking_level("")
+        ''
+    """
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if text == "NA" or text.lower() == "na":
+        return "NA"
+    lowered = text.lower()
+    if lowered == "off":
+        return "none"
+    return lowered
+
+
+def _normalize_thinking_config(config):
+    """Rewrite legacy thinking spellings on a loaded config in place."""
+    if "default_thinking_level" in config:
+        config["default_thinking_level"] = normalize_thinking_level(config.get("default_thinking_level")) or config.get("default_thinking_level")
+    remembered = config.get("model_thinking")
+    if isinstance(remembered, dict):
+        cleaned = {}
+        for key, level in remembered.items():
+            cleaned[key] = normalize_thinking_level(level) or level
+        config["model_thinking"] = cleaned
+    roles = config.get("role_models")
+    if isinstance(roles, dict):
+        for role_spec in roles.values():
+            if isinstance(role_spec, dict) and "thinking" in role_spec:
+                role_spec["thinking"] = normalize_thinking_level(role_spec.get("thinking")) or role_spec.get("thinking")
+    efforts = config.get("role_reasoning_effort")
+    if isinstance(efforts, dict):
+        cleaned_efforts = {}
+        for role, level in efforts.items():
+            cleaned_efforts[role] = normalize_thinking_level(level) or level
+        config["role_reasoning_effort"] = cleaned_efforts
+    return config
+
+
 DEFAULT_CONFIG = {
     # 1. Central Context Engineering and Token Ceilings (applies per-agent independently)
     "per_agent_context_cap_tokens": 128000,
@@ -98,7 +149,7 @@ DEFAULT_CONFIG = {
     # fields with the provider and model the person actually connected.
     "default_provider": "openrouter",
     "default_model": DEFAULT_OPENROUTER_MODEL,
-    "default_thinking_level": "off",
+    "default_thinking_level": "none",
     # Interactive thinking is remembered per model as "<provider>/<model>" -> level.
     # The eval profile still reads ``default_thinking_level`` and ignores this map.
     "model_thinking": {},
@@ -716,7 +767,7 @@ def load_config(cwd=None, overrides=None, env=None):
         if "default_thinking_level" in overrides:
             config["thinking_explicit"] = True
         config = merge_config(config, overrides)
-    return config
+    return _normalize_thinking_config(config)
 
 
 def save_user_settings(updates, home_dir=None, env=None, policy_config=None):

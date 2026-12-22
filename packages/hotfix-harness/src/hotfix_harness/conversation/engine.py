@@ -62,6 +62,7 @@ from hotfix_harness.config import (
     is_local_provider,
     list_tfc_harnesses,
     normalize_harness_id,
+    normalize_thinking_level,
     save_user_settings,
 )
 from hotfix_harness.conversation import store
@@ -114,7 +115,8 @@ HELP_TEXT = "\n".join([
     "  /cd [path]            show or switch the working directory; the conversation carries over",
     "  /pwd                  print the working directory",
     "  /model [id]           pick or switch the active model (e.g. /model claude-sonnet-5-5)",
-    "  /thinking [level]     show or set thinking effort (off, minimal, low, medium, high, xhigh, max)",
+    "  /thinking [level]     show or set thinking effort (none, minimal, low, medium, high, xhigh, max)",
+    "  /connections [cmd]    list, show, certify, or remove certified providers and models",
     "  /theme [name|next]    pick or switch the color theme (12 built in)",
     "  /harness [version]    list or switch the ThoughtFlow Coder build (e.g. /harness v4c); the conversation carries over",
     "  /self                 show the running Hotfix build, source roots, and how to customize it",
@@ -746,7 +748,7 @@ class SessionEngine:
 
         Keys: ``provider``, ``model``, ``name`` (catalog display name, else the id),
         ``provider_name``, ``base_url``, ``is_local``, ``thinking_effective``,
-        ``thinking_levels``, and ``thinking_reason``.
+        ``thinking_levels``, ``thinking_reason``, and ``certified``.
 
         Example::
 
@@ -777,22 +779,25 @@ class SessionEngine:
         view["thinking_effective"] = thinking["thinking_effective"]
         view["thinking_levels"] = list(thinking["thinking_levels"])
         view["thinking_reason"] = thinking["thinking_reason"]
+        view["certified"] = bool(thinking.get("certified"))
         return view
 
     def thinking_view(self):
         """Return the thinking level the next interactive call will send.
 
-        Keys: ``thinking_effective``, ``thinking_levels``, ``thinking_reason``.
-        Eval sessions still report ``default_thinking_level`` as the effective
-        level, because that profile does not use the per-model ladder.
+        Keys: ``thinking_effective``, ``thinking_levels``, ``thinking_reason``,
+        and ``certified``. Eval sessions still report ``default_thinking_level``
+        as the effective level, because that profile does not use the per-model
+        ladder.
         """
         config = self.session.config
         if str(getattr(self.session, "profile", "") or config.get("profile") or "") != "interactive":
-            level = str(config.get("default_thinking_level") or "off")
+            level = str(config.get("default_thinking_level") or "none")
             return {
                 "thinking_effective": level,
                 "thinking_levels": list(THINKING_LEVELS),
                 "thinking_reason": "eval",
+                "certified": False,
             }
         try:
             spec = resolve_model_spec(
@@ -813,6 +818,7 @@ class SessionEngine:
             "thinking_effective": resolved["level"],
             "thinking_levels": levels,
             "thinking_reason": resolved["reason"],
+            "certified": bool(spec.get("certified")),
         }
 
     def parse_model_target(self, raw):
@@ -1109,17 +1115,18 @@ class SessionEngine:
     def set_thinking_level(self, level, persist=None):
         """Switch the default thinking effort level, persist when enabled, and emit ``thinking_level_changed``.
 
-        Valid levels are ``THINKING_LEVELS`` (``off``, ``minimal``, ``low``, ``medium``,
-        ``high``, ``xhigh``, ``max``). Sets ``thinking_explicit`` so an explicit ``off``
+        Valid levels are ``THINKING_LEVELS`` (``none``, ``minimal``, ``low``, ``medium``,
+        ``high``, ``xhigh``, ``max``). The legacy spelling ``off`` is accepted and
+        rewritten to ``none``. Sets ``thinking_explicit`` so an explicit ``none``
         overrides per-role defaults instead of falling back to ``role_reasoning_effort``.
         """
-        lvl = str(level or "").strip().lower()
+        lvl = normalize_thinking_level(level)
         interactive = str(getattr(self.session, "profile", "") or self.session.config.get("profile") or "") == "interactive"
         if interactive:
             view = self.thinking_view()
             levels = list(view.get("thinking_levels") or [])
             if not levels:
-                raise ValueError("This model does not think.")
+                raise ValueError("No thinking level is certified for this model.")
             if lvl not in levels:
                 raise ValueError("Thinking level must be one of: %s" % ", ".join(levels))
             current = self.current_model()
@@ -1565,6 +1572,8 @@ class SessionEngine:
             return {"output": "Copying needs the full-screen interface (run plain `tfc` on a terminal).", "quit": False}
         if name in ("thinking", "think"):
             return {"output": self._thinking_command(arg), "quit": False}
+        if name == "connections":
+            return {"output": self._connections_command(parts[1:]), "quit": False}
         if name == "build" and not self.plan_pending():
             # With a plan pending, /build falls through to ``submit``, which approves it.
             return {"output": "No plan is waiting for approval. Use /plan and describe the work first.", "quit": False}
@@ -1724,12 +1733,54 @@ class SessionEngine:
         except ValueError as exc:
             return str(exc)
 
+    def _connections_command(self, args):
+        """Handle ``/connections``: list, show, certify, or remove a provider or model.
+
+        After the command, chips refresh from ``current_model()``. When the
+        active route is no longer listed, the reply says so and points at
+        ``/model`` or ``/setup``.
+        """
+        from hotfix_harness.certification import connections_command
+
+        before = self.current_model()
+        text = connections_command(
+            args,
+            home_dir=getattr(self.session, "home_dir", None),
+            cwd=getattr(self.session, "cwd", None),
+            config=self.session.config,
+        )
+        after = self.current_model()
+        self._dispatch({
+            "type": "model_changed",
+            "provider": after.get("provider") or "",
+            "model": after.get("model") or "",
+            "current": after,
+        })
+        action = args[0] if args else "list"
+        if action == "remove":
+            still_listed = False
+            for item in self.list_models():
+                if item.get("provider") == before.get("provider") and item.get("id") == before.get("model"):
+                    still_listed = True
+                    break
+            if not still_listed:
+                extra = "The active model was removed. Pick another with /model or run /setup."
+                if text:
+                    return text + "\n" + extra
+                return extra
+        return text
+
     def _thinking_command(self, arg):
         """Handle ``/thinking``: show the current effort level or switch to ``arg``."""
         if not arg:
             view = self.thinking_view()
             current = view["thinking_effective"]
-            levels = view["thinking_levels"] or THINKING_LEVELS
+            levels = list(view["thinking_levels"] or [])
+            interactive = str(getattr(self.session, "profile", "") or self.session.config.get("profile") or "") == "interactive"
+            if interactive and not levels:
+                return "Thinking: NA (no level is certified for this model)"
+            if not levels:
+                levels = list(THINKING_LEVELS)
             return "Thinking: %s  (levels: %s)" % (current, ", ".join(levels))
         try:
             lvl = self.set_thinking_level(arg)

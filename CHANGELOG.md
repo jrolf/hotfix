@@ -4,8 +4,13 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 ## Unreleased
 
+### Added
+
+- **Certified model connections (`hotfix-harness`, `hotfix-coder`)**: a provider is saved only after a model answers the wake question. Certification sends one plain call and the seven thinking levels through the same request builder real turns use. Levels that answer are registered. When none answer and the model still works, thinking is `NA`. `/connections` and `hotfix connections` list, show, recertify, and remove a provider or a model. See [`docs/MODEL_CERTIFICATION.md`](docs/MODEL_CERTIFICATION.md).
+
 ### Changed
 
+- **`none` is a thinking level, and `NA` is the absence (`hotfix-harness`, `hotfix-coder`)**: the old spelling `off` is still accepted on input. Interactive turns read levels only from the certification record. The shipped catalog no longer lists `thinkingLevels`.
 - **Unit-test doctrine and a time-bounded release gate**: [`docs/TESTING.md`](docs/TESTING.md) is the governing rule for the live three-package `unittest discover` battery, which must finish in under 4 minutes. Historical Textual pilots, scripted RPC conversations, and Studio child-process roundtrips left the default gate. Cheap remaining contracts are `unittest.TestCase` methods. `scripts/release.py` isolates `HOTFIX_HOME`, times each step, and packs frozen folders by hash without re-running their historical suites. `hotfix generation test` uses a 12-minute hang ceiling on the live tree.
 
 ## [0.16.0] - 2026-12-21

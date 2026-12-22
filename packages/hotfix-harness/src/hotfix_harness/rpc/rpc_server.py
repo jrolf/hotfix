@@ -308,8 +308,12 @@ class StudioRPCServer:
             return
 
         if kind == "get_available_thinking_levels":
-            levels = self.engine.thinking_view()["thinking_levels"] or list(THINKING_LEVELS)
-            self.respond(command, {"levels": list(levels)})
+            view = self.engine.thinking_view()
+            levels = list(view.get("thinking_levels") or [])
+            profile = str(getattr(self.engine.session, "profile", "") or self.engine.session.config.get("profile") or "")
+            if profile != "interactive" and not levels:
+                levels = list(THINKING_LEVELS)
+            self.respond(command, {"levels": levels})
             return
 
         if kind == "set_session_name":
