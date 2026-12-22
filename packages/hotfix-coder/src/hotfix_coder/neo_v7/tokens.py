@@ -114,10 +114,13 @@ STREAM_CHARS_PER_TICK = 10
 STREAM_TICK_SECONDS = 0.05
 
 THINK_LEVELS = [
-    {"id": "off", "label": mark("Off"), "hint": mark("Fastest response with minimal reasoning tokens.")},
+    {"id": "none", "label": mark("None"), "hint": mark("Fastest response with minimal reasoning tokens.")},
+    {"id": "minimal", "label": mark("Minimal"), "hint": mark("The lightest thinking this model offers.")},
     {"id": "low", "label": mark("Low"), "hint": mark("Light reasoning for straightforward edits.")},
     {"id": "medium", "label": mark("Medium"), "hint": mark("Balanced depth for everyday engineering tasks.")},
     {"id": "high", "label": mark("High"), "hint": mark("Deep reasoning for complex debugging and refactors.")},
+    {"id": "xhigh", "label": mark("Extra high"), "hint": mark("Very deep reasoning. Remembered when you pick it.")},
+    {"id": "max", "label": mark("Max"), "hint": mark("The model's highest thinking level.")},
 ]
 
 # Cloud providers the add-model flow offers, in display order. Every ``id`` except
@@ -408,21 +411,21 @@ def think_chip_label(state):
     """Return the Think chip text for the resolved level on ``state``.
 
     The chip, the rail, and Settings all call this so they cannot disagree with
-    the level the next request will send. A model with no thinking modes reads
-    ``Think: none``. A model that cannot turn thinking off appends that fact.
+    the level the next request will send. A model with no certified level reads
+    ``Think: NA``. A model that cannot turn thinking off appends that fact.
 
     Example::
 
         >>> think_chip_label({"thinking": "medium"})
         'Think: medium'
-        >>> think_chip_label({"thinking": "none"})
-        'Think: none'
+        >>> think_chip_label({"thinking": "NA"})
+        'Think: NA'
     """
-    level = str(state.get("thinking") or "none")
-    if level == "none":
-        return t("Think: none")
+    level = str(state.get("thinking") or "NA")
+    if level == "NA":
+        return t("Think: NA")
     levels = list(state.get("thinking_levels") or [])
-    if levels and "off" not in levels:
+    if levels and "none" not in levels:
         return t("Think: %(level)s (cannot be off)", level=level)
     return t("Think: %(level)s", level=level)
 

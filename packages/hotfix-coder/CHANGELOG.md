@@ -1,5 +1,15 @@
 # Changelog (`hotfix-coder`)
 
+## Unreleased
+
+### Added
+
+- **Certified connections in setup and the picker (`neo_v7`, CLI, classic UI)**: setup names a custom provider or uses the reduced address, then calls `connect_provider`. The model picker shows certified thinking levels, and can certify again or remove a provider or a model. An uncertified active model is certified in the background at launch.
+
+### Changed
+
+- **Think chip and classic thinking cycle**: a model with no certified level shows `Think: NA`. The classic cycle walks the certified list and shows `NA` when that list is empty.
+
 ## [0.16.0] - 2026-12-20
 
 ### Added

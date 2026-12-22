@@ -10,6 +10,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
+from hotfix_harness.certification import provider_label_from_url
 from hotfix_harness.onboarding import custom_provider_id, custom_secret_slot
 
 from hotfix_coder.neo_v7.i18n import (
@@ -258,6 +259,7 @@ class OnboardingScreen(CenteredModal):
         # label, local or custom), filled by a successful check and read by the model step.
         self._pending = {}
         self._live_models = []
+        self._listed_rows = []
         self._models_note = ""
         # True when a short detected list registered every model and skipped picking.
         self._skipped_models = False
@@ -671,6 +673,13 @@ class OnboardingScreen(CenteredModal):
                     classes="onb-input",
                 )
             )
+            body.mount(
+                NeoInput(
+                    placeholder=t("Name for this provider (optional)"),
+                    id="onb-api-name",
+                    classes="onb-input",
+                )
+            )
         if has_saved:
             key_placeholder = t("Key already saved. Leave blank to keep it, or paste a new one.")
         elif pid == "openrouter":
@@ -713,6 +722,13 @@ class OnboardingScreen(CenteredModal):
                 value=self._custom_url or first_url,
                 placeholder=t("Base URL (e.g. http://localhost:8741/v1)"),
                 id="onb-local-url",
+                classes="onb-input",
+            )
+        )
+        body.mount(
+            NeoInput(
+                placeholder=t("Name for this provider (optional)"),
+                id="onb-local-name",
                 classes="onb-input",
             )
         )
@@ -977,9 +993,12 @@ class OnboardingScreen(CenteredModal):
         saved_key = self._saved_key(pid) if pid != "custom_api" else ""
 
         base_url = ""
+        typed_name = ""
         if pid == "custom_api":
             for inp in self.query("#onb-api-url"):
                 base_url = inp.value.strip().rstrip("/")
+            for inp in self.query("#onb-api-name"):
+                typed_name = inp.value.strip()
             self._custom_url = base_url
             if not base_url.startswith(("http://", "https://")):
                 self._set_status(t("Enter the endpoint's base URL first (it starts with https://)."), "err")
@@ -1005,7 +1024,7 @@ class OnboardingScreen(CenteredModal):
             "base_url": base_url,
             "raw_key": raw_key,
             "slot": custom_secret_slot(target_id) if pid == "custom_api" else self._secret_slot(pid),
-            "label": _url_site(base_url) if pid == "custom_api" else self._provider_name(),
+            "label": (typed_name or provider_label_from_url(base_url)) if pid == "custom_api" else self._provider_name(),
             "custom": pid == "custom_api",
             "local": False,
             "default_model": "",
@@ -1103,6 +1122,9 @@ class OnboardingScreen(CenteredModal):
         if self._connecting:
             return
         url = self.query_one("#onb-local-url", Input).value.strip().rstrip("/")
+        typed_name = ""
+        for inp in self.query("#onb-local-name"):
+            typed_name = inp.value.strip()
         raw_key = "".join(self.query_one("#onb-local-key", Input).value.split())
         if not url.startswith(("http://", "https://")):
             self._set_status(t("Enter the server's base URL first (for example http://localhost:8741/v1)."), "err")
@@ -1117,7 +1139,7 @@ class OnboardingScreen(CenteredModal):
             default_model = (preset.get("detected_models") or [preset.get("default_model") or ""])[0]
         else:
             prov_id = custom_provider_id(url, local=True)
-            label = t("Local (%(site)s)", site=_url_site(url))
+            label = typed_name or provider_label_from_url(url)
             slot = custom_secret_slot(prov_id) if raw_key else ""
             custom = True
             default_model = ""
@@ -1171,36 +1193,21 @@ class OnboardingScreen(CenteredModal):
         picking step so the catalog can still be offered. More than seven keeps
         the picking step as well.
         """
-        from hotfix_harness.onboarding import apply_detected_models, filter_chat_models
+        from hotfix_harness.onboarding import filter_chat_models
 
         chat = filter_chat_models(models)
         self._live_models = [row["id"] for row in chat]
+        self._listed_rows = list(chat)
         self._models_note = str(note or "")
         self._skipped_models = False
+        # Nothing is written until a model answers. A short list still auto-picks
+        # the preferred id; connect_provider records the other listed rows after.
         if 1 <= len(chat) <= 7 and self._engine is not None:
-            pending = dict(self._pending)
-            pid = pending.get("provider") or self._provider["id"]
-            home_dir = None
-            session = getattr(self._engine, "session", None)
-            if session is not None:
-                home_dir = getattr(session, "home_dir", None)
-            try:
-                apply_detected_models(
-                    pid,
-                    chat,
-                    home_dir=home_dir,
-                    config=self._config(),
-                    base_url=pending.get("base_url") or "",
-                    api_key_slot=pending.get("slot") or "",
-                )
-            except Exception as exc:
-                self._models_note = str(exc)
-            else:
-                _rows, preferred = self._model_candidates()
-                if preferred:
-                    self._skipped_models = True
-                    self._save_connection(preferred)
-                    return
+            _rows, preferred = self._model_candidates()
+            if preferred:
+                self._skipped_models = True
+                self._save_connection(preferred)
+                return
         self._step = "models"
         self._render_step()
 
@@ -1320,7 +1327,7 @@ class OnboardingScreen(CenteredModal):
         """Ask the chosen model the wake question, then save only if the reply contains 12.
 
         The URL check only proved the endpoint answered. The connected sentence waits
-        for ``probe_model``. The call runs on a worker so the box keeps painting.
+        for ``connect_provider``. The call runs on a worker so the box keeps painting.
         A failure stays on this step and writes nothing.
         """
         if self._connecting:
@@ -1335,14 +1342,14 @@ class OnboardingScreen(CenteredModal):
         if session is not None:
             home_dir = getattr(session, "home_dir", None)
         self._connecting = True
-        self._wake_status(t("Checking that %(model)s answers...", model=model_id))
+        self._wake_status(t("Certifying %(model)s and its thinking levels...", model=model_id))
         attempt = self._connect_attempt
         self.run_worker(
             lambda: self._probe_in_thread(
                 pid,
                 model_id,
                 key,
-                pending.get("base_url") or "",
+                pending,
                 home_dir,
                 attempt,
             ),
@@ -1351,16 +1358,20 @@ class OnboardingScreen(CenteredModal):
             group="onb-wake",
         )
 
-    def _probe_in_thread(self, provider_id, model_id, api_key, base_url, home_dir, attempt):
-        """Worker body: run the wake check and hand the answer back to the UI thread."""
+    def _probe_in_thread(self, provider_id, model_id, api_key, pending, home_dir, attempt):
+        """Worker body: certify the model and hand the answer back to the UI thread."""
         try:
-            from hotfix_harness.onboarding import probe_model
+            from hotfix_harness.certification import connect_provider
 
-            result = probe_model(
+            result = connect_provider(
                 provider_id,
                 model_id,
                 api_key=api_key,
-                base_url=base_url,
+                base_url=pending.get("base_url") or "",
+                name=(pending.get("label") or "") if pending.get("custom") else "",
+                api_key_slot=pending.get("slot") or "",
+                local=bool(pending.get("local")),
+                listed_models=list(getattr(self, "_listed_rows", None) or []),
                 home_dir=home_dir,
                 config=self._config(),
             )
@@ -1380,29 +1391,18 @@ class OnboardingScreen(CenteredModal):
         if not result.get("ok"):
             self._wake_status(str(result.get("message") or t("The model did not answer.")), error=True)
             return
+        self._pending["levels"] = list(result.get("levels") or [])
         self._commit_connection(model_id)
 
     def _commit_connection(self, model_id):
-        """Save the checked connection with ``model_id``, then ask Switch/Keep or finish setup.
+        """Switch the session to the certified model, then ask Switch/Keep or finish setup.
 
-        Write order: the connection first (``models.json``, checked against the serving
-        policy), then the pasted key (``secrets.json``), so a refused connection leaves no
-        orphan key behind. A model the catalog already lists for a known provider needs no
-        write; a new id or a custom endpoint is added through ``save_model_connection``.
-        The wake check has already passed before this runs.
+        ``connect_provider`` already saved the provider, the model, the key, and
+        the certification record. This step writes nothing.
         """
         pending = dict(self._pending)
         pid = pending.get("provider") or self._provider["id"]
         if self._engine is not None:
-            try:
-                self._write_connection(pid, model_id, pending)
-                if pending.get("raw_key") and pending.get("slot"):
-                    from hotfix_harness.sovereignty.credentials import save_credential
-
-                    save_credential(pending["slot"], pending["raw_key"])
-            except Exception as exc:
-                self._set_model_status(str(exc))
-                return
             self._catalog = _catalog_models(self._engine)
         self._model_id = model_id
         self._added = {"provider": pid, "model": model_id}
@@ -1420,45 +1420,15 @@ class OnboardingScreen(CenteredModal):
             except Exception as exc:
                 self._set_model_status(str(exc))
                 return
-        self._connected_note = t("Connected. %(model)s is ready.", model=self._friendly_model(model_id))
+        levels = list(pending.get("levels") or [])
+        level_text = ", ".join(levels) if levels else "NA"
+        self._connected_note = t(
+            "Connected. %(model)s is ready. Thinking levels: %(levels)s.",
+            model=self._friendly_model(model_id),
+            levels=level_text,
+        )
         self._step = "theme"
         self._render_step()
-
-    def _write_connection(self, pid, model_id, pending):
-        """Persist ``pid``/``model_id`` to ``models.json`` when the catalog does not already have it."""
-        from hotfix_harness.llm_factory import provider_base_url, save_model_connection
-        from hotfix_harness.onboarding import save_custom_local_provider
-
-        config = self._config()
-        base_url = pending.get("base_url") or ""
-        if pending.get("custom") and pending.get("local"):
-            save_custom_local_provider(
-                pid,
-                base_url,
-                model_id,
-                name=pending.get("label") or "",
-                api_key_slot=pending.get("slot") or "",
-                config=config,
-            )
-            return
-        if pending.get("custom"):
-            save_model_connection(
-                pid,
-                model_id,
-                base_url=base_url,
-                api_key_slot=pending.get("slot") or "",
-                config=config,
-                provider_fields={"name": pending.get("label") or pid, "api": "openai-completions"},
-                keep_existing_fields=("name",),
-            )
-            return
-        entry = self._provider_entry(pid)
-        known_ids = set(str(m.get("id") or "") for m in entry.get("models") or [] if isinstance(m, dict))
-        catalog_url = str(provider_base_url(pid, entry) or "").rstrip("/")
-        moved = bool(base_url) and base_url != catalog_url
-        if model_id in known_ids and not moved:
-            return
-        save_model_connection(pid, model_id, base_url=base_url if moved else "", config=config)
 
     def _finish_add(self, switch):
         """Close the add flow; ``switch`` moves the session to the new model first."""

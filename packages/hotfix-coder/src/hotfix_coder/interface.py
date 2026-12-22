@@ -85,7 +85,7 @@ from hotfix_coder.onboarding import (
     read_clipboard_text,
     recommended_openrouter_model,
     run_openrouter_oauth_flow,
-    probe_model,
+    certify_saved_model,
     save_custom_local_provider,
     uses_runtime_llm_builder,
     verify_provider_connection,
@@ -127,7 +127,6 @@ from hotfix_coder.themes import DEFAULT_THEME, THEMES, build_palette, normalize_
 from hotfix_harness.conversation.modes import public_mode_catalog
 
 MODE_ORDER = tuple(m["id"] for m in public_mode_catalog())
-THINKING_CYCLE = ("off", "low", "medium", "high")
 # The reading column's maximum width, restored to the original 108-column measure.
 COLUMN_WIDTH = 108
 SPINNER_FRAMES = "\u280b\u2819\u2839\u2838\u283c\u2834\u2826\u2827\u2807\u280f"
@@ -1869,15 +1868,22 @@ class SetupModal(DismissibleModal):
         chosen_mod = self._selected_or_model()
         woke = False
         if check.get("ok"):
-            self._set_status("Checking that %s answers..." % chosen_mod, "muted")
-            probe = probe_model("openrouter", chosen_mod, api_key=raw_key)
+            self._set_status("Certifying %s and its thinking levels..." % chosen_mod, "muted")
+            from hotfix_harness.certification import connect_provider
+            probe = connect_provider(
+                "openrouter",
+                chosen_mod,
+                api_key=raw_key,
+                api_key_slot="OPENROUTER_API_KEY",
+            )
             if not probe.get("ok"):
                 self._set_status(probe.get("message") or "The model did not answer.", "err")
                 return
             woke = True
 
         try:
-            save_credential("OPENROUTER_API_KEY", raw_key)
+            if not woke:
+                save_credential("OPENROUTER_API_KEY", raw_key)
             self._engine.set_model("openrouter", chosen_mod)
         except ValueError as exc:
             self._set_status(str(exc), "err")
@@ -1939,24 +1945,31 @@ class SetupModal(DismissibleModal):
 
         woke = False
         if check.get("ok"):
-            self._set_status("Checking that %s answers..." % model_id, "muted")
-            probe = probe_model(
-                prov_id,
+            self._set_status("Certifying %s and its thinking levels..." % model_id, "muted")
+            from hotfix_harness.certification import connect_provider, provider_label_from_url
+            target_slot = slot or ("AI_SERVER_API_KEY" if raw_key else "")
+            custom_save = is_custom or (preset and base_url.rstrip("/") != preset["base_url"].rstrip("/"))
+            probe = connect_provider(
+                prov_id if is_custom or not custom_save else (prov_id + "-custom"),
                 model_id,
                 api_key=raw_key,
                 base_url=base_url,
+                name=provider_label_from_url(base_url) if custom_save else "",
+                api_key_slot=target_slot if raw_key else "",
+                local=True,
                 config=self._engine.session.config,
             )
             if not probe.get("ok"):
                 self._set_status(probe.get("message") or "The model did not answer.", "err")
                 return
             woke = True
+            prov_id = probe.get("provider") or prov_id
+            model_id = probe.get("model") or model_id
 
         try:
-            if raw_key:
-                target_slot = slot or "AI_SERVER_API_KEY"
-                save_credential(target_slot, raw_key)
-            if is_custom or (preset and base_url.rstrip("/") != preset["base_url"].rstrip("/")):
+            if raw_key and not woke:
+                save_credential(slot or "AI_SERVER_API_KEY", raw_key)
+            if not woke and (is_custom or (preset and base_url.rstrip("/") != preset["base_url"].rstrip("/"))):
                 saved = save_custom_local_provider(
                     prov_id if is_custom else (prov_id + "-custom"),
                     base_url=base_url,
@@ -1995,7 +2008,7 @@ class SetupModal(DismissibleModal):
                 if result.get("configured"):
                     model_id = result.get("model") or ""
                     provider_id = result.get("provider") or "openrouter"
-                    probe = probe_model(provider_id, model_id)
+                    probe = certify_saved_model(provider_id, model_id)
                     if not probe.get("ok"):
                         self._set_status(probe.get("message") or "The model did not answer.", "err")
                         return
@@ -2363,7 +2376,7 @@ class InterfaceApp(App):
                 yield Button("Send", id="send-btn", variant="primary")
             with Horizontal(id="status-bar"):
                 yield Button("agent", id="mode-chip")
-                yield Button("off", id="think-chip")
+                yield Button("none", id="think-chip")
                 yield Button("Shortcuts", id="shortcuts-btn")
                 yield Static("", id="status")
                 yield AttributionLink(id="attribution")
@@ -3464,11 +3477,11 @@ class InterfaceApp(App):
         think_button = self.query("#think-chip")
         if think_button:
             widget = think_button.first()
-            level = str(thinking or "off")
+            level = str(thinking or "none")
             label = "think: %s" % level
             if str(widget.label) != label:
                 widget.label = label
-            if level == "off":
+            if level == "none":
                 widget.remove_class("on")
             else:
                 widget.add_class("on")
@@ -3479,7 +3492,7 @@ class InterfaceApp(App):
             return
         config = self.engine.session.config
         mode = self.engine.session.mode
-        self._set_chips(mode, config.get("default_thinking_level") or "off")
+        self._set_chips(mode, config.get("default_thinking_level") or "none")
         line = Text(no_wrap=True, overflow="ellipsis")
         if self._turn["running"]:
             frame = SPINNER_FRAMES[int(time.monotonic() * 10) % len(SPINNER_FRAMES)]
@@ -4081,7 +4094,7 @@ class InterfaceApp(App):
             "provider": config.get("default_provider") or "",
             "model_id": config.get("default_model") or "",
             "endpoint": config.get("default_base_url") or "",
-            "thinking": str(config.get("default_thinking_level") or "off"),
+            "thinking": str(config.get("default_thinking_level") or "none"),
             "ready": bool(readiness.get("ready", True)),
             "status": str(readiness.get("headline") or ("ready" if readiness.get("ready", True) else "needs setup")),
         }
@@ -4113,7 +4126,7 @@ class InterfaceApp(App):
             "model": model,
             "credentials": credentials,
             "modes": list(MODE_ORDER),
-            "thinking_levels": list(THINKING_CYCLE),
+            "thinking_levels": list((self.engine.thinking_view() or {}).get("thinking_levels") or []),
             "themes": list(theme_ids()),
             "theme": {"active": self._theme_id},
             "harnesses": harnesses,
@@ -4338,10 +4351,15 @@ class InterfaceApp(App):
         self._paste_into_composer(self._read_clipboard())
 
     def action_cycle_thinking(self):
-        """Cycle default thinking effort through off -> low -> medium -> high."""
-        current = str(self.engine.session.config.get("default_thinking_level") or "off").lower()
-        index = THINKING_CYCLE.index(current) if current in THINKING_CYCLE else -1
-        nxt = THINKING_CYCLE[(index + 1) % len(THINKING_CYCLE)]
+        """Cycle through the certified thinking levels of the active model."""
+        view = self.engine.thinking_view() if hasattr(self.engine, "thinking_view") else {}
+        levels = list(view.get("thinking_levels") or [])
+        if not levels:
+            self._flash("Thinking: NA")
+            return
+        current = str(view.get("thinking_effective") or "")
+        index = levels.index(current) if current in levels else -1
+        nxt = levels[(index + 1) % len(levels)]
         level = self.engine.set_thinking_level(nxt)
         self._flash("Thinking: %s" % level)
 

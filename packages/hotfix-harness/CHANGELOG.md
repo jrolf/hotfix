@@ -1,5 +1,15 @@
 # Changelog (`hotfix-harness`)
 
+## Unreleased
+
+### Added
+
+- **Model certification (`certification.py`)**: `connect_provider` certifies a model and its thinking levels, then saves the key, the provider, and the model. `certify_saved_model`, `certify_provider`, `remove_model`, `remove_provider`, `list_connections`, and `connections_command` cover reruns and removal. The wake prompt is unchanged.
+
+### Changed
+
+- **Thinking vocabulary and wire params**: `none` is a real level. `NA` means no level was certified. `thinking_wire_params` is the only writer of a level onto the wire. Interactive levels come only from the certification record. Native adapters send `minimal`, `xhigh`, and `max` unchanged. A home catalog entry that only adds `certification` keeps shipped `compat`.
+
 ## [0.16.0] - 2026-12-20
 
 ### Added

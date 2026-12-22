@@ -172,11 +172,12 @@ MANAGEMENT_SUBCOMMANDS = (
     "evolve",
     "team",
     "generation",
+    "connections",
 )
 
 
 def handle_management_subcommand(argv, cwd, config):
-    """Execute secrets, trust, inbox, chron, ledger, migrate-tfc, generation, and related commands."""
+    """Execute secrets, trust, inbox, chron, ledger, migrate-tfc, generation, connections, and related commands."""
     sub = argv[0]
     rest = argv[1:]
 
@@ -362,6 +363,12 @@ def handle_management_subcommand(argv, cwd, config):
 
     if sub == "generation":
         return _generation_subcommand(rest)
+
+    if sub == "connections":
+        from hotfix_harness.certification import connections_command
+
+        print(connections_command(rest, cwd=cwd, config=config))
+        return 0
 
     return None
 
