@@ -192,157 +192,160 @@ def _wait_for(predicate, seconds=5.0):
 def _of_type(events, kind):
     return [e for e in events if e.get("type") == kind]
 
-
-def test_side_reply_streams_while_specialists_run_and_continue_lets_them_finish():
-    rig = _rig("DECISION: continue\nNoted, runner.py stays untouched; the scout keeps mapping.")
-    runner, box = _run_batch_in_background(rig)
-    assert rig["started"].wait(5)
-    rig["steers"].append("leave runner.py alone")
-
-    assert _wait_for(lambda: _of_type(rig["events"], "hotfix_steer_reply"))
-    reply_event = _of_type(rig["events"], "hotfix_steer_reply")[0]
-    # Answered while the specialist is still working.
-    assert reply_event["delegate_running"] is True
-    assert reply_event["decision"] == "continue"
-    assert reply_event["text"] == "Noted, runner.py stays untouched; the scout keeps mapping."
-    applied = _of_type(rig["events"], "steering_applied")
-    assert [e["text"] for e in applied] == ["leave runner.py alone"]
-    streamed = "".join(e["delta"] for e in _of_type(rig["events"], "message_update") if e.get("channel") == "steer")
-    assert "DECISION" not in streamed
-    assert "runner.py stays untouched" in streamed
-    assert not [e for e in _of_type(rig["events"], "message_update") if e.get("channel") == "text"]
-
-    # The side frame is wire-valid: last prompt, the tool turn with a still-running result, the steer.
-    sent = rig["llm"].calls[0]["messages"]
-    assert sent[0]["content"] == "zone 1"
-    assert sent[-3]["tool_calls"][0]["id"] == "c1"
-    assert sent[-2]["role"] == "tool" and sent[-2]["tool_call_id"] == "c1"
-    assert sent[-2]["content"].startswith("[still running]") and "scout: Map retry paths" in sent[-2]["content"]
-    assert sent[-1]["role"] == "user" and "leave runner.py alone" in sent[-1]["content"]
-    assert rig["llm"].calls[0]["params"]["max_tokens"] <= 2048
-
-    rig["release"].set()
-    runner.join(5)
-    assert "error" not in box
-    history = rig["memory"].get_llm_msgs(format="openai")
-    assert history[-1]["role"] == "tool"
-    assert history[-1]["content"] == "scout verdict: found 2 retry paths"
-
-    # The exchange is recorded right before the next call, after the tool result.
-    next_call = [{"role": "user", "content": "compiled frame"}]
-    rig["agent"]._drain_steering_into(next_call)
-    assert next_call[-1]["role"] == "user"
-    assert 'The person said: "leave runner.py alone"' in next_call[-1]["content"]
-    assert "has now reported back" in next_call[-1]["content"]
-    history = rig["memory"].get_llm_msgs(format="openai")
-    assert history[-2]["role"] == "tool" and history[-1]["role"] == "user"
-    # A control record: not a restored person message, so Undo's turn count is unchanged.
-    assert [m["content"] for m in visible_messages(rig["memory"]) if m["role"] == "user"] == ["Fix the retry test"]
-    assert rig["gateway"].cancel_event is rig["turn_cancel"]
+import unittest
 
 
-def test_recall_stops_only_the_specialists_and_the_turn_continues():
-    rig = _rig("DECISION: recall\nUnderstood - stopping the scout so I can replan without runner.py.")
-    runner, box = _run_batch_in_background(rig)
-    assert rig["started"].wait(5)
-    rig["steers"].append("wrong file, stop and look at retry.py instead")
+class LiveSteeringTests(unittest.TestCase):
+    """Live steering while specialists run, without a Textual pilot."""
 
-    runner.join(5)
-    assert not runner.is_alive()
-    assert "error" not in box
-    # The specialist saw the delegation-scoped cancel, the turn's own event never fired.
-    assert rig["state"]["captured_cancel"] is not rig["turn_cancel"]
-    assert rig["state"]["captured_cancel"].is_set()
-    assert not rig["turn_cancel"].is_set()
-    assert rig["gateway"].cancel_event is rig["turn_cancel"]
+    def test_side_reply_streams_while_specialists_run_and_continue_lets_them_finish(self):
+        rig = _rig("DECISION: continue\nNoted, runner.py stays untouched; the scout keeps mapping.")
+        runner, box = _run_batch_in_background(rig)
+        assert rig["started"].wait(5)
+        rig["steers"].append("leave runner.py alone")
 
-    result = rig["memory"].get_llm_msgs(format="openai")[-1]
-    assert result["role"] == "tool"
-    assert result["content"].startswith("[Recalled]")
-    assert "scout (Map retry paths in runner.py)" in result["content"]
-    lanes = [e for e in _of_type(rig["events"], "hotfix_delegation_node") if e.get("status") == "recalled"]
-    assert [e["run_id"] for e in lanes] == ["r001_h1_scout"]
+        assert _wait_for(lambda: _of_type(rig["events"], "hotfix_steer_reply"))
+        reply_event = _of_type(rig["events"], "hotfix_steer_reply")[0]
+        # Answered while the specialist is still working.
+        assert reply_event["delegate_running"] is True
+        assert reply_event["decision"] == "continue"
+        assert reply_event["text"] == "Noted, runner.py stays untouched; the scout keeps mapping."
+        applied = _of_type(rig["events"], "steering_applied")
+        assert [e["text"] for e in applied] == ["leave runner.py alone"]
+        streamed = "".join(e["delta"] for e in _of_type(rig["events"], "message_update") if e.get("channel") == "steer")
+        assert "DECISION" not in streamed
+        assert "runner.py stays untouched" in streamed
+        assert not [e for e in _of_type(rig["events"], "message_update") if e.get("channel") == "text"]
 
-    next_call = []
-    rig["agent"]._drain_steering_into(next_call)
-    assert "You recalled the running specialists" in next_call[-1]["content"]
+        # The side frame is wire-valid: last prompt, the tool turn with a still-running result, the steer.
+        sent = rig["llm"].calls[0]["messages"]
+        assert sent[0]["content"] == "zone 1"
+        assert sent[-3]["tool_calls"][0]["id"] == "c1"
+        assert sent[-2]["role"] == "tool" and sent[-2]["tool_call_id"] == "c1"
+        assert sent[-2]["content"].startswith("[still running]") and "scout: Map retry paths" in sent[-2]["content"]
+        assert sent[-1]["role"] == "user" and "leave runner.py alone" in sent[-1]["content"]
+        assert rig["llm"].calls[0]["params"]["max_tokens"] <= 2048
+
+        rig["release"].set()
+        runner.join(5)
+        assert "error" not in box
+        history = rig["memory"].get_llm_msgs(format="openai")
+        assert history[-1]["role"] == "tool"
+        assert history[-1]["content"] == "scout verdict: found 2 retry paths"
+
+        # The exchange is recorded right before the next call, after the tool result.
+        next_call = [{"role": "user", "content": "compiled frame"}]
+        rig["agent"]._drain_steering_into(next_call)
+        assert next_call[-1]["role"] == "user"
+        assert 'The person said: "leave runner.py alone"' in next_call[-1]["content"]
+        assert "has now reported back" in next_call[-1]["content"]
+        history = rig["memory"].get_llm_msgs(format="openai")
+        assert history[-2]["role"] == "tool" and history[-1]["role"] == "user"
+        # A control record: not a restored person message, so Undo's turn count is unchanged.
+        assert [m["content"] for m in visible_messages(rig["memory"]) if m["role"] == "user"] == ["Fix the retry test"]
+        assert rig["gateway"].cancel_event is rig["turn_cancel"]
+
+    def test_recall_stops_only_the_specialists_and_the_turn_continues(self):
+        rig = _rig("DECISION: recall\nUnderstood - stopping the scout so I can replan without runner.py.")
+        runner, box = _run_batch_in_background(rig)
+        assert rig["started"].wait(5)
+        rig["steers"].append("wrong file, stop and look at retry.py instead")
+
+        runner.join(5)
+        assert not runner.is_alive()
+        assert "error" not in box
+        # The specialist saw the delegation-scoped cancel, the turn's own event never fired.
+        assert rig["state"]["captured_cancel"] is not rig["turn_cancel"]
+        assert rig["state"]["captured_cancel"].is_set()
+        assert not rig["turn_cancel"].is_set()
+        assert rig["gateway"].cancel_event is rig["turn_cancel"]
+
+        result = rig["memory"].get_llm_msgs(format="openai")[-1]
+        assert result["role"] == "tool"
+        assert result["content"].startswith("[Recalled]")
+        assert "scout (Map retry paths in runner.py)" in result["content"]
+        lanes = [e for e in _of_type(rig["events"], "hotfix_delegation_node") if e.get("status") == "recalled"]
+        assert [e["run_id"] for e in lanes] == ["r001_h1_scout"]
+
+        next_call = []
+        rig["agent"]._drain_steering_into(next_call)
+        assert "You recalled the running specialists" in next_call[-1]["content"]
+
+    def test_decision_line_parsing_defaults_to_continue(self):
+        assert split_steer_decision("DECISION: recall\nStopping now.") == ("recall", "Stopping now.")
+        assert split_steer_decision("decision: Continue - fine\nKeep going.") == ("continue", "Keep going.")
+        assert split_steer_decision("Sure, I will adjust.") == ("continue", "Sure, I will adjust.")
+        assert split_steer_decision("DECISION: maybe\nHmm.") == ("continue", "DECISION: maybe\nHmm.")
+        assert "recall" not in build_steer_instruction(["x"], can_recall=False)
+        assert "DECISION: recall" in build_steer_instruction(["x"], can_recall=True)
+
+    def test_unparseable_or_failed_side_reply_continues_and_keeps_the_steer(self):
+        def _boom():
+            raise RuntimeError("provider down")
+
+        rig = _rig("unused", on_call=_boom)
+        runner, box = _run_batch_in_background(rig)
+        assert rig["started"].wait(5)
+        rig["steers"].append("also add a test")
+        assert _wait_for(lambda: _of_type(rig["events"], "hotfix_steer_reply"))
+        reply_event = _of_type(rig["events"], "hotfix_steer_reply")[0]
+        assert reply_event["decision"] == "continue"
+        assert reply_event["text"] == STEER_REPLY_FALLBACK
+        assert rig["state"]["running"] is True
+        rig["release"].set()
+        runner.join(5)
+        assert "error" not in box
+        next_call = []
+        rig["agent"]._drain_steering_into(next_call)
+        assert 'The person said: "also add a test"' in next_call[-1]["content"]
+
+    def test_eval_profile_never_listens_and_runs_tools_inline(self):
+        rig = _rig("DECISION: recall\nNo.", interactive=False)
+        rig["release"].set()
+        rig["steers"].append("ignored in eval")
+        agent = rig["agent"]
+        assert agent.listens_for_steering() is False
+        agent._flush_parallel_batch(
+            rig["memory"],
+            [{"call_id": "c1", "name": "delegate_task", "arguments": {"assignments": []}}],
+            {"tool_calls": 0},
+        )
+        assert rig["state"]["thread"] == threading.get_ident()
+        assert rig["state"]["captured_cancel"] is rig["turn_cancel"]
+        assert rig["steers"] == ["ignored in eval"]
+        assert not rig["llm"].calls
+        assert not _of_type(rig["events"], "hotfix_steer_reply")
+
+    def test_stop_during_side_reply_aborts_the_turn_and_unwinds_specialists(self):
+        holder = {}
+
+        def _stop_mid_reply():
+            holder["rig"]["turn_cancel"].set()
+            raise TurnCancelled("stopped mid side reply")
+
+        rig = _rig("unused", on_call=_stop_mid_reply)
+        holder["rig"] = rig
+        runner, box = _run_batch_in_background(rig)
+        assert rig["started"].wait(5)
+        rig["steers"].append("never mind")
+        runner.join(5)
+        assert not runner.is_alive()
+        assert isinstance(box.get("error"), TurnCancelled)
+        assert rig["state"]["captured_cancel"].is_set()
+        assert rig["state"]["running"] is False
+        assert rig["gateway"].cancel_event is rig["turn_cancel"]
+
+    def test_steers_drained_together_get_one_reply(self):
+        rig = _rig("DECISION: continue\nBoth noted.")
+        runner, box = _run_batch_in_background(rig)
+        assert rig["started"].wait(5)
+        rig["steers"].extend(["first", "second"])
+        assert _wait_for(lambda: _of_type(rig["events"], "hotfix_steer_reply"))
+        rig["release"].set()
+        runner.join(5)
+        replies = _of_type(rig["events"], "hotfix_steer_reply")
+        assert [event["steers"] for event in replies] == [["first", "second"]]
 
 
-def test_decision_line_parsing_defaults_to_continue():
-    assert split_steer_decision("DECISION: recall\nStopping now.") == ("recall", "Stopping now.")
-    assert split_steer_decision("decision: Continue - fine\nKeep going.") == ("continue", "Keep going.")
-    assert split_steer_decision("Sure, I will adjust.") == ("continue", "Sure, I will adjust.")
-    assert split_steer_decision("DECISION: maybe\nHmm.") == ("continue", "DECISION: maybe\nHmm.")
-    assert "recall" not in build_steer_instruction(["x"], can_recall=False)
-    assert "DECISION: recall" in build_steer_instruction(["x"], can_recall=True)
-
-
-def test_unparseable_or_failed_side_reply_continues_and_keeps_the_steer():
-    def _boom():
-        raise RuntimeError("provider down")
-
-    rig = _rig("unused", on_call=_boom)
-    runner, box = _run_batch_in_background(rig)
-    assert rig["started"].wait(5)
-    rig["steers"].append("also add a test")
-    assert _wait_for(lambda: _of_type(rig["events"], "hotfix_steer_reply"))
-    reply_event = _of_type(rig["events"], "hotfix_steer_reply")[0]
-    assert reply_event["decision"] == "continue"
-    assert reply_event["text"] == STEER_REPLY_FALLBACK
-    assert rig["state"]["running"] is True
-    rig["release"].set()
-    runner.join(5)
-    assert "error" not in box
-    next_call = []
-    rig["agent"]._drain_steering_into(next_call)
-    assert 'The person said: "also add a test"' in next_call[-1]["content"]
-
-
-def test_eval_profile_never_listens_and_runs_tools_inline():
-    rig = _rig("DECISION: recall\nNo.", interactive=False)
-    rig["release"].set()
-    rig["steers"].append("ignored in eval")
-    agent = rig["agent"]
-    assert agent.listens_for_steering() is False
-    agent._flush_parallel_batch(
-        rig["memory"],
-        [{"call_id": "c1", "name": "delegate_task", "arguments": {"assignments": []}}],
-        {"tool_calls": 0},
-    )
-    assert rig["state"]["thread"] == threading.get_ident()
-    assert rig["state"]["captured_cancel"] is rig["turn_cancel"]
-    assert rig["steers"] == ["ignored in eval"]
-    assert not rig["llm"].calls
-    assert not _of_type(rig["events"], "hotfix_steer_reply")
-
-
-def test_stop_during_side_reply_aborts_the_turn_and_unwinds_specialists():
-    holder = {}
-
-    def _stop_mid_reply():
-        holder["rig"]["turn_cancel"].set()
-        raise TurnCancelled("stopped mid side reply")
-
-    rig = _rig("unused", on_call=_stop_mid_reply)
-    holder["rig"] = rig
-    runner, box = _run_batch_in_background(rig)
-    assert rig["started"].wait(5)
-    rig["steers"].append("never mind")
-    runner.join(5)
-    assert not runner.is_alive()
-    assert isinstance(box.get("error"), TurnCancelled)
-    assert rig["state"]["captured_cancel"].is_set()
-    assert rig["state"]["running"] is False
-    assert rig["gateway"].cancel_event is rig["turn_cancel"]
-
-
-def test_steers_drained_together_get_one_reply():
-    rig = _rig("DECISION: continue\nBoth noted.")
-    runner, box = _run_batch_in_background(rig)
-    assert rig["started"].wait(5)
-    rig["steers"].extend(["first", "second"])
-    assert _wait_for(lambda: _of_type(rig["events"], "hotfix_steer_reply"))
-    rig["release"].set()
-    runner.join(5)
-    replies = _of_type(rig["events"], "hotfix_steer_reply")
-    assert [event["steers"] for event in replies] == [["first", "second"]]
+if __name__ == "__main__":
+    unittest.main()

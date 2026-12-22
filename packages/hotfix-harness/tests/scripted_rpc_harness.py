@@ -24,7 +24,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from tests.test_v4b_conversation import CONVERSATION_SCRIPT, PLAN_SCRIPT, ScriptedConversationLLM, _make_session  # noqa: E402
+from tests.conversation_fixtures import CONVERSATION_SCRIPT, PLAN_SCRIPT, ScriptedConversationLLM, _make_session  # noqa: E402
 from hotfix_harness.rpc.rpc_server import StudioRPCServer  # noqa: E402
 
 

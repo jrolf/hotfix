@@ -13,7 +13,7 @@ from hotfix_harness.prompt.assemble import load_mode_card
 from hotfix_harness.roles.strategist import StrategistSession
 
 sys.path.insert(0, os.path.dirname(__file__))
-from test_v4b_conversation import ScriptedConversationLLM, _call, _final, _make_repo
+from conversation_fixtures import ScriptedConversationLLM, _call, _final, _make_repo
 
 
 def _engine(tmp, llm, mode="coder"):

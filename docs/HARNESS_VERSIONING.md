@@ -110,7 +110,7 @@ Launch resolution is deliberately strict:
 
 - The installed Hotfix decides what runs. A process already inside a generation folder never re-execs into another folder. Switching from inside one returns through that folder's `bin/hotfix-home` to the installed Hotfix, which then launches the new pin.
 - An explicit `--harness` that cannot run is an error. A stale pin prints a warning and starts the installed V7C harness, so a pin cannot lock anyone out.
-- Only a verified build runs. A release bundle was hash-verified by the release gate. A forged folder must pass `hotfix generation test`.
+- Only a verified build runs. A release bundle was hash-verified and packed by the release gate. A forged folder must pass `hotfix generation test`. Live-package unit tests follow [`TESTING.md`](TESTING.md). A frozen folder keeps the tests it shipped with. The release gate does not re-run those historical suites. The live `hotfix generation test` hang ceiling is 12 minutes.
 - The headless `hotfix-harness` entry point always runs the installed harness. Eval runners pick a build explicitly through the forge.
 
 The pin is a product setting. It is how a person chooses a generation. It is not a git operation.
@@ -156,6 +156,7 @@ Later generations do not land on `develop` as edits to the shared built-in harne
 9. Keep the built-in harness on the registry default, currently `hfx-v7c`. A generation becomes that default only after it beats the installed generation on `SAGE-50-V1`.
 10. If an older document, comment, or script still says a generation lives on branch `v7b` or `v7c`, that text is stale. Follow this document, then correct the stale text.
 11. Call a preserved generation a frozen folder. Write it with `scripts/freeze_generation.py`. Never give that folder a second name. Live names, docs, comments, and commands use frozen-folder language only, in every spelling. If an older document, comment, or script still uses a retired copy-name, that text is stale. Follow this document, then correct the stale text. Frozen folders keep the bytes they shipped with and are never edited in place to rewrite old wording.
+12. Keep live-package unit tests inside the doctrine in [`TESTING.md`](TESTING.md). A generation self-check may run that generation's own battery. It does not authorize Textual pilots, scripted RPC conversations, or other expensive checks in the live default gate.
 
 ## 8. Mistakes this design is built to prevent
 

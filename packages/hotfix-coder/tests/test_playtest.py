@@ -1,12 +1,11 @@
 """Playtest driver tests.
 
 Host worlds, the persona policy, the fact sheet, and the debrief run with no
-network and no Docker. One test drives the real Textual app through the
-question-card scenario. Another drives one generated scripted scenario.
-The Docker smoke runs only when the daemon answers.
+network and no Docker. Textual pilot runs of the question-card and generated
+scripted scenarios were removed from the unit battery. The Docker smoke runs
+only when the daemon answers.
 """
 
-import asyncio
 import json
 import os
 import random
@@ -684,86 +683,6 @@ class PersonaPayloadTests(unittest.TestCase):
         self.assertNotIn("recent_events", text)
 
 
-class PilotTests(unittest.TestCase):
-    def test_question_card_debrief_mentions_the_wait_and_the_missing_file(self):
-        """The real TUI run answers a question card and the debrief keeps the planted facts."""
-        batch_dir = tempfile.mkdtemp(prefix="playtest-batch-")
-        cache = tempfile.mkdtemp(prefix="playtest-cache-")
-        vault = tempfile.mkdtemp(prefix="playtest-vault-")
-        try:
-            batch_path = os.path.join(batch_dir, "one.json")
-            scenario_path = os.path.join(SCENARIOS, "question_card.json")
-            with open(batch_path, "w", encoding="utf-8") as handle:
-                json.dump({
-                    "id": "pilot",
-                    "scenarios": [scenario_path],
-                }, handle)
-            paths = run_batch(batch_path, cache_dir=cache, vault_dir=vault)
-            self.assertEqual(len(paths), 1)
-            with open(paths[0], "r", encoding="utf-8") as handle:
-                text = handle.read()
-            for title in SECTIONS:
-                self.assertIn("## %s" % title, text)
-            self.assertIn("before I heard anything about the file", text)
-            self.assertIn("missing.py", text)
-            self.assertIn("second", text)
-            across = os.path.join(vault, "debriefs", "pilot", "across.md")
-            with open(across, "r", encoding="utf-8") as handle:
-                across_text = handle.read()
-            self.assertIn("question_card", across_text)
-            self.assertIn("Only one session", across_text)
-            # The workspace copy is gone with the world. The record remains.
-            facts_path = os.path.join(cache, "pilot", "question_card", "facts.md")
-            self.assertTrue(os.path.isfile(facts_path))
-            with open(facts_path, "r", encoding="utf-8") as handle:
-                facts = handle.read()
-            self.assertIn("missing.py", facts)
-        finally:
-            shutil.rmtree(batch_dir, ignore_errors=True)
-            shutil.rmtree(cache, ignore_errors=True)
-            shutil.rmtree(vault, ignore_errors=True)
-
-    def test_a_draft_is_visible_and_send_does_not_glue(self):
-        """Typing shows the draft. Send submits it. Say replaces a dirty box."""
-        batch_dir = tempfile.mkdtemp(prefix="playtest-draft-")
-        cache = tempfile.mkdtemp(prefix="playtest-draft-cache-")
-        vault = tempfile.mkdtemp(prefix="playtest-draft-vault-")
-        try:
-            batch_path = os.path.join(batch_dir, "one.json")
-            scenario_path = os.path.join(SCENARIOS, "draft_visible.json")
-            with open(batch_path, "w", encoding="utf-8") as handle:
-                json.dump({
-                    "id": "draft",
-                    "scenarios": [scenario_path],
-                }, handle)
-            run_batch(batch_path, cache_dir=cache, vault_dir=vault)
-            record_dir = os.path.join(cache, "draft", "draft_visible")
-            with open(os.path.join(record_dir, "opening.txt"), "r", encoding="utf-8") as handle:
-                opening = handle.read()
-            self.assertIn("Try one sentence of your own.", opening)
-            self.assertNotIn("Message the agent", opening)
-            with open(os.path.join(record_dir, "actions.jsonl"), "r", encoding="utf-8") as handle:
-                actions = [json.loads(line) for line in handle if line.strip()]
-            typed = [item for item in actions if item.get("action") == "type"]
-            self.assertTrue(typed)
-            self.assertIn("hello", typed[0].get("composer_after") or "")
-            self.assertIn("Draft. Enter sends.", typed[0].get("viewport") or "")
-            self.assertIn("hello", typed[0].get("viewport") or "")
-            with open(os.path.join(record_dir, "transcript.md"), "r", encoding="utf-8") as handle:
-                transcript = handle.read()
-            self.assertIn("hello", transcript)
-            self.assertIn("world", transcript)
-            self.assertNotIn("helloworld", transcript)
-            self.assertNotIn("hellohello", transcript)
-            with open(os.path.join(record_dir, "facts.md"), "r", encoding="utf-8") as handle:
-                facts = handle.read()
-            self.assertNotIn("unsent draft", facts)
-        finally:
-            shutil.rmtree(batch_dir, ignore_errors=True)
-            shutil.rmtree(cache, ignore_errors=True)
-            shutil.rmtree(vault, ignore_errors=True)
-
-
 class BatchSurvivalTests(unittest.TestCase):
     def test_a_failed_session_does_not_stop_the_next_one(self):
         """A missing fixture is logged, and the next scenario still writes a debrief."""
@@ -1001,92 +920,3 @@ class _Capture:
     def flush(self):
         """Print flushes. There is nothing to push."""
         return None
-
-
-class TraceHeaderPilotTests(unittest.TestCase):
-    """A collapsed header opens by the words on it, and scroll leaves the draft alone."""
-
-    def setUp(self):
-        self._home = tempfile.TemporaryDirectory()
-        self._repo = tempfile.TemporaryDirectory()
-        self._saved_home = os.environ.get("TFC_HOME")
-        os.environ["TFC_HOME"] = self._home.name
-
-    def tearDown(self):
-        if self._saved_home is None:
-            os.environ.pop("TFC_HOME", None)
-        else:
-            os.environ["TFC_HOME"] = self._saved_home
-        self._home.cleanup()
-        self._repo.cleanup()
-
-    def test_a_header_opens_by_its_visible_text_and_scroll_keeps_the_draft(self):
-        harness_tests = os.path.abspath(os.path.join(
-            os.path.dirname(__file__), "..", "..", "hotfix-harness", "tests",
-        ))
-        if harness_tests not in sys.path:
-            sys.path.insert(0, harness_tests)
-        from test_v4b_conversation import (  # noqa: E402
-            CONVERSATION_SCRIPT,
-            PLAN_SCRIPT,
-            ScriptedConversationLLM,
-            _make_repo,
-            _make_session,
-        )
-        from hotfix_harness.conversation import SessionEngine  # noqa: E402
-        from hotfix_coder.interface import InterfaceApp, TraceGroup  # noqa: E402
-        from hotfix_coder.playtest.driver import (  # noqa: E402
-            affordances,
-            apply_action,
-            resolve_action,
-            viewport_text,
-        )
-
-        _make_repo(self._repo.name)
-        llm = ScriptedConversationLLM(CONVERSATION_SCRIPT + PLAN_SCRIPT)
-        sessions_dir = os.path.join(self._home.name, "sessions")
-        engine = SessionEngine(_make_session(self._repo.name, llm), sessions_dir=sessions_dir)
-
-        async def scenario():
-            app = InterfaceApp(engine)
-            async with app.run_test(size=(130, 46)) as pilot:
-                await pilot.pause()
-                composer = app.query_one("#composer")
-                composer.focus()
-                await pilot.press(*"hello")
-                await pilot.press("enter")
-                deadline = time.monotonic() + 30
-                while engine.is_running() and time.monotonic() < deadline:
-                    await pilot.pause(0.05)
-                await pilot.pause(0.3)
-                for index in range(8):
-                    app._handle_event({
-                        "type": "tool_execution_end",
-                        "toolName": "grep",
-                        "toolCallId": "g%d" % index,
-                        "hop": 0,
-                        "isError": True,
-                        "result": "Path '/' escapes workspace root",
-                    })
-                await pilot.pause()
-                composer.load_text("draft")
-                await pilot.pause()
-                labels = [item["label"] for item in affordances(app)]
-                self.assertTrue(any("8 tool calls" in label for label in labels))
-                action = resolve_action(
-                    {"action": "click", "match": "8 tool calls"},
-                    {"affordances": affordances(app)},
-                )
-                self.assertIsNotNone(action)
-                await apply_action(pilot, app, action)
-                await pilot.pause()
-                body = app.query(TraceGroup).last().query_one(".trace-body")
-                self.assertFalse(body.has_class("collapsed"))
-                shown = viewport_text(app)
-                self.assertTrue("grep" in shown or "escapes" in shown)
-                before = str(app.query_one("#composer").text)
-                await apply_action(pilot, app, {"action": "scroll", "direction": "up"})
-                await pilot.pause()
-                self.assertEqual(str(app.query_one("#composer").text), before)
-
-        asyncio.run(scenario())

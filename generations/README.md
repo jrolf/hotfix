@@ -1,6 +1,6 @@
 # Frozen harness generations (`generations/`)
 
-One folder per harness generation that has ever been scored, each holding the complete source of that generation as it ran. An eval cell, a bug hunt, or a comparison against an old design runs from this folder. Nobody has to check out an old commit or keep a version branch. The governing rule for why generations are folders, and how Hotfix Coder switches among them, is [`docs/HARNESS_VERSIONING.md`](../docs/HARNESS_VERSIONING.md).
+One folder per harness generation that has ever been scored, each holding the complete source of that generation as it ran. An eval cell, a bug hunt, or a comparison against an old design runs from this folder. Nobody has to check out an old commit or keep a version branch. The governing rule for why generations are folders, and how Hotfix Coder switches among them, is [`docs/HARNESS_VERSIONING.md`](../docs/HARNESS_VERSIONING.md). Live-package unit tests follow [`docs/TESTING.md`](../docs/TESTING.md). A frozen folder keeps the tests it shipped with and is never edited to match a later live cut.
 
 ## Layout
 

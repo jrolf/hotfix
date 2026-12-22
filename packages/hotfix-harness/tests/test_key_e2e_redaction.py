@@ -12,7 +12,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(__file__))
 
 from test_key_masking import PATTERNS, SERVICES, SHAPES
-from test_v4b_conversation import _final
+from conversation_fixtures import _final
 
 from hotfix_harness.conversation import INTERACTIVE_CONFIG, SessionEngine
 from hotfix_harness.roles.strategist import StrategistSession

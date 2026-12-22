@@ -2,6 +2,12 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## Unreleased
+
+### Changed
+
+- **Unit-test doctrine and a time-bounded release gate**: [`docs/TESTING.md`](docs/TESTING.md) is the governing rule for the live three-package `unittest discover` battery, which must finish in under 4 minutes. Historical Textual pilots, scripted RPC conversations, and Studio child-process roundtrips left the default gate. Cheap remaining contracts are `unittest.TestCase` methods. `scripts/release.py` isolates `HOTFIX_HOME`, times each step, and packs frozen folders by hash without re-running their historical suites. `hotfix generation test` uses a 12-minute hang ceiling on the live tree.
+
 ## [0.16.0] - 2026-12-21
 
 ### Added
