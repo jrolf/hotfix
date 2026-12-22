@@ -1,0 +1,20 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-01a",
+  "id": "neo-01a",
+  "label": "NEO-01A",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-01A Qwen certification hash 5: resolve parent paths from simulated cwd; ignore heredoc host walks.",
+    "ref": ""
+  },
+  "source_hash": "23910959fbd69b2f5bf7d92f551750f1556441cf16cb3b7ed0c8fbdfb05c5ad6",
+  "version": "0.1.0"
+}
