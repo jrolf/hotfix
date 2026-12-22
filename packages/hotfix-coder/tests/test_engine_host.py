@@ -10,7 +10,7 @@ from unittest import mock
 
 from hotfix_coder import engine_client
 from hotfix_coder.engine_client import RemoteEngine, open_engine
-from hotfix_coder.engine_host import serve
+from hotfix_coder.engine_host import accept_current_mode_names, serve
 from hotfix_harness import HARNESS_ID
 
 
@@ -238,6 +238,33 @@ class HostedEngineTests(unittest.TestCase):
         self.assertFalse(client.is_running())
         with self.assertRaisesRegex(RuntimeError, "HFX-V8D harness stopped"):
             client.set_mode("plan")
+
+
+class OlderModeNameTests(unittest.TestCase):
+    """An older tree takes a current mode under its older name."""
+
+    def older_session(self):
+        class OlderSession:
+            def set_mode(self, mode):
+                if mode not in ("auto", "agent", "plan", "ask"):
+                    raise ValueError("Unknown mode %r" % mode)
+                self.mode = mode
+                return mode
+
+        session = OlderSession()
+        accept_current_mode_names(session)
+        return session
+
+    def test_current_names_map_to_the_same_intent_or_read_only(self):
+        session = self.older_session()
+
+        self.assertEqual("agent", session.set_mode("coder"))
+        self.assertEqual("plan", session.set_mode("planner"))
+        self.assertEqual("ask", session.set_mode("executor"))
+
+    def test_a_name_nobody_knows_is_still_an_error(self):
+        with self.assertRaisesRegex(ValueError, "turbo"):
+            self.older_session().set_mode("turbo")
 
 
 class OpenEngineTests(unittest.TestCase):

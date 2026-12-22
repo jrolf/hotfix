@@ -67,8 +67,45 @@ ENGINE_MEMBERS = (
     "close",
 )
 
+# What a current mode is called by a tree that predates it (HFX-V7A knows only
+# auto, agent, plan, and ask). ``ask`` is read-only, so a mode with no older
+# counterpart never gains write access by being switched to an older harness.
+OLDER_MODE_NAMES = {
+    "coder": "agent",
+    "planner": "plan",
+    "thinker": "ask",
+    "inventor": "ask",
+    "explorer": "ask",
+    "executor": "ask",
+    "breaker": "ask",
+}
+
 # How long a running turn gets to stop after the parent closes the channel.
 ABORT_WAIT_S = 2.0
+
+
+def accept_current_mode_names(target):
+    """Make ``target.set_mode`` understand mode names newer than its own tree.
+
+    A saved conversation records the mode it was in, and the interface offers the
+    current modes, so an older tree would otherwise refuse to resume it. The
+    tree's own ``set_mode`` is tried first; only a refusal of a known current name
+    is retried under the older one.
+    """
+    set_mode = getattr(target, "set_mode", None)
+    if not callable(set_mode):
+        return
+
+    def tolerant(mode, *args, **kwargs):
+        try:
+            return set_mode(mode, *args, **kwargs)
+        except ValueError:
+            older = OLDER_MODE_NAMES.get(str(mode or "").strip().lower())
+            if older is None:
+                raise
+            return set_mode(older, *args, **kwargs)
+
+    target.set_mode = tolerant
 
 
 def build_engine(request):
@@ -97,7 +134,9 @@ def build_engine(request):
     from hotfix_harness.session_factory import build_session, resolve_resume_target
 
     cwd = request["cwd"]
-    launch_overrides = request.get("overrides") or {}
+    launch_overrides = dict(request.get("overrides") or {})
+    # Applied through ``set_mode`` below, where an older tree can take a newer name.
+    launch_mode = launch_overrides.pop("session_mode", "")
     overrides = dict(INTERACTIVE_CONFIG)
     overrides.update(launch_overrides)
     config = load_config(cwd=cwd, overrides=overrides)
@@ -109,6 +148,9 @@ def build_engine(request):
         cancel_event=threading.Event(),
     )
     engine = SessionEngine(session, sessions_dir=default_sessions_dir())
+    # Resuming goes through the session; the interface's mode button through the engine.
+    accept_current_mode_names(session)
+    accept_current_mode_names(engine)
 
     resume = request.get("resume") or ""
     if resume:
@@ -116,9 +158,9 @@ def build_engine(request):
         if not target:
             raise ValueError("No saved session to resume for %s." % cwd)
         engine.load_session(target)
-        # A resumed record carries its own mode; an explicit mode still wins.
-        if launch_overrides.get("session_mode"):
-            engine.set_mode(launch_overrides["session_mode"])
+    # A resumed record carries its own mode; an explicit mode still wins.
+    if launch_mode:
+        engine.set_mode(launch_mode)
 
     identity = {
         "harness_id": HARNESS_ID,
