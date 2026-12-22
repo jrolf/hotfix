@@ -32,7 +32,10 @@ from hotfix_harness.generations import (
     current_pin,
     default_generation_id,
     ensure_generation_folder,
+    generation_folder_id,
+    is_generation_id,
     list_generations,
+    normalize_generation_id,
     resolve_launch_build,
     save_harness_pin,
 )
@@ -81,6 +84,37 @@ def _mark_verified(home, build_id):
         json.dump(manifest, handle)
 
 
+def _plant_verified_folder(home, folder_id, generation, harness_id):
+    """Plant a verified side-by-side folder without going through ``forge_generation``.
+
+    ``forge_generation`` still requires an ``hfx-`` id, which is why a registered
+    id such as ``neo-01a`` is planted here rather than forged from git.
+    """
+    folder = os.path.join(home, "versions", folder_id)
+    src_pkg = os.path.join(folder, "src", "hotfix_harness")
+    os.makedirs(src_pkg, exist_ok=True)
+    init_text = (
+        '__version__ = "0.1.0"\n'
+        'HARNESS_GENERATION = "%s"\n'
+        'HARNESS_ID = "%s"\n' % (generation, harness_id)
+    )
+    _write(os.path.join(src_pkg, "__init__.py"), init_text)
+    launcher = os.path.join(folder, "bin", "hotfix")
+    _write(launcher, "#!/bin/sh\n")
+    os.chmod(launcher, 0o755)
+    manifest = {
+        "id": folder_id,
+        "generation": generation,
+        "pythonpath": os.path.join(folder, "src"),
+        "bin": launcher,
+        "verified": True,
+        "release": __version__,
+    }
+    with open(os.path.join(folder, "manifest.json"), "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle)
+    return folder
+
+
 def _make_bundle(path, harness_id, generation, release):
     """Write a release bundle the way ``scripts/release.py`` lays one out.
 
@@ -124,6 +158,17 @@ class GenerationIdTests(unittest.TestCase):
         self.assertEqual(normalize_harness_id("hotfix-0.6.1-exp"), "hotfix-0.6.1-exp")
         self.assertEqual(normalize_harness_id("v4c"), "tfc-v4c")
 
+    def test_a_registered_non_hfx_id_is_a_generation(self):
+        # NEO-01A is registered under its own id. Older pin code treated that
+        # spelling as a legacy tfc- build, which is why this case exists.
+        self.assertTrue(is_generation_id("NEO-01A"))
+        self.assertEqual(normalize_generation_id("NEO-01A"), "neo-01a")
+        self.assertEqual(normalize_harness_id("neo-01a"), "neo-01a")
+        self.assertEqual(normalize_harness_id("hotfix-neo-01a"), "neo-01a")
+        self.assertEqual(generation_folder_id("neo-01a"), "hotfix-neo-01a")
+        self.assertEqual(generation_folder_id("hfx-v7b"), "hotfix-v7b")
+        self.assertFalse(is_generation_id("hotfix-0.6.1-exp"))
+
 
 class PinTests(unittest.TestCase):
     """One writer stores the canonical id, and an empty settings file means the default."""
@@ -146,6 +191,14 @@ class PinTests(unittest.TestCase):
             self.assertEqual(json.load(handle)["default_harness"], "hfx-v7b")
         pinned = [row["id"] for row in list_generations(home_dir=self.home) if row["pinned"]]
         self.assertEqual(pinned, ["hfx-v7b"])
+
+    def test_a_neo_pin_round_trips_as_the_generation_id(self):
+        written = save_harness_pin("NEO-01A", home_dir=self.home)
+
+        self.assertEqual(written, "neo-01a")
+        self.assertEqual(current_pin(home_dir=self.home), "neo-01a")
+        pinned = [row["id"] for row in list_generations(home_dir=self.home) if row["pinned"]]
+        self.assertEqual(pinned, ["neo-01a"])
 
     def test_listing_leads_with_the_default_and_covers_the_registry(self):
         rows = list_generations(home_dir=self.home)
@@ -370,6 +423,17 @@ class ResolveLaunchBuildTests(unittest.TestCase):
 
         self.assertIsNone(choice["build"])
         self.assertIn("installed hotfix", choice["error"])
+
+    def test_a_verified_neo_folder_is_the_launch_target(self):
+        _plant_verified_folder(self.home, "hotfix-neo-01a", "NEO-01A", "neo-01a")
+        self._pin("neo-01a")
+
+        by_flag = resolve_launch_build("neo-01a", home_dir=self.home, running_root=self.builtin_root)
+        by_pin = resolve_launch_build("", home_dir=self.home, running_root=self.builtin_root)
+
+        self.assertEqual(by_flag["id"], "neo-01a")
+        self.assertEqual(by_flag["build"]["id"], "hotfix-neo-01a")
+        self.assertEqual(by_pin["build"]["id"], "hotfix-neo-01a")
 
 
 if __name__ == "__main__":

@@ -85,9 +85,42 @@ def generation_entry(generation_id):
     return None
 
 
+def is_generation_id(name):
+    """Return True when ``name`` names a harness generation rather than a local or legacy build.
+
+    An ``hfx-`` id is a generation even before it is registered, so a developer can
+    forge and pin a new 7-series or 8-series tree. Any other spelling is a generation
+    only when the registry lists that exact id, which is how ``neo-01a`` is recognized
+    without treating every unknown word as one.
+
+    Example::
+
+        >>> is_generation_id("HFX-V7B")
+        True
+        >>> is_generation_id("neo-01a")
+        True
+        >>> is_generation_id("hotfix-0.6.1-exp")
+        False
+    """
+    text = str(name or "").strip().lower()
+    if not text:
+        return False
+    if text.startswith("hfx-"):
+        return True
+    return generation_entry(text) is not None
+
+
 def generation_folder_id(generation_id):
-    """Return the forge folder id for a generation: ``hfx-v7b`` lives in ``hotfix-v7b``."""
-    return "hotfix-" + str(generation_id)[len("hfx-"):]
+    """Return the forge folder id for a generation: ``hfx-v7b`` lives in ``hotfix-v7b``.
+
+    ``hfx-`` is stripped when present so the folder slug stays the version half.
+    An id that never carried that prefix keeps the whole id, so ``neo-01a`` lives
+    in ``hotfix-neo-01a``, matching ``forge_from_generation_folder``.
+    """
+    text = str(generation_id or "")
+    if text.startswith("hfx-"):
+        return "hotfix-" + text[len("hfx-"):]
+    return "hotfix-" + text
 
 
 def normalize_generation_id(name):
@@ -101,18 +134,29 @@ def normalize_generation_id(name):
         'hfx-v7c'
         >>> normalize_generation_id("hotfix-v7b")   # the folder id of a registered generation
         'hfx-v7b'
+        >>> normalize_generation_id("NEO-01A")
+        'neo-01a'
+        >>> normalize_generation_id("hotfix-neo-01a")
+        'neo-01a'
         >>> normalize_generation_id("hotfix-0.6.1-exp")
         ''
     """
     text = str(name or "").strip().lower()
     if text in _DEFAULT_ALIASES:
         return default_generation_id()
-    if text.startswith("hfx-"):
+    if is_generation_id(text):
         return text
     if text.startswith("hotfix-"):
-        candidate = "hfx-" + text[len("hotfix-"):]
-        if generation_entry(candidate) is not None:
-            return candidate
+        suffix = text[len("hotfix-"):]
+        # Older 0.14.x pins stored the folder id ``hotfix-v7b``. The same
+        # spelling for a non-``hfx-`` generation is ``hotfix-neo-01a``. Only a
+        # registered id is accepted here, so an unreleased folder such as
+        # ``hotfix-v7z`` stays a local build rather than becoming ``hfx-v7z``.
+        hfx_candidate = "hfx-" + suffix
+        if generation_entry(hfx_candidate) is not None:
+            return hfx_candidate
+        if generation_entry(suffix) is not None:
+            return suffix
     return ""
 
 
@@ -380,7 +424,7 @@ def resolve_launch_build(requested="", home_dir=None, running_root=None):
     if wanted == HARNESS_ID:
         return {"build": None, "id": wanted, "error": ""}
 
-    if wanted.startswith("hfx-"):
+    if is_generation_id(wanted):
         folder = ensure_generation_folder(wanted, home_dir=home_dir)
         if not folder.get("ok"):
             return {"build": None, "id": wanted, "error": folder.get("error") or ""}

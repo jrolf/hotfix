@@ -940,6 +940,7 @@ class SessionEngine:
             default_generation_id,
             ensure_generation_folder,
             home_launcher,
+            is_generation_id,
             list_generations,
             save_harness_pin,
         )
@@ -948,7 +949,7 @@ class SessionEngine:
         wanted = normalize_harness_id(name)
         home_dir = getattr(self.session, "home_dir", None)
         target = None
-        if wanted.startswith("hfx-"):
+        if is_generation_id(wanted):
             known = [row["id"] for row in list_generations(home_dir=home_dir)]
             if wanted not in known:
                 raise ValueError("Unknown harness generation %r. Available: %s." % (name, ", ".join(known)))

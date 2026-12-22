@@ -72,6 +72,12 @@
       "label": "HFX-V8D",
       "status": "experimental",
       "summary": "V8D universal warm direct spine with friction-triggered escalation, built beside frozen hfx-v8b"
+    },
+    {
+      "id": "neo-01a",
+      "label": "NEO-01A",
+      "status": "certified",
+      "summary": "NEO-01A, the first NEO family member. Certified on SAGE-50-V1 Qwen 4 at hash 23910959."
     }
   ]
 }
