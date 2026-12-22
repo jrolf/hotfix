@@ -45,10 +45,10 @@ class CatalogSchemaTests(unittest.TestCase):
         self.assertEqual(groq_ids, ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"])
         by_id = {m["id"]: m for m in cerebras["models"]}
         self.assertEqual(by_id["gpt-oss-120b"]["thinkingLevels"], ["low", "medium", "high"])
-        self.assertEqual(by_id["qwen-3.8-27b"]["thinkingLevels"], ["off", "low", "medium", "high"])
+        self.assertEqual(by_id["qwen-3.8-27b"]["thinkingLevels"], ["none", "low", "medium", "high"])
         self.assertEqual(
             by_id["inkling-2-small"]["thinkingLevels"],
-            ["off", "minimal", "low", "medium", "high", "xhigh"],
+            ["none", "minimal", "low", "medium", "high", "xhigh"],
         )
         groq_by_id = {m["id"]: m for m in groq["models"]}
         self.assertEqual(groq_by_id["openai/gpt-oss-120b"]["cost"]["input"], 0.33)

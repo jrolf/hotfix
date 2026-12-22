@@ -127,7 +127,7 @@ from hotfix_coder.themes import DEFAULT_THEME, THEMES, build_palette, normalize_
 from hotfix_harness.conversation.modes import public_mode_catalog
 
 MODE_ORDER = tuple(m["id"] for m in public_mode_catalog())
-THINKING_CYCLE = ("off", "low", "medium", "high")
+THINKING_CYCLE = ("none", "low", "medium", "high")
 # The reading column's maximum width, restored to the original 108-column measure.
 COLUMN_WIDTH = 108
 SPINNER_FRAMES = "\u280b\u2819\u2839\u2838\u283c\u2834\u2826\u2827\u2807\u280f"
@@ -2363,7 +2363,7 @@ class InterfaceApp(App):
                 yield Button("Send", id="send-btn", variant="primary")
             with Horizontal(id="status-bar"):
                 yield Button("agent", id="mode-chip")
-                yield Button("off", id="think-chip")
+                yield Button("none", id="think-chip")
                 yield Button("Shortcuts", id="shortcuts-btn")
                 yield Static("", id="status")
                 yield AttributionLink(id="attribution")
@@ -3464,11 +3464,11 @@ class InterfaceApp(App):
         think_button = self.query("#think-chip")
         if think_button:
             widget = think_button.first()
-            level = str(thinking or "off")
+            level = str(thinking or "none")
             label = "think: %s" % level
             if str(widget.label) != label:
                 widget.label = label
-            if level == "off":
+            if level == "none":
                 widget.remove_class("on")
             else:
                 widget.add_class("on")
@@ -3479,7 +3479,7 @@ class InterfaceApp(App):
             return
         config = self.engine.session.config
         mode = self.engine.session.mode
-        self._set_chips(mode, config.get("default_thinking_level") or "off")
+        self._set_chips(mode, config.get("default_thinking_level") or "none")
         line = Text(no_wrap=True, overflow="ellipsis")
         if self._turn["running"]:
             frame = SPINNER_FRAMES[int(time.monotonic() * 10) % len(SPINNER_FRAMES)]
@@ -4081,7 +4081,7 @@ class InterfaceApp(App):
             "provider": config.get("default_provider") or "",
             "model_id": config.get("default_model") or "",
             "endpoint": config.get("default_base_url") or "",
-            "thinking": str(config.get("default_thinking_level") or "off"),
+            "thinking": str(config.get("default_thinking_level") or "none"),
             "ready": bool(readiness.get("ready", True)),
             "status": str(readiness.get("headline") or ("ready" if readiness.get("ready", True) else "needs setup")),
         }
@@ -4338,8 +4338,8 @@ class InterfaceApp(App):
         self._paste_into_composer(self._read_clipboard())
 
     def action_cycle_thinking(self):
-        """Cycle default thinking effort through off -> low -> medium -> high."""
-        current = str(self.engine.session.config.get("default_thinking_level") or "off").lower()
+        """Cycle default thinking effort through none -> low -> medium -> high."""
+        current = str(self.engine.session.config.get("default_thinking_level") or "none").lower()
         index = THINKING_CYCLE.index(current) if current in THINKING_CYCLE else -1
         nxt = THINKING_CYCLE[(index + 1) % len(THINKING_CYCLE)]
         level = self.engine.set_thinking_level(nxt)

@@ -34,7 +34,7 @@ def _interactive(**extra):
 class ResolveThinkingTests(unittest.TestCase):
     """The Pseudo ladder, remembered choice, and the none case."""
 
-    def test_ladder_prefers_medium_then_high_then_low_then_off(self):
+    def test_ladder_prefers_medium_then_high_then_low_then_none(self):
         self.assertEqual(
             resolve_thinking({"thinking_levels": ["low", "medium", "high"]}, None)["level"],
             "medium",
@@ -48,12 +48,12 @@ class ResolveThinkingTests(unittest.TestCase):
             "low",
         )
         self.assertEqual(
-            resolve_thinking({"thinking_levels": ["off"]}, None)["level"],
-            "off",
+            resolve_thinking({"thinking_levels": ["none"]}, None)["level"],
+            "none",
         )
 
     def test_remembered_xhigh_wins_and_ladder_never_picks_it(self):
-        levels = ["off", "low", "medium", "high", "xhigh"]
+        levels = ["none", "low", "medium", "high", "xhigh"]
         self.assertEqual(resolve_thinking({"thinking_levels": levels}, None)["level"], "medium")
         remembered = resolve_thinking({"thinking_levels": levels}, "xhigh")
         self.assertEqual(remembered["level"], "xhigh")
@@ -91,7 +91,7 @@ class InteractiveCallParamTests(unittest.TestCase):
             DEFAULT_CONFIG,
             provider="openrouter",
             model="z-ai/glm-5.3",
-            thinking="off",
+            thinking="none",
         )
         off_params = default_call_params(off_spec)
         self.assertNotIn("reasoning", off_params)
@@ -107,7 +107,7 @@ class InteractiveCallParamTests(unittest.TestCase):
         config = _interactive(
             default_provider="cerebras",
             default_model="qwen-3.8-27b",
-            model_thinking={"cerebras/qwen-3.8-27b": "off"},
+            model_thinking={"cerebras/qwen-3.8-27b": "none"},
         )
         spec = resolve_model_spec(config)
         params = default_call_params(spec)
@@ -130,17 +130,17 @@ class InteractiveCallParamTests(unittest.TestCase):
         config = _interactive(
             default_provider="cerebras",
             default_model="gpt-oss-120b",
-            model_thinking={"cerebras/gpt-oss-120b": "off"},
+            model_thinking={"cerebras/gpt-oss-120b": "none"},
         )
         spec = resolve_model_spec(config)
         self.assertEqual(spec["thinking_effective"], "medium")
-        self.assertNotIn("off", spec["thinking_levels"])
+        self.assertNotIn("none", spec["thinking_levels"])
 
     def test_openrouter_off_sends_reasoning_enabled_false(self):
         config = _interactive(
             default_provider="openrouter",
             default_model="deepseek/deepseek-v4.1-flash-1017",
-            model_thinking={"openrouter/deepseek/deepseek-v4.1-flash-1017": "off"},
+            model_thinking={"openrouter/deepseek/deepseek-v4.1-flash-1017": "none"},
         )
         spec = resolve_model_spec(config)
         # DeepSeek catalog levels are low/medium/high, so Off is not supported
@@ -150,8 +150,8 @@ class InteractiveCallParamTests(unittest.TestCase):
             "provider": "openrouter",
             "base_url": "https://openrouter.ai/api/v1",
             "reasoning": True,
-            "thinking": "off",
-            "thinking_effective": "off",
+            "thinking": "none",
+            "thinking_effective": "none",
             "interactive_thinking": True,
             "max_tokens": 128,
             "compat": {},
@@ -162,8 +162,8 @@ class InteractiveCallParamTests(unittest.TestCase):
     def test_qwen_template_off_and_on(self):
         off_spec = {
             "reasoning": True,
-            "thinking": "off",
-            "thinking_effective": "off",
+            "thinking": "none",
+            "thinking_effective": "none",
             "interactive_thinking": True,
             "max_tokens": 64,
             "compat": {"thinkingFormat": "qwen-chat-template"},
@@ -228,8 +228,8 @@ class InteractiveCallParamTests(unittest.TestCase):
             "provider": "openrouter",
             "base_url": "https://openrouter.ai/api/v1",
             "reasoning": True,
-            "thinking": "off",
-            "thinking_effective": "off",
+            "thinking": "none",
+            "thinking_effective": "none",
             "interactive_thinking": True,
             "max_tokens": 32000,
             "compat": {},
@@ -314,7 +314,7 @@ class _ThinkHandler(BaseHTTPRequestHandler):
         reasoning = payload.get("reasoning") if isinstance(payload.get("reasoning"), dict) else {}
         level = effort or str(reasoning.get("effort") or "")
         if reasoning.get("enabled") is False or effort in ("none", "off"):
-            level = "off"
+            level = "none"
         if level in self.reject_levels:
             body = json.dumps({"error": {"message": "level not supported"}}).encode("utf-8")
             self.send_response(400)
@@ -323,7 +323,7 @@ class _ThinkHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if level == "off":
+        if level == "none":
             body = b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n'
         else:
             body = b'data: {"choices":[{"delta":{"reasoning":"hmm","content":"ok"}}]}\n\ndata: [DONE]\n\n'
@@ -362,7 +362,7 @@ class DetectThinkingLevelsTests(unittest.TestCase):
             base_url=self._base_url,
             home_dir=self._home.name,
         )
-        self.assertEqual(levels, ["off", "low", "medium", "high"])
+        self.assertEqual(levels, ["none", "low", "medium", "high"])
 
     def test_register_unknown_id_writes_detected_levels(self):
         register_detected_models(
@@ -376,7 +376,7 @@ class DetectThinkingLevelsTests(unittest.TestCase):
             doc = json.load(handle)
         saved = doc["providers"]["cerebras"]["models"][0]
         self.assertEqual(saved["id"], "unknown-thinker")
-        self.assertEqual(saved["thinkingLevels"], ["off", "low", "medium", "high"])
+        self.assertEqual(saved["thinkingLevels"], ["none", "low", "medium", "high"])
 
 
 if __name__ == "__main__":

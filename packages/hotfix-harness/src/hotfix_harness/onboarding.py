@@ -1820,7 +1820,7 @@ def _http_post_stream(url, headers, body, timeout):
         return 0, str(reason)
 
 
-DETECT_CANDIDATE_LEVELS = ("off", "low", "medium", "high", "xhigh")
+DETECT_CANDIDATE_LEVELS = ("none", "low", "medium", "high", "xhigh")
 
 
 def _http_post_read(url, headers, body, timeout):
@@ -1889,7 +1889,7 @@ def _detect_request(api, compat, model_id, level, url, key):
             "stream": True,
             "messages": [{"role": "user", "content": "ping"}],
         }
-        if level == "off":
+        if level == "none":
             return endpoint, headers, body
         body["thinking"] = {"type": "enabled", "budget_tokens": 1024}
         return endpoint, headers, body
@@ -1897,7 +1897,7 @@ def _detect_request(api, compat, model_id, level, url, key):
         endpoint = url.rstrip("/") + "/models/%s:streamGenerateContent" % model_id
         headers = {"x-goog-api-key": key}
         generation = {"maxOutputTokens": 8}
-        if level == "off":
+        if level == "none":
             if str(model_id).startswith("gemini-2"):
                 generation["thinkingConfig"] = {"thinkingBudget": 0, "includeThoughts": False}
         else:
@@ -1917,13 +1917,13 @@ def _detect_request(api, compat, model_id, level, url, key):
     }
     thinking_format = str((compat or {}).get("thinkingFormat") or "")
     if thinking_format == "reasoning-effort":
-        body["reasoning_effort"] = "none" if level == "off" else level
+        body["reasoning_effort"] = "none" if level == "none" else level
         reasoning_format = (compat or {}).get("reasoningFormat")
         if reasoning_format:
             body["reasoning_format"] = reasoning_format
     elif thinking_format == "qwen-chat-template":
-        body["chat_template_kwargs"] = {"enable_thinking": level != "off"}
-    elif level == "off":
+        body["chat_template_kwargs"] = {"enable_thinking": level != "none"}
+    elif level == "none":
         body["reasoning"] = {"enabled": False}
     else:
         body["reasoning"] = {"effort": level}
@@ -1933,8 +1933,8 @@ def _detect_request(api, compat, model_id, level, url, key):
 def detect_thinking_levels(provider_id, model_id, api_key="", base_url="", timeout=8.0, home_dir=None):
     """Probe which thinking levels ``model_id`` accepts.
 
-    One small call is made per candidate (``off``, ``low``, ``medium``, ``high``,
-    ``xhigh``). A level is recorded when the provider returns HTTP 200. ``off``
+    One small call is made per candidate (``none``, ``low``, ``medium``, ``high``,
+    ``xhigh``). A level is recorded when the provider returns HTTP 200. ``none``
     is recorded only when that call also came back with no reasoning tokens and
     no thought text.
 
@@ -1966,7 +1966,7 @@ def detect_thinking_levels(provider_id, model_id, api_key="", base_url="", timeo
         reached = True
         if not (200 <= status < 300):
             continue
-        if level == "off" and _response_shows_thinking(text):
+        if level == "none" and _response_shows_thinking(text):
             continue
         accepted.append(level)
     if not reached:

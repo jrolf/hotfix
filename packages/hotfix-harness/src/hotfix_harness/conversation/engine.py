@@ -62,6 +62,7 @@ from hotfix_harness.config import (
     is_local_provider,
     list_tfc_harnesses,
     normalize_harness_id,
+    normalize_thinking_level,
     save_user_settings,
 )
 from hotfix_harness.conversation import store
@@ -788,7 +789,7 @@ class SessionEngine:
         """
         config = self.session.config
         if str(getattr(self.session, "profile", "") or config.get("profile") or "") != "interactive":
-            level = str(config.get("default_thinking_level") or "off")
+            level = str(config.get("default_thinking_level") or "none")
             return {
                 "thinking_effective": level,
                 "thinking_levels": list(THINKING_LEVELS),
@@ -1109,11 +1110,12 @@ class SessionEngine:
     def set_thinking_level(self, level, persist=None):
         """Switch the default thinking effort level, persist when enabled, and emit ``thinking_level_changed``.
 
-        Valid levels are ``THINKING_LEVELS`` (``off``, ``minimal``, ``low``, ``medium``,
-        ``high``, ``xhigh``, ``max``). Sets ``thinking_explicit`` so an explicit ``off``
+        Valid levels are ``THINKING_LEVELS`` (``none``, ``minimal``, ``low``, ``medium``,
+        ``high``, ``xhigh``, ``max``). The legacy spelling ``off`` is accepted and
+        rewritten to ``none``. Sets ``thinking_explicit`` so an explicit ``none``
         overrides per-role defaults instead of falling back to ``role_reasoning_effort``.
         """
-        lvl = str(level or "").strip().lower()
+        lvl = normalize_thinking_level(level)
         interactive = str(getattr(self.session, "profile", "") or self.session.config.get("profile") or "") == "interactive"
         if interactive:
             view = self.thinking_view()

@@ -30,7 +30,7 @@
             "repetition_penalty": 1.05
           },
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -50,7 +50,7 @@
           "name": "GLM-5.3 (Z.AI FP8)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -83,7 +83,7 @@
           "name": "Qwen 3.8 Flash (Alibaba US-East-1)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -116,7 +116,7 @@
           "name": "DeepSeek V4.1 Flash 1017 (DeepInfra FP8)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -149,7 +149,7 @@
           "name": "MiniMax M3.1 Flash (Parasail FP8)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -182,7 +182,7 @@
           "name": "MiMo V2.6 Pro (Xiaomi FP8)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -215,7 +215,7 @@
           "name": "Nemotron 3 Ultra 550B (DeepInfra FP4)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -248,7 +248,7 @@
           "name": "Amazon Ergo 1.0 (Amazon Bedrock Global)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -281,7 +281,7 @@
           "name": "GPT-6.1 Terra (OpenAI)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -314,7 +314,7 @@
           "name": "Claude Sonnet 5.5 (Anthropic)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -347,7 +347,7 @@
           "name": "Gemini 4 Neon (Google Vertex Global)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -380,7 +380,7 @@
           "name": "Inkling 2 Mini (Prime Intellect FP4)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -413,7 +413,7 @@
           "name": "Gemma 4 31B Instruct (CoreWeave FP4)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -446,7 +446,7 @@
           "name": "Qwen 3.8 27B (Modal)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -479,7 +479,7 @@
           "name": "Qwen4 35B A3B (Prime Intellect FP8)",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": "none"
+            "none": "none"
           },
           "input": [
             "text"
@@ -502,7 +502,7 @@
           "contextWindow": 1048576,
           "maxTokens": 65536,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -533,7 +533,7 @@
           "contextWindow": 1000000,
           "maxTokens": 128000,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -555,7 +555,7 @@
           "contextWindow": 1000000,
           "maxTokens": 128000,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -577,7 +577,7 @@
           "contextWindow": 1000000,
           "maxTokens": 128000,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -599,7 +599,7 @@
           "contextWindow": 1000000,
           "maxTokens": 128000,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -630,7 +630,7 @@
           "contextWindow": 1048576,
           "maxTokens": 65536,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -652,7 +652,7 @@
           "contextWindow": 1048576,
           "maxTokens": 65536,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -674,7 +674,7 @@
           "contextWindow": 1048576,
           "maxTokens": 32768,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -696,7 +696,7 @@
           "contextWindow": 1048576,
           "maxTokens": 65536,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -727,7 +727,7 @@
           "contextWindow": 1050000,
           "maxTokens": 128000,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -749,7 +749,7 @@
           "contextWindow": 1050000,
           "maxTokens": 128000,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -771,7 +771,7 @@
           "contextWindow": 1050000,
           "maxTokens": 128000,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -806,7 +806,7 @@
             "high"
           ],
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -825,13 +825,13 @@
           "name": "Qwen 3.8 27B",
           "reasoning": true,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
           ],
           "thinkingLevelMap": {
-            "off": "none"
+            "none": "none"
           },
           "input": [
             "text"
@@ -850,7 +850,7 @@
           "name": "Inkling 2 Small",
           "reasoning": true,
           "thinkingLevels": [
-            "off",
+            "none",
             "minimal",
             "low",
             "medium",
@@ -858,7 +858,7 @@
             "xhigh"
           ],
           "thinkingLevelMap": {
-            "off": "none"
+            "none": "none"
           },
           "input": [
             "text"
@@ -900,7 +900,7 @@
             "high"
           ],
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -924,7 +924,7 @@
             "high"
           ],
           "thinkingLevelMap": {
-            "off": null
+            "none": null
           },
           "input": [
             "text"
@@ -943,13 +943,13 @@
           "name": "Qwen 3.8 27B",
           "reasoning": true,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
           ],
           "thinkingLevelMap": {
-            "off": "none"
+            "none": "none"
           },
           "input": [
             "text"
@@ -981,7 +981,7 @@
           "contextWindow": 1048576,
           "maxTokens": 65536,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -997,7 +997,7 @@
           "contextWindow": 1048576,
           "maxTokens": 65536,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -1027,7 +1027,7 @@
           "contextWindow": 32768,
           "maxTokens": 8192,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -1057,7 +1057,7 @@
           "contextWindow": 32768,
           "maxTokens": 8192,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"
@@ -1087,7 +1087,7 @@
           "contextWindow": 32768,
           "maxTokens": 4096,
           "thinkingLevels": [
-            "off",
+            "none",
             "low",
             "medium",
             "high"

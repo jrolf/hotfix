@@ -97,7 +97,7 @@ class FakeEngine:
         """Same shape as ``SessionEngine.current_model()``; local when the provider is."""
         is_local = self.session.provider in ("ai-server-01", "mlx", "ollama", "vllm", "local-8000")
         thinking = str(self.session.config.get("thinking_effective") or self.session.config.get("default_thinking_level") or "medium")
-        levels = list(self.session.config.get("thinking_levels") or ["off", "low", "medium", "high"])
+        levels = list(self.session.config.get("thinking_levels") or ["none", "low", "medium", "high"])
         return {
             "provider": self.session.provider,
             "model": self.session.model,

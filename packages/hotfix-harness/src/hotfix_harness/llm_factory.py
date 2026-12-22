@@ -24,6 +24,7 @@ from hotfix_harness.config import (
     assert_policy_safe_provider,
     hotfix_home,
     is_local_provider,
+    normalize_thinking_level,
     packaged_data_dir,
     project_hotfix_dir,
     project_legacy_tfc_dir,
@@ -31,7 +32,7 @@ from hotfix_harness.config import (
 )
 
 
-THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+THINKING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
 # Shown when certification found no thinking level that this model accepts.
 # ``NA`` is not a level and is never sent to a provider. ``none`` is a real
@@ -1035,8 +1036,8 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
 
       1. Explicit ``thinking`` caller override (such as CLI ``--thinking high``)
       2. Role-specific ``role_models[role]['thinking']``
-      3. User-chosen ``default_thinking_level`` (including explicit ``'off'`` when
-         ``config['thinking_explicit']`` is True, or any non-``'off'`` level)
+      3. User-chosen ``default_thinking_level`` (including explicit ``'none'`` when
+         ``config['thinking_explicit']`` is True, or any non-``'none'`` level)
       4. Role-scoped ``role_reasoning_effort[role]`` (defaults to ``'low'`` in V2a so
          reasoning models never fall back to unbounded default CoT)
 
@@ -1068,13 +1069,17 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
     # Eval keeps the V2a precedence below. Interactive overwrites ``chosen_thinking``
     # after the catalog row is known, because the ladder needs that model's levels.
     interactive = str(config.get("profile") or "eval") == "interactive"
-    cfg_default_thinking = config.get("default_thinking_level") or "off"
+    cfg_default_thinking = normalize_thinking_level(config.get("default_thinking_level")) or "none"
     explicit_thinking = thinking or role_override.get("thinking")
-    if not explicit_thinking and (cfg_default_thinking != "off" or config.get("thinking_explicit")):
+    if explicit_thinking:
+        explicit_thinking = normalize_thinking_level(explicit_thinking) or explicit_thinking
+    if not explicit_thinking and (cfg_default_thinking != "none" or config.get("thinking_explicit")):
         explicit_thinking = cfg_default_thinking
 
     role_efforts = config.get("role_reasoning_effort") or {}
     role_effort = role_efforts.get(role) if role else None
+    if role_effort:
+        role_effort = normalize_thinking_level(role_effort) or role_effort
     chosen_thinking = explicit_thinking or role_effort or cfg_default_thinking
 
     catalog = load_models_catalog(home_dir=home_dir, cwd=cwd)
@@ -1112,7 +1117,11 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
     if isinstance(model_entry.get("compat"), dict):
         merged_compat.update(model_entry["compat"])
 
-    thinking_levels = list(model_entry.get("thinkingLevels") or [])
+    thinking_levels = []
+    for item in model_entry.get("thinkingLevels") or []:
+        level = normalize_thinking_level(item)
+        if level:
+            thinking_levels.append(level)
     thinking_effective = chosen_thinking
     thinking_reason = ""
     if interactive:
@@ -1124,12 +1133,12 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
         # this call, so a one-shot CLI flag still works. The retired global
         # ``default_thinking_level`` is not consulted.
         if thinking:
-            remembered = thinking
+            remembered = normalize_thinking_level(thinking) or thinking
         resolved = resolve_thinking({"thinking_levels": thinking_levels}, remembered)
         thinking_effective = resolved["level"]
         thinking_reason = resolved["reason"]
         if thinking_effective == THINKING_NA:
-            chosen_thinking = "off"
+            chosen_thinking = "none"
         else:
             chosen_thinking = thinking_effective
         explicit_thinking = chosen_thinking
@@ -1143,7 +1152,7 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
         "api_key": api_key,
         "compat": merged_compat,
         "reasoning": bool(model_entry.get("reasoning", False)),
-        "thinking_level_map": dict(model_entry.get("thinkingLevelMap") or {}),
+        "thinking_level_map": _normalized_thinking_map(model_entry.get("thinkingLevelMap")),
         "thinking": chosen_thinking,
         "explicit_thinking": explicit_thinking,
         "sampling_params": dict(model_entry.get("samplingParams") or {}),
@@ -1157,6 +1166,20 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
         spec["thinking_effective"] = thinking_effective
         spec["thinking_reason"] = thinking_reason
     return spec
+
+
+def _normalized_thinking_map(raw):
+    """Return a thinkingLevelMap whose keys use the current level spellings.
+
+    User catalog files may still key the map with the retired spelling ``off``.
+    Those keys are rewritten to ``none`` so eval lookups keep working.
+    """
+    mapped = {}
+    if not isinstance(raw, dict):
+        return mapped
+    for key, value in raw.items():
+        mapped[normalize_thinking_level(key) or str(key)] = value
+    return mapped
 
 
 def resolve_thinking(spec, remembered):
@@ -1182,7 +1205,13 @@ def resolve_thinking(spec, remembered):
     if not levels:
         return {"level": THINKING_NA, "reason": "no thinking level is certified for this model"}
 
-    remembered_level = str(remembered or "").strip().lower()
+    remembered_level = normalize_thinking_level(remembered)
+    normalized_levels = []
+    for item in levels:
+        level = normalize_thinking_level(item)
+        if level:
+            normalized_levels.append(level)
+    levels = normalized_levels
     if remembered_level and remembered_level in levels:
         return {"level": remembered_level, "reason": "remembered"}
 
@@ -1190,8 +1219,8 @@ def resolve_thinking(spec, remembered):
         if level in levels:
             return {"level": level, "reason": "ladder"}
 
-    if "off" in levels:
-        return {"level": "off", "reason": "ladder"}
+    if "none" in levels:
+        return {"level": "none", "reason": "ladder"}
 
     lowest = levels[0]
     for candidate in THINKING_LEVELS:
@@ -1249,7 +1278,7 @@ def default_call_params(spec):
     if _is_openrouter_route(spec) and isinstance(routing, dict) and routing:
         params["provider"] = dict(routing)
 
-    thinking = spec.get("thinking") or "off"
+    thinking = normalize_thinking_level(spec.get("thinking")) or "none"
     level_map = spec.get("thinking_level_map") or {}
     mapped_thinking = level_map.get(thinking, thinking)
     interactive = bool(spec.get("interactive_thinking"))
@@ -1259,7 +1288,7 @@ def default_call_params(spec):
         # No level is certified. Send no thinking field at all.
         return params
 
-    if interactive and thinking in ("off", THINKING_NA):
+    if interactive and thinking in ("none", THINKING_NA):
         # Off used to send nothing, so the provider fell back to its own default.
         # Interactive Off is an explicit disable in each dialect.
         _apply_explicit_thinking_off(params, spec)
@@ -1269,20 +1298,20 @@ def default_call_params(spec):
         if compat.get("thinkingFormat") == "reasoning-effort":
             # Cerebras and Groq take a flat ``reasoning_effort`` string, and
             # ``reasoning_format: parsed`` so thoughts arrive beside the answer.
-            if mapped_thinking and mapped_thinking != "off":
+            if mapped_thinking and mapped_thinking != "none":
                 params["reasoning_effort"] = mapped_thinking
             reasoning_format = compat.get("reasoningFormat")
             if reasoning_format:
                 params["reasoning_format"] = reasoning_format
         elif _takes_effort_param(spec):
-            if mapped_thinking and mapped_thinking != "off":
+            if mapped_thinking and mapped_thinking != "none":
                 params["reasoning"] = {"effort": mapped_thinking}
         elif compat.get("thinkingFormat") == "qwen-chat-template":
             # Binary Qwen template flag activates only when user explicitly requested thinking.
             explicit_t = spec.get("explicit_thinking")
             mapped_explicit = level_map.get(explicit_t, explicit_t) if explicit_t else None
             params["chat_template_kwargs"] = {
-                "enable_thinking": bool(mapped_explicit and mapped_explicit != "off")
+                "enable_thinking": bool(mapped_explicit and mapped_explicit != "none")
             }
     return params
 
@@ -1335,7 +1364,7 @@ def reduced_thinking_params(spec, config, task_text=""):
     preserve_math = bool(cfg.get("preserve_math_reasoning", True)) and is_math_or_algo_task(task_text)
     if spec.get("interactive_thinking"):
         # A retry may lower thinking. It must never raise it, and Off stays Off.
-        current = str(spec.get("thinking_effective") or spec.get("thinking") or "off")
+        current = normalize_thinking_level(spec.get("thinking_effective") or spec.get("thinking")) or "none"
         current_rank = THINKING_RANK.get(current, 0)
         if current_rank <= 0:
             _apply_explicit_thinking_off(overrides, spec)

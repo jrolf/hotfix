@@ -114,7 +114,7 @@ STREAM_CHARS_PER_TICK = 10
 STREAM_TICK_SECONDS = 0.05
 
 THINK_LEVELS = [
-    {"id": "off", "label": mark("Off"), "hint": mark("Fastest response with minimal reasoning tokens.")},
+    {"id": "none", "label": mark("None"), "hint": mark("Fastest response with minimal reasoning tokens.")},
     {"id": "low", "label": mark("Low"), "hint": mark("Light reasoning for straightforward edits.")},
     {"id": "medium", "label": mark("Medium"), "hint": mark("Balanced depth for everyday engineering tasks.")},
     {"id": "high", "label": mark("High"), "hint": mark("Deep reasoning for complex debugging and refactors.")},
@@ -422,7 +422,7 @@ def think_chip_label(state):
     if level == "NA":
         return t("Think: NA")
     levels = list(state.get("thinking_levels") or [])
-    if levels and "off" not in levels:
+    if levels and "none" not in levels:
         return t("Think: %(level)s (cannot be off)", level=level)
     return t("Think: %(level)s", level=level)
 
