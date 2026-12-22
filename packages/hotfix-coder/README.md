@@ -21,6 +21,8 @@ On a fresh installation without API keys or a running local endpoint, `hotfix-co
 
 Only a connection that checks out is saved: the model to `~/.hotfix/models.json` and the key to `~/.hotfix/secrets.json` (`0600`). Added mid-session, Hotfix asks "Switch to it now" or "Keep current", then reopens the model picker on the new row. The picker lists models for providers that are set up, and the model on the chip is the model the next turn calls. See [Models, Providers, and Local Servers](../../docs/LOCAL_MODELS_AND_QWEN.md) for routes, the picker, and how typed model ids resolve.
 
+When a cloud key or a live local server is already on the machine, first-run Neo V7, `hotfix setup`, `hotfix doctor`, and the `hotfix -p` hint offer that connection first. The person confirms it with one click or one lettered choice. The key stays where it was found. On the OpenRouter key step, browser sign-in is a second way to connect, after pasting a key.
+
 Modules: `cli`, `onboarding`, `interface`, `panels`, `workbench`, `repl`, `rich_repl`, `state`, `surface`, `themes` (Textual CSS variables `$hotfix-*` and legacy `$tfc-*`), `playtest`.
 
 ## The full-screen interface
