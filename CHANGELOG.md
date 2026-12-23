@@ -8,6 +8,7 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 - **Switch harness generation mid-conversation (`hotfix-coder`)**: a badge beside the Hotfix Coder name shows the running generation. Clicking it, or `/harness`, continues the conversation in another one in the same window, and the choice is remembered for new launches. The default interface now runs every registered generation under itself, in a child process when it is not the installed harness.
 - **`neo-01a` pins and switches like any other generation (`hotfix-harness`)**.
+- **V8E and V8F generations (`generations/hfx-v8e`, `generations/hfx-v8f`)**: both are frozen, registered as experimental, and pinnable. Neither is scored yet.
 
 ## [0.16.1] - 2026-12-22
 
