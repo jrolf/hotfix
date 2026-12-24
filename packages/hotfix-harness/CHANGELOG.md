@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+
+- **Built-in local provider**: now `mlx` at `http://localhost:8080/v1` with `MLX_API_KEY` and `HOTFIX_LOCAL_KEY_HELPER`. The second-machine alias is removed, no personal serving policy ships, and old saved provider ids are not migrated.
+- **Interactive scratch and file placement**: interactive sessions get `<HOTFIX_HOME>/scratch/<session_id>`, and loose files in the home folder or another unchosen place need the person's consent.
+- **Identity**: Hotfix does not raise consciousness or feelings unless asked.
+
+### Fixed
+
+- **Keys**: chat text is never saved as a key, keys are checked before saving, and a rejected search key returns `SEARCH_KEY_REJECTED`.
+- **Write permissions**: a full path inside the workspace is treated as that relative path.
+
 ### Added
 
 - **`hfx-v8e` and `hfx-v8f` in the registry**: both are experimental and run from their frozen folders.

@@ -130,6 +130,8 @@ Timeouts inside unit tests are safety nets for a stuck fake, not the mechanism t
 
 Default-gate tests never call OpenRouter, never start or probe a local model server, and never require a running model. Onboarding tests that would touch host ports use fakes. The live onboarding test stays behind `HOTFIX_LIVE_ONBOARDING`.
 
+Personal machine names never enter live files. `packages/hotfix-harness/tests/test_generation_vocabulary.py` holds the retired list and fails on any live file that uses one.
+
 ## 6. Fixtures, isolation, and shared setup
 
 Fixtures exist so tests stay small. They are not a second product.

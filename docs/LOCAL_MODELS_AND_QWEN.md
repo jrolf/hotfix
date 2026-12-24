@@ -1,6 +1,6 @@
 # Models, Providers, and Local Servers
 
-Packaged catalogs live in `hotfix_harness/data/models.json` with OpenRouter presets, four direct cloud providers, and local OpenAI-compatible backends (MLX :8080, vLLM :8000, SGLang :30000, llama.cpp :8080, Ollama :11434) using `qwen-chat-template` compat for Qwen 3.8 and Qwen 4.
+Packaged catalogs live in `hotfix_harness/data/models.json` with OpenRouter presets, four direct cloud providers, and local OpenAI-compatible backends (MLX :8080, vLLM :8000, SGLang :30000, llama.cpp :8080, Ollama :11434) using `qwen-chat-template` compat for Qwen 3.8 and Qwen 4. The MLX row has provider id `mlx` and reads `MLX_API_KEY`, or a key from the script named by `HOTFIX_LOCAL_KEY_HELPER`. MLX and llama.cpp share the default port 8080, so give one of them another port if you run both. A setting saved under an earlier built-in MLX provider id is not migrated: reconnect it with Add Model Connection, Local Server.
 
 ## Routes
 
