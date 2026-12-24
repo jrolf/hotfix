@@ -986,9 +986,11 @@ Screen.narrow.rail-slideover #neo-rail {
     text-align: left;
 }
 
+/* A clear lift on hover, so each row reads as something to click. */
 .neo-next-step:hover {
-    background: $neo-raised;
-    text-style: underline;
+    background: $neo-lift;
+    color: $neo-paper;
+    text-style: bold;
 }
 
 /* ------------------------------------------------------------------ empty state */

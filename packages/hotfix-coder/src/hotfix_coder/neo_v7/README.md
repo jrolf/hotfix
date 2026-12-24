@@ -32,6 +32,8 @@ After a meaningful milestone the agent may call `suggest_next_steps` with 2 to 5
 - Clicking a chip sends its label as the next message through the normal submit path (slash routing, readiness check, and the wait-for-idle guard all apply). A row can be used once. A step may also name a `mode`; that click switches to the mode, then sends the label.
 - The chips disappear when the next message starts, on Undo, and on a new or resumed session. Typing something else is how the person says no; nothing is remembered or repeated. This is the "silence means drop it" rule from `SOUL.md`.
 - Each chip is one full-width row under a muted `Optional Next Steps:` line. The header and every label start in the same column as the reply text. A label that does not fit ends in `...` on screen; clicking still sends the full text. With no steps, neither the header nor a row is drawn.
+- Each row is bulleted and lifts on hover. Sending any message, typed or clicked, removes the whole block.
+- A model sometimes writes the list into its reply instead of calling the tool. At `turn_end`, `split_trailing_next_steps` moves a closing `Next steps` list of 2 to 5 items out of the prose and into the same rows. A list in the middle of a reply is left alone.
 
 Planner mode has `next_steps` off, because `propose_plan` and its approval card are how a planning turn ends.
 

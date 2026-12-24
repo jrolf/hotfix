@@ -117,6 +117,7 @@ from hotfix_coder.neo_v7.transcript import (
     ThoughtBlock,
     ToolRow,
     TurnFooter,
+    split_trailing_next_steps,
     TurnPipe,
     UserMessage,
     local_hhmmss_cc,
@@ -3395,6 +3396,7 @@ class NeoV7App(App):
             self._clear_live_row()
             self._active_thought = None
             self._split_open_thoughts()
+            self._lift_written_next_steps(ev, tid)
             if self._active_prose is not None:
                 self._active_prose.finish()
                 self._active_prose = None
@@ -3557,6 +3559,23 @@ class NeoV7App(App):
         if self._active_prose is not None:
             return ""
         return text
+
+    def _lift_written_next_steps(self, ev, tid):
+        """Turn a next-steps list at the end of the reply into the clickable rows.
+
+        Runs at ``turn_end`` before the prose settles, and only when the turn finished
+        cleanly and the agent did not already offer steps through the tool.
+        """
+        if self._active_prose is None or self._pending_next_steps:
+            return
+        if not ev.get("ok", True) or ev.get("suspended"):
+            return
+        body, steps = split_trailing_next_steps(self._active_prose.plain_text())
+        if not steps:
+            return
+        self._active_prose.set_text(body)
+        self._turn_replies[tid] = split_trailing_next_steps(self._turn_replies.get(tid, ""))[0]
+        self._pending_next_steps = steps
 
     def _pick_next_step(self, step):
         """Switch mode when the chip names one, then send the chip label."""

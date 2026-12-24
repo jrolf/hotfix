@@ -150,5 +150,40 @@ class CrownTests(unittest.TestCase):
         self.assertFalse(forge.has_class("condensed"))
 
 
+class NextStepTests(unittest.TestCase):
+    def test_a_closing_list_becomes_steps(self):
+        """The heading may be marked up, and the list may be bulleted or numbered."""
+        from hotfix_coder.neo_v7.transcript import split_trailing_next_steps
+
+        for heading in ("Next steps:", "## Optional Next Steps", "**Next steps:**"):
+            reply = "All done.\n\n%s\n- Run the tests\n\n2. **Ship** it\n" % heading
+            body, steps = split_trailing_next_steps(reply)
+            self.assertEqual((body, steps), ("All done.", ["Run the tests", "Ship it"]), heading)
+
+    def test_other_lists_stay_in_the_reply(self):
+        """A list in the middle, or a single item, is part of the answer."""
+        from hotfix_coder.neo_v7.transcript import split_trailing_next_steps
+
+        for reply in (
+            "Next steps:\n- One\n- Two\n\nThat is the plan.",
+            "Done.\n\nNext steps:\n- Only one",
+            "Files changed:\n- a.py\n- b.py",
+        ):
+            self.assertEqual(split_trailing_next_steps(reply), (reply, []), reply)
+
+    def test_a_row_sends_its_full_label_once(self):
+        """A clipped row still sends the whole step, and a second click is ignored."""
+        from hotfix_coder.neo_v7.transcript import NextStepChips
+
+        picked = []
+        row = NextStepChips(["Run the whole test suite again"], picked.append)
+        click = SimpleNamespace(button=SimpleNamespace(name="next-0"), stop=lambda: None)
+
+        row.on_button_pressed(click)
+        row.on_button_pressed(click)
+
+        self.assertEqual(picked, ["Run the whole test suite again"])
+
+
 if __name__ == "__main__":
     unittest.main()
