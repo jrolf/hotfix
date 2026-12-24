@@ -393,7 +393,7 @@ class SettingsModal(CenteredModal):
             pane.mount(Button("Switch mode...", id="set-open-mode", classes="modal-row"))
         elif self._tab == "keys":
             pane.mount(Static("OPENROUTER_API_KEY   configured (demo)", classes="rail-text"))
-            pane.mount(Static("LOCAL MLX SERVER     localhost:8741 (simulated)", classes="rail-muted"))
+            pane.mount(Static("LOCAL MLX SERVER     localhost:8080 (simulated)", classes="rail-muted"))
             pane.mount(Button("Replay onboarding...", id="set-replay-onb", classes="modal-row"))
         else:
             pane.mount(Static("Workspace: " + self._state["workspace"] + " (" + self._state["branch"] + ")", classes="rail-text"))

@@ -2,7 +2,7 @@
 
 Covers:
   1. Pre-flight readiness detection for OpenRouter and local OpenAI-compatible servers.
-  2. Policy-respecting passive local server discovery (``STRICT_AI_SERVER_POLICY`` vs open-source defaults)
+  2. Policy-respecting passive local server discovery (``STRICT_LOCAL_POLICY`` vs open-source defaults)
      against a real ephemeral loopback HTTP server.
   3. Live handshake verification and custom local endpoint persistence in ``models.json``.
   4. Raw error translation (``classify_turn_failure``) across HTTP 401 (missing vs invalid key),
@@ -27,7 +27,7 @@ from unittest import mock
 
 from hotfix_coder import __version__, cli, onboarding
 from hotfix_coder.repl import make_renderer, run_repl
-from hotfix_harness.config import STRICT_AI_SERVER_POLICY, load_config
+from hotfix_harness.config import STRICT_LOCAL_POLICY, load_config
 from hotfix_harness.sovereignty.secrets import get_secret, set_secret
 
 
@@ -251,15 +251,15 @@ class OnboardingCoreTests(unittest.TestCase):
             self.assertTrue(readiness["ready"])
             self.assertTrue(readiness["is_local"])
 
-            # Under STRICT_AI_SERVER_POLICY, disallowed backends (ollama/llamacpp) and non-8741 ports are filtered out.
+            # Under STRICT_LOCAL_POLICY, disallowed backends (ollama/llamacpp) and non-8080 ports are filtered out.
             strict_opts = onboarding.list_local_provider_options(
-                config=STRICT_AI_SERVER_POLICY,
+                config=dict(STRICT_LOCAL_POLICY, allowed_local_ports=[8080]),
                 probe=False,
                 home_dir=self._home.name,
                 cwd=self._cwd.name,
             )
             strict_ids = [row["provider"] for row in strict_opts]
-            self.assertIn("ai-server-01", strict_ids)
+            self.assertIn("mlx", strict_ids)
             self.assertNotIn("ollama", strict_ids)
             self.assertNotIn("llamacpp", strict_ids)
             self.assertNotIn("mlx-ephemeral", strict_ids)
@@ -267,7 +267,7 @@ class OnboardingCoreTests(unittest.TestCase):
             # When allowed_local_ports permits our ephemeral port, live custom server sorts first
             # (and we never probe host Ollama/8080 ports during unit tests).
             open_opts = onboarding.list_local_provider_options(
-                config={"allowed_local_ports": [port, 8741]},
+                config={"allowed_local_ports": [port, 8080]},
                 probe=True,
                 home_dir=self._home.name,
                 cwd=self._cwd.name,
@@ -281,12 +281,12 @@ class OnboardingCoreTests(unittest.TestCase):
     def test_auth_gated_local_server_requests_key_and_verifies(self):
         server, base_url, _ = _start_ephemeral_server(require_bearer="local-secret-xyz")
         try:
-            rejected = onboarding.verify_provider_connection("ai-server-01", base_url=base_url, api_key="")
+            rejected = onboarding.verify_provider_connection("mlx", base_url=base_url, api_key="")
             self.assertFalse(rejected["ok"])
             self.assertTrue(rejected["auth_required"])
 
             accepted = onboarding.verify_provider_connection(
-                "ai-server-01",
+                "mlx",
                 base_url=base_url,
                 api_key="local-secret-xyz",
             )
@@ -336,12 +336,12 @@ class OnboardingCoreTests(unittest.TestCase):
 
         # Unreachable local server.
         raw_local = (
-            "(No reply: the model call to ai-server-01/default failed: "
+            "(No reply: the model call to mlx/default failed: "
             "<urlopen error [Errno 61] Connection refused>)"
         )
         local_err = onboarding.classify_turn_failure(reply=raw_local, home_dir=self._home.name, env={})
         self.assertEqual(local_err["kind"], "local_unreachable")
-        self.assertIn("localhost:8741", local_err["summary"])
+        self.assertIn("localhost:8080", local_err["summary"])
 
         # Normal assistant replies and aborted turns return None.
         self.assertIsNone(onboarding.classify_turn_failure(reply="Here is how calc.py works."))

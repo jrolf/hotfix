@@ -12,10 +12,10 @@ of truth. Configurations layer cleanly from lowest to highest precedence:
 
 MODEL-SERVING POLICY INVARIANT
 ------------------------------
-In accordance with the workspace ``AGENTS.md`` rule, local endpoints on this machine must
-point exclusively to ``AI-SERVER-01`` at ``http://localhost:8741/v1`` (MLX backend). Ollama,
-``llama.cpp``, ``llama-server``, and raw subprocess ports (such as ``8081`` or ``11434``) are
-refused everywhere, including chat, decision, and embedding configurations.
+No machine's private policy ships here. A person who wants to keep local models on one
+server lists ``disallowed_local_backends`` and ``allowed_local_ports`` in
+``<HOTFIX_HOME>/settings.json``, and every chat, decision, and embedding configuration
+is held to those lists.
 """
 
 import copy
@@ -25,7 +25,7 @@ import re
 from urllib.parse import urlparse
 
 
-AI_SERVER_PORT = 8741
+MLX_DEFAULT_PORT = 8080
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]")
 BANNED_PROVIDER_WORDS = ("ollama", "llama.cpp", "llamacpp", "llama-server")
 
@@ -318,9 +318,8 @@ def eval_enforced(config):
 
 
 
-STRICT_AI_SERVER_POLICY = {
+STRICT_LOCAL_POLICY = {
     "disallowed_local_backends": ["ollama", "llama.cpp", "llamacpp", "llama-server"],
-    "allowed_local_ports": [8741],
 }
 
 
@@ -592,7 +591,7 @@ def is_local_host(hostname):
 
 
 # Catalog provider ids that always mean a server on this machine or the local network.
-KNOWN_LOCAL_PROVIDERS = ("ai-server-01", "vllm", "sglang", "llamacpp", "ollama")
+KNOWN_LOCAL_PROVIDERS = ("mlx", "vllm", "sglang", "llamacpp", "ollama")
 
 
 def is_local_provider(provider_id, base_url=""):
@@ -603,7 +602,7 @@ def is_local_provider(provider_id, base_url=""):
 
     Example::
 
-        >>> is_local_provider("vllm"), is_local_provider("custom", "http://127.0.0.1:8741/v1")
+        >>> is_local_provider("vllm"), is_local_provider("custom", "http://127.0.0.1:8080/v1")
         (True, True)
         >>> is_local_provider("openrouter", "https://openrouter.ai/api/v1")
         False

@@ -183,8 +183,8 @@ class V2aOptimizationsTests(unittest.TestCase):
         high_spec = resolve_model_spec(DEFAULT_CONFIG, role="scout", provider="openrouter", model="z-ai/glm-5.3", thinking="high")
         self.assertEqual(default_call_params(high_spec).get("reasoning"), {"effort": "high"})
 
-        # Local AI-SERVER-01 binary Qwen template stays False unless thinking is explicitly requested.
-        local_spec = resolve_model_spec(DEFAULT_CONFIG, role="scout", provider="ai-server-01", model="default")
+        # The local MLX binary Qwen template stays False unless thinking is explicitly requested.
+        local_spec = resolve_model_spec(DEFAULT_CONFIG, role="scout", provider="mlx", model="default")
         self.assertEqual(default_call_params(local_spec).get("chat_template_kwargs"), {"enable_thinking": False})
 
         # ResilientTimeoutLLM wraps call() AND strips unsupported reasoning on HTTP 400.

@@ -849,7 +849,7 @@ class OnboardingScreen(CenteredModal):
         body.mount(
             NeoInput(
                 value=self._custom_url or first_url,
-                placeholder=t("Base URL (e.g. http://localhost:8741/v1)"),
+                placeholder=t("Base URL (e.g. http://localhost:8080/v1)"),
                 id="onb-local-url",
                 classes="onb-input",
             )
@@ -1393,7 +1393,7 @@ class OnboardingScreen(CenteredModal):
             typed_name = inp.value.strip()
         raw_key = "".join(self.query_one("#onb-local-key", Input).value.split())
         if not url.startswith(("http://", "https://")):
-            self._set_status(t("Enter the server's base URL first (for example http://localhost:8741/v1)."), "err")
+            self._set_status(t("Enter the server's base URL first (for example http://localhost:8080/v1)."), "err")
             return
         self._custom_url = url
         preset = self._local_selection()

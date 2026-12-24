@@ -156,7 +156,7 @@ API_PROVIDERS = [
 ]
 
 LOCAL_PROVIDERS = [
-    {"id": "ai-server-01", "label": "MLX / AI-SERVER-01", "hint": mark("Local MLX server on port 8741"), "port": 8741, "fast": True},
+    {"id": "mlx", "label": "MLX", "hint": mark("Local MLX server on port 8080"), "port": 8080, "fast": True},
     {"id": "ollama", "label": "Ollama", "hint": mark("Local Ollama server on port 11434"), "port": 11434, "fast": True},
     {"id": "vllm", "label": "vLLM", "hint": mark("OpenAI-compatible vLLM server URL + model ID"), "port": 8000, "fast": False},
     {"id": "sglang", "label": "SGLang", "hint": mark("SGLang server endpoint + model ID"), "port": 30000, "fast": False},

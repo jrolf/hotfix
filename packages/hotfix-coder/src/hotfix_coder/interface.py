@@ -1632,7 +1632,7 @@ class SetupModal(DismissibleModal):
                     classes="setup-lead",
                 )
                 yield OptionList(id="setup-local-list")
-                yield Input(placeholder="Base URL, e.g. http://localhost:8741/v1", id="setup-local-url")
+                yield Input(placeholder="Base URL, e.g. http://localhost:8080/v1", id="setup-local-url")
                 yield Input(placeholder="Model ID (e.g. default or qwen4)", id="setup-local-model")
                 yield Input(
                     placeholder="Optional local API key (leave blank unless server requires auth)",
@@ -1922,7 +1922,7 @@ class SetupModal(DismissibleModal):
 
         slot = (preset.get("secret_slot") if preset else "") or ""
         check = verify_provider_connection(prov_id, base_url=base_url, api_key=raw_key)
-        if check.get("models") and model_id == "default" and prov_id != "ai-server-01":
+        if check.get("models") and model_id == "default" and prov_id != "mlx":
             model_id = check["models"][0]
             self.query_one("#setup-local-model", Input).value = model_id
 
@@ -1947,7 +1947,7 @@ class SetupModal(DismissibleModal):
         if check.get("ok"):
             self._set_status("Certifying %s and its thinking levels..." % model_id, "muted")
             from hotfix_harness.certification import connect_provider, provider_label_from_url
-            target_slot = slot or ("AI_SERVER_API_KEY" if raw_key else "")
+            target_slot = slot or ("MLX_API_KEY" if raw_key else "")
             custom_save = is_custom or (preset and base_url.rstrip("/") != preset["base_url"].rstrip("/"))
             probe = connect_provider(
                 prov_id if is_custom or not custom_save else (prov_id + "-custom"),
@@ -1968,13 +1968,13 @@ class SetupModal(DismissibleModal):
 
         try:
             if raw_key and not woke:
-                save_credential(slot or "AI_SERVER_API_KEY", raw_key)
+                save_credential(slot or "MLX_API_KEY", raw_key)
             if not woke and (is_custom or (preset and base_url.rstrip("/") != preset["base_url"].rstrip("/"))):
                 saved = save_custom_local_provider(
                     prov_id if is_custom else (prov_id + "-custom"),
                     base_url=base_url,
                     model_id=model_id,
-                    api_key_slot=(slot or "AI_SERVER_API_KEY") if raw_key else "",
+                    api_key_slot=(slot or "MLX_API_KEY") if raw_key else "",
                     config=self._engine.session.config,
                 )
                 prov_id = saved["provider"]
@@ -3751,7 +3751,7 @@ class InterfaceApp(App):
         if action_id == "model":
             self.action_pick_model(pending_message=retry_msg)
             return
-        if slot_name and slot_name not in ("OPENROUTER_API_KEY", "AI_SERVER_API_KEY", "API_KEY"):
+        if slot_name and slot_name not in ("OPENROUTER_API_KEY", "MLX_API_KEY", "API_KEY"):
             self._prompt_single_secret(slot_name, pending_message=retry_msg)
             return
         self.action_open_setup(initial_tab="openrouter", pending_message=retry_msg)

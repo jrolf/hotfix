@@ -248,9 +248,9 @@ class OnboardingScreen(CenteredModal):
             status = "running" if opt.get("running") else opt.get("base_url", "")
             loc_list.add_option(Option("%s  (%s)" % (opt.get("label") or opt.get("provider"), status), id=str(idx)))
         loc_list.add_option(Option("Custom (OpenAI-compatible server)", id="custom"))
-        first_url = self._local_options[0].get("base_url", "http://localhost:8741/v1") if self._local_options else "http://localhost:8741/v1"
+        first_url = self._local_options[0].get("base_url", "http://localhost:8080/v1") if self._local_options else "http://localhost:8080/v1"
         first_mod = (self._local_options[0].get("models") or ["default"])[0] if self._local_options else "default"
-        body.mount(Input(value=first_url, placeholder="Base URL (e.g. http://localhost:8741/v1)", id="onb-local-url", classes="onb-input"))
+        body.mount(Input(value=first_url, placeholder="Base URL (e.g. http://localhost:8080/v1)", id="onb-local-url", classes="onb-input"))
         body.mount(Input(value=first_mod, placeholder="Model ID", id="onb-local-model", classes="onb-input"))
         body.mount(Input(placeholder="Optional local API key", password=True, id="onb-local-key", classes="onb-input"))
         body.mount(Static("", id="onb-status", classes="rail-muted"))

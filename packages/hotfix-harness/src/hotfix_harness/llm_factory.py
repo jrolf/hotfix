@@ -490,13 +490,8 @@ def _read_secrets_file(home_dir):
 
 
 
-def _resolve_ai_server_key():
-    """Backward-compatible alias for the optional HOTFIX_AI_SERVER_KEY_HELPER script."""
-    return _resolve_ai_server_key_helper()
-
-
-def _resolve_ai_server_key_helper():
-    helper = os.environ.get("HOTFIX_AI_SERVER_KEY_HELPER", "").strip()
+def _resolve_local_key_helper():
+    helper = os.environ.get("HOTFIX_LOCAL_KEY_HELPER", "").strip()
     if not helper or not os.path.isfile(helper) or not os.access(helper, os.X_OK):
         return ""
     try:
@@ -601,7 +596,7 @@ def load_models_catalog(home_dir=None, cwd=None):
 
 
 def resolve_secret(var_name, env=None, home_dir=None):
-    """Resolve ``var_name`` via ``~/.hotfix/secrets.json`` -> env -> workspace ``.env`` -> AI-SERVER helper."""
+    """Resolve ``var_name`` via ``~/.hotfix/secrets.json`` -> env -> workspace ``.env`` -> key helper."""
     if not var_name:
         return ""
     clean_name = var_name.lstrip("$")
@@ -619,8 +614,8 @@ def resolve_secret(var_name, env=None, home_dir=None):
     if dotenv_vals.get(clean_name):
         return dotenv_vals[clean_name]
 
-    if clean_name == "AI_SERVER_API_KEY":
-        return _resolve_ai_server_key()
+    if clean_name == "MLX_API_KEY":
+        return _resolve_local_key_helper()
 
     # Imported lazily so this module keeps its import graph light; the alias table is owned
     # by the secrets module so both lookup chains agree on GEMINI_API_KEY -> GOOGLE_API_KEY.
@@ -690,7 +685,7 @@ def provider_base_url(provider_id, provider_entry=None):
     """Return the base URL for a catalog provider, applying the built-in defaults.
 
     ``OPENROUTER_BASE_URL`` in the environment overrides the OpenRouter URL (used by test
-    proxies). ``ai-server-01`` defaults to ``http://localhost:8741/v1``. Native-API providers
+    proxies). ``mlx`` defaults to ``http://localhost:8080/v1``. Native-API providers
     (Anthropic, Gemini) carry their own ``baseUrl`` in the packaged catalog.
     """
     entry = provider_entry if isinstance(provider_entry, dict) else {}
@@ -700,8 +695,8 @@ def provider_base_url(provider_id, provider_entry=None):
         if env_or_base:
             return env_or_base
         return base_url or "https://openrouter.ai/api/v1"
-    if not base_url and provider_id == "ai-server-01":
-        return "http://localhost:8741/v1"
+    if not base_url and provider_id == "mlx":
+        return "http://localhost:8080/v1"
     return base_url
 
 
@@ -728,10 +723,8 @@ def _cloud_key_reference(provider_id, provider_entry):
     prov = str(provider_id or "").strip()
     if prov == "openrouter":
         return "$OPENROUTER_API_KEY"
-    if prov == "ai-server-01":
-        return "$AI_SERVER_API_KEY"
-    if prov == "ai-server-mbp":
-        return "$AI_SERVER_MBP_API_KEY"
+    if prov == "mlx":
+        return "$MLX_API_KEY"
     return ""
 
 
@@ -822,8 +815,8 @@ def providers_available_to_session(config, home_dir=None, cwd=None, env=None, ca
 def list_catalog_models(home_dir=None, config=None, cwd=None):
     """Return every policy-safe model in the merged catalog as plain dicts, ready for a picker.
 
-    Providers are ordered with ``openrouter`` first, then ``ai-server-01`` and
-    ``ai-server-mbp``, followed by the rest alphabetically. ``config`` carries the person's
+    Providers are ordered with ``openrouter`` first, then ``mlx``, followed
+    by the rest alphabetically. ``config`` carries the person's
     serving policy (``disallowed_local_backends`` and ``allowed_local_ports``); a model whose
     provider, id, or base URL the policy forbids is left out, so a picker never offers a row
     that ``set_model`` would refuse. ``cwd`` adds the project's ``.hotfix/models.json`` layer.
@@ -842,7 +835,7 @@ def list_catalog_models(home_dir=None, config=None, cwd=None):
     - ``thinking_levels``: the certified levels, or ``[]`` when the model is not certified
     """
     catalog = load_models_catalog(home_dir=home_dir, cwd=cwd)
-    preferred = ("openrouter", "ai-server-01", "ai-server-mbp")
+    preferred = ("openrouter", "mlx")
     ordered_keys = [key for key in preferred if key in catalog]
     for key in sorted(catalog.keys()):
         if key not in ordered_keys:
@@ -1595,10 +1588,10 @@ def build_embed(config):
         if not key:
             return None
         return EMBED("openrouter:%s" % model, key=key)
-    if provider == "ai-server-01":
-        key = resolve_secret("AI_SERVER_API_KEY") or "local"
+    if provider == "mlx":
+        key = resolve_secret("MLX_API_KEY") or "local"
         client = EMBED("openai:%s" % model, key=key)
-        client.default_params["base_url"] = "http://localhost:8741/v1"
+        client.default_params["base_url"] = "http://localhost:8080/v1"
         return client
     return None
 

@@ -843,7 +843,7 @@ class SessionEngine:
         Precedence, first match wins:
 
         1. ``provider/model`` when the head names a catalog provider
-           (``anthropic/claude-sonnet-5-5``, ``ai-server-01/default``).
+           (``anthropic/claude-sonnet-5-5``, ``mlx/default``).
         2. An exact model id on the current provider, so a person on OpenRouter typing
            ``qwen/qwen4-35b-a3b`` stays on OpenRouter.
         3. A bare id (no slash) while the current provider is local stays on that local
@@ -859,7 +859,7 @@ class SessionEngine:
             raise ValueError("Model id is required.")
         catalog = load_models_catalog(cwd=getattr(self.session, "cwd", None))
         known_providers = set(catalog.keys())
-        known_providers.update(("openrouter", "ai-server-01", "ai-server-mbp"))
+        known_providers.update(("openrouter", "mlx"))
 
         if "/" in text:
             head, rest = text.split("/", 1)

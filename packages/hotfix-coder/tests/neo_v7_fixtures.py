@@ -95,7 +95,7 @@ class FakeEngine:
 
     def current_model(self):
         """Same shape as ``SessionEngine.current_model()``; local when the provider is."""
-        is_local = self.session.provider in ("ai-server-01", "mlx", "ollama", "vllm", "local-8000")
+        is_local = self.session.provider in ("mlx", "mlx", "ollama", "vllm", "local-8000")
         thinking = str(self.session.config.get("thinking_effective") or self.session.config.get("default_thinking_level") or "medium")
         levels = list(self.session.config.get("thinking_levels") or ["none", "low", "medium", "high"])
         return {
@@ -103,7 +103,7 @@ class FakeEngine:
             "model": self.session.model,
             "name": self.session.model,
             "provider_name": self.session.provider,
-            "base_url": "http://localhost:8741/v1" if is_local else "https://openrouter.ai/api/v1",
+            "base_url": "http://localhost:8080/v1" if is_local else "https://openrouter.ai/api/v1",
             "is_local": is_local,
             "thinking_effective": thinking,
             "thinking_levels": levels,

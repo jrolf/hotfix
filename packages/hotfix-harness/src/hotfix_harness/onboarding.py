@@ -35,7 +35,7 @@ from hotfix_harness.config import (
     save_user_settings,
 )
 from hotfix_harness.llm_factory import (
-    _resolve_ai_server_key,
+    _resolve_local_key_helper,
     load_models_catalog,
     provider_base_url,
     resolve_model_spec,
@@ -99,23 +99,21 @@ def provider_secret_slot(provider_id, provider_entry=None):
     prov = str(provider_id or "").strip()
     if prov == "openrouter":
         return "OPENROUTER_API_KEY"
-    if prov == "ai-server-01":
-        return "AI_SERVER_API_KEY"
-    if prov == "ai-server-mbp":
-        return "AI_SERVER_MBP_API_KEY"
+    if prov == "mlx":
+        return "MLX_API_KEY"
     return ""
 
 
 def _resolve_slot(slot_name, env=None, home_dir=None):
-    """Resolve ``slot_name`` across secrets.json, env, .env, Keychain, and AI-SERVER helper."""
+    """Resolve ``slot_name`` across secrets.json, env, .env, Keychain, and key helper."""
     clean = str(slot_name or "").lstrip("$").strip()
     if not clean:
         return "", ""
     value, source = resolve_secret_with_source(clean, env=env, home_dir=home_dir)
-    if not value and clean == "AI_SERVER_API_KEY":
-        helper_val = _resolve_ai_server_key()
+    if not value and clean == "MLX_API_KEY":
+        helper_val = _resolve_local_key_helper()
         if helper_val:
-            return helper_val, "AI-SERVER helper"
+            return helper_val, "key helper"
     return value, source
 
 
@@ -185,7 +183,7 @@ def probe_local_endpoint(base_url, api_key="", timeout=0.4):
 
     detected_models = []
     if status in (401, 403):
-        # ``/models`` wants a key, but ``/health`` is usually open (AI-SERVER-01 serves it
+        # ``/models`` wants a key, but ``/health`` is usually open (the MLX server serves it
         # without auth). Reading it lets the message say whether a model is even mounted,
         # so a person does not paste a key only to discover the server is empty.
         detail = "Server at %s needs an API key (HTTP %d)." % (clean_base, status)
@@ -304,8 +302,8 @@ def list_local_provider_options(config=None, probe=True, timeout=0.35, home_dir=
     for pid in ordered_ids:
         entry = catalog.get(pid) or {}
         base_url = str(entry.get("base_url") or entry.get("baseUrl") or "").strip()
-        if not base_url and pid == "ai-server-01":
-            base_url = "http://localhost:8741/v1"
+        if not base_url and pid == "mlx":
+            base_url = "http://localhost:8080/v1"
         models = entry.get("models") or []
         default_mod = str((models[0].get("id") if models else "") or "default").strip()
         try:
@@ -332,7 +330,7 @@ def list_local_provider_options(config=None, probe=True, timeout=0.35, home_dir=
         ]
         detected = list(probe_info["models"])
         recommended_model = default_mod
-        if pid != "ai-server-01" and detected:
+        if pid != "mlx" and detected:
             recommended_model = detected[0]
         elif not recommended_model and detected:
             recommended_model = detected[0]
@@ -357,8 +355,8 @@ def list_local_provider_options(config=None, probe=True, timeout=0.35, home_dir=
         key=lambda row: (
             not row["ready"],
             not row["reachable"],
-            row["provider"] in KNOWN_LOCAL_PROVIDERS and row["provider"] != "ai-server-01",
-            row["provider"] != "ai-server-01",
+            row["provider"] in KNOWN_LOCAL_PROVIDERS and row["provider"] != "mlx",
+            row["provider"] != "mlx",
         )
     )
     return options
@@ -603,7 +601,7 @@ def check_model_readiness(engine, probe_local=True, timeout=0.4, home_dir=None, 
                 "guidance": "",
             }
         if probe_res["auth_required"]:
-            needed_slot = slot or "AI_SERVER_API_KEY"
+            needed_slot = slot or "MLX_API_KEY"
             return {
                 "ready": False,
                 "reason": "missing_api_key",
@@ -1138,8 +1136,8 @@ def classify_turn_failure(reply="", error="", config=None, cwd=None, home_dir=No
     entry = catalog.get(provider) or {}
     provider_label = str(entry.get("name") or provider)
     base_url = str(entry.get("base_url") or entry.get("baseUrl") or "")
-    if not base_url and provider == "ai-server-01":
-        base_url = "http://localhost:8741/v1"
+    if not base_url and provider == "mlx":
+        base_url = "http://localhost:8080/v1"
     elif not base_url and provider == "openrouter":
         base_url = "https://openrouter.ai/api/v1"
 
@@ -1411,7 +1409,7 @@ def format_cli_readiness_help(readiness, local_options=None, found_routes=None):
         else:
             lines.extend([
                 "  %d. Or point at a running OpenAI-compatible local server:" % step,
-                "       hotfix --provider ai-server-01 --model default -p \"your prompt\"",
+                "       hotfix --provider mlx --model default -p \"your prompt\"",
             ])
     return "\n".join(lines)
 

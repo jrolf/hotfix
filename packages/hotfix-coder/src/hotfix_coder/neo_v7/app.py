@@ -153,12 +153,12 @@ def _model_row_id(provider, model):
 
 
 def _picker_route_label(item):
-    """Short route name for a picker row: ``Local :8741`` for local servers, else the provider name.
+    """Short route name for a picker row: ``Local :8080`` for local servers, else the provider name.
 
     ``item`` is a ``list_catalog_models`` row (``provider``, ``provider_name``, ``base_url``,
     ``is_local``, ``pinned_providers``). Example: ``{"provider": "anthropic", "provider_name":
     "Anthropic"}`` is ``"Anthropic"``; ``{"is_local": True, "base_url":
-    "http://localhost:8741/v1"}`` is ``"Local :8741"``. An OpenRouter row the catalog pins to
+    "http://localhost:8080/v1"}`` is ``"Local :8080"``. An OpenRouter row the catalog pins to
     an upstream provider names it, ``"OpenRouter (z-ai/fp8)"``, because that pin decides who
     actually serves the request.
     """

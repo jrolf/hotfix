@@ -359,7 +359,7 @@ def _run_cli_local_branch(engine, config, local_opts, home_dir, input_fn, getpas
         chosen_prov = chosen["provider"]
         suggested_mod = chosen["default_model"]
         if chosen["auth_required"] or (chosen["secret_slot"] and not chosen["ready"] and chosen["reachable"]):
-            slot = chosen["secret_slot"] or "AI_SERVER_API_KEY"
+            slot = chosen["secret_slot"] or "MLX_API_KEY"
             try:
                 sec_val = str(getpass_fn("  Enter %s (hidden, Enter to skip): " % slot) or "").strip()
             except (EOFError, KeyboardInterrupt):

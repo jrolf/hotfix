@@ -121,8 +121,8 @@ class NeoV7UnitTests(unittest.TestCase):
         from hotfix_coder.neo_v7.app import _picker_route_label
 
         self.assertEqual(
-            _picker_route_label({"is_local": True, "base_url": "http://localhost:8741/v1"}),
-            "Local :8741",
+            _picker_route_label({"is_local": True, "base_url": "http://localhost:8080/v1"}),
+            "Local :8080",
         )
         self.assertEqual(
             _picker_route_label({"provider": "anthropic", "provider_name": "Anthropic"}),
