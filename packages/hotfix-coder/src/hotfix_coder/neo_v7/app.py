@@ -823,6 +823,8 @@ class NeoV7App(App):
         if name not in PALETTES:
             return False
         self._settings["palette"] = name
+        # The confirmed theme. A preview changes only ``palette``, so it can be undone.
+        self._settings["saved_palette"] = name
         if persist and callable(self._save_settings):
             try:
                 self._save_settings({"neo_palette": name})
@@ -893,7 +895,7 @@ class NeoV7App(App):
         index = names.index(current) if current in names else -1
         following = names[(index + 1) % len(names)]
         self._set_palette(following)
-        label = PALETTES[following]["label"].replace(" (Default)", "")
+        label = PALETTES[following]["label"]
         self._flash_header(t("Theme: %(name)s", name=label))
         self._log("settings", "Theme -> %s" % following)
 
@@ -980,7 +982,7 @@ class NeoV7App(App):
         self.set_timer(seconds + 0.05, self._tick_clock)
 
     def _preview_palette(self, name):
-        """Live-preview a theme during onboarding."""
+        """Paint a theme without saving it (setup and Settings highlight rows this way)."""
         self._settings["palette"] = name
         self._apply_settings()
 
@@ -4565,6 +4567,9 @@ class NeoV7App(App):
         def _on_update(key, value):
             if key == "palette":
                 self._set_palette(value)
+            elif key == "palette_preview":
+                self._preview_palette(value)
+                return
             elif key == "language":
                 self._set_language(value)
             else:

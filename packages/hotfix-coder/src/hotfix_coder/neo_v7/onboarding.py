@@ -299,6 +299,8 @@ class OnboardingScreen(CenteredModal):
         self._model_id = _recommended_model_id()
         self._local_options = []
         self._selected_palette = settings.get("palette", "crimson")
+        # Highlighting a theme only previews it, so Esc can return to this one.
+        self._opening_palette = self._selected_palette
         self._allow_offline = False
         # True while a connection check worker is out; repeat clicks and Enter are ignored.
         self._connecting = False
@@ -894,8 +896,8 @@ class OnboardingScreen(CenteredModal):
         """Render the last step: the connected note, theme list with live preview, and Start chatting.
 
         After a verified connection this is the "You're connected" screen. Picking a theme
-        is optional; the one big button (or Enter on the list) closes setup and puts the
-        cursor in the composer, ready for the first message.
+        is optional. Highlighting a row previews it and Enter or a click keeps it and moves
+        focus to the one big button, which closes setup and puts the cursor in the composer.
         """
         if self._connected_note:
             pal = get_palette(self._selected_palette)
@@ -919,7 +921,7 @@ class OnboardingScreen(CenteredModal):
         split.mount(preview)
         body.mount(Button(t("Start chatting"), id="onb-done", classes="onb-primary-btn"))
 
-        hints.update(t("Up/Down preview theme") + "  " + GLYPHS["dot"] + "  " + t("Enter start chatting"))
+        hints.update(t("Up/Down preview theme") + "  " + GLYPHS["dot"] + "  " + t("Enter selects, then Start chatting"))
         self.call_after_refresh(lambda: self.query_one("#onb-theme-list", OptionList).focus())
 
     def _set_status(self, message, kind="muted", detail=""):
@@ -1814,9 +1816,10 @@ class OnboardingScreen(CenteredModal):
                 self._on_language_preview(self._selected_language)
             self._advance_from_language()
         elif lid == "onb-theme-list":
+            # Enter or a click picks the theme but keeps setup open; the button closes it.
             self._selected_palette = str(event.option.id)
             self._on_palette_preview(self._selected_palette)
-            self.dismiss(self._dismiss_payload(skipped=False))
+            self.query_one("#onb-done", Button).focus()
         elif lid == "onb-provider-list":
             self._choose_provider(str(event.option.id))
         elif lid == "onb-found-list":
@@ -1895,6 +1898,9 @@ class OnboardingScreen(CenteredModal):
         if self._step == "switch" and self._added:
             self._finish_add(switch=False)
             return
+        if self._selected_palette != self._opening_palette:
+            self._selected_palette = self._opening_palette
+            self._on_palette_preview(self._opening_palette)
         self.dismiss(self._dismiss_payload(skipped=True))
 
 

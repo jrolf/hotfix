@@ -114,7 +114,7 @@
   "Enter continue": "Enter 続ける",
   "Enter get started": "Enter 始める",
   "Enter select": "Enter 選択",
-  "Enter start chatting": "Enter チャットを始める",
+  "Enter selects, then Start chatting": "Enterで選択し、チャットを開始",
   "Enter the endpoint's base URL first (it starts with https://).": "先にエンドポイントのベース URL を入力してください (https:// で始まります)。",
   "Enter the server's address, for example http://localhost:8000/v1.": "サーバーのアドレスを入力してください。例: http://localhost:8000/v1",
   "Enter the server's base URL first (for example http://localhost:8741/v1).": "先にサーバーのベース URL を入力してください (例: http://localhost:8741/v1)。",

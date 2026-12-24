@@ -114,7 +114,7 @@
   "Enter continue": "Enter continuer",
   "Enter get started": "Enter commencer",
   "Enter select": "Enter sélectionner",
-  "Enter start chatting": "Enter commencer à discuter",
+  "Enter selects, then Start chatting": "Enter choisit, puis Commencer à discuter",
   "Enter the endpoint's base URL first (it starts with https://).": "Saisissez d'abord l'URL de base du point de terminaison (elle commence par https://).",
   "Enter the server's address, for example http://localhost:8000/v1.": "Saisissez l'adresse du serveur, par exemple http://localhost:8000/v1.",
   "Enter the server's base URL first (for example http://localhost:8741/v1).": "Saisissez d'abord l'URL de base du serveur (par exemple http://localhost:8741/v1).",

@@ -2039,6 +2039,8 @@ class SettingsModal(CenteredModal):
         self._on_update = on_update
         self._engine = engine
         self._initial_tab = initial_tab or "tab-appearance"
+        # Highlighting a theme row only previews it; this is what Esc and Close go back to.
+        settings.setdefault("saved_palette", settings.get("palette"))
 
     def compose(self):
         """Compose ``TabbedContent`` with Appearance, Model, Keys, and Environment."""
@@ -2117,7 +2119,7 @@ class SettingsModal(CenteredModal):
         self._fill_radio_list(
             "set-palette-list",
             [(k, v["label"]) for k, v in PALETTES.items()],
-            self._settings["palette"],
+            self._settings["saved_palette"],
         )
         self._fill_radio_list(
             "set-rail-list",
@@ -2205,6 +2207,18 @@ class SettingsModal(CenteredModal):
         tbl.add_columns(t("Item"), t("Value"))
         for label, value in customize_inventory_rows(self._engine):
             tbl.add_row(label, value)
+
+    def on_option_list_option_highlighted(self, event):
+        """Preview the highlighted theme without saving it."""
+        if event.option_list.id == "set-palette-list":
+            self._on_update("palette_preview", str(event.option.id))
+
+    def dismiss(self, result=None):
+        """Close Settings, putting the saved theme back when a preview was never confirmed."""
+        saved = self._settings.get("saved_palette")
+        if self._settings.get("palette") != saved:
+            self._on_update("palette_preview", saved)
+        return super().dismiss(result)
 
     def on_option_list_option_selected(self, event):
         """Handle radio changes and action selections."""

@@ -114,7 +114,7 @@
   "Enter continue": "Enter 继续",
   "Enter get started": "Enter 开始",
   "Enter select": "Enter 选择",
-  "Enter start chatting": "Enter 开始聊天",
+  "Enter selects, then Start chatting": "Enter 选择，然后开始聊天",
   "Enter the endpoint's base URL first (it starts with https://).": "请先输入端点的基础 URL (以 https:// 开头)。",
   "Enter the server's address, for example http://localhost:8000/v1.": "请输入服务器地址，例如 http://localhost:8000/v1。",
   "Enter the server's base URL first (for example http://localhost:8741/v1).": "请先输入服务器的基础 URL (例如 http://localhost:8741/v1)。",
