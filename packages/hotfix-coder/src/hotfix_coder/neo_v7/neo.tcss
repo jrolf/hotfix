@@ -1004,6 +1004,26 @@ Screen.narrow.rail-slideover #neo-rail {
     border: round $neo-line;
 }
 
+/* Once the chat starts the card is only a heading: no box, and nothing to click. */
+#neo-empty.condensed {
+    /* Full width, so the wordmark centers over the chat instead of hugging the left. */
+    max-width: 100%;
+    border: none;
+    background: transparent;
+    padding: 0 1;
+    margin: 0 0 1 0;
+}
+
+#neo-empty.condensed #neo-welcome-modes,
+#neo-empty.condensed #neo-welcome-actions,
+#neo-empty.condensed #neo-welcome-status {
+    display: none;
+}
+
+#neo-empty.condensed #neo-welcome-tagline {
+    margin-bottom: 0;
+}
+
 /* Full width + centered text: every wordmark row is padded to the same width, so
    centering the rows centers the whole block. */
 #neo-welcome-wordmark {

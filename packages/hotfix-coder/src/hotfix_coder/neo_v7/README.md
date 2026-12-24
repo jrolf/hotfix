@@ -129,6 +129,10 @@ This boundary is for interface bugs only. The agent's own failures (a failing te
 
 `hotfix neo-v7` is registered in the `ENGINE_BOUND_NEO` table in `cli.py`, next to `neo-v5` and `neo-v6`. A new engine-bound Neo version is one more line in that table.
 
+## The welcome wordmark stays
+
+The welcome card is the transcript's crown (`TranscriptScroll.mount_crown`). When the first turn mounts, `WelcomeForge.condense` hides the mode chips, buttons, and status line and drops the box, leaving the animated wordmark and tagline at the top of the chat. A new session or an Undo that empties the chat calls `expand` on the same card. The crown is never part of the transcript window: `band_turns` and `clear_entries` skip it, and the window arithmetic subtracts `crown_rows` from the scroll position. A wordmark scrolled off the top is not repainted.
+
 ## Harness badge and live switch
 
 The badge after the brand (`HFX-V7C`) names the harness answering this window. Clicking it, `/harness`, or Settings opens the picker; `/harness neo-01a` switches directly. `_switch_harness` in `app.py` is the whole sequence: refuse while a turn runs, save, open the new engine on a worker (`open_engine`, passed in by `launch_neo_v7`), and only when it has started pin it, move the bridge to it, redraw from its saved messages, and close the old one. `running_harness` in `kit.py` is the one place that answers which harness is running; do not read `HARNESS_ID` for that in the interface.

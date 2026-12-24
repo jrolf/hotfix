@@ -741,6 +741,10 @@ class TranscriptScroll(VerticalScroll):
     (which mounts before the spacer) and clear with ``clear_entries`` (which keeps it).
 
     ``on_follow_change(follow)`` lets the app show or hide the Jump to latest pill.
+
+    A widget with ``is_crown`` set (the welcome wordmark) sits above the upper band
+    spacer. It is not a turn: the window never releases it, clearing the chat keeps
+    it, and ``crown_rows`` lets the window arithmetic skip over it.
     """
 
     TAIL_PAD = 7
@@ -783,10 +787,35 @@ class TranscriptScroll(VerticalScroll):
             self.mount(widget)
         return widget
 
+    def mount_crown(self, widget):
+        """Mount ``widget`` at the very top, above the upper band spacer."""
+        if self.band_above.parent is self:
+            self.mount(widget, before=self.band_above)
+        else:
+            self.mount(widget)
+        return widget
+
+    def crown_rows(self):
+        """Return how many rows the crown takes above the first transcript entry."""
+        rows = 0
+        for child in self.children:
+            if getattr(child, "is_crown", False) and child.display:
+                margin = child.styles.margin
+                rows += child.outer_size.height + margin.top + margin.bottom
+        return rows
+
+    def _entries(self):
+        """Return every child that is a transcript entry: not a spacer and not the crown."""
+        spacers = (self.band_above, self.band_below, self._spacer)
+        return [
+            child
+            for child in self.children
+            if child not in spacers and not getattr(child, "is_crown", False)
+        ]
+
     def band_turns(self):
         """Return the turn widgets the window is currently keeping, in transcript order."""
-        skip = (self.band_above, self.band_below, self._spacer)
-        return [child for child in self.children if child not in skip]
+        return self._entries()
 
     def set_band_rows(self, above, below):
         """Set both stand-in heights from the released turns on each side."""
@@ -794,21 +823,9 @@ class TranscriptScroll(VerticalScroll):
         self.band_below.set_rows(below)
 
     def clear_entries(self):
-        """Remove every transcript entry but keep the band and tail spacers."""
-        skip = (self.band_above, self.band_below, self._spacer)
-        for child in list(self.children):
-            if child not in skip:
-                child.remove()
-
-    def mount_entry(self, widget):
-        """Mount ``widget`` as the newest transcript entry (just above the lower band spacer)."""
-        if self.band_below.parent is self:
-            self.mount(widget, before=self.band_below)
-        elif self._spacer.parent is self:
-            self.mount(widget, before=self._spacer)
-        else:
-            self.mount(widget)
-        return widget
+        """Remove every transcript entry but keep the crown and the spacers."""
+        for child in self._entries():
+            child.remove()
 
     def set_tail_pad(self, visible):
         """Show or hide the tail spacer (hidden under the welcome card, which has no tail)."""

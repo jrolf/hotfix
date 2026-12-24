@@ -109,5 +109,46 @@ class ModelChoiceTests(unittest.TestCase):
         self.assertEqual(screen.saved, ["beta"])
 
 
+class CrownTests(unittest.TestCase):
+    def _stage(self):
+        """Return a transcript with a crown, one turn, and its spacers, none of them mounted."""
+        from hotfix_coder.neo_v7.kit import TranscriptScroll
+
+        stage = TranscriptScroll()
+        crown = mock.Mock(is_crown=True)
+        turn = mock.Mock(is_crown=False)
+        children = [crown, stage.band_above, turn, stage.band_below]
+        patcher = mock.patch.object(TranscriptScroll, "children", new_callable=mock.PropertyMock, return_value=children)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return stage, crown, turn
+
+    def test_the_wordmark_is_never_a_turn(self):
+        """The window releases turns, so the crown must not be listed as one."""
+        stage, _crown, turn = self._stage()
+
+        self.assertEqual(stage.band_turns(), [turn])
+
+    def test_clearing_the_chat_keeps_the_wordmark(self):
+        """A new session expands the same card instead of losing it."""
+        stage, crown, turn = self._stage()
+
+        stage.clear_entries()
+
+        turn.remove.assert_called_once_with()
+        crown.remove.assert_not_called()
+
+    def test_condensed_card_is_restored_in_place(self):
+        """Starting a chat shrinks the card; a new one grows it back."""
+        from hotfix_coder.neo_v7.onboarding import WelcomeForge
+
+        forge = WelcomeForge(None, None, None, None)
+        forge.condense()
+        self.assertTrue(forge.has_class("condensed"))
+
+        forge.expand()
+        self.assertFalse(forge.has_class("condensed"))
+
+
 if __name__ == "__main__":
     unittest.main()

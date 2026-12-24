@@ -1984,7 +1984,14 @@ def mode_rows(widths, available, gap=1):
 
 
 class WelcomeForge(Vertical):
-    """Forge welcome screen: animated ember wordmark, mode chip rows, and three action buttons."""
+    """Forge welcome screen: animated ember wordmark, mode chip rows, and three action buttons.
+
+    The card is the transcript's crown. It starts full; ``condense`` shrinks it to the
+    wordmark and tagline once a conversation begins, and ``expand`` restores it.
+    """
+
+    # ``TranscriptScroll`` keeps a crown above the turns and never releases or clears it.
+    is_crown = True
 
     # (button id, label) for the action row, in display order.
     _ACTIONS = [
@@ -2051,9 +2058,21 @@ class WelcomeForge(Vertical):
             self._timer.stop()
             self._timer = None
 
+    def condense(self):
+        """Keep only the wordmark and tagline (the stylesheet hides the rest)."""
+        self.add_class("condensed")
+
+    def expand(self):
+        """Show the full welcome card again."""
+        self.remove_class("condensed")
+
     def _tick_ember(self):
         """Shift the ember phase so heat travels left to right across the wordmark."""
         if not self.is_attached or self._motion == "off":
+            return
+        stage = self.parent
+        if stage is not None and stage.scroll_y > self.outer_size.height:
+            # Scrolled off the top: repainting it would cost time nobody can see.
             return
         # 0.09 per 0.12 s tick: one full sweep about every 1.3 s.
         self._phase = (self._phase + 0.09) % 1.0

@@ -648,7 +648,7 @@ class NeoV7App(App):
         self._header_clock = self.query_one("#neo-header-clock", Static)
         self._header_rename = self.query_one("#neo-header-rename", NeoInput)
         self._rail = self.query_one("#neo-rail")
-        self._stage_widget.set_tail_pad(not list(self.query("#neo-empty")))
+        self._stage_widget.set_tail_pad(all(card.has_class("condensed") for card in self.query("#neo-empty")))
         self._tick_clock()
         self._paint_header_identity()
         self.set_interval(1.0, self._tick_clock)
@@ -1637,7 +1637,7 @@ class NeoV7App(App):
         """
         above, _below = self._band_sums(turns, self._band)
         offsets = turn_offsets(self._band, self._turn_heights, above)
-        scroll_y = int(stage.scroll_y)
+        scroll_y = int(stage.scroll_y) - stage.crown_rows()
         fallback = None
         for tid in self._band:
             start, end = offsets[tid]
@@ -1658,12 +1658,13 @@ class NeoV7App(App):
         viewport = max(int(stage.size.height or 0), 1)
         for _ in range(len(turns)):
             above, below = self._band_sums(turns, self._band)
-            if int(stage.scroll_y) < above and self._band[0] > turns[0]:
+            scroll_y = int(stage.scroll_y) - stage.crown_rows()
+            if scroll_y < above and self._band[0] > turns[0]:
                 self._restore_turn(self._band[0] - 1, at_top=True)
                 changed = True
                 continue
             band_bottom = above + sum(self._turn_heights.get(tid, 0) for tid in self._band)
-            if int(stage.scroll_y) + viewport > band_bottom and self._band[-1] < turns[-1]:
+            if scroll_y + viewport > band_bottom and self._band[-1] < turns[-1]:
                 self._restore_turn(self._band[-1] + 1, at_top=False)
                 changed = True
                 continue
@@ -1684,7 +1685,7 @@ class NeoV7App(App):
         for _ in range(self.WINDOW_STEPS_PER_SLICE):
             above, below = self._band_sums(turns, self._band)
             offsets = turn_offsets(self._band, self._turn_heights, above)
-            built_above, built_below = built_margins(offsets, stage.scroll_y, viewport)
+            built_above, built_below = built_margins(offsets, stage.scroll_y - stage.crown_rows(), viewport)
             action = next_action(
                 built_above,
                 built_below,
@@ -2050,7 +2051,7 @@ class NeoV7App(App):
             return
         offsets = turn_offsets(self._band, self._turn_heights, above)
         start, _end = offsets[anchor_tid]
-        target = max(start + delta, 0)
+        target = max(start + delta + stage.crown_rows(), 0)
         if round(stage.scroll_y) != round(target):
             stage.scroll_to(y=target, animate=False)
 
@@ -2257,9 +2258,9 @@ class NeoV7App(App):
             self._replaying = False
 
     def _clear_empty_state(self):
-        """Remove the empty-state card before mounting the first turn."""
+        """Shrink the welcome card to its wordmark before mounting a turn."""
         for empty in self.query("#neo-empty"):
-            empty.remove()
+            empty.condense()
         for stage in self.query("#neo-stage"):
             stage.set_tail_pad(True)
 
@@ -2564,12 +2565,15 @@ class NeoV7App(App):
         self._sync_rail()
 
     def _mount_welcome(self):
-        """Mount the ``WelcomeForge`` card (fresh session, or an Undo that emptied the chat)."""
-        if list(self.query("#neo-empty")):
-            return
+        """Show the full ``WelcomeForge`` card (fresh session, or an Undo that emptied the chat)."""
         stage = self.query_one("#neo-stage", TranscriptScroll)
         stage.set_tail_pad(False)
-        stage.mount_entry(
+        crowns = list(self.query("#neo-empty"))
+        if crowns:
+            for crown in crowns:
+                crown.expand()
+            return
+        stage.mount_crown(
             WelcomeForge(
                 self._focus_composer,
                 self.open_resume_modal,
