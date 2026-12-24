@@ -77,5 +77,37 @@ class ThemeChoiceTests(unittest.TestCase):
         self.assertEqual(updates, [("palette_preview", "cobalt"), ("palette_preview", "crimson")])
 
 
+class ModelChoiceTests(unittest.TestCase):
+    def _screen(self):
+        """Return an add-model screen whose painting and saving are recorded, not run."""
+        from hotfix_coder.neo_v7.onboarding import OnboardingScreen
+
+        screen = OnboardingScreen({"motion": "off", "palette": "crimson"}, lambda name: None, engine=object())
+        screen.saved = []
+        screen._save_connection = screen.saved.append
+        screen._render_step = lambda: None
+        return screen
+
+    def test_a_short_model_list_still_asks(self):
+        """Three models are a choice, not something to decide for the person."""
+        screen = self._screen()
+
+        screen._connection_ready([{"id": "alpha"}, {"id": "beta"}, {"id": "gamma"}], "")
+
+        self.assertEqual(screen._step, "models")
+        self.assertEqual(screen.saved, [])
+        _rows, preferred = screen._model_candidates()
+        self.assertIn(preferred, ("alpha", "beta", "gamma"))
+
+    def test_a_found_connection_keeps_its_named_model(self):
+        """One click on a found route still reaches the first chat."""
+        screen = self._screen()
+        screen._pending = {"auto_pick": True, "default_model": "beta"}
+
+        screen._connection_ready([{"id": "alpha"}, {"id": "beta"}], "")
+
+        self.assertEqual(screen.saved, ["beta"])
+
+
 if __name__ == "__main__":
     unittest.main()

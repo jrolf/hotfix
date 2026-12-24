@@ -236,8 +236,8 @@ class OnboardingScreen(CenteredModal):
     - ``models``: the provider's live model list from that check, filterable, and any typed
       id is accepted. Picking one saves the connection (``models.json``) and key
       (``secrets.json``). A failed check never reaches this step, so it saves nothing.
-      When the check leaves seven or fewer chat models, all of them are registered and
-      this step is skipped.
+      The step always shows, with the recommended model highlighted, so Enter keeps it.
+      Only a found connection that already names its model goes past it.
     - ``switch`` (``single_purpose`` only): "Switch to <new> now" or "Keep <current>".
     - ``theme`` (first run only): "You're connected" plus the theme picker.
 
@@ -1447,12 +1447,10 @@ class OnboardingScreen(CenteredModal):
 
     # Models, save, and switch
     def _connection_ready(self, models, note):
-        """The check passed (or was waived): register a short list, or open the model step.
+        """The check passed (or was waived): open the model step.
 
-        Seven or fewer chat models are all saved and the picking step is skipped.
-        An empty list (offline, or a provider that does not list) keeps today's
-        picking step so the catalog can still be offered. More than seven keeps
-        the picking step as well.
+        The person chooses the model even when the key can use only a few. The one
+        exception is a found connection (``auto_pick``), which already names its model.
         """
         from hotfix_harness.onboarding import filter_chat_models
 
@@ -1469,14 +1467,7 @@ class OnboardingScreen(CenteredModal):
                 self._skipped_models = True
                 self._save_connection(wanted)
                 return
-        # Nothing is written until a model answers. A short list still auto-picks
-        # the preferred id; connect_provider records the other listed rows after.
-        if 1 <= len(chat) <= 7 and self._engine is not None:
-            _rows, preferred = self._model_candidates()
-            if preferred:
-                self._skipped_models = True
-                self._save_connection(preferred)
-                return
+        # Nothing is written until the chosen model answers.
         self._step = "models"
         self._render_step()
 
