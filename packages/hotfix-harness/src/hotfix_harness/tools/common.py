@@ -502,6 +502,40 @@ def _strip_dot_slash(path_str):
     return out
 
 
+def normalize_lease_patterns(allowed_paths, cwd=None):
+    """Return ``allowed_paths`` as workspace-relative lease patterns.
+
+    A model often names a file by its full path. Inside the workspace that is the
+    same lease as the relative path (and the workspace itself is ``**``). An
+    absolute pattern outside the workspace is left as written, so it matches no
+    workspace file. Relative patterns lose only a leading ``./``; a leading dot
+    directory such as ``.github/`` stays.
+
+    Example::
+
+        >>> normalize_lease_patterns(["./src/**", "/work/app/main.py"], cwd="/work/app")
+        ['src/**', 'main.py']
+    """
+    root = os.path.realpath(os.path.abspath(cwd)).replace(os.sep, "/") if cwd else ""
+    patterns = []
+    for raw in allowed_paths or []:
+        pattern = str(raw).strip().replace(os.sep, "/")
+        if not pattern:
+            continue
+        if root and os.path.isabs(pattern):
+            real = os.path.realpath(pattern).replace(os.sep, "/")
+            if real == root:
+                pattern = "**"
+            elif real.startswith(root + "/"):
+                # ``realpath`` drops a trailing slash, which marks a directory lease.
+                tail = "/" if pattern.endswith("/") else ""
+                pattern = real[len(root) + 1:] + tail
+        else:
+            pattern = _strip_dot_slash(pattern)
+        patterns.append(pattern)
+    return patterns
+
+
 def check_path_lease(rel_path, allowed_paths, cwd=None, config=None):
     """Verify ``rel_path`` matches ``allowed_paths`` and does not touch ``.hotfix/``, ``.tfc/``, ``@self/``, or baseline tests.
 
@@ -535,7 +569,7 @@ def check_path_lease(rel_path, allowed_paths, cwd=None, config=None):
     if not allowed_paths:
         return
 
-    patterns = [str(p).strip().lstrip("./").replace(os.sep, "/") for p in allowed_paths if str(p).strip()]
+    patterns = normalize_lease_patterns(allowed_paths, cwd)
     if not patterns or "*" in patterns or "**" in patterns or "**/*" in patterns:
         return
 

@@ -107,7 +107,7 @@ from hotfix_harness.roles.stage_clock import (
 from hotfix_harness.sovereignty.redact import redact_object, redact_text
 from hotfix_harness.sovereignty.secrets import scrubbed_subprocess_env
 from hotfix_harness.tools import build_monolithic_workspace_tools
-from hotfix_harness.tools.common import ToolError, check_path_lease
+from hotfix_harness.tools.common import ToolError, check_path_lease, normalize_lease_patterns
 
 
 _MUTATING_INTENT_RE = re.compile(
@@ -2135,7 +2135,7 @@ def _extract_lease_widening_candidates(run_out, current_allowed_paths, cwd):
     """Identify justified out-of-lease workspace paths from ``LEASE_DENIED`` or ``uncertainties``."""
     if not isinstance(run_out, dict) or not cwd:
         return []
-    allowed = list(current_allowed_paths or [])
+    allowed = normalize_lease_patterns(current_allowed_paths, cwd)
     if not allowed or "*" in allowed or "**" in allowed or "**/*" in allowed:
         return []
 
@@ -2154,7 +2154,8 @@ def _extract_lease_widening_candidates(run_out, current_allowed_paths, cwd):
 
     extra_patterns = []
     for cand in raw_candidates:
-        rel = str(cand or "").strip().lstrip("./").replace("\\", "/")
+        named = normalize_lease_patterns([str(cand or "").replace("\\", "/")], cwd)
+        rel = named[0] if named else ""
         if not rel or rel.startswith((".hotfix", ".tfc", ".git", "tmp/", "/tmp/")):
             continue
         abs_real = os.path.realpath(os.path.join(root_real, rel))
