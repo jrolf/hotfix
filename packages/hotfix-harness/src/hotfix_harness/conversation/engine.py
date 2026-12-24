@@ -58,6 +58,7 @@ import threading
 import time
 
 from hotfix_harness.config import (
+    HOME_FOLDER_CHOICE,
     assert_policy_safe_provider,
     is_local_provider,
     list_tfc_harnesses,
@@ -398,6 +399,7 @@ class SessionEngine:
             message = self.mask_secrets(message)
         message = self._apply_plan_approval(message)
         message = self._apply_mode_switch_approval(message)
+        self._apply_home_consent(message)
         with self._lock:
             if self._running:
                 if getattr(self.session, "profile", "") == "interactive" and hasattr(self.session, "push_steering"):
@@ -583,6 +585,20 @@ class SessionEngine:
             "plan_approved",
         )
         return PLAN_BUILD_CHOICE
+
+    def _apply_home_consent(self, message):
+        """Allow loose home-folder files when ``message`` picks that choice on an open card.
+
+        Only the answer to a question that offered the choice counts, so the same words
+        typed out of nowhere change nothing.
+        """
+        memory = self.session.memory
+        if message != HOME_FOLDER_CHOICE or not memory.is_suspended():
+            return
+        pending = (memory.get_suspension() or {}).get("pending") or {}
+        offered = [row.get("label") for row in pending.get("choices") or [] if isinstance(row, dict)]
+        if HOME_FOLDER_CHOICE in offered:
+            self.session.config["home_writes_ok"] = True
 
     def _apply_mode_switch_approval(self, message):
         """Switch mode when ``message`` accepts a pending ``offer_mode_switch`` card."""

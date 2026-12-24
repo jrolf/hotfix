@@ -5,7 +5,7 @@ import json
 import os
 import re
 
-from hotfix_harness.config import hotfix_home
+from hotfix_harness.config import hotfix_home, is_unscoped_workspace
 from hotfix_harness.mmu.shaper import shape_and_ingest_observation
 from hotfix_harness.sovereignty.redact import redact_text
 
@@ -194,11 +194,15 @@ def is_scratch_rel_label(rel_path):
     return s == "@scratch" or s.startswith("@scratch/")
 
 
-def rewrite_shell_tmp_to_scratch(command, scratch_root):
+def rewrite_shell_tmp_to_scratch(command, scratch_root, keep_existing=False):
     """Rewrite host ``/tmp`` and ``/private/tmp`` tokens in ``command`` to ``scratch_root``.
 
     Leaves container wrapper commands (``./tb_exec`` / ``docker exec``) untouched because
     ``/tmp`` inside a container refers to the container's own filesystem.
+
+    ``keep_existing`` leaves a path alone when it already exists on the host. A person
+    who asks an interactive session to read ``/tmp/server.log`` means that file, while
+    a probe the session is about to create still lands in its scratch folder.
     """
     cmd_str = str(command or "")
     if not cmd_str or not scratch_root:
@@ -211,15 +215,17 @@ def rewrite_shell_tmp_to_scratch(command, scratch_root):
     import re as _re
 
     def _sub_tmp(match):
-        prefix = match.group(1)
-        tail = match.group(2)
-        return "%s%s%s" % (prefix, s_real, tail)
+        if keep_existing:
+            rest = _re.match(r"""[^\s'";&|><)]*""", cmd_str[match.end():]).group(0)
+            if os.path.exists(match.group(0)[len(match.group(1)):] + rest):
+                return match.group(0)
+        return match.group(1) + s_real
 
     # Match `/private/tmp` or `/tmp` preceded by start-of-string, whitespace, quotes, `=`, `>`, `<`, `(`, `:`.
     # Replace only the `/private/tmp` or `/tmp` prefix; the lookahead keeps any `/subpath` intact in place.
     return _re.sub(
         r"""(^|[\s'"=><(:])(?:/private/tmp|/tmp)(?=$|/|\s|['";&|><)])""",
-        lambda m: "%s%s" % (m.group(1), s_real),
+        _sub_tmp,
         cmd_str,
     )
 
@@ -565,6 +571,21 @@ def check_path_lease(rel_path, allowed_paths, cwd=None, config=None):
                 "under test instead of modifying existing tests; if you need a scratch test, "
                 "write a temporary script in /tmp/." % normalized
             )
+
+    # An interactive session launched from the home folder (or any place nobody chose
+    # as a project) may edit inside a named folder, but not leave loose files behind
+    # until the person says that is what they want.
+    if (
+        cwd
+        and cfg.get("profile") == "interactive"
+        and not cfg.get("home_writes_ok")
+        and "/" not in normalized
+        and is_unscoped_workspace(cwd)
+    ):
+        raise ToolError(
+            "Error [LOCATION_NEEDED]: %r would be a loose file in a folder nobody chose for it. "
+            "Ask the person where it should go with ask_user, or write under '@scratch/'." % normalized
+        )
 
     if not allowed_paths:
         return

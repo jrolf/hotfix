@@ -15,9 +15,11 @@ from thoughtflow import DECIDE, MEMORY, TOOL
 
 from hotfix_harness.config import (
     DEFAULT_CONFIG,
+    HOME_FOLDER_CHOICE,
     eval_enforced,
     is_project_meta_path,
     is_unscoped_home_cwd,
+    is_unscoped_workspace,
     is_writable_workspace,
     project_hotfix_dir,
     project_legacy_tfc_dir,
@@ -3237,6 +3239,14 @@ class StrategistSession:
             "Workspace Root: %s" % self.cwd,
             session_line,
         ]
+        if self.profile == "interactive" and is_unscoped_workspace(self.cwd):
+            sections.append(
+                "## No project folder\n"
+                "Do not create files here unprompted. If the person wants files and named no folder, "
+                "call `ask_user` with the choices `A new folder here named <short name>`, "
+                "`The Hotfix scratch folder`, and `%s`, and say they may type another location. "
+                "Put proactive scratch work under `@scratch/`." % HOME_FOLDER_CHOICE
+            )
         bare = bool(self.config.get("bare"))
         if self.profile == "interactive" and not bare:
             from hotfix_harness.tools.introspect import format_harness_identity_block

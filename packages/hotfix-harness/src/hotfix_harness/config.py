@@ -418,6 +418,28 @@ def is_unscoped_home_cwd(cwd=None):
     return os.path.realpath(target) == os.path.realpath(home)
 
 
+# The choice a person picks on an ``ask_user`` card to allow new files directly in
+# their home folder. The prompt offers it, the engine records the consent, and the
+# write guard reads that consent, so all three share this one spelling.
+HOME_FOLDER_CHOICE = "Here in my home folder"
+
+
+def is_unscoped_workspace(cwd=None):
+    """Return True when ``cwd`` is not a place the person chose for new files.
+
+    That is the home folder, the filesystem root, or a directory Hotfix cannot write
+    into. A session there is looking around, so it should not drop loose files.
+
+    Example:
+        >>> is_unscoped_workspace("/")
+        True
+    """
+    target = os.path.abspath(str(cwd or os.getcwd()))
+    if is_unscoped_home_cwd(target) or os.path.realpath(target) == os.sep:
+        return True
+    return not is_writable_workspace(target)
+
+
 project_tfc_dir = project_hotfix_dir
 
 
