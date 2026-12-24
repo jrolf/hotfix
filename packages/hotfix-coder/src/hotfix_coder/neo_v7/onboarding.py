@@ -712,28 +712,33 @@ class OnboardingScreen(CenteredModal):
         target = "#onb-choose-api" if self._route == "api" else "#onb-choose-local"
         self.call_after_refresh(lambda: self.query_one(target, Button).focus())
         # Textual has no stretch align, so equal size is applied after layout, twice:
-        # the first pass can still see 1fr rounding, and the second pass locks it in.
+        # the second pass measures the copy again at the equalized width.
         self.call_after_refresh(self._match_route_card_heights)
         self.call_after_refresh(lambda: self.call_after_refresh(self._match_route_card_heights))
 
     def _match_route_card_heights(self):
-        """Give both route cards the same width and the height of the taller one.
+        """Give both route cards the same width and the same content height.
 
-        Copy length changes with language and window width. ``1fr`` can also leave
-        one card a cell wider when the row has an odd leftover cell. Measuring after
-        layout keeps the cards equal without guessing a size a translation would
-        later overflow. The buttons then sit on the same bottom row because the
-        copy block grows to fill the extra height.
+        Copy length changes with language and window width. The cards differ only in
+        their copy text, so giving both copy blocks the taller one's rows makes the
+        cards equal and puts the two buttons on one row, without stretching either
+        card past what it holds. Widths are matched because an odd leftover cell can
+        leave one card wider.
         """
         cards = list(self.query("#onb-api-card, #onb-local-card"))
-        if len(cards) != 2:
+        copies = list(self.query("#onb-cards .onb-card-copy"))
+        if len(cards) != 2 or len(copies) != 2:
             return
-        tallest = max(card.outer_size.height for card in cards)
         narrowest = min(card.outer_size.width for card in cards)
-        if tallest < 1 or narrowest < 1:
+        if narrowest < 1 or min(copy.content_size.width for copy in copies) < 1:
             return
+        rows = max(
+            copy.get_content_height(copy.container_size, self.app.size, copy.content_size.width)
+            for copy in copies
+        )
+        for copy in copies:
+            copy.styles.height = rows
         for card in cards:
-            card.styles.height = tallest
             card.styles.width = narrowest
 
     def _render_provider_step(self, body, hints):

@@ -185,5 +185,22 @@ class NextStepTests(unittest.TestCase):
         self.assertEqual(picked, ["Run the whole test suite again"])
 
 
+class TurnFooterTests(unittest.TestCase):
+    def _buttons(self, **options):
+        """Return the classes of the footer's buttons without mounting it."""
+        from hotfix_coder.neo_v7.transcript import TurnFooter
+
+        footer = TurnFooter("Done", 3, 0.0, 0.0, "", **options)
+        classes = []
+        for widget in footer.compose():
+            classes.extend(widget.classes)
+        return classes
+
+    def test_review_shows_only_when_files_changed(self):
+        """A turn that only talked offers nothing to review."""
+        self.assertNotIn("neo-rec-review", self._buttons())
+        self.assertIn("neo-rec-review", self._buttons(show_review=True))
+
+
 if __name__ == "__main__":
     unittest.main()

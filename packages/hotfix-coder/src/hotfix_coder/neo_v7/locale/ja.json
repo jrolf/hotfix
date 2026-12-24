@@ -80,7 +80,6 @@
   "Connected. %(model)s is ready. Thinking levels: %(levels)s.": "接続しました。%(model)s の準備ができました。思考レベル: %(levels)s。",
   "Context": "コンテキスト",
   "Continue": "続ける",
-  "Copy Chat": "チャットをコピー",
   "Copy Msg": "コピー",
   "Copy Snip": "コードをコピー",
   "Copy Text": "テキストをコピー",

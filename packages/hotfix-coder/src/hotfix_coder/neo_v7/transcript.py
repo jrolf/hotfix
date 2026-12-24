@@ -1141,8 +1141,8 @@ class ModeSwitchCard(Vertical):
 class TurnFooter(Horizontal):
     """One-row, subdued turn summary that doubles as the strategist pipe's tail row.
 
-    Left: status glyph, status and duration, turn cost, session cost, and a
-    ``Review changes`` link. Right: ``Trace: abcd...`` (copies the full id), ``Copy Msg``
+    Left: status glyph, status and duration, turn cost, session cost, and, when the
+    turn changed files (``show_review``), a ``Review changes`` link. Right: ``Trace: abcd...`` (copies the full id), ``Copy Msg``
     (copies the agent's reply), and, when ``allow_fork`` (a live engine), the fork icon
     that opens the conversation through this exchange in a new terminal window
     (``app.fork_from``). Mounted via ``TurnPipe.close_turn`` so the rounded bottom
@@ -1162,9 +1162,12 @@ class TurnFooter(Horizontal):
         allow_fork=False,
         turn_cost_known=True,
         session_cost_known=True,
+        show_review=False,
         **kwargs
     ):
         super().__init__(classes="neo-turn-footer", **kwargs)
+        # Only a turn that changed files has anything to review.
+        self._show_review = bool(show_review)
         self._allow_fork = bool(allow_fork)
         self._status = status
         self._duration = int(duration)
@@ -1178,9 +1181,10 @@ class TurnFooter(Horizontal):
         self.turn_id = turn_id
 
     def compose(self):
-        """Compose meta text, Review changes, a spacer, Trace, and Copy Msg on one row."""
+        """Compose meta text, Review changes when files changed, a spacer, Trace, and Copy Msg."""
         yield Static("", classes="neo-footer-meta")
-        yield Button(t("Review changes"), classes="neo-footer-link neo-footer-review neo-rec-review")
+        if self._show_review:
+            yield Button(t("Review changes"), classes="neo-footer-link neo-footer-review neo-rec-review")
         yield Static("", classes="neo-footer-spacer")
         if self._trace_id:
             yield Button("Trace: " + self._trace_id[:4] + "...", classes="neo-footer-trace")

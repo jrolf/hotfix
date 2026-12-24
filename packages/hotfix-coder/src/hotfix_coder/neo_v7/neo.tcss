@@ -85,9 +85,10 @@ Screen {
     color: $neo-muted;
 }
 
+/* Icon only; each button's tooltip names it. */
 .neo-hdr-btn {
     width: auto;
-    min-width: 8;
+    min-width: 3;
     height: 1;
     margin: 0 0 0 1;
     padding: 0 1;
@@ -1442,7 +1443,7 @@ OnboardingScreen.-splash {
 }
 
 .onb-card-copy {
-    height: 1fr;
+    height: auto;
     color: $neo-muted;
     margin-bottom: 1;
 }

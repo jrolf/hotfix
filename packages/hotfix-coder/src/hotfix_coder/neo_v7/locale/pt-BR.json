@@ -80,7 +80,6 @@
   "Connected. %(model)s is ready. Thinking levels: %(levels)s.": "Conectado. %(model)s está pronto. Níveis de pensamento: %(levels)s.",
   "Context": "Contexto",
   "Continue": "Continuar",
-  "Copy Chat": "Copiar chat",
   "Copy Msg": "Copiar",
   "Copy Snip": "Copiar código",
   "Copy Text": "Copiar texto",

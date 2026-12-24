@@ -80,7 +80,6 @@
   "Connected. %(model)s is ready. Thinking levels: %(levels)s.": "已连接。%(model)s 已就绪。思考级别：%(levels)s。",
   "Context": "上下文",
   "Continue": "继续",
-  "Copy Chat": "复制对话",
   "Copy Msg": "复制",
   "Copy Snip": "复制代码",
   "Copy Text": "复制文本",

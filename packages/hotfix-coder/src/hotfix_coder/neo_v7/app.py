@@ -421,6 +421,8 @@ class NeoV7App(App):
         self._active_diffs = {}
         self._active_tools = {}
         self._turn_diffs = []
+        # True once the running turn reports a changed file (it decides Review changes).
+        self._turn_changed = False
         self._turn_widgets = {}
         self._turn_replies = {}
         self._turn_prompts = {}
@@ -588,10 +590,10 @@ class NeoV7App(App):
             yield Button(_format_header_date(), id="neo-header-name")
             yield Static(_format_header_time(), id="neo-header-clock")
             yield NeoInput(id="neo-header-rename", classes="neo-header-rename")
-            yield localized(Button("", id="neo-shortcuts-btn", classes="neo-hdr-btn"), "Shortcuts", prefix=GLYPHS["bolt"] + " ")
-            yield localized(Button("", id="neo-copy-chat-btn", classes="neo-hdr-btn"), "Copy Chat", prefix=GLYPHS["copy"] + " ")
-            yield localized(Button("", id="neo-logs-btn", classes="neo-hdr-btn"), "View Logs", prefix=GLYPHS["logs"] + " ")
-            yield localized(Button("", id="neo-settings-btn", classes="neo-hdr-btn"), "Settings", prefix=GLYPHS["gear"] + " ")
+            yield Button(GLYPHS["bolt"], id="neo-shortcuts-btn", classes="neo-hdr-btn")
+            yield Button(GLYPHS["copy"], id="neo-copy-chat-btn", classes="neo-hdr-btn")
+            yield Button(GLYPHS["logs"], id="neo-logs-btn", classes="neo-hdr-btn")
+            yield Button(GLYPHS["gear"], id="neo-settings-btn", classes="neo-hdr-btn")
         yield HeatLine(id="neo-heatline")
         with Horizontal(id="neo-body"):
             yield NeoRail(id="neo-rail")
@@ -918,7 +920,7 @@ class NeoV7App(App):
         """Draw the name or date, then the clock, shrinking the name before the clock.
 
         The name shortens with ``...`` down to 8 characters. Only then does the clock
-        drop its seconds. The four header buttons keep their full labels.
+        drop its seconds. The four header buttons are icons and never change.
         """
         if not self.is_running or self._header_renaming():
             return
@@ -2006,6 +2008,7 @@ class NeoV7App(App):
                 group.finish_group()
             if isinstance(footer, dict):
                 tail = TurnFooter(
+                    show_review=bool(footer.get("changed")),
                     status=footer.get("status") or "Done",
                     duration=int(footer.get("duration") or 0),
                     turn_cost=float(footer.get("turn_cost") or 0.0),
@@ -2879,6 +2882,7 @@ class NeoV7App(App):
             self._active_diffs = {}
             self._active_tools = {}
             self._turn_diffs = []
+            self._turn_changed = False
             self._steer_cards = []
             self._turn_replies[tid] = ""
             self._turn_prompts[tid] = str(ev.get("text") or "")
@@ -3205,6 +3209,7 @@ class NeoV7App(App):
             if pair is not None:
                 pair[0].finish()
         elif kind == "file_changed":
+            self._turn_changed = True
             existing = next((f for f in self._state["files"] if f["path"] == ev["path"]), None)
             if existing is None:
                 hunks = next((d["hunks"] for d in self._turn_diffs if d["path"] == ev["path"]), [])
@@ -3427,7 +3432,9 @@ class NeoV7App(App):
                 if not group._pipe_closed:
                     group.finish_group()
             self._open_group_id = None
+            changed = bool(self._turn_diffs) or self._turn_changed
             footer = TurnFooter(
+                show_review=changed,
                 status=ev["status"],
                 duration=ev["duration"],
                 turn_cost=turn_cost or (self._state["cost_history"][-1] if self._state["cost_history"] else 0.0),
@@ -3447,6 +3454,7 @@ class NeoV7App(App):
                 self._record_segment(
                     "footer",
                     {
+                        "changed": changed,
                         "status": ev.get("status") or "Done",
                         "duration": ev.get("duration"),
                         "turn_cost": turn_cost,
