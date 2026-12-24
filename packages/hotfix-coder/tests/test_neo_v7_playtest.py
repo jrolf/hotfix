@@ -202,5 +202,33 @@ class TurnFooterTests(unittest.TestCase):
         self.assertIn("neo-rec-review", self._buttons(show_review=True))
 
 
+class KeyCardTests(unittest.TestCase):
+    def test_a_key_prompt_is_one_masked_field(self):
+        """No empty option list, and the key is never drawn."""
+        from textual.widgets import Input, OptionList
+
+        from hotfix_coder.neo_v7.transcript import QuestionCard
+
+        widgets = list(QuestionCard("Key?", [], None, secret=True).compose())
+
+        self.assertFalse(any(isinstance(widget, OptionList) for widget in widgets))
+        fields = [widget for widget in widgets if isinstance(widget, Input)]
+        self.assertTrue(fields[0].password)
+
+    def test_an_entered_key_is_not_echoed(self):
+        """The transcript records that a key was entered and the engine alone gets it."""
+        from hotfix_coder.neo_v7.app import NeoV7App
+
+        app = mock.Mock()
+        app._record_segment.return_value = None
+        app._active_turn_id = 1
+
+        NeoV7App._on_question_answered(app, "BSA-not-a-real-key", "r1", secret=True)
+
+        app._engine.answer.assert_called_once_with("BSA-not-a-real-key", request_id="r1")
+        self.assertNotIn("BSA-not-a-real-key", str(app._record_segment.call_args))
+        self.assertNotIn("BSA-not-a-real-key", str(app._log.call_args))
+
+
 if __name__ == "__main__":
     unittest.main()

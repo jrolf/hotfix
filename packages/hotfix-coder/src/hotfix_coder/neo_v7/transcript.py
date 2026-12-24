@@ -1006,8 +1006,10 @@ class CodeBlockCard(Vertical):
 class QuestionCard(Vertical):
     """Rounded multiple-choice question card backed by keyboard-navigable ``OptionList``."""
 
-    def __init__(self, prompt, options, on_answer, turn_id=0, answer_with_id=False, **kwargs):
+    def __init__(self, prompt, options, on_answer, turn_id=0, answer_with_id=False, secret=False, **kwargs):
         super().__init__(classes="neo-question-card", **kwargs)
+        # ``secret`` is a key prompt: one masked field and nothing to choose from.
+        self._secret = bool(secret)
         self._prompt = prompt
         self._answer_with_id = bool(answer_with_id)
         norm = []
@@ -1022,18 +1024,27 @@ class QuestionCard(Vertical):
         self._answered = False
 
     def compose(self):
-        """Compose prompt, ``OptionList``, and custom input."""
+        """Compose the prompt, an ``OptionList`` when there are options, and the text field."""
         yield Static(self._prompt, classes="neo-question-prompt")
-        yield OptionList(classes="neo-question-list")
-        yield NeoInput(placeholder=t("Or type a custom answer and press Enter..."), classes="neo-question-custom")
+        if self._options:
+            yield OptionList(classes="neo-question-list")
+        if self._secret:
+            placeholder = t("Paste the key and press Enter")
+        elif self._options:
+            placeholder = t("Or type a custom answer and press Enter...")
+        else:
+            placeholder = t("Type your answer and press Enter")
+        yield NeoInput(placeholder=placeholder, password=self._secret, classes="neo-question-custom")
 
     def on_mount(self):
-        """Populate options and highlight the first one."""
+        """Fill and focus the option list, or focus the field when there is none."""
+        if not self._options:
+            self.query_one(NeoInput).focus()
+            return
         olist = self.query_one(OptionList)
         for opt in self._options:
             olist.add_option(Option(opt["label"], id=opt["id"]))
-        if self._options:
-            olist.highlighted = 0
+        olist.highlighted = 0
         olist.focus()
 
     def on_key(self, event):
@@ -1069,13 +1080,19 @@ class QuestionCard(Vertical):
 
     def _finish_with(self, answer):
         """Disable inputs and notify the app so the scenario continues."""
+        self.close()
+        if callable(self._on_answer):
+            self._on_answer(answer)
+
+    def close(self):
+        """Stop taking answers (one was given, or a typed message replaced the question)."""
         self._answered = True
         for olist in self.query(OptionList):
             olist.disabled = True
         for inp in self.query(".neo-question-custom"):
+            if self._secret:
+                inp.value = ""
             inp.disabled = True
-        if callable(self._on_answer):
-            self._on_answer(answer)
 
 
 class ModeSwitchCard(Vertical):

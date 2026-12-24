@@ -3780,6 +3780,52 @@ class StrategistSession:
             self.sync_mcp_servers()
         return self.hot_reload_extensions()
 
+    def _checked_key(self, name, text):
+        """Decide whether ``text``, typed at a key prompt for ``name``, is a key worth saving.
+
+        Returns ``(value, state)``. With a value, ``state`` is ``saved``, ``saved and
+        verified``, or ``saved, not verified`` (the service could not be reached).
+        With ``value`` None nothing may be saved and ``state`` is the message the
+        turn should run on instead: the person's own words when they were not a key,
+        or the rejection notice when the service refused the key.
+
+        A key is a held vault reference, a match for the service's ``key_pattern``,
+        or one unbroken token of 16 or more characters.
+        """
+        from hotfix_harness.sovereignty import vault
+        from hotfix_harness.tools.secret_tools import verify_call
+
+        entry = None
+        for row in self.config.get("services") or []:
+            if name in (row.get("secrets") or []):
+                entry = row
+                break
+        value = None
+        refs = vault.find_refs(text)
+        pattern = (entry or {}).get("key_pattern")
+        match = re.search(pattern, text) if pattern else None
+        if refs:
+            value = vault.vault_get(refs[0])
+        elif match and (match.group(0) == text or any(char.isdigit() for char in match.group(0))):
+            # Some patterns are generic; a long ordinary word in a sentence is not a key.
+            value = match.group(0)
+        elif len(text) >= 16 and len(text.split()) == 1 and "://" not in text:
+            # A lone long token is treated as a key even when it misses the pattern,
+            # so a mistyped key is checked and never sent to the model as chat.
+            value = text
+        if value is None:
+            note = "[No key was entered for %s; the key request was dismissed.]" % name
+            return None, "%s\n\n%s" % (text, note)
+        # A check needs every secret the service names, and only this one is in hand.
+        if not (entry or {}).get("verify") or len(entry.get("secrets") or []) != 1:
+            return value, "saved"
+        ok, status, _detail = verify_call(entry, {name: value})
+        if ok:
+            return value, "saved and verified"
+        if not status:
+            return value, "saved, not verified"
+        return None, "[The key entered for %s was rejected (HTTP %d). Nothing was saved.]" % (name, status)
+
     def intercept_pending_answer(self, raw_message):
         """Handle masked secret collection and interactive approval cards BEFORE recording to MEMORY.
 
@@ -3802,10 +3848,13 @@ class StrategistSession:
                 self.memory.resolve_suspension(decision={"cancelled": True})
                 return scrubbed
             from hotfix_harness.sovereignty.secrets import set_secret
-            from hotfix_harness.sovereignty.vault import resolve_refs as vault_resolve
 
-            # A key pasted into the composer arrives as a vault reference; save the value.
-            set_secret(sec_name, vault_resolve(text), home_dir=self.home_dir)
+            # A chat message must never be stored as a key, so decide what arrived first.
+            value, checked = self._checked_key(sec_name, text)
+            if value is None:
+                self.memory.resolve_suspension(decision={"cancelled": True})
+                return checked
+            set_secret(sec_name, value, home_dir=self.home_dir)
             conn_note = ""
             # An add that suspended on a missing secret resumes here: now that the secret
             # exists, verify the handshake and only then write the entry to mcp.json.
@@ -3826,7 +3875,7 @@ class StrategistSession:
                     row.get("status"),
                     int(row.get("tools_count") or 0),
                 )
-            scrubbed = "[Secret %s saved to ~/.hotfix/secrets.json (0600)%s]" % (sec_name, conn_note)
+            scrubbed = "[Secret %s %s to ~/.hotfix/secrets.json (0600)%s]" % (sec_name, checked, conn_note)
             self.memory.resolve_suspension(decision={"saved_secret": sec_name})
             return scrubbed
 

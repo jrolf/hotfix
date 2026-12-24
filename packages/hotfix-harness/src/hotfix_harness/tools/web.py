@@ -12,6 +12,7 @@ Fetch works without any key through the public Jina reader, and uses a key when
 one is registered so the rate limit is the account's own.
 """
 
+import hashlib
 import html
 import re
 import urllib.parse
@@ -193,6 +194,43 @@ def _missing_search_key_message(query):
     )
 
 
+def _rejected_search_key(runtime_ctx, provider, api_key):
+    """Return an error when the search service refuses ``api_key``, else an empty string.
+
+    A refused key often comes back as an empty result list, which reads like a quiet
+    web. The registry's check call settles it, at most once per key per session. An
+    unreachable service or a provider without a registry entry returns "".
+    """
+    config = runtime_ctx.get("config") or {}
+    entry = None
+    for row in config.get("services") or []:
+        if row.get("id") == provider and row.get("verify") and len(row.get("secrets") or []) == 1:
+            entry = row
+            break
+    if entry is None:
+        return ""
+    cache = config.setdefault("search_key_checks", {})
+    # The cache is keyed by a digest so the key itself never sits in the config.
+    digest = hashlib.sha256(str(api_key).encode("utf-8")).hexdigest()
+    if digest not in cache:
+        # Imported here because ``secret_tools`` belongs to the interactive profile only.
+        from hotfix_harness.tools.secret_tools import verify_call
+
+        name = entry["secrets"][0]
+        ok, status, _detail = verify_call(entry, {name: api_key})
+        if not status:
+            return ""
+        cache[digest] = (ok, status)
+    ok, status = cache[digest]
+    if ok:
+        return ""
+    return (
+        "Error [SEARCH_KEY_REJECTED]: the search service is not connected. It refused the saved "
+        "%s (HTTP %d). Stop searching. Tell the person, and ask for a new key with request_secret."
+        % (entry["secrets"][0], status)
+    )
+
+
 def make_web_search_tool(runtime_ctx):
     """Build ``web_search`` wrapping ``thoughtflow.SEARCH`` for ``researcher`` and Depth 0.
 
@@ -239,8 +277,15 @@ def make_web_search_tool(runtime_ctx):
             mem = action(mem)
             result = mem.get_var("tfc_web_search_result")
             rows = _search_results_from(result)
+            if not rows:
+                refused = _rejected_search_key(runtime_ctx, provider, provider_args.get("api_key"))
+                if refused:
+                    return refused
             rendered = render_search_results(text_query, provider, rows)
         except Exception as exc:
+            refused = _rejected_search_key(runtime_ctx, provider, provider_args.get("api_key"))
+            if refused:
+                return refused
             rendered = (
                 "Web search error: %s. A search key can be registered in Settings, Keys, or "
                 "/keys, or `hotfix secrets set BRAVE_API_KEY`." % exc

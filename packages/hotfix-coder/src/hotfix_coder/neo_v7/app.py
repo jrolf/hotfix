@@ -446,6 +446,8 @@ class NeoV7App(App):
         self._next_step_chips = None
         # The open mode-switch card, if any. Esc and a new composer message stay.
         self._mode_switch_card = None
+        # The question card still waiting for an answer, if any.
+        self._open_question_card = None
         self._selected_text = ""
         self._last_prompt = ""
         # Transcript window (see ``window.py`` and ``sync_transcript_window``). ``band``
@@ -1957,12 +1959,14 @@ class NeoV7App(App):
                 ensure_pipe().mount_block(card)
             elif kind == "question":
                 options = data.get("choices") or data.get("options") or []
+                secret = data.get("kind") == "secret_input"
                 card = QuestionCard(
                     data.get("prompt"),
                     options,
-                    lambda ans, rid=data.get("request_id"): self._on_question_answered(ans, rid),
+                    lambda ans, rid=data.get("request_id"), hidden=secret: self._on_question_answered(ans, rid, secret=hidden),
                     turn_id=tid,
                     answer_with_id=(data.get("kind") == "plan_approval"),
+                    secret=secret,
                 )
                 card.segment_id = segment["id"]
                 ensure_pipe().mount_block(card)
@@ -2698,8 +2702,10 @@ class NeoV7App(App):
         ``SteerCard`` in the running turn (via the bridge), which then tracks delivery
         and the strategist's side reply.
         """
-        # A new message while a mode offer is open counts as staying.
+        # A new message while a mode offer is open counts as staying, and it replaces
+        # an open question (the harness reads it as the answer or as a new request).
         self._stay_on_mode_switch()
+        self._close_question_card()
         result = self._engine.submit(text)
         if isinstance(result, dict):
             if result.get("queued"):
@@ -3270,13 +3276,16 @@ class NeoV7App(App):
                 self._mount_to_turn(card, turn_id=tid)
             else:
                 options = choices or ev["options"]
+                secret = qkind == "secret_input"
                 card = QuestionCard(
                     ev["prompt"],
                     options,
-                    lambda ans, rid=req_id: self._on_question_answered(ans, rid),
+                    lambda ans, rid=req_id, hidden=secret: self._on_question_answered(ans, rid, secret=hidden),
                     turn_id=tid,
                     answer_with_id=(qkind == "plan_approval"),
+                    secret=secret,
                 )
+                self._open_question_card = card
                 recorded = self._record_segment(
                     "question",
                     {"prompt": ev["prompt"], "kind": qkind, "choices": choices, "options": ev.get("options"), "request_id": req_id},
@@ -3610,17 +3619,30 @@ class NeoV7App(App):
         for button in card.query(Button):
             button.disabled = True
 
-    def _on_question_answered(self, answer, request_id=None):
-        """Forward question/approval answer to ``SessionEngine`` or fixture."""
+    def _close_question_card(self):
+        """Disable the open question card, if one is still on screen."""
+        card = self._open_question_card
+        self._open_question_card = None
+        if card is not None and card.is_attached:
+            card.close()
+
+    def _on_question_answered(self, answer, request_id=None, secret=False):
+        """Forward question/approval answer to ``SessionEngine`` or fixture.
+
+        A ``secret`` answer is a key: the transcript and the log record only that
+        one was entered, and the value goes to the engine alone.
+        """
         self._mode_switch_card = None
-        text = "Selected: " + answer
+        self._open_question_card = None
+        shown = t("Key entered") if secret else answer
+        text = "Selected: " + shown
         user = UserMessage(text, turn_id=self._active_turn_id)
         self._bind_segment(
             user,
             self._record_segment("user", {"text": text, "stamp": user._stamp}, turn=self._active_turn_id),
         )
         self._mount_to_stage(user, turn_id=self._active_turn_id)
-        self._log("question", "Answered: " + answer)
+        self._log("question", "Answered: " + shown)
         if self._engine is not None and hasattr(self._engine, "answer"):
             self._engine.answer(answer, request_id=request_id)
         else:

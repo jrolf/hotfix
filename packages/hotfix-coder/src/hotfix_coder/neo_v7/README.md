@@ -139,6 +139,10 @@ The welcome card is the transcript's crown (`TranscriptScroll.mount_crown`). Whe
 
 The four top-bar buttons (Shortcuts, Copy Chat, View Logs, Settings) are icons; `HEADER_TOOLTIPS` names each one on hover. The turn footer offers `Review changes` only when that turn changed a file (`TurnFooter(show_review=...)`, recorded as `changed` in the footer segment). The Cloud and Local cards in setup are as tall as their content: `_match_route_card_heights` gives both copy blocks the taller one's rows instead of stretching the cards.
 
+## Key prompt
+
+A `secret_input` question has no choices, so `QuestionCard(secret=True)` draws one masked field (`Paste the key and press Enter`) and the transcript records only `Key entered`. A message typed in the composer closes the open card. The harness decides what arrived (`StrategistSession._checked_key`): a chat sentence is passed to the agent and nothing is saved, a key the service rejects is not saved, and a key is checked before it is stored.
+
 ## Harness badge and live switch
 
 The badge after the brand (`HFX-V7C`) names the harness answering this window. Clicking it, `/harness`, or Settings opens the picker; `/harness neo-01a` switches directly. `_switch_harness` in `app.py` is the whole sequence: refuse while a turn runs, save, open the new engine on a worker (`open_engine`, passed in by `launch_neo_v7`), and only when it has started pin it, move the bridge to it, redraw from its saved messages, and close the old one. `running_harness` in `kit.py` is the one place that answers which harness is running; do not read `HARNESS_ID` for that in the interface.
