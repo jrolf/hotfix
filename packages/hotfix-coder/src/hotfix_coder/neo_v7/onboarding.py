@@ -406,6 +406,9 @@ class OnboardingScreen(CenteredModal):
         if self._step != "language" or not self.is_mounted:
             self._stop_greeting_timer()
             return
+        # Resting (see ``kit.ambient_awake``): keep the greeting that is showing.
+        if not getattr(self.app, "ambient_awake_now", True):
+            return
         widgets = list(self.query("#onb-greeting"))
         if not widgets:
             return
@@ -613,6 +616,8 @@ class OnboardingScreen(CenteredModal):
         """Advance the splash ember so heat travels across the wordmark (same pace as the forge)."""
         if self._step != "welcome" or not self.is_attached:
             self._stop_greeting_timer()
+            return
+        if not getattr(self.app, "ambient_awake_now", True):
             return
         self._ember_phase = (self._ember_phase + 0.09) % 1.0
         self._paint_splash()
@@ -2074,6 +2079,8 @@ class WelcomeForge(Vertical):
     def _tick_ember(self):
         """Shift the ember phase so heat travels left to right across the wordmark."""
         if not self.is_attached or self._motion == "off":
+            return
+        if not getattr(self.app, "ambient_awake_now", True):
             return
         stage = self.parent
         if stage is not None and stage.scroll_y > self.outer_size.height:

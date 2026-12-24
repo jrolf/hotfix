@@ -275,6 +275,27 @@ def flash_press(widget, motion="full"):
     widget.set_timer(SNAP, lambda: widget.remove_class("pressed"))
 
 
+# How long after the last key, click, paste, or mouse move the resting interface
+# keeps its ambient motion. After this the screen holds still until the next input.
+AMBIENT_AWAKE_SECONDS = 30.0
+
+
+def ambient_awake(running, focused, seconds_since_input):
+    """Return True when decorative motion is worth its CPU cost.
+
+    Every ambient frame repaints cells that the terminal must redraw, so a window
+    left open for days should cost nothing. A running turn always animates, because
+    the motion reports progress. At rest it animates only while the terminal has
+    focus and the person touched it within ``AMBIENT_AWAKE_SECONDS``. The time
+    limit also covers terminals that never report focus changes.
+
+    Example: ``ambient_awake(False, True, 120.0)`` is False.
+    """
+    if running:
+        return True
+    return bool(focused) and seconds_since_input < AMBIENT_AWAKE_SECONDS
+
+
 class HeatLine(Static):
     """One-row energy bar beneath the header: calm ambient drift at rest, fast sweep while running."""
 
@@ -350,6 +371,9 @@ class HeatLine(Static):
     def _advance_idle(self):
         """Advance the smooth 10 Hz ambient idle drift (+25% over V5)."""
         if self._state != "idle" or not self.is_attached:
+            return
+        # Resting: hold the last frame so the terminal has nothing to redraw.
+        if not getattr(self.app, "ambient_awake_now", True):
             return
         self._phase = (self._phase + 0.0109375) % 1.0
         self._paint()
