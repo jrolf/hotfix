@@ -1,0 +1,20 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "hfx-v8f",
+  "id": "hfx-v8f",
+  "label": "HFX-V8F",
+  "signature_events": [
+    "hotfix_v8f_route",
+    "hotfix_v8f_adaptive_spine"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "V8F: V8E with translated shell inspection, a workspace primer, and a non-blocking scout, built beside frozen hfx-v8e",
+    "ref": ""
+  },
+  "source_hash": "e74dbc6cf68f6341ccc32a32de0829620aca25875f96eb2fd3f9d9d58073f12b",
+  "version": "0.15.1"
+}

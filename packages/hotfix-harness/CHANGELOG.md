@@ -4,6 +4,7 @@
 
 ### Added
 
+- **`hfx-v8e` and `hfx-v8f` in the registry**: both are experimental and run from their frozen folders.
 - **Generation ids without an `hfx-` prefix (`generations.py`)**: `is_generation_id` accepts any registry row, so `neo-01a` can be pinned, launched, and switched to. `neo-01a` is registered as certified.
 - **Ready-route discovery (`onboarding.py`)**: `discover_ready_routes` inventories cloud keys already on the machine and live local servers. It reports the secret name and where the key was found, never the value, and it does not query the Keychain.
 - **OpenRouter key request (`onboarding.py`)**: `request_openrouter_oauth_key` runs the browser sign-in and returns the key in memory without saving it. `run_openrouter_oauth_flow` still saves the key after a successful sign-in.

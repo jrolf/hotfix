@@ -45,7 +45,7 @@ There are three folders in this design. They look similar and they do different 
 
 `generations/<id>/` on `develop` is the preserved generation. It holds the complete `packages/` tree that generation ran, plus `GENERATION.json`.
 
-Current preserved folders on `develop` are `hfx-v5c`, `hfx-v7a` through `hfx-v8d`, `tfc-v4c`, and `neo-01a`. The registry that a release ships names `hfx-v7c` as the installed default and lists `hfx-v7a` through `hfx-v7h`, `hfx-v8a` through `hfx-v8d`, and `neo-01a` as pinnable generations. A generation can be preserved and scored without being shipped in the picker of every install. Shipping is a registry decision. Preservation is a folder.
+Current preserved folders on `develop` are `hfx-v5c`, `hfx-v7a` through `hfx-v8f`, `tfc-v4c`, and `neo-01a`. The registry that a release ships names `hfx-v7c` as the installed default and lists `hfx-v7a` through `hfx-v7h`, `hfx-v8a` through `hfx-v8f`, and `neo-01a` as pinnable generations. A generation can be preserved and scored without being shipped in the picker of every install. Shipping is a registry decision. Preservation is a folder.
 
 Rules for a frozen folder:
 

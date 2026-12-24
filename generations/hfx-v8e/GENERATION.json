@@ -1,0 +1,20 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "hfx-v8e",
+  "id": "hfx-v8e",
+  "label": "HFX-V8E",
+  "signature_events": [
+    "hotfix_v8e_route",
+    "hotfix_v8e_adaptive_spine"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "V8E: V8D with budget-aware clocks and evidence-based latches, built beside frozen hfx-v8d",
+    "ref": ""
+  },
+  "source_hash": "eb20c21f8985199727511724dcb6224cafb48d4aeffde1b8504eb99e17606fa9",
+  "version": "0.15.1"
+}
