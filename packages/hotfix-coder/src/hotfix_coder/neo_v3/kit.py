@@ -497,7 +497,7 @@ class SettingsModal(CenteredModal):
         tbl.add_columns("Provider", "Status", "Endpoint")
         tbl.add_row("OpenRouter", "Configured (demo)", "https://openrouter.ai/api/v1")
         tbl.add_row("Ollama", "Auto-detect", "http://localhost:11434/v1")
-        tbl.add_row("MLX", "Auto-detect", "http://localhost:8741/v1")
+        tbl.add_row("MLX", "Auto-detect", "http://localhost:8080/v1")
         acts = self.query_one("#set-keys-actions", OptionList)
         acts.add_option(Option("Add or test provider key...", id="replay_onboarding"))
         acts.add_option(Option("Replay onboarding...", id="replay_onboarding_2"))

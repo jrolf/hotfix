@@ -34,8 +34,7 @@ KNOWN_CREDENTIAL_SLOTS = [
     {"name": "CEREBRAS_API_KEY", "label": "Cerebras", "category": "Models", "purpose": "Cerebras models through api.cerebras.ai."},
     {"name": "GROQ_API_KEY", "label": "Groq", "category": "Models", "purpose": "Groq models through api.groq.com."},
     {"name": "DEEPSEEK_API_KEY", "label": "DeepSeek", "category": "Models", "purpose": "DeepSeek models through api.deepseek.com."},
-    {"name": "AI_SERVER_API_KEY", "label": "AI-SERVER-01 (this Mac)", "category": "Models", "purpose": "Local MLX model server."},
-    {"name": "AI_SERVER_MBP_API_KEY", "label": "AI-SERVER-MBP (Tailscale)", "category": "Models", "purpose": "MLX server on the other Mac."},
+    {"name": "MLX_API_KEY", "label": "MLX server (this machine)", "category": "Models", "purpose": "Local MLX model server."},
     # The recommended web pair, in the order a person should register them. Brave
     # returns real organic results and Jina returns pages as Markdown, which is
     # what a model can read without re-deriving structure from markup.
@@ -104,7 +103,7 @@ def describe_credentials(cwd=None, trusted=False, home_dir=None, env=None, extra
     """Return redacted status rows for every credential slot, grouped-sortable by ``category``.
 
     Each row: ``name``, ``label``, ``category``, ``purpose``, ``configured`` (bool), ``source``
-    (``secrets.json`` / ``environment`` / ``workspace .env`` / ``Keychain`` / ``AI-SERVER helper``
+    (``secrets.json`` / ``environment`` / ``workspace .env`` / ``Keychain`` / ``key helper``
     / ``not set``), and ``masked_hint``. ``in_file`` says whether the value is in secrets.json
     (the only place the TUI can clear).
 
@@ -146,12 +145,12 @@ def describe_credentials(cwd=None, trusted=False, home_dir=None, env=None, extra
     rows = []
     for slot in slots:
         value, source = resolve_secret_with_source(slot["name"], env=env, home_dir=home_dir)
-        if not value and slot["name"] == "AI_SERVER_API_KEY":
+        if not value and slot["name"] == "MLX_API_KEY":
             # Imported lazily: llm_factory pulls in thoughtflow, which this module otherwise avoids.
-            from hotfix_harness.llm_factory import _resolve_ai_server_key
+            from hotfix_harness.llm_factory import _resolve_local_key_helper
 
-            value = _resolve_ai_server_key()
-            source = "AI-SERVER helper" if value else ""
+            value = _resolve_local_key_helper()
+            source = "key helper" if value else ""
         row = dict(slot)
         row["configured"] = bool(value)
         row["source"] = source if value else "not set"

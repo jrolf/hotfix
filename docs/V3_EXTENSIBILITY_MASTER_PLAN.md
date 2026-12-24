@@ -10,7 +10,7 @@ ThoughtFlow Coder V3 (`tfc-v3`) is an isolated horizontal fork of `projects/tf-c
 2. Copy-On-Import isolation: `tfc import scan|apply|diff` copies and normalizes external rules, skills, commands, agents, and MCP configs into `.tfc/` with deterministic precedence (`.tfc > .cursor > .agents > .claude`) and SHA-256 provenance tracking in `imports.json`.
 3. Zero-overhead default: when `.tfc/` has no extensions or `--bare` is passed, Zone 1 byte hash, Zone 2 token count, and Zone 3 layout remain identical to V2a.
 4. Plain-Python and zero-YAML invariants: no PyYAML, no `.yaml`/`.yml` files, no Pydantic, no type hints on `def`/`class` lines, plain dicts across all seams.
-5. Model-serving policy: local models exclusively via `AI-SERVER-01` at `http://localhost:8741/v1` (MLX) or approved `ai-server-mbp` over Tailscale; remote models via `openrouter` (`z-ai/glm-5.3`). Never Ollama or `llama.cpp`.
+5. Model-serving policy: local models exclusively via the local MLX server at `http://localhost:8080/v1` or an approved second machine over Tailscale; remote models via `openrouter` (`z-ai/glm-5.3`). Never Ollama or `llama.cpp`.
 
 ## The 5-Primitive Kernel
 

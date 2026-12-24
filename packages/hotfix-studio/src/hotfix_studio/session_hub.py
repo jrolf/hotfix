@@ -323,7 +323,7 @@ class _Pending:
 
 
 
-NATIVE_ENDPOINTS = ("openrouter", "ai-server-01", "ai-server-mbp")
+NATIVE_ENDPOINTS = ("openrouter", "mlx")
 
 
 class JsonlDriver:

@@ -41,7 +41,7 @@ MODES = [
 MODELS = [
     {"id": "qwen/qwen4-35b-a3b", "tag": "OpenRouter fp8", "cost": "$0.14 / M"},
     {"id": "anthropic/claude-sonnet-5.5", "tag": "Frontier", "cost": "$3.00 / M"},
-    {"id": "mlx/qwen4-35b-4bit", "tag": "Local :8741", "cost": "$0.00 / M"},
+    {"id": "mlx/qwen4-35b-4bit", "tag": "Local :8080", "cost": "$0.00 / M"},
     {"id": "openai/gpt-5.4", "tag": "Frontier", "cost": "$2.50 / M"},
 ]
 

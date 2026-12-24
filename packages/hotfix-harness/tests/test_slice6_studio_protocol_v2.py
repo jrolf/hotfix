@@ -120,7 +120,7 @@ class Slice6StudioProtocolV2Tests(unittest.TestCase):
             llm = StudioReplayLLM()
             sess = StrategistSession(
                 cwd=tmp,
-                llm_builder=lambda role=None: (llm, {"provider": "ai-server-01", "model": "default", "name": "Local", "cost": {}}),
+                llm_builder=lambda role=None: (llm, {"provider": "mlx", "model": "default", "name": "Local", "cost": {}}),
                 config={"enable_fast_path": False},
                 cancel_event=threading.Event(),
                 stream_events=True,

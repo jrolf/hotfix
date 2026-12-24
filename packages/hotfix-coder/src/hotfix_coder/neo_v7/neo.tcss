@@ -85,9 +85,10 @@ Screen {
     color: $neo-muted;
 }
 
+/* Icon only; each button's tooltip names it. */
 .neo-hdr-btn {
     width: auto;
-    min-width: 8;
+    min-width: 3;
     height: 1;
     margin: 0 0 0 1;
     padding: 0 1;
@@ -986,9 +987,11 @@ Screen.narrow.rail-slideover #neo-rail {
     text-align: left;
 }
 
+/* A clear lift on hover, so each row reads as something to click. */
 .neo-next-step:hover {
-    background: $neo-raised;
-    text-style: underline;
+    background: $neo-lift;
+    color: $neo-paper;
+    text-style: bold;
 }
 
 /* ------------------------------------------------------------------ empty state */
@@ -1002,6 +1005,26 @@ Screen.narrow.rail-slideover #neo-rail {
     align-horizontal: center;
     background: $neo-surface;
     border: round $neo-line;
+}
+
+/* Once the chat starts the card is only a heading: no box, and nothing to click. */
+#neo-empty.condensed {
+    /* Full width, so the wordmark centers over the chat instead of hugging the left. */
+    max-width: 100%;
+    border: none;
+    background: transparent;
+    padding: 0 1;
+    margin: 0 0 1 0;
+}
+
+#neo-empty.condensed #neo-welcome-modes,
+#neo-empty.condensed #neo-welcome-actions,
+#neo-empty.condensed #neo-welcome-status {
+    display: none;
+}
+
+#neo-empty.condensed #neo-welcome-tagline {
+    margin-bottom: 0;
 }
 
 /* Full width + centered text: every wordmark row is padded to the same width, so
@@ -1420,7 +1443,7 @@ OnboardingScreen.-splash {
 }
 
 .onb-card-copy {
-    height: 1fr;
+    height: auto;
     color: $neo-muted;
     margin-bottom: 1;
 }

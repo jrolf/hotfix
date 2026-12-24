@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- **December 24 playtest (`neo_v7`)**: theme preview then confirm with Esc restoring, one-word theme names, a model step after every key check, a condensed welcome wordmark that stays at the top of the chat, bulleted next-step rows (a list written into the reply becomes rows), Review changes only on turns that changed files, icon-only top bar buttons, content-height setup cards, and a masked key prompt that closes when you type instead.
+- **Local server naming**: the local preset is `MLX` on port 8080.
+
 ### Added
 
 - **Harness badge and live switch (`neo_v7`)**: the top bar names the running generation, and choosing another one moves the saved conversation, model, mode, and thinking level to it without restarting. A harness that cannot start leaves the current one in place.

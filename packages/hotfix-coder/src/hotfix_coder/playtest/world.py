@@ -232,7 +232,7 @@ def rewrite_loopback(url):
     """Point a localhost model URL at the host when called from inside Docker.
 
     Docker Desktop publishes the host as ``host.docker.internal``. The port
-    stays the same, so a workstation policy that allows ``8741`` still matches
+    stays the same, so a workstation policy that allows ``8080`` still matches
     once the agent is configured with the rewritten URL.
     """
     if not url or not inside_container():

@@ -117,6 +117,7 @@ from hotfix_coder.neo_v7.transcript import (
     ThoughtBlock,
     ToolRow,
     TurnFooter,
+    split_trailing_next_steps,
     TurnPipe,
     UserMessage,
     local_hhmmss_cc,
@@ -152,12 +153,12 @@ def _model_row_id(provider, model):
 
 
 def _picker_route_label(item):
-    """Short route name for a picker row: ``Local :8741`` for local servers, else the provider name.
+    """Short route name for a picker row: ``Local :8080`` for local servers, else the provider name.
 
     ``item`` is a ``list_catalog_models`` row (``provider``, ``provider_name``, ``base_url``,
     ``is_local``, ``pinned_providers``). Example: ``{"provider": "anthropic", "provider_name":
     "Anthropic"}`` is ``"Anthropic"``; ``{"is_local": True, "base_url":
-    "http://localhost:8741/v1"}`` is ``"Local :8741"``. An OpenRouter row the catalog pins to
+    "http://localhost:8080/v1"}`` is ``"Local :8080"``. An OpenRouter row the catalog pins to
     an upstream provider names it, ``"OpenRouter (z-ai/fp8)"``, because that pin decides who
     actually serves the request.
     """
@@ -420,6 +421,8 @@ class NeoV7App(App):
         self._active_diffs = {}
         self._active_tools = {}
         self._turn_diffs = []
+        # True once the running turn reports a changed file (it decides Review changes).
+        self._turn_changed = False
         self._turn_widgets = {}
         self._turn_replies = {}
         self._turn_prompts = {}
@@ -443,6 +446,8 @@ class NeoV7App(App):
         self._next_step_chips = None
         # The open mode-switch card, if any. Esc and a new composer message stay.
         self._mode_switch_card = None
+        # The question card still waiting for an answer, if any.
+        self._open_question_card = None
         self._selected_text = ""
         self._last_prompt = ""
         # Transcript window (see ``window.py`` and ``sync_transcript_window``). ``band``
@@ -587,10 +592,10 @@ class NeoV7App(App):
             yield Button(_format_header_date(), id="neo-header-name")
             yield Static(_format_header_time(), id="neo-header-clock")
             yield NeoInput(id="neo-header-rename", classes="neo-header-rename")
-            yield localized(Button("", id="neo-shortcuts-btn", classes="neo-hdr-btn"), "Shortcuts", prefix=GLYPHS["bolt"] + " ")
-            yield localized(Button("", id="neo-copy-chat-btn", classes="neo-hdr-btn"), "Copy Chat", prefix=GLYPHS["copy"] + " ")
-            yield localized(Button("", id="neo-logs-btn", classes="neo-hdr-btn"), "View Logs", prefix=GLYPHS["logs"] + " ")
-            yield localized(Button("", id="neo-settings-btn", classes="neo-hdr-btn"), "Settings", prefix=GLYPHS["gear"] + " ")
+            yield Button(GLYPHS["bolt"], id="neo-shortcuts-btn", classes="neo-hdr-btn")
+            yield Button(GLYPHS["copy"], id="neo-copy-chat-btn", classes="neo-hdr-btn")
+            yield Button(GLYPHS["logs"], id="neo-logs-btn", classes="neo-hdr-btn")
+            yield Button(GLYPHS["gear"], id="neo-settings-btn", classes="neo-hdr-btn")
         yield HeatLine(id="neo-heatline")
         with Horizontal(id="neo-body"):
             yield NeoRail(id="neo-rail")
@@ -648,7 +653,7 @@ class NeoV7App(App):
         self._header_clock = self.query_one("#neo-header-clock", Static)
         self._header_rename = self.query_one("#neo-header-rename", NeoInput)
         self._rail = self.query_one("#neo-rail")
-        self._stage_widget.set_tail_pad(not list(self.query("#neo-empty")))
+        self._stage_widget.set_tail_pad(all(card.has_class("condensed") for card in self.query("#neo-empty")))
         self._tick_clock()
         self._paint_header_identity()
         self.set_interval(1.0, self._tick_clock)
@@ -823,6 +828,8 @@ class NeoV7App(App):
         if name not in PALETTES:
             return False
         self._settings["palette"] = name
+        # The confirmed theme. A preview changes only ``palette``, so it can be undone.
+        self._settings["saved_palette"] = name
         if persist and callable(self._save_settings):
             try:
                 self._save_settings({"neo_palette": name})
@@ -893,7 +900,7 @@ class NeoV7App(App):
         index = names.index(current) if current in names else -1
         following = names[(index + 1) % len(names)]
         self._set_palette(following)
-        label = PALETTES[following]["label"].replace(" (Default)", "")
+        label = PALETTES[following]["label"]
         self._flash_header(t("Theme: %(name)s", name=label))
         self._log("settings", "Theme -> %s" % following)
 
@@ -915,7 +922,7 @@ class NeoV7App(App):
         """Draw the name or date, then the clock, shrinking the name before the clock.
 
         The name shortens with ``...`` down to 8 characters. Only then does the clock
-        drop its seconds. The four header buttons keep their full labels.
+        drop its seconds. The four header buttons are icons and never change.
         """
         if not self.is_running or self._header_renaming():
             return
@@ -980,7 +987,7 @@ class NeoV7App(App):
         self.set_timer(seconds + 0.05, self._tick_clock)
 
     def _preview_palette(self, name):
-        """Live-preview a theme during onboarding."""
+        """Paint a theme without saving it (setup and Settings highlight rows this way)."""
         self._settings["palette"] = name
         self._apply_settings()
 
@@ -1635,7 +1642,7 @@ class NeoV7App(App):
         """
         above, _below = self._band_sums(turns, self._band)
         offsets = turn_offsets(self._band, self._turn_heights, above)
-        scroll_y = int(stage.scroll_y)
+        scroll_y = int(stage.scroll_y) - stage.crown_rows()
         fallback = None
         for tid in self._band:
             start, end = offsets[tid]
@@ -1656,12 +1663,13 @@ class NeoV7App(App):
         viewport = max(int(stage.size.height or 0), 1)
         for _ in range(len(turns)):
             above, below = self._band_sums(turns, self._band)
-            if int(stage.scroll_y) < above and self._band[0] > turns[0]:
+            scroll_y = int(stage.scroll_y) - stage.crown_rows()
+            if scroll_y < above and self._band[0] > turns[0]:
                 self._restore_turn(self._band[0] - 1, at_top=True)
                 changed = True
                 continue
             band_bottom = above + sum(self._turn_heights.get(tid, 0) for tid in self._band)
-            if int(stage.scroll_y) + viewport > band_bottom and self._band[-1] < turns[-1]:
+            if scroll_y + viewport > band_bottom and self._band[-1] < turns[-1]:
                 self._restore_turn(self._band[-1] + 1, at_top=False)
                 changed = True
                 continue
@@ -1682,7 +1690,7 @@ class NeoV7App(App):
         for _ in range(self.WINDOW_STEPS_PER_SLICE):
             above, below = self._band_sums(turns, self._band)
             offsets = turn_offsets(self._band, self._turn_heights, above)
-            built_above, built_below = built_margins(offsets, stage.scroll_y, viewport)
+            built_above, built_below = built_margins(offsets, stage.scroll_y - stage.crown_rows(), viewport)
             action = next_action(
                 built_above,
                 built_below,
@@ -1951,12 +1959,14 @@ class NeoV7App(App):
                 ensure_pipe().mount_block(card)
             elif kind == "question":
                 options = data.get("choices") or data.get("options") or []
+                secret = data.get("kind") == "secret_input"
                 card = QuestionCard(
                     data.get("prompt"),
                     options,
-                    lambda ans, rid=data.get("request_id"): self._on_question_answered(ans, rid),
+                    lambda ans, rid=data.get("request_id"), hidden=secret: self._on_question_answered(ans, rid, secret=hidden),
                     turn_id=tid,
                     answer_with_id=(data.get("kind") == "plan_approval"),
+                    secret=secret,
                 )
                 card.segment_id = segment["id"]
                 ensure_pipe().mount_block(card)
@@ -2002,6 +2012,7 @@ class NeoV7App(App):
                 group.finish_group()
             if isinstance(footer, dict):
                 tail = TurnFooter(
+                    show_review=bool(footer.get("changed")),
                     status=footer.get("status") or "Done",
                     duration=int(footer.get("duration") or 0),
                     turn_cost=float(footer.get("turn_cost") or 0.0),
@@ -2048,7 +2059,7 @@ class NeoV7App(App):
             return
         offsets = turn_offsets(self._band, self._turn_heights, above)
         start, _end = offsets[anchor_tid]
-        target = max(start + delta, 0)
+        target = max(start + delta + stage.crown_rows(), 0)
         if round(stage.scroll_y) != round(target):
             stage.scroll_to(y=target, animate=False)
 
@@ -2255,9 +2266,9 @@ class NeoV7App(App):
             self._replaying = False
 
     def _clear_empty_state(self):
-        """Remove the empty-state card before mounting the first turn."""
+        """Shrink the welcome card to its wordmark before mounting a turn."""
         for empty in self.query("#neo-empty"):
-            empty.remove()
+            empty.condense()
         for stage in self.query("#neo-stage"):
             stage.set_tail_pad(True)
 
@@ -2562,12 +2573,15 @@ class NeoV7App(App):
         self._sync_rail()
 
     def _mount_welcome(self):
-        """Mount the ``WelcomeForge`` card (fresh session, or an Undo that emptied the chat)."""
-        if list(self.query("#neo-empty")):
-            return
+        """Show the full ``WelcomeForge`` card (fresh session, or an Undo that emptied the chat)."""
         stage = self.query_one("#neo-stage", TranscriptScroll)
         stage.set_tail_pad(False)
-        stage.mount_entry(
+        crowns = list(self.query("#neo-empty"))
+        if crowns:
+            for crown in crowns:
+                crown.expand()
+            return
+        stage.mount_crown(
             WelcomeForge(
                 self._focus_composer,
                 self.open_resume_modal,
@@ -2688,8 +2702,10 @@ class NeoV7App(App):
         ``SteerCard`` in the running turn (via the bridge), which then tracks delivery
         and the strategist's side reply.
         """
-        # A new message while a mode offer is open counts as staying.
+        # A new message while a mode offer is open counts as staying, and it replaces
+        # an open question (the harness reads it as the answer or as a new request).
         self._stay_on_mode_switch()
+        self._close_question_card()
         result = self._engine.submit(text)
         if isinstance(result, dict):
             if result.get("queued"):
@@ -2872,6 +2888,7 @@ class NeoV7App(App):
             self._active_diffs = {}
             self._active_tools = {}
             self._turn_diffs = []
+            self._turn_changed = False
             self._steer_cards = []
             self._turn_replies[tid] = ""
             self._turn_prompts[tid] = str(ev.get("text") or "")
@@ -3198,6 +3215,7 @@ class NeoV7App(App):
             if pair is not None:
                 pair[0].finish()
         elif kind == "file_changed":
+            self._turn_changed = True
             existing = next((f for f in self._state["files"] if f["path"] == ev["path"]), None)
             if existing is None:
                 hunks = next((d["hunks"] for d in self._turn_diffs if d["path"] == ev["path"]), [])
@@ -3258,13 +3276,16 @@ class NeoV7App(App):
                 self._mount_to_turn(card, turn_id=tid)
             else:
                 options = choices or ev["options"]
+                secret = qkind == "secret_input"
                 card = QuestionCard(
                     ev["prompt"],
                     options,
-                    lambda ans, rid=req_id: self._on_question_answered(ans, rid),
+                    lambda ans, rid=req_id, hidden=secret: self._on_question_answered(ans, rid, secret=hidden),
                     turn_id=tid,
                     answer_with_id=(qkind == "plan_approval"),
+                    secret=secret,
                 )
+                self._open_question_card = card
                 recorded = self._record_segment(
                     "question",
                     {"prompt": ev["prompt"], "kind": qkind, "choices": choices, "options": ev.get("options"), "request_id": req_id},
@@ -3389,6 +3410,7 @@ class NeoV7App(App):
             self._clear_live_row()
             self._active_thought = None
             self._split_open_thoughts()
+            self._lift_written_next_steps(ev, tid)
             if self._active_prose is not None:
                 self._active_prose.finish()
                 self._active_prose = None
@@ -3419,7 +3441,9 @@ class NeoV7App(App):
                 if not group._pipe_closed:
                     group.finish_group()
             self._open_group_id = None
+            changed = bool(self._turn_diffs) or self._turn_changed
             footer = TurnFooter(
+                show_review=changed,
                 status=ev["status"],
                 duration=ev["duration"],
                 turn_cost=turn_cost or (self._state["cost_history"][-1] if self._state["cost_history"] else 0.0),
@@ -3439,6 +3463,7 @@ class NeoV7App(App):
                 self._record_segment(
                     "footer",
                     {
+                        "changed": changed,
                         "status": ev.get("status") or "Done",
                         "duration": ev.get("duration"),
                         "turn_cost": turn_cost,
@@ -3552,6 +3577,23 @@ class NeoV7App(App):
             return ""
         return text
 
+    def _lift_written_next_steps(self, ev, tid):
+        """Turn a next-steps list at the end of the reply into the clickable rows.
+
+        Runs at ``turn_end`` before the prose settles, and only when the turn finished
+        cleanly and the agent did not already offer steps through the tool.
+        """
+        if self._active_prose is None or self._pending_next_steps:
+            return
+        if not ev.get("ok", True) or ev.get("suspended"):
+            return
+        body, steps = split_trailing_next_steps(self._active_prose.plain_text())
+        if not steps:
+            return
+        self._active_prose.set_text(body)
+        self._turn_replies[tid] = split_trailing_next_steps(self._turn_replies.get(tid, ""))[0]
+        self._pending_next_steps = steps
+
     def _pick_next_step(self, step):
         """Switch mode when the chip names one, then send the chip label."""
         label = step
@@ -3577,17 +3619,30 @@ class NeoV7App(App):
         for button in card.query(Button):
             button.disabled = True
 
-    def _on_question_answered(self, answer, request_id=None):
-        """Forward question/approval answer to ``SessionEngine`` or fixture."""
+    def _close_question_card(self):
+        """Disable the open question card, if one is still on screen."""
+        card = self._open_question_card
+        self._open_question_card = None
+        if card is not None and card.is_attached:
+            card.close()
+
+    def _on_question_answered(self, answer, request_id=None, secret=False):
+        """Forward question/approval answer to ``SessionEngine`` or fixture.
+
+        A ``secret`` answer is a key: the transcript and the log record only that
+        one was entered, and the value goes to the engine alone.
+        """
         self._mode_switch_card = None
-        text = "Selected: " + answer
+        self._open_question_card = None
+        shown = t("Key entered") if secret else answer
+        text = "Selected: " + shown
         user = UserMessage(text, turn_id=self._active_turn_id)
         self._bind_segment(
             user,
             self._record_segment("user", {"text": text, "stamp": user._stamp}, turn=self._active_turn_id),
         )
         self._mount_to_stage(user, turn_id=self._active_turn_id)
-        self._log("question", "Answered: " + answer)
+        self._log("question", "Answered: " + shown)
         if self._engine is not None and hasattr(self._engine, "answer"):
             self._engine.answer(answer, request_id=request_id)
         else:
@@ -4565,6 +4620,9 @@ class NeoV7App(App):
         def _on_update(key, value):
             if key == "palette":
                 self._set_palette(value)
+            elif key == "palette_preview":
+                self._preview_palette(value)
+                return
             elif key == "language":
                 self._set_language(value)
             else:

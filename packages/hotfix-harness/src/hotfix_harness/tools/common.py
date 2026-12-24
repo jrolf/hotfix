@@ -5,7 +5,7 @@ import json
 import os
 import re
 
-from hotfix_harness.config import hotfix_home
+from hotfix_harness.config import hotfix_home, is_unscoped_workspace
 from hotfix_harness.mmu.shaper import shape_and_ingest_observation
 from hotfix_harness.sovereignty.redact import redact_text
 
@@ -194,11 +194,15 @@ def is_scratch_rel_label(rel_path):
     return s == "@scratch" or s.startswith("@scratch/")
 
 
-def rewrite_shell_tmp_to_scratch(command, scratch_root):
+def rewrite_shell_tmp_to_scratch(command, scratch_root, keep_existing=False):
     """Rewrite host ``/tmp`` and ``/private/tmp`` tokens in ``command`` to ``scratch_root``.
 
     Leaves container wrapper commands (``./tb_exec`` / ``docker exec``) untouched because
     ``/tmp`` inside a container refers to the container's own filesystem.
+
+    ``keep_existing`` leaves a path alone when it already exists on the host. A person
+    who asks an interactive session to read ``/tmp/server.log`` means that file, while
+    a probe the session is about to create still lands in its scratch folder.
     """
     cmd_str = str(command or "")
     if not cmd_str or not scratch_root:
@@ -211,15 +215,17 @@ def rewrite_shell_tmp_to_scratch(command, scratch_root):
     import re as _re
 
     def _sub_tmp(match):
-        prefix = match.group(1)
-        tail = match.group(2)
-        return "%s%s%s" % (prefix, s_real, tail)
+        if keep_existing:
+            rest = _re.match(r"""[^\s'";&|><)]*""", cmd_str[match.end():]).group(0)
+            if os.path.exists(match.group(0)[len(match.group(1)):] + rest):
+                return match.group(0)
+        return match.group(1) + s_real
 
     # Match `/private/tmp` or `/tmp` preceded by start-of-string, whitespace, quotes, `=`, `>`, `<`, `(`, `:`.
     # Replace only the `/private/tmp` or `/tmp` prefix; the lookahead keeps any `/subpath` intact in place.
     return _re.sub(
         r"""(^|[\s'"=><(:])(?:/private/tmp|/tmp)(?=$|/|\s|['";&|><)])""",
-        lambda m: "%s%s" % (m.group(1), s_real),
+        _sub_tmp,
         cmd_str,
     )
 
@@ -502,6 +508,40 @@ def _strip_dot_slash(path_str):
     return out
 
 
+def normalize_lease_patterns(allowed_paths, cwd=None):
+    """Return ``allowed_paths`` as workspace-relative lease patterns.
+
+    A model often names a file by its full path. Inside the workspace that is the
+    same lease as the relative path (and the workspace itself is ``**``). An
+    absolute pattern outside the workspace is left as written, so it matches no
+    workspace file. Relative patterns lose only a leading ``./``; a leading dot
+    directory such as ``.github/`` stays.
+
+    Example::
+
+        >>> normalize_lease_patterns(["./src/**", "/work/app/main.py"], cwd="/work/app")
+        ['src/**', 'main.py']
+    """
+    root = os.path.realpath(os.path.abspath(cwd)).replace(os.sep, "/") if cwd else ""
+    patterns = []
+    for raw in allowed_paths or []:
+        pattern = str(raw).strip().replace(os.sep, "/")
+        if not pattern:
+            continue
+        if root and os.path.isabs(pattern):
+            real = os.path.realpath(pattern).replace(os.sep, "/")
+            if real == root:
+                pattern = "**"
+            elif real.startswith(root + "/"):
+                # ``realpath`` drops a trailing slash, which marks a directory lease.
+                tail = "/" if pattern.endswith("/") else ""
+                pattern = real[len(root) + 1:] + tail
+        else:
+            pattern = _strip_dot_slash(pattern)
+        patterns.append(pattern)
+    return patterns
+
+
 def check_path_lease(rel_path, allowed_paths, cwd=None, config=None):
     """Verify ``rel_path`` matches ``allowed_paths`` and does not touch ``.hotfix/``, ``.tfc/``, ``@self/``, or baseline tests.
 
@@ -532,10 +572,25 @@ def check_path_lease(rel_path, allowed_paths, cwd=None, config=None):
                 "write a temporary script in /tmp/." % normalized
             )
 
+    # An interactive session launched from the home folder (or any place nobody chose
+    # as a project) may edit inside a named folder, but not leave loose files behind
+    # until the person says that is what they want.
+    if (
+        cwd
+        and cfg.get("profile") == "interactive"
+        and not cfg.get("home_writes_ok")
+        and "/" not in normalized
+        and is_unscoped_workspace(cwd)
+    ):
+        raise ToolError(
+            "Error [LOCATION_NEEDED]: %r would be a loose file in a folder nobody chose for it. "
+            "Ask the person where it should go with ask_user, or write under '@scratch/'." % normalized
+        )
+
     if not allowed_paths:
         return
 
-    patterns = [str(p).strip().lstrip("./").replace(os.sep, "/") for p in allowed_paths if str(p).strip()]
+    patterns = normalize_lease_patterns(allowed_paths, cwd)
     if not patterns or "*" in patterns or "**" in patterns or "**/*" in patterns:
         return
 

@@ -72,9 +72,9 @@ class V3PortableTeamConfigTests(unittest.TestCase):
         local_team["runtime"]["default_provider"] = "ollama"
         self.assertTrue(validate_team_config(local_team)["ok"])
 
-        from hotfix_harness.config import STRICT_AI_SERVER_POLICY
+        from hotfix_harness.config import STRICT_LOCAL_POLICY
 
-        res_bad = validate_team_config(local_team, policy_config=STRICT_AI_SERVER_POLICY)
+        res_bad = validate_team_config(local_team, policy_config=STRICT_LOCAL_POLICY)
         self.assertFalse(res_bad["ok"])
         self.assertTrue(any("banned" in e.lower() for e in res_bad["errors"]))
 

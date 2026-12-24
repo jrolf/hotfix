@@ -58,6 +58,7 @@ import threading
 import time
 
 from hotfix_harness.config import (
+    HOME_FOLDER_CHOICE,
     assert_policy_safe_provider,
     is_local_provider,
     list_tfc_harnesses,
@@ -398,6 +399,7 @@ class SessionEngine:
             message = self.mask_secrets(message)
         message = self._apply_plan_approval(message)
         message = self._apply_mode_switch_approval(message)
+        self._apply_home_consent(message)
         with self._lock:
             if self._running:
                 if getattr(self.session, "profile", "") == "interactive" and hasattr(self.session, "push_steering"):
@@ -583,6 +585,20 @@ class SessionEngine:
             "plan_approved",
         )
         return PLAN_BUILD_CHOICE
+
+    def _apply_home_consent(self, message):
+        """Allow loose home-folder files when ``message`` picks that choice on an open card.
+
+        Only the answer to a question that offered the choice counts, so the same words
+        typed out of nowhere change nothing.
+        """
+        memory = self.session.memory
+        if message != HOME_FOLDER_CHOICE or not memory.is_suspended():
+            return
+        pending = (memory.get_suspension() or {}).get("pending") or {}
+        offered = [row.get("label") for row in pending.get("choices") or [] if isinstance(row, dict)]
+        if HOME_FOLDER_CHOICE in offered:
+            self.session.config["home_writes_ok"] = True
 
     def _apply_mode_switch_approval(self, message):
         """Switch mode when ``message`` accepts a pending ``offer_mode_switch`` card."""
@@ -827,7 +843,7 @@ class SessionEngine:
         Precedence, first match wins:
 
         1. ``provider/model`` when the head names a catalog provider
-           (``anthropic/claude-sonnet-5-5``, ``ai-server-01/default``).
+           (``anthropic/claude-sonnet-5-5``, ``mlx/default``).
         2. An exact model id on the current provider, so a person on OpenRouter typing
            ``qwen/qwen4-35b-a3b`` stays on OpenRouter.
         3. A bare id (no slash) while the current provider is local stays on that local
@@ -843,7 +859,7 @@ class SessionEngine:
             raise ValueError("Model id is required.")
         catalog = load_models_catalog(cwd=getattr(self.session, "cwd", None))
         known_providers = set(catalog.keys())
-        known_providers.update(("openrouter", "ai-server-01", "ai-server-mbp"))
+        known_providers.update(("openrouter", "mlx"))
 
         if "/" in text:
             head, rest = text.split("/", 1)

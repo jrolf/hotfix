@@ -235,7 +235,7 @@ def scrubbed_subprocess_env(base_env=None, explicit_allow=None):
     """Build a child process environment with credential variables stripped and registered.
 
     Prevents ``bash_scoped``, ``run_checks``, or untrusted stdio MCP servers from exfiltrating
-    ``OPENROUTER_API_KEY``, ``AI_SERVER_API_KEY``, or other ambient tokens via ``env`` / ``printenv``.
+    ``OPENROUTER_API_KEY``, ``MLX_API_KEY``, or other ambient tokens via ``env`` / ``printenv``.
     """
     source = base_env if base_env is not None else os.environ
     register_env_secrets(source)

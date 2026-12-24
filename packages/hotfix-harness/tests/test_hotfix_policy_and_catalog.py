@@ -1,10 +1,10 @@
-"""Default open local backends, Qwen presets in catalog, and strict AI-SERVER policy."""
+"""Default open local backends, Qwen presets in catalog, and a strict local policy."""
 
 import json
 import os
 import unittest
 
-from hotfix_harness.config import DEFAULT_CONFIG, STRICT_AI_SERVER_POLICY, assert_policy_safe_provider, merge_config
+from hotfix_harness.config import DEFAULT_CONFIG, STRICT_LOCAL_POLICY, assert_policy_safe_provider, merge_config
 from hotfix_harness.llm_factory import load_models_catalog
 
 
@@ -14,19 +14,19 @@ class PolicyAndCatalogTests(unittest.TestCase):
         assert_policy_safe_provider("vllm", base_url="http://localhost:8000/v1", config=DEFAULT_CONFIG)
         assert_policy_safe_provider("sglang", base_url="http://localhost:30000/v1", config=DEFAULT_CONFIG)
         assert_policy_safe_provider("llamacpp", base_url="http://localhost:8080/v1", config=DEFAULT_CONFIG)
-        assert_policy_safe_provider("mlx-local", base_url="http://localhost:8741/v1", config=DEFAULT_CONFIG)
+        assert_policy_safe_provider("mlx-local", base_url="http://localhost:8080/v1", config=DEFAULT_CONFIG)
 
-    def test_strict_policy_blocks_ollama_and_non_8741_ports(self):
-        strict = merge_config(DEFAULT_CONFIG, STRICT_AI_SERVER_POLICY)
+    def test_strict_policy_blocks_ollama_and_non_8080_ports(self):
+        strict = merge_config(DEFAULT_CONFIG, dict(STRICT_LOCAL_POLICY, allowed_local_ports=[8080]))
         with self.assertRaises(ValueError):
             assert_policy_safe_provider("ollama", base_url="http://localhost:11434/v1", config=strict)
         with self.assertRaises(ValueError):
-            assert_policy_safe_provider("ai-server-01", base_url="http://localhost:8000/v1", config=strict)
-        assert_policy_safe_provider("ai-server-01", base_url="http://localhost:8741/v1", config=strict)
+            assert_policy_safe_provider("mlx", base_url="http://localhost:8000/v1", config=strict)
+        assert_policy_safe_provider("mlx", base_url="http://localhost:8080/v1", config=strict)
 
     def test_packaged_catalog_has_qwen_local_presets(self):
         catalog = load_models_catalog()
-        mlx = catalog.get("mlx-local") or catalog.get("ai-server-01") or {}
+        mlx = catalog.get("mlx-local") or catalog.get("mlx") or {}
         compat = mlx.get("compat") or {}
         self.assertEqual(compat.get("thinkingFormat"), "qwen-chat-template")
         blob = json.dumps(catalog).lower()

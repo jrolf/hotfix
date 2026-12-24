@@ -4,6 +4,17 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 ## Unreleased
 
+### Changed
+
+- **The built-in local provider is `mlx` (`hotfix-harness`, `hotfix-coder`, `hotfix-studio`)**: it defaults to `http://localhost:8080/v1` and reads `MLX_API_KEY`. A saved setting that used the earlier provider id is not migrated; reconnect it with Add Model Connection, Local Server.
+- **Interface feedback from the December 24 playtest (`hotfix-coder`)**: themes preview before they are kept and have one-word names, the model step always follows a key check, the welcome wordmark stays at the top of the chat, next steps are bulleted rows, Review changes shows only after edits, the top bar buttons are icons, and the setup cards are content height.
+- **Where files go (`hotfix-harness`)**: a session has its own scratch folder under the Hotfix home, and in the home folder or another unchosen place Hotfix asks before leaving a loose file.
+
+### Fixed
+
+- **Keys (`hotfix-harness`, `hotfix-coder`)**: a chat message is never saved as a key, a key is checked before it is saved, the key prompt masks input, and a rejected search key is reported instead of returning no results.
+- **Write permissions (`hotfix-harness`)**: a full path inside the workspace now allows that file.
+
 ### Added
 
 - **Switch harness generation mid-conversation (`hotfix-coder`)**: a badge beside the Hotfix Coder name shows the running generation. Clicking it, or `/harness`, continues the conversation in another one in the same window, and the choice is remembered for new launches. The default interface now runs every registered generation under itself, in a child process when it is not the installed harness.

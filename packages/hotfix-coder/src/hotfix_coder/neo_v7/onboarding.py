@@ -236,8 +236,8 @@ class OnboardingScreen(CenteredModal):
     - ``models``: the provider's live model list from that check, filterable, and any typed
       id is accepted. Picking one saves the connection (``models.json``) and key
       (``secrets.json``). A failed check never reaches this step, so it saves nothing.
-      When the check leaves seven or fewer chat models, all of them are registered and
-      this step is skipped.
+      The step always shows, with the recommended model highlighted, so Enter keeps it.
+      Only a found connection that already names its model goes past it.
     - ``switch`` (``single_purpose`` only): "Switch to <new> now" or "Keep <current>".
     - ``theme`` (first run only): "You're connected" plus the theme picker.
 
@@ -299,6 +299,8 @@ class OnboardingScreen(CenteredModal):
         self._model_id = _recommended_model_id()
         self._local_options = []
         self._selected_palette = settings.get("palette", "crimson")
+        # Highlighting a theme only previews it, so Esc can return to this one.
+        self._opening_palette = self._selected_palette
         self._allow_offline = False
         # True while a connection check worker is out; repeat clicks and Enter are ignored.
         self._connecting = False
@@ -710,28 +712,33 @@ class OnboardingScreen(CenteredModal):
         target = "#onb-choose-api" if self._route == "api" else "#onb-choose-local"
         self.call_after_refresh(lambda: self.query_one(target, Button).focus())
         # Textual has no stretch align, so equal size is applied after layout, twice:
-        # the first pass can still see 1fr rounding, and the second pass locks it in.
+        # the second pass measures the copy again at the equalized width.
         self.call_after_refresh(self._match_route_card_heights)
         self.call_after_refresh(lambda: self.call_after_refresh(self._match_route_card_heights))
 
     def _match_route_card_heights(self):
-        """Give both route cards the same width and the height of the taller one.
+        """Give both route cards the same width and the same content height.
 
-        Copy length changes with language and window width. ``1fr`` can also leave
-        one card a cell wider when the row has an odd leftover cell. Measuring after
-        layout keeps the cards equal without guessing a size a translation would
-        later overflow. The buttons then sit on the same bottom row because the
-        copy block grows to fill the extra height.
+        Copy length changes with language and window width. The cards differ only in
+        their copy text, so giving both copy blocks the taller one's rows makes the
+        cards equal and puts the two buttons on one row, without stretching either
+        card past what it holds. Widths are matched because an odd leftover cell can
+        leave one card wider.
         """
         cards = list(self.query("#onb-api-card, #onb-local-card"))
-        if len(cards) != 2:
+        copies = list(self.query("#onb-cards .onb-card-copy"))
+        if len(cards) != 2 or len(copies) != 2:
             return
-        tallest = max(card.outer_size.height for card in cards)
         narrowest = min(card.outer_size.width for card in cards)
-        if tallest < 1 or narrowest < 1:
+        if narrowest < 1 or min(copy.content_size.width for copy in copies) < 1:
             return
+        rows = max(
+            copy.get_content_height(copy.container_size, self.app.size, copy.content_size.width)
+            for copy in copies
+        )
+        for copy in copies:
+            copy.styles.height = rows
         for card in cards:
-            card.styles.height = tallest
             card.styles.width = narrowest
 
     def _render_provider_step(self, body, hints):
@@ -842,7 +849,7 @@ class OnboardingScreen(CenteredModal):
         body.mount(
             NeoInput(
                 value=self._custom_url or first_url,
-                placeholder=t("Base URL (e.g. http://localhost:8741/v1)"),
+                placeholder=t("Base URL (e.g. http://localhost:8080/v1)"),
                 id="onb-local-url",
                 classes="onb-input",
             )
@@ -894,8 +901,8 @@ class OnboardingScreen(CenteredModal):
         """Render the last step: the connected note, theme list with live preview, and Start chatting.
 
         After a verified connection this is the "You're connected" screen. Picking a theme
-        is optional; the one big button (or Enter on the list) closes setup and puts the
-        cursor in the composer, ready for the first message.
+        is optional. Highlighting a row previews it and Enter or a click keeps it and moves
+        focus to the one big button, which closes setup and puts the cursor in the composer.
         """
         if self._connected_note:
             pal = get_palette(self._selected_palette)
@@ -919,7 +926,7 @@ class OnboardingScreen(CenteredModal):
         split.mount(preview)
         body.mount(Button(t("Start chatting"), id="onb-done", classes="onb-primary-btn"))
 
-        hints.update(t("Up/Down preview theme") + "  " + GLYPHS["dot"] + "  " + t("Enter start chatting"))
+        hints.update(t("Up/Down preview theme") + "  " + GLYPHS["dot"] + "  " + t("Enter selects, then Start chatting"))
         self.call_after_refresh(lambda: self.query_one("#onb-theme-list", OptionList).focus())
 
     def _set_status(self, message, kind="muted", detail=""):
@@ -1386,7 +1393,7 @@ class OnboardingScreen(CenteredModal):
             typed_name = inp.value.strip()
         raw_key = "".join(self.query_one("#onb-local-key", Input).value.split())
         if not url.startswith(("http://", "https://")):
-            self._set_status(t("Enter the server's base URL first (for example http://localhost:8741/v1)."), "err")
+            self._set_status(t("Enter the server's base URL first (for example http://localhost:8080/v1)."), "err")
             return
         self._custom_url = url
         preset = self._local_selection()
@@ -1445,12 +1452,10 @@ class OnboardingScreen(CenteredModal):
 
     # Models, save, and switch
     def _connection_ready(self, models, note):
-        """The check passed (or was waived): register a short list, or open the model step.
+        """The check passed (or was waived): open the model step.
 
-        Seven or fewer chat models are all saved and the picking step is skipped.
-        An empty list (offline, or a provider that does not list) keeps today's
-        picking step so the catalog can still be offered. More than seven keeps
-        the picking step as well.
+        The person chooses the model even when the key can use only a few. The one
+        exception is a found connection (``auto_pick``), which already names its model.
         """
         from hotfix_harness.onboarding import filter_chat_models
 
@@ -1467,14 +1472,7 @@ class OnboardingScreen(CenteredModal):
                 self._skipped_models = True
                 self._save_connection(wanted)
                 return
-        # Nothing is written until a model answers. A short list still auto-picks
-        # the preferred id; connect_provider records the other listed rows after.
-        if 1 <= len(chat) <= 7 and self._engine is not None:
-            _rows, preferred = self._model_candidates()
-            if preferred:
-                self._skipped_models = True
-                self._save_connection(preferred)
-                return
+        # Nothing is written until the chosen model answers.
         self._step = "models"
         self._render_step()
 
@@ -1814,9 +1812,10 @@ class OnboardingScreen(CenteredModal):
                 self._on_language_preview(self._selected_language)
             self._advance_from_language()
         elif lid == "onb-theme-list":
+            # Enter or a click picks the theme but keeps setup open; the button closes it.
             self._selected_palette = str(event.option.id)
             self._on_palette_preview(self._selected_palette)
-            self.dismiss(self._dismiss_payload(skipped=False))
+            self.query_one("#onb-done", Button).focus()
         elif lid == "onb-provider-list":
             self._choose_provider(str(event.option.id))
         elif lid == "onb-found-list":
@@ -1895,6 +1894,9 @@ class OnboardingScreen(CenteredModal):
         if self._step == "switch" and self._added:
             self._finish_add(switch=False)
             return
+        if self._selected_palette != self._opening_palette:
+            self._selected_palette = self._opening_palette
+            self._on_palette_preview(self._opening_palette)
         self.dismiss(self._dismiss_payload(skipped=True))
 
 
@@ -1987,7 +1989,14 @@ def mode_rows(widths, available, gap=1):
 
 
 class WelcomeForge(Vertical):
-    """Forge welcome screen: animated ember wordmark, mode chip rows, and three action buttons."""
+    """Forge welcome screen: animated ember wordmark, mode chip rows, and three action buttons.
+
+    The card is the transcript's crown. It starts full; ``condense`` shrinks it to the
+    wordmark and tagline once a conversation begins, and ``expand`` restores it.
+    """
+
+    # ``TranscriptScroll`` keeps a crown above the turns and never releases or clears it.
+    is_crown = True
 
     # (button id, label) for the action row, in display order.
     _ACTIONS = [
@@ -2054,9 +2063,21 @@ class WelcomeForge(Vertical):
             self._timer.stop()
             self._timer = None
 
+    def condense(self):
+        """Keep only the wordmark and tagline (the stylesheet hides the rest)."""
+        self.add_class("condensed")
+
+    def expand(self):
+        """Show the full welcome card again."""
+        self.remove_class("condensed")
+
     def _tick_ember(self):
         """Shift the ember phase so heat travels left to right across the wordmark."""
         if not self.is_attached or self._motion == "off":
+            return
+        stage = self.parent
+        if stage is not None and stage.scroll_y > self.outer_size.height:
+            # Scrolled off the top: repainting it would cost time nobody can see.
             return
         # 0.09 per 0.12 s tick: one full sweep about every 1.3 s.
         self._phase = (self._phase + 0.09) % 1.0

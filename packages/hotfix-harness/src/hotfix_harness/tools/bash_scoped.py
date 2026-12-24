@@ -1181,7 +1181,11 @@ def make_bash_scoped_tool(runtime_ctx):
             # write, so the governor above reasons about what the person typed while the
             # shell receives real paths it can actually run.
             leased_cmd = translate_forge_paths(clean_cmd, runtime_ctx)
-            exec_cmd = rewrite_shell_tmp_to_scratch(leased_cmd, trial_scratch) if trial_scratch else leased_cmd
+            exec_cmd = leased_cmd
+            if trial_scratch:
+                exec_cmd = rewrite_shell_tmp_to_scratch(
+                    leased_cmd, trial_scratch, keep_existing=cfg.get("profile") == "interactive"
+                )
             code, output = _execute_scrubbed_shell(
                 command=exec_cmd,
                 cwd=runtime_ctx["cwd"],

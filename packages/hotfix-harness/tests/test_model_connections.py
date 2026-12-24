@@ -34,7 +34,7 @@ from thoughtflow.llm_chat import ChatError
 
 from hotfix_harness import native_chat
 from hotfix_harness import onboarding
-from hotfix_harness.config import DEFAULT_CONFIG, STRICT_AI_SERVER_POLICY, merge_config
+from hotfix_harness.config import DEFAULT_CONFIG, STRICT_LOCAL_POLICY, merge_config
 from hotfix_harness.llm_factory import list_catalog_models, load_models_catalog, save_model_connection
 from hotfix_harness.native_chat import GEMINI_SKIP_SIGNATURE, AnthropicChatLLM, GeminiChatLLM, OpenAIResponsesLLM
 from hotfix_harness.sovereignty.secrets import resolve_secret_with_source, set_secret
@@ -540,7 +540,7 @@ class CatalogTests(_IsolatedHome):
         self.assertIn("claude-sonnet-5-5", catalog_ids)
         self.assertIn("claude-next-6", catalog_ids)
 
-        strict = merge_config(DEFAULT_CONFIG, STRICT_AI_SERVER_POLICY)
+        strict = merge_config(DEFAULT_CONFIG, STRICT_LOCAL_POLICY)
         with self.assertRaises(ValueError):
             save_model_connection("ollama", "qwen4", base_url="http://localhost:11434/v1", config=strict)
 
@@ -559,7 +559,7 @@ class CatalogTests(_IsolatedHome):
         self.assertEqual(glm["pinned_providers"], ["z-ai/fp8"])
         self.assertEqual(sonnet["pinned_providers"], [])
 
-        strict = merge_config(DEFAULT_CONFIG, STRICT_AI_SERVER_POLICY)
+        strict = merge_config(DEFAULT_CONFIG, STRICT_LOCAL_POLICY)
         strict_rows = list_catalog_models(config=strict, cwd=self._cwd.name)
         providers = set(row["provider"] for row in strict_rows)
         self.assertNotIn("ollama", providers)
@@ -604,14 +604,14 @@ class EngineModelTests(_IsolatedHome):
         # An id exactly one provider owns goes there.
         self.assertEqual(engine.parse_model_target("claude-sonnet-5-5"), ("anthropic", "claude-sonnet-5-5"))
 
-        local = self._engine(provider="ai-server-01", model="default")
+        local = self._engine(provider="mlx", model="default")
         self.assertTrue(local.current_model()["is_local"])
         # A bare id stays on the local server; a vendor slug goes to OpenRouter.
-        self.assertEqual(local.parse_model_target("qwen4-35b"), ("ai-server-01", "qwen4-35b"))
+        self.assertEqual(local.parse_model_target("qwen4-35b"), ("mlx", "qwen4-35b"))
         self.assertEqual(local.parse_model_target("x-ai/grok-5"), ("openrouter", "x-ai/grok-5"))
 
     def test_set_model_checks_the_resolved_port_and_emits_current(self):
-        strict = dict(STRICT_AI_SERVER_POLICY)
+        strict = dict(STRICT_LOCAL_POLICY, allowed_local_ports=[8080])
         self._write_user_models({"providers": {"vllm": {"baseUrl": "http://localhost:8000/v1", "models": [{"id": "qwen4"}]}}})
         engine = self._engine(extra_config=strict)
         with self.assertRaises(ValueError):
@@ -805,7 +805,7 @@ class OnboardingVerifyTests(_IsolatedHome):
             return 200, {"serving": {"display_name": "Qwen 4 35B"}, "inference_ready": False}, ""
 
         with mock.patch.object(onboarding, "_http_get_json", side_effect=fake_get):
-            probe = onboarding.probe_local_endpoint("http://localhost:8741/v1")
+            probe = onboarding.probe_local_endpoint("http://localhost:8080/v1")
         self.assertTrue(probe["auth_required"])
         self.assertEqual(probe["models"], ["Qwen 4 35B"])
         self.assertIn("no model is mounted", probe["detail"])

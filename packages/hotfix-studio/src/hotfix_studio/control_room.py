@@ -13,7 +13,7 @@ from hotfix_harness.sovereignty import resolve_secret_with_source, redact_object
 from hotfix_studio import vault_bridge
 
 
-MLX_LOCAL_PORT = int(os.environ.get("HOTFIX_MLX_PORT", "8741") or "8741")
+MLX_LOCAL_PORT = int(os.environ.get("HOTFIX_MLX_PORT", "8080") or "8080")
 OLLAMA_PORT = int(os.environ.get("HOTFIX_OLLAMA_PORT", "11434") or "11434")
 
 
@@ -35,7 +35,7 @@ def run_text(args, timeout=5):
 
 
 def mlx_local_status():
-    """Probe local MLX serving endpoint /health on loopback (default port 8741)."""
+    """Probe local MLX serving endpoint /health on loopback (default port 8080)."""
     url = "http://127.0.0.1:%d/health" % MLX_LOCAL_PORT
     health = http_json(url)
     if health is None:
@@ -108,7 +108,7 @@ def provider_credentials_status():
         "OPENROUTER_API_KEY",
         "ANTHROPIC_API_KEY",
         "OPENAI_API_KEY",
-        "AI_SERVER_API_KEY",
+        "MLX_API_KEY",
         "BRAVE_API_KEY",
     ]
     rows = []
