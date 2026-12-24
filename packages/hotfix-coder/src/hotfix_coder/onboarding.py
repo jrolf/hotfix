@@ -35,6 +35,7 @@ from hotfix_harness.onboarding import (
     probe_local_endpoint,
     list_local_provider_options,
     provider_readiness_map,
+    discover_ready_routes,
     check_model_readiness,
     verify_provider_connection,
     filter_chat_models,
@@ -54,6 +55,7 @@ from hotfix_harness.onboarding import (
     build_openrouter_auth_url,
     exchange_openrouter_oauth_code,
     activate_openrouter_key,
+    request_openrouter_oauth_key,
     run_openrouter_oauth_flow,
     RECOMMENDED_OPENROUTER_MODELS,
     recommended_openrouter_model,
@@ -84,6 +86,9 @@ CLI_CLOUD_PROVIDERS = (
 
 # How many model ids the wizard numbers on screen; any other id can be typed.
 CLI_MODEL_CHOICES = 15
+
+# Found connections are lettered so the numbers 1 to 5 stay stable for scripted setups.
+CLI_FOUND_CHOICES = 5
 
 
 def _run_cli_openrouter_paste(engine, config, home_dir, getpass_fn, emit):
@@ -145,6 +150,7 @@ def run_cli_setup_wizard(
     input_fn=input,
     getpass_fn=getpass.getpass,
     out=None,
+    env=None,
 ):
     """Interactive terminal wizard for ``hotfix setup`` and REPL first-run onboarding.
 
@@ -153,6 +159,10 @@ def run_cli_setup_wizard(
       - [3]: Local OpenAI-compatible server (live auto-discovery + presets + custom URL)
       - [4]: Anthropic, Gemini, OpenAI, DeepSeek, or a custom OpenAI-compatible endpoint,
         in the standard order: key, live check that lists the models, pick, then save
+
+    Connections already usable on this machine are offered first as lettered choices
+    (``[a]``, ``[b]``, ...). ``env`` is the environment mapping discovery reads; ``None``
+    means the process environment.
 
     Returns ``{"configured": bool, "provider": str, "model": str}``.
     """
@@ -165,15 +175,27 @@ def run_cli_setup_wizard(
         stream.flush()
 
     local_opts = list_local_provider_options(config=cfg, probe=True, home_dir=home_dir, cwd=work_dir)
-    live_locals = [row for row in local_opts if row["ready"]]
+    found = discover_ready_routes(
+        config=cfg,
+        home_dir=home_dir,
+        cwd=work_dir,
+        env=env,
+        local_options=local_opts,
+    )[:CLI_FOUND_CHOICES]
+    found_by_letter = {}
+    for index, row in enumerate(found):
+        found_by_letter[chr(ord("a") + index)] = row
 
     emit("")
     emit("Hotfix Model Setup")
-    emit("Choose how you want Hotfix to run AI models on this machine:")
-    if live_locals:
-        top_live = live_locals[0]
-        served = (", model: %s" % top_live["detected_models"][0]) if top_live["detected_models"] else ""
-        emit("  * Detected live local server: %s at %s%s" % (top_live["name"], top_live["base_url"], served))
+    if found_by_letter:
+        emit("Already set up on this machine:")
+        for letter, row in found_by_letter.items():
+            emit("  [%s] %s  %s  (%s)" % (letter, row["provider_name"], row["model"], row["detail"]))
+        emit("")
+        emit("Or set up a new connection:")
+    else:
+        emit("Choose how you want Hotfix to run AI models on this machine:")
     emit("")
     emit("  [1] OpenRouter 1-click browser sign-in (recommended)")
     emit("  [2] OpenRouter paste API key manually")
@@ -181,14 +203,23 @@ def run_cli_setup_wizard(
     emit("  [4] Anthropic, Gemini, OpenAI, DeepSeek, or a custom API endpoint")
     emit("  [5] Cancel")
 
+    default_choice = "a" if found_by_letter else "1"
+    if found_by_letter:
+        letters = "/".join(found_by_letter)
+        prompt = "\nSelect [%s/1/2/3/4/5] (default %s): " % (letters, default_choice)
+    else:
+        prompt = "\nSelect [1/2/3/4/5] (default 1): "
     try:
-        choice = str(input_fn("\nSelect [1/2/3/4/5] (default 1): ") or "1").strip()
+        choice = str(input_fn(prompt) or default_choice).strip()
     except (EOFError, KeyboardInterrupt):
         emit("")
         return {"configured": False, "provider": "", "model": ""}
 
     if choice == "5" or choice.lower() in ("q", "quit", "cancel", "skip"):
         return {"configured": False, "provider": "", "model": ""}
+
+    if choice.lower() in found_by_letter:
+        return _run_cli_found_route(engine, cfg, home_dir, found_by_letter[choice.lower()], emit)
 
     if choice == "4":
         return _run_cli_cloud_branch(
@@ -245,6 +276,32 @@ def run_cli_setup_wizard(
         getpass_fn=getpass_fn,
         emit=emit,
     )
+
+
+def _run_cli_found_route(engine, config, home_dir, row, emit):
+    """Connect a route that discovery found: certify its model, then make it the active model.
+
+    The key stays where it was found. ``api_key`` is left empty so ``connect_provider``
+    resolves the stored key the same way a real turn does and copies nothing into
+    ``secrets.json``. A copy there would outrank the environment and go stale when the
+    person rotates the key.
+    """
+    is_local = row["kind"] == "local"
+    emit("")
+    emit("Using %s (%s)." % (row["provider_name"], row["detail"]))
+    connected = _cli_connect_model(
+        row["provider"],
+        row["model"],
+        emit,
+        base_url=row["base_url"] if is_local else "",
+        api_key_slot=row["secret_slot"],
+        local=is_local,
+        home_dir=home_dir,
+        config=config,
+    )
+    if connected is None:
+        return {"configured": False, "provider": "", "model": ""}
+    return _activate_cli_model(engine, config, home_dir, row["provider"], row["model"], emit)
 
 
 def _run_cli_local_branch(engine, config, local_opts, home_dir, input_fn, getpass_fn, emit):
@@ -746,12 +803,26 @@ def run_cli_doctor(config=None, cwd=None, home_dir=None, out=None, current_versi
     effective_cfg = load_config(cwd=effective_cwd, overrides=config or {})
     dummy_engine = type("_DoctorEngine", (), {"session": type("_DoctorSession", (), {"config": effective_cfg, "cwd": effective_cwd, "llm_builder": None})()})()
     readiness = check_model_readiness(dummy_engine, probe_local=True)
+    found = discover_ready_routes(config=effective_cfg, home_dir=home_dir, cwd=effective_cwd)
     if readiness.get("ready"):
         _emit("[OK] Active model: %s/%s (%s)" % (readiness["provider"], readiness["model"], readiness.get("headline", "ready")))
     else:
         ok_overall = False
         _emit("[FAIL] Active model: %s/%s - %s" % (readiness["provider"], readiness["model"], readiness.get("headline", "not configured")))
-        _emit("       Fix: run `hotfix setup` or `hotfix secrets set OPENROUTER_API_KEY`")
+        if found:
+            top = found[0]
+            _emit(
+                "       Fix: run `hotfix setup` to use %s/%s (%s)"
+                % (top["provider"], top["model"], top["detail"])
+            )
+        else:
+            _emit("       Fix: run `hotfix setup` or `hotfix secrets set OPENROUTER_API_KEY`")
+    active_provider = str(readiness.get("provider") or "")
+    for row in found:
+        # The active route is already reported above. Listing it again would look like a second connection.
+        if readiness.get("ready") and row.get("provider") == active_provider:
+            continue
+        _emit("[INFO] Ready to connect: %s/%s (%s)" % (row["provider"], row["model"], row["detail"]))
 
     term_val = os.environ.get("TERM", "")
     colorterm = os.environ.get("COLORTERM", "")

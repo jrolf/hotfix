@@ -2,7 +2,7 @@
 
 A provider is connected only when it has a key, or is a local server, and at least one model that answered the wake question. Certifying a model always tests the plain request and all seven thinking levels in the same pass. Live calls are the only source of which levels a model has. The shipped catalog does not list them.
 
-`hotfix_harness.certification` owns this path. Neo V7 setup, `hotfix setup`, and the classic setup modal all call `connect_provider` or `certify_saved_model`. Nothing is written until a model answers.
+`hotfix_harness.certification` owns this path. Neo V7 setup, the found step, browser sign-in, `hotfix setup`, and the classic setup modal all call `connect_provider` or `certify_saved_model`. Nothing is written until a model answers.
 
 ## The rule
 

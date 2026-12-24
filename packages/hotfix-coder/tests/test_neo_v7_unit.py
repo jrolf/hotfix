@@ -5,6 +5,8 @@ bridge, fixture, key-validation, and import-boundary contracts without a pilot.
 They are ``unittest.TestCase`` methods so ``unittest discover`` collects them.
 """
 
+import os
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -214,6 +216,110 @@ class NeoV7UnitTests(unittest.TestCase):
             "thinking_levels": [],
         })
         self.assertEqual(missing["cells"][-1], "not certified")
+
+    def test_found_route_label_names_the_provider_model_and_where_it_is(self):
+        """A found row names the provider, the model, and where the key or server is."""
+        from hotfix_coder.neo_v7 import i18n
+        from hotfix_coder.neo_v7.onboarding import found_route_label
+
+        previous = i18n.current_language()
+        self.addCleanup(i18n.set_language, previous)
+        i18n.set_language("en")
+        cloud = found_route_label({
+            "kind": "cloud",
+            "provider": "anthropic",
+            "provider_name": "Anthropic",
+            "model": "claude-sonnet-5-5",
+            "source": "environment",
+        })
+        self.assertIn("Anthropic", cloud)
+        self.assertIn("key found in environment", cloud)
+        local = found_route_label({
+            "kind": "local",
+            "provider": "ollama",
+            "provider_name": "Ollama",
+            "model": "qwen2.5-coder",
+            "base_url": "http://localhost:11434/v1",
+        })
+        self.assertIn("running at localhost:11434/v1", local)
+
+    def test_pending_from_found_route_leaves_the_key_where_it_was_found(self):
+        """A found route carries no key, so certification resolves it in place."""
+        from hotfix_coder.neo_v7.onboarding import pending_from_found_route
+
+        cloud = pending_from_found_route({
+            "kind": "cloud",
+            "provider": "anthropic",
+            "provider_name": "Anthropic",
+            "model": "claude-sonnet-5-5",
+            "base_url": "https://api.anthropic.com",
+            "secret_slot": "ANTHROPIC_API_KEY",
+        })
+        self.assertEqual(cloud["raw_key"], "")
+        self.assertTrue(cloud["stored_key"])
+        self.assertTrue(cloud["auto_pick"])
+        self.assertEqual(cloud["base_url"], "")
+        self.assertFalse(cloud["local"])
+        local = pending_from_found_route({
+            "kind": "local",
+            "provider": "ollama",
+            "provider_name": "Ollama",
+            "model": "qwen2.5-coder",
+            "base_url": "http://localhost:11434/v1",
+            "secret_slot": "",
+        })
+        self.assertTrue(local["local"])
+        self.assertEqual(local["base_url"], "http://localhost:11434/v1")
+
+    def test_found_step_leads_first_run_and_stays_out_of_the_add_flow(self):
+        """First run opens on found routes. The add-model flow never shows that step."""
+        from hotfix_coder.neo_v7.onboarding import OnboardingScreen
+
+        row = {
+            "kind": "cloud",
+            "provider": "anthropic",
+            "provider_name": "Anthropic",
+            "model": "claude-sonnet-5-5",
+            "base_url": "https://api.anthropic.com",
+            "secret_slot": "ANTHROPIC_API_KEY",
+            "source": "environment",
+            "detail": "ANTHROPIC_API_KEY found in environment",
+        }
+        home = tempfile.TemporaryDirectory(prefix="hfx-found-step-")
+        self.addCleanup(home.cleanup)
+        with mock.patch.dict(os.environ, {"HOTFIX_HOME": home.name}):
+            screen = OnboardingScreen(
+                {"motion": "off", "palette": "crimson"},
+                lambda name: None,
+                found_routes=[row],
+            )
+            self.assertEqual(screen._first_connect_step(), "found")
+            self.assertEqual(
+                screen._step_order(),
+                ["found", "route", "provider", "config", "models", "theme"],
+            )
+            screen._via_found = True
+            self.assertEqual(screen._step_order(), ["found", "models", "theme"])
+
+            empty = OnboardingScreen(
+                {"motion": "off", "palette": "crimson"},
+                lambda name: None,
+                found_routes=[],
+            )
+            self.assertEqual(empty._first_connect_step(), "route")
+            self.assertEqual(
+                empty._step_order(),
+                ["route", "provider", "config", "models", "theme"],
+            )
+
+            add_flow = OnboardingScreen(
+                {"motion": "off", "palette": "crimson"},
+                lambda name: None,
+                single_purpose=True,
+                found_routes=[row],
+            )
+            self.assertNotIn("found", add_flow._step_order())
+            self.assertEqual(add_flow._first_connect_step(), "route")
 
 
 

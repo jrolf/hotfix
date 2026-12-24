@@ -6,10 +6,13 @@
 
 - **Harness badge and live switch (`neo_v7`)**: the top bar names the running generation, and choosing another one moves the saved conversation, model, mode, and thinking level to it without restarting. A harness that cannot start leaves the current one in place.
 - **Hosted generations (`engine_host.py`, `engine_client.py`)**: the installed interface runs another generation's harness in a child process over JSON lines. `scripts/check_hosted_generations.py` opens every registered generation.
+- **Found connections at first run (`neo_v7`, CLI)**: first-run Neo V7 opens on connections already usable on this machine when any are found. `hotfix setup` offers the same connections as lettered choices above the unchanged numbered menu.
+- **Browser sign-in in Neo V7 (`neo_v7`)**: the OpenRouter key step offers a quieter browser sign-in link under the paste field. The returned key is saved only after certification.
 
 ### Changed
 
 - **A pinned or `--harness` generation opens in the installed interface**: the full-screen `hotfix` no longer runs that folder's copy of the TUI. Headless, RPC, REPL, classic, workbench, and team runs still do.
+- **`hotfix doctor` and the headless hint**: when the active route is not ready, both name a found connection that can run now.
 
 ## [0.16.1] - 2026-12-22
 

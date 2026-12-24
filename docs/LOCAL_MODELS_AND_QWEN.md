@@ -23,7 +23,7 @@ Any other OpenAI-compatible cloud (Z.ai, Groq, Together, a company gateway) is a
 
 ## Adding a model
 
-Neo V7 and `hotfix setup` share one flow: choose Cloud API or Local first, then the provider, then the key or server URL. Hotfix checks the connection live and lists the models that key or server can actually use, or you can type any model id. Only a working connection is saved: the model goes to `~/.hotfix/models.json` (merged per model with the packaged catalog, so adding one model never hides the rest) and the key to `~/.hotfix/secrets.json` (mode `0600`). When you add a model from inside a session, Hotfix then asks whether to switch to it now or keep the current model, and reopens the model picker on the new row.
+Neo V7 and `hotfix setup` share one flow: a connection already usable on the machine is offered first, then choose Cloud API or Local, then the provider, then the key or server URL. Hotfix checks the connection live and lists the models that key or server can actually use, or you can type any model id. Only a working connection is saved: the model goes to `~/.hotfix/models.json` (merged per model with the packaged catalog, so adding one model never hides the rest) and the key to `~/.hotfix/secrets.json` (mode `0600`). When you add a model from inside a session, Hotfix then asks whether to switch to it now or keep the current model, and reopens the model picker on the new row.
 
 ## Switching models
 

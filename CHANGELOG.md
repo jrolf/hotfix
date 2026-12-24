@@ -9,6 +9,12 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 - **Switch harness generation mid-conversation (`hotfix-coder`)**: a badge beside the Hotfix Coder name shows the running generation. Clicking it, or `/harness`, continues the conversation in another one in the same window, and the choice is remembered for new launches. The default interface now runs every registered generation under itself, in a child process when it is not the installed harness.
 - **`neo-01a` pins and switches like any other generation (`hotfix-harness`)**.
 - **V8E and V8F generations (`generations/hfx-v8e`, `generations/hfx-v8f`)**: both are frozen, registered as experimental, and pinnable. Neither is scored yet.
+- **Found connections at first run (`hotfix-harness`, `hotfix-coder`)**: first-run Neo V7, `hotfix setup`, `hotfix doctor`, and the `hotfix -p` hint offer cloud keys and live local servers already on the machine. One confirming click or lettered choice certifies the connection. A found key is used where it lives and is not copied. Discovery does not query the Keychain. `discover_ready_routes` is the shared inventory.
+- **Browser sign-in in Neo V7 (`hotfix-coder`)**: the OpenRouter key step offers "Or sign in with your browser" under the paste field. `request_openrouter_oauth_key` returns the key in memory, and the key is saved only after a model answers.
+
+### Changed
+
+- **`hotfix doctor` and the headless hint (`hotfix-coder`)**: when the active route is not ready, both name a found connection that can run now.
 
 ## [0.16.1] - 2026-12-22
 

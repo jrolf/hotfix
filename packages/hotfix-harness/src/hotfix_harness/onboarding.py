@@ -402,6 +402,142 @@ def provider_readiness_map(config=None, home_dir=None, cwd=None, env=None):
     return summary
 
 
+def _suggested_cloud_model(provider_id, provider_entry, current_provider="", current_model=""):
+    """Return the model a found cloud key should start on, or ``""`` when the provider lists none.
+
+    The person's own pick wins when the session already names this provider.
+    OpenRouter uses the recommended list. Every other provider uses the first
+    model in its catalog entry, because the packaged catalog is ordered with
+    the recommended model first.
+    """
+    model_ids = []
+    for row in provider_entry.get("models") or []:
+        if not isinstance(row, dict) or row.get("unavailable"):
+            continue
+        model_id = str(row.get("id") or "").strip()
+        if model_id:
+            model_ids.append(model_id)
+    if provider_id == current_provider and current_model and current_model != "default":
+        return current_model
+    if provider_id == "openrouter":
+        for preferred in RECOMMENDED_OPENROUTER_MODELS:
+            if preferred in model_ids:
+                return preferred
+    if model_ids:
+        return model_ids[0]
+    return ""
+
+
+def discover_ready_routes(config=None, home_dir=None, cwd=None, env=None, probe_local=True, timeout=0.35, local_options=None):
+    """Return the model connections this machine can already use. Read-only: nothing is saved.
+
+    Each row is a plain dict with these keys:
+
+    - ``kind``: ``"cloud"`` or ``"local"``
+    - ``provider``, ``provider_name``, ``model``, ``base_url``
+    - ``secret_slot``: the secret name the key lives under, or ``""`` when none is needed
+    - ``source``: where the key was found (``secrets.json``, ``environment``, ``workspace .env``,
+      an alias label such as ``environment (as GOOGLE_API_KEY)``, or ``models.json``)
+    - ``detail``: a short human line, for example ``ANTHROPIC_API_KEY found in environment``
+
+    Cloud keys come first, in merged-catalog order. Live local servers follow, and only
+    when the probe (or the caller's already-probed ``local_options``) says the server is
+    ready. A key value is never returned. The Keychain is not queried: asking it can raise
+    a macOS permission dialog, and a real model call does not read the Keychain either
+    (``llm_factory.resolve_secret``). Local probes are the same read-only GETs
+    ``list_local_provider_options`` already uses. A caller that probed a moment ago can
+    pass those rows as ``local_options`` so the ports are not probed twice.
+
+    Example row::
+
+        {
+            "kind": "cloud",
+            "provider": "anthropic",
+            "provider_name": "Anthropic",
+            "model": "claude-sonnet-5-5",
+            "base_url": "https://api.anthropic.com",
+            "secret_slot": "ANTHROPIC_API_KEY",
+            "source": "environment",
+            "detail": "ANTHROPIC_API_KEY found in environment",
+        }
+    """
+    catalog = load_models_catalog(home_dir=home_dir, cwd=cwd)
+    current_provider = str((config or {}).get("default_provider") or "").strip()
+    current_model = str((config or {}).get("default_model") or "").strip()
+    routes = []
+
+    # Cloud keys come first. A key is something the person put on this machine on
+    # purpose. A live local server may be serving a model too small to code with.
+    for provider_id, entry in catalog.items():
+        if not isinstance(entry, dict):
+            continue
+        base_url = provider_base_url(provider_id, entry)
+        if is_local_provider(provider_id, base_url):
+            continue
+        slot = provider_secret_slot(provider_id, entry)
+        if slot:
+            # Same chain a real call resolves (secrets.json, environment, workspace .env,
+            # aliases). The Keychain is skipped: asking it can raise a permission dialog,
+            # and ``llm_factory.resolve_secret`` does not read it either.
+            value, source = resolve_secret_with_source(slot, env=env, home_dir=home_dir, check_keychain=False)
+            if not value:
+                continue
+            detail = "%s found in %s" % (slot, source)
+        else:
+            literal = str(entry.get("apiKey") or "").strip()
+            if not literal or literal == "local":
+                continue
+            source = "models.json"
+            detail = "key saved in models.json"
+        model_id = _suggested_cloud_model(provider_id, entry, current_provider, current_model)
+        if not model_id:
+            continue
+        try:
+            assert_policy_safe_provider(provider_id, base_url=base_url, model_id=model_id, config=config)
+        except ValueError:
+            continue
+        routes.append({
+            "kind": "cloud",
+            "provider": provider_id,
+            "provider_name": str(entry.get("name") or provider_id),
+            "model": model_id,
+            "base_url": base_url,
+            "secret_slot": slot,
+            "source": source,
+            "detail": detail,
+        })
+
+    # Live local servers second. ``list_local_provider_options`` already applies the
+    # serving policy and only sends read-only GETs. A caller that probed a moment ago
+    # passes its rows in so the ports are not probed twice.
+    options = local_options
+    if options is None:
+        options = list_local_provider_options(
+            config=config,
+            probe=probe_local,
+            timeout=timeout,
+            home_dir=home_dir,
+            cwd=cwd,
+        )
+    for option in options:
+        if not option.get("ready"):
+            continue
+        model_id = str(option.get("default_model") or "").strip()
+        if not model_id:
+            continue
+        routes.append({
+            "kind": "local",
+            "provider": option["provider"],
+            "provider_name": str(option.get("name") or option["provider"]),
+            "model": model_id,
+            "base_url": str(option.get("base_url") or ""),
+            "secret_slot": str(option.get("secret_slot") or ""),
+            "source": str(option.get("key_source") or ""),
+            "detail": "running at %s" % str(option.get("base_url") or ""),
+        })
+    return routes
+
+
 def check_model_readiness(engine, probe_local=True, timeout=0.4, home_dir=None, env=None):
     """Inspect whether ``engine``'s active model provider is ready to serve a turn.
 
@@ -1229,35 +1365,54 @@ def format_plain_failure(failure):
     return "\n".join(lines)
 
 
-def format_cli_readiness_help(readiness, local_options=None):
-    """Format actionable non-interactive CLI instructions when ``hotfix -p`` lacks a model connection."""
+def format_cli_readiness_help(readiness, local_options=None, found_routes=None):
+    """Format actionable non-interactive CLI instructions when ``hotfix -p`` lacks a model connection.
+
+    When ``found_routes`` is non-empty, the first step names a command that can run
+    right now. The numbered wizard and the secrets step follow. The older live-local
+    pointer is skipped in that case, because the found route already covers it.
+    """
     locals_list = local_options if local_options is not None else []
     live_locals = [row for row in locals_list if row.get("ready")]
+    found = list(found_routes or [])
 
     lines = [
         "Hotfix is not connected to a ready AI model yet.",
         "  %s" % readiness.get("headline", ""),
         "",
         "How to connect:",
-        "  1. Interactive setup wizard (OpenRouter or Local Model):",
-        "       hotfix setup",
     ]
+    step = 1
+    if found:
+        top = found[0]
+        lines.extend([
+            "  %d. Already set up on this machine (%s):" % (step, top.get("detail") or ""),
+            "       hotfix --provider %s --model %s -p \"your prompt\"" % (top["provider"], top["model"]),
+        ])
+        step += 1
+    lines.extend([
+        "  %d. Interactive setup wizard (any cloud provider or a local model server):" % step,
+        "       hotfix setup",
+    ])
+    step += 1
     slot = readiness.get("secret_slot") or "OPENROUTER_API_KEY"
     lines.extend([
-        "  2. Save %s directly (stored in %s, mode 0600):" % (slot, secrets_file_path()),
+        "  %d. Save %s directly (stored in %s, mode 0600):" % (step, slot, secrets_file_path()),
         "       hotfix secrets set %s" % slot,
     ])
-    if live_locals:
-        top = live_locals[0]
-        lines.extend([
-            "  3. Live local server detected at %s (%s):" % (top["base_url"], top["name"]),
-            "       hotfix --provider %s --model %s -p \"your prompt\"" % (top["provider"], top["default_model"]),
-        ])
-    else:
-        lines.extend([
-            "  3. Or point at a running OpenAI-compatible local server:",
-            "       hotfix --provider ai-server-01 --model default -p \"your prompt\"",
-        ])
+    if not found:
+        step += 1
+        if live_locals:
+            top = live_locals[0]
+            lines.extend([
+                "  %d. Live local server detected at %s (%s):" % (step, top["base_url"], top["name"]),
+                "       hotfix --provider %s --model %s -p \"your prompt\"" % (top["provider"], top["default_model"]),
+            ])
+        else:
+            lines.extend([
+                "  %d. Or point at a running OpenAI-compatible local server:" % step,
+                "       hotfix --provider ai-server-01 --model default -p \"your prompt\"",
+            ])
     return "\n".join(lines)
 
 
@@ -1369,22 +1524,22 @@ def activate_openrouter_key(raw_key, engine=None, config=None, home_dir=None):
     return {"configured": True, "provider": current_prov, "model": current_mod, "message": "OpenRouter connected."}
 
 
-def run_openrouter_oauth_flow(
+def request_openrouter_oauth_key(
     on_status=None,
     timeout=180.0,
     open_browser=True,
     opener=None,
     browser_open=None,
-    engine=None,
-    config=None,
-    home_dir=None,
     cancel_event=None,
 ):
-    """Run localhost OpenRouter OAuth PKCE and save the resulting API key.
+    """Run localhost OpenRouter OAuth PKCE and return the key in memory. Writes nothing.
 
     Binds ``127.0.0.1`` on an ephemeral port, opens the OpenRouter consent page,
-    waits for ``GET /callback?code=...&state=...``, exchanges the code, and writes
-    the key to mode-0600 ``secrets.json``. The returned dict never contains the key.
+    waits for ``GET /callback?code=...&state=...``, and exchanges the code. The
+    returned dict is ``{"ok": bool, "key": str, "message": str}``. The key is
+    returned only to the caller, which must not print or log it. Nothing is
+    saved here: a caller that wants the key stored does so only after a model
+    answers, or through ``run_openrouter_oauth_flow``.
     """
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -1469,17 +1624,50 @@ def run_openrouter_oauth_flow(
             message = "OpenRouter did not finish sign-in. Start setup again."
         else:
             message = "Sign-in timed out before OpenRouter redirected back."
-        return {"configured": False, "provider": "", "model": "", "message": message}
+        return {"ok": False, "key": "", "message": message}
 
     exchanged = exchange_openrouter_oauth_code(
         captured["code"],
         pair["code_verifier"],
         opener=opener,
     )
-    if not exchanged["ok"]:
-        return {"configured": False, "provider": "", "model": "", "message": exchanged["message"]}
+    return exchanged
+
+
+def run_openrouter_oauth_flow(
+    on_status=None,
+    timeout=180.0,
+    open_browser=True,
+    opener=None,
+    browser_open=None,
+    engine=None,
+    config=None,
+    home_dir=None,
+    cancel_event=None,
+):
+    """Run localhost OpenRouter OAuth PKCE and save the resulting API key.
+
+    Asks ``request_openrouter_oauth_key`` for the key, then writes it to mode-0600
+    ``secrets.json`` through ``activate_openrouter_key``. The returned dict never
+    contains the key. A failed or cancelled sign-in writes nothing.
+    """
+    requested = request_openrouter_oauth_key(
+        on_status=on_status,
+        timeout=timeout,
+        open_browser=open_browser,
+        opener=opener,
+        browser_open=browser_open,
+        cancel_event=cancel_event,
+    )
+    if not requested.get("ok"):
+        return {
+            "configured": False,
+            "provider": "",
+            "model": "",
+            "message": requested.get("message") or "",
+        }
     return activate_openrouter_key(
-        exchanged["key"],
+        requested["key"],
         engine=engine,
         config=config,
         home_dir=home_dir,
