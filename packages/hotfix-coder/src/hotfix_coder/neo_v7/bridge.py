@@ -31,7 +31,8 @@ class EngineBridge:
 
     ``message_update`` text and thinking deltas are buffered off-thread behind a lock
     and drained on a 30ms UI timer so fast token streams never flood Textual's message
-    queue. All other events are handed whole to ``app.call_from_thread``.
+    queue. That timer sleeps while the buffer is empty: the delta that makes the buffer
+    non-empty calls ``app.wake_drain`` once. All other events are handed whole to ``app.call_from_thread``.
     """
 
     def __init__(self, engine, app):
@@ -71,7 +72,7 @@ class EngineBridge:
             self._listener_attached = False
 
     def drain(self):
-        """Flush buffered text and thinking deltas on the app thread."""
+        """Flush buffered deltas on the app thread; return False when there were none."""
         with self._lock:
             order = list(self._msg_order)
             buf = dict(self._msg_buf)
@@ -108,6 +109,7 @@ class EngineBridge:
                         "delta": delta,
                     }
                 )
+        return bool(order)
 
     def _on_engine_event(self, event):
         """Engine callback invoked on whichever thread produced ``event``."""
@@ -122,11 +124,21 @@ class EngineBridge:
             if delta:
                 key = (aid, role, hop, channel)
                 with self._lock:
+                    was_empty = not self._msg_order
                     if key not in self._msg_buf:
                         self._msg_order.append(key)
                         self._msg_buf[key] = delta
                     else:
                         self._msg_buf[key] += delta
+                # Outside the lock, and only on the empty to non-empty edge, so a
+                # fast stream costs one wake-up rather than one per token.
+                wake = getattr(self._app, "wake_drain", None)
+                if was_empty and callable(wake):
+                    try:
+                        wake()
+                    except RuntimeError:
+                        # The app's event loop already closed; nothing left to paint.
+                        pass
             return
 
         if threading.get_ident() == self._app_thread:

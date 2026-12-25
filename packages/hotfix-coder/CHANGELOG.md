@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **Idle CPU (`neo_v7`)**: decorative motion rests when the terminal is unfocused or after 30 seconds without input, and the stream drain sleeps while nothing is streaming.
 - **December 24 playtest (`neo_v7`)**: theme preview then confirm with Esc restoring, one-word theme names, a model step after every key check, a condensed welcome wordmark that stays at the top of the chat, bulleted next-step rows (a list written into the reply becomes rows), Review changes only on turns that changed files, icon-only top bar buttons, content-height setup cards, and a masked key prompt that closes when you type instead.
 - **Local server naming**: the local preset is `MLX` on port 8080.
 

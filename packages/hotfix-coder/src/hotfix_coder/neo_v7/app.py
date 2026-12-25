@@ -50,6 +50,7 @@ from hotfix_coder.neo_v7.kit import (
     StopLink,
     TurnLiveRow,
     WHEEL_LINES,
+    ambient_awake,
     copy_native_clipboard,
     flash_press,
     open_terminal_window,
@@ -402,6 +403,12 @@ class NeoV7App(App):
         # never walks the tree.
         self._animated = set()
         self._anim_timer = None
+        self._drain_timer = None
+        # Inputs to ``ambient_awake`` and its last answer (see ``_sync_ambient``).
+        # Every decorative tick reads ``ambient_awake_now`` and paints nothing when False.
+        self._terminal_focused = True
+        self._last_input_ts = time.monotonic()
+        self.ambient_awake_now = True
         # Routes already asked to certify in this session, so launch does not loop.
         self._certify_attempted = set()
         self._stage_widget = None
@@ -663,7 +670,7 @@ class NeoV7App(App):
 
         if self._bridge is not None:
             self._bridge.attach()
-            self.set_interval(0.03, self._drain_bridge)
+            self._drain_timer = self.set_interval(0.03, self._drain_bridge)
             self._rebuild_history()
 
         setter = getattr(self._engine, "set_language", None)
@@ -708,8 +715,25 @@ class NeoV7App(App):
 
     def _drain_bridge(self):
         """Flush streamed text from the bridge in use now; a harness switch replaces it."""
-        if self._bridge is not None:
-            self._bridge.drain()
+        if self._bridge is None or self._bridge.drain():
+            return
+        # Nothing was buffered: sleep until the bridge calls ``wake_drain``.
+        if self._drain_timer is not None:
+            self._drain_timer.pause()
+
+    def wake_drain(self):
+        """Resume the drain timer. Safe to call from the engine's thread.
+
+        ``call_later`` posts a message, which Textual hands to the app's event loop
+        from any thread without blocking the caller. The resume is therefore handled
+        after any drain already running, so a delta cannot be left stranded.
+        """
+        self.call_later(self._resume_drain)
+
+    def _resume_drain(self):
+        """Resume the drain timer on the app thread."""
+        if self._drain_timer is not None:
+            self._drain_timer.resume()
 
     def on_unmount(self):
         """Detach engine listener cleanly."""
@@ -779,7 +803,10 @@ class NeoV7App(App):
         """Update the centered live date/time clock and session elapsed timer."""
         if not self.is_running or not getattr(self, "_screen_stack", None):
             return
-        if time.monotonic() >= self._clock_flash_until:
+        # A dialog redraws whole whenever the screen behind it changes, so while
+        # resting the header clock behind one waits (about 24 to 42 KB/s on setup).
+        covered = not self.ambient_awake_now and len(self._screen_stack) > 1
+        if not covered and time.monotonic() >= self._clock_flash_until:
             self._paint_header_identity()
         secs = max(int(time.monotonic() - self._boot_ts), 0)
         self._state["session_elapsed"] = "%02d:%02d" % (secs // 60, secs % 60)
@@ -1032,9 +1059,47 @@ class NeoV7App(App):
     def on_app_focus(self, _event):
         """The window regained focus: a release may have been lost while it was away."""
         self.reset_selection_everywhere()
+        self._terminal_focused = True
+        self._last_input_ts = time.monotonic()
+        self._sync_ambient()
+
+    def on_app_blur(self, _event):
+        """The window lost focus: rest the ambient motion unless a turn is running."""
+        self._terminal_focused = False
+        self._sync_ambient()
+
+    def _note_input(self, typed):
+        """Record that the person is here, waking ambient motion if it was resting.
+
+        A key, click, or paste proves the terminal has focus. A bare mouse move does
+        not, because some terminals report hover over an unfocused window.
+        """
+        if typed:
+            self._terminal_focused = True
+        self._last_input_ts = time.monotonic()
+        if not self.ambient_awake_now:
+            self._sync_ambient()
+
+    def _sync_ambient(self):
+        """Recompute ``ambient_awake_now`` and pause or resume the animation clock."""
+        idle_seconds = time.monotonic() - self._last_input_ts
+        awake = ambient_awake(self._state.get("running"), self._terminal_focused, idle_seconds)
+        if awake == self.ambient_awake_now:
+            return
+        self.ambient_awake_now = awake
+        if self._anim_timer is None:
+            return
+        if self._needs_frames():
+            self._anim_timer.resume()
+        else:
+            self._anim_timer.pause()
 
     async def on_event(self, event):
         """Record mouse input for diagnosis; end a selection when no button is held."""
+        if isinstance(event, (events.Key, events.Paste, events.MouseDown)):
+            self._note_input(typed=True)
+        elif isinstance(event, events.MouseEvent):
+            self._note_input(typed=False)
         if isinstance(event, events.MouseEvent) and not event.is_forwarded:
             self._input_recorder.note(event, type(self.screen).__name__)
             if isinstance(event, events.MouseMove) and event.button == 0 and getattr(self.screen, "_selecting", False):
@@ -2124,6 +2189,8 @@ class NeoV7App(App):
         """Show ``ThinkingPulse`` if a turn is running with 1s of stream silence."""
         if not self.is_running or not getattr(self, "_screen_stack", None):
             return
+        # This half-second tick is also what notices the input window expiring.
+        self._sync_ambient()
         if not self._state.get("running") or self._thinking_pulse is not None:
             return
         # Text being written is itself the activity; the pulse returns after it.
@@ -2170,7 +2237,7 @@ class NeoV7App(App):
         """Track ``widget`` for the shared animation clock and resume that clock."""
         self._animated.add(widget)
         timer = self._anim_timer
-        if timer is not None:
+        if timer is not None and self._needs_frames():
             timer.resume()
 
     def unregister_animated(self, widget):
@@ -2183,9 +2250,19 @@ class NeoV7App(App):
         timer = self._anim_timer
         if timer is None:
             return
-        if self._animated:
+        if self._needs_frames():
             return
         timer.pause()
+
+    def _needs_frames(self):
+        """Return True when the animation clock has something worth painting.
+
+        User cards only carry a decorative border, so while resting they do not keep
+        the clock alive. Spinners (lanes, tool rows) report real work and always do.
+        """
+        if self.ambient_awake_now:
+            return bool(self._animated)
+        return any(not isinstance(widget, UserMessage) for widget in self._animated)
 
     def _tick_animations(self):
         """One shared clock for the transcript's ambient motion (``BORDER_FPS``).
@@ -2198,7 +2275,8 @@ class NeoV7App(App):
         if stage is None:
             return
         window = stage.content_region
-        self._advance_user_border(window)
+        if self.ambient_awake_now:
+            self._advance_user_border(window)
         if self._settings.get("motion") == "off":
             return
         for widget in list(self._animated):
@@ -2485,6 +2563,9 @@ class NeoV7App(App):
     def _set_running(self, running):
         """Track run state: composer border and placeholder, HeatLine, and the rail."""
         self._state["running"] = bool(running)
+        # A turn can start from a resting window (a queued or scripted send), so wake
+        # now rather than on the next half-second tick.
+        self._sync_ambient()
         boxes = list(self.query("#neo-composer-box"))
         heats = list(self.query("#neo-heatline"))
         comps = list(self.query("#neo-composer"))
