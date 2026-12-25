@@ -16,7 +16,7 @@
   "3 Keys": "3 Chaves",
   "4 Environment": "4 Ambiente",
   "5 Customize": "5 Personalizar",
-  "A model connection is required to run turns.": "É necessária uma conexão de modelo para continuar.",
+  "No model is connected yet. Connect one to start chatting.": "Ainda não há um modelo conectado. Conecte um para começar a conversar.",
   "ACTIONS": "AÇÕES",
   "ACTIVITY DENSITY": "DENSIDADE DE ATIVIDADE",
   "Action": "Ação",

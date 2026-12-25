@@ -619,6 +619,15 @@ class RouteCardLayoutTests(unittest.TestCase):
         self.assertFalse(route_cards_stacked(130, 46))
         self.assertFalse(route_cards_stacked(200, 60))
 
+    def test_recovery_retry_is_hidden_when_it_cannot_work(self):
+        """Retry Last is withheld for a missing key and an unreachable local server."""
+        from hotfix_coder.neo_v7.transcript import recovery_can_retry
+
+        self.assertFalse(recovery_can_retry("missing_api_key"))
+        self.assertFalse(recovery_can_retry("local_unreachable"))
+        self.assertTrue(recovery_can_retry("ready"))
+        self.assertTrue(recovery_can_retry(""))
+
 
 if __name__ == "__main__":
     unittest.main()

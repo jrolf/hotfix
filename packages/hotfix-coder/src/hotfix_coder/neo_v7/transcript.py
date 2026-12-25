@@ -1879,22 +1879,36 @@ class ArtifactCard(Vertical):
             self.app.copy_text_with_toast(self._content, t("Artifact copied"))
 
 
+def recovery_can_retry(reason):
+    """Return False when Retry Last cannot succeed for this readiness reason.
+
+    A missing key and an unreachable local server stay unready until the
+    person connects a model. Any other reason may succeed on a retry.
+    """
+    return str(reason or "") not in ("missing_api_key", "local_unreachable")
+
+
 class RecoveryCard(Vertical):
     """Structured readiness or turn-failure card with one-click setup and retry actions."""
 
-    def __init__(self, failure, **kwargs):
+    def __init__(self, failure, can_retry=False, **kwargs):
         super().__init__(classes="neo-recovery-card", **kwargs)
         self._failure = dict(failure or {})
+        self._can_retry = bool(can_retry)
 
     def compose(self):
         """Compose headline, summary, concrete steps, and action buttons."""
         yield Static(str(self._failure.get("title") or t("Model Connection Needed")), classes="neo-recovery-title")
-        yield Static(str(self._failure.get("summary") or t("A model connection is required to run turns.")), classes="neo-recovery-summary")
+        yield Static(
+            str(self._failure.get("summary") or t("No model is connected yet. Connect one to start chatting.")),
+            classes="neo-recovery-summary",
+        )
         for step in self._failure.get("steps") or []:
             yield Static("  " + GLYPHS["dot"] + " " + str(step), classes="neo-recovery-step")
         with Horizontal(classes="neo-recovery-actions"):
             yield Button(t("Connect Model"), id="neo-rec-connect", classes="rail-mini-btn")
-            yield Button(t("Retry Last"), id="neo-rec-retry", classes="rail-mini-btn")
+            if self._can_retry:
+                yield Button(t("Retry Last"), id="neo-rec-retry", classes="rail-mini-btn")
 
     def on_button_pressed(self, event):
         """Route Connect Model and Retry Last buttons."""

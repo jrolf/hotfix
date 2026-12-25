@@ -842,6 +842,14 @@ class NeoV7App(App):
                 self._certify_active_model_if_needed()
                 return
         self._certify_active_model_if_needed()
+        if isinstance(result, dict) and result.get("skipped") and self._needs_onboarding():
+            try:
+                from hotfix_harness.onboarding import check_model_readiness
+
+                readiness = check_model_readiness(self._engine, probe_local=False)
+                self._mount_to_stage(RecoveryCard(readiness, can_retry=False))
+            except Exception:
+                pass
         self.query_one("#neo-composer", NeoComposer).focus()
 
     def _set_palette(self, name, persist=True, apply=True):
@@ -2760,7 +2768,16 @@ class NeoV7App(App):
             if uses_runtime_llm_builder(self._engine):
                 readiness = check_model_readiness(self._engine, probe_local=False)
                 if not readiness.get("ready", True):
-                    self._mount_to_stage(RecoveryCard(readiness))
+                    from hotfix_coder.neo_v7.transcript import recovery_can_retry
+
+                    for card in self.query(RecoveryCard):
+                        card.remove()
+                    self._mount_to_stage(
+                        RecoveryCard(
+                            readiness,
+                            can_retry=recovery_can_retry(readiness.get("reason")),
+                        )
+                    )
                     return
         except Exception:
             pass
@@ -4045,9 +4062,12 @@ class NeoV7App(App):
         if self._engine is None:
             return
         try:
-            from hotfix_harness.onboarding import uses_runtime_llm_builder
+            from hotfix_harness.onboarding import check_model_readiness, uses_runtime_llm_builder
 
             if not uses_runtime_llm_builder(self._engine):
+                return
+            readiness = check_model_readiness(self._engine, probe_local=False)
+            if not readiness.get("ready", True):
                 return
         except Exception:
             return

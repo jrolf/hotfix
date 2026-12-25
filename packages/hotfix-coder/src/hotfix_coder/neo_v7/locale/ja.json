@@ -16,7 +16,7 @@
   "3 Keys": "3 キー",
   "4 Environment": "4 環境",
   "5 Customize": "5 カスタマイズ",
-  "A model connection is required to run turns.": "続行するにはモデル接続が必要です。",
+  "No model is connected yet. Connect one to start chatting.": "まだモデルが接続されていません。チャットを始めるには接続してください。",
   "ACTIONS": "操作",
   "ACTIVITY DENSITY": "表示密度",
   "Action": "操作",

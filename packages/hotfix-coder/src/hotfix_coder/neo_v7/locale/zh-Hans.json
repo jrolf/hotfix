@@ -16,7 +16,7 @@
   "3 Keys": "3 密钥",
   "4 Environment": "4 环境",
   "5 Customize": "5 定制",
-  "A model connection is required to run turns.": "需要先连接模型才能继续。",
+  "No model is connected yet. Connect one to start chatting.": "尚未连接模型。请先连接一个再开始聊天。",
   "ACTIONS": "操作",
   "ACTIVITY DENSITY": "活动密度",
   "Action": "操作",

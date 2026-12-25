@@ -102,6 +102,7 @@ def _probes():
         {"id": "rename", "sizes": ("default",), "scenario": _rename(), "check": _check_rename},
         {"id": "first-run-splash", "sizes": SIZES, "scenario": _first_run(), "check": _check_first_run},
         {"id": "setup-cards-fit", "sizes": SIZES, "scenario": _setup_cards_fit(), "check": _check_setup_cards_fit},
+        {"id": "skip-setup", "sizes": ("default",), "scenario": _skip_setup(), "check": _check_skip_setup},
         {"id": "rail-beside-chat", "sizes": SIZES, "scenario": _rail_beside_chat(), "check": _check_rail_beside_chat},
     ]
 
@@ -302,6 +303,21 @@ def _setup_cards_fit():
         [
             {"action": "click", "match": "Get Started"},
             {"action": "click", "match": "Continue"},
+            {"action": "stop", "reason": "goal_met"},
+        ],
+        agent=_live_setup_agent(),
+        world={"first_run": True, "no_key": True},
+    )
+
+
+def _skip_setup():
+    """Skip first-run setup with no key, then try to send a message."""
+    return _script(
+        [
+            {"action": "click", "match": "Get Started"},
+            {"action": "click", "match": "Continue"},
+            {"action": "click", "match": "Skip for now"},
+            {"action": "say", "text": "hello"},
             {"action": "stop", "reason": "goal_met"},
         ],
         agent=_live_setup_agent(),
@@ -573,6 +589,19 @@ def _check_setup_cards_fit(record_dir, size):
     if "Connect Local Server" not in text:
         return False, "The route step did not show Connect Local Server."
     return True, "Both setup choices were on screen."
+
+
+def _check_skip_setup(record_dir, size):
+    """After Skip with no key, one Connect Model prompt should appear and no failed certification."""
+    del size
+    text = _screen(record_dir)
+    if text.count("Connect Model") != 1:
+        return False, "Connect Model appeared %s times after skipping setup." % text.count("Connect Model")
+    if "Retry Last" in text:
+        return False, "Retry Last was offered when no model was connected."
+    if "could not be certified" in text:
+        return False, "Skipping setup still posted a failed certification."
+    return True, "Skip showed one Connect Model prompt and no failed certification."
 
 
 def _check_rail_beside_chat(record_dir, size):
