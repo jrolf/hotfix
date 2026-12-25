@@ -15,6 +15,7 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 - **An unused window no longer burns CPU (`hotfix-coder`)**: the resting heat line, card borders, welcome ember, and setup splash now stop when the terminal loses focus or after 30 seconds without input, and the 30 ms stream drain sleeps while nothing is streaming. Running turns animate as before.
 - **Keys (`hotfix-harness`, `hotfix-coder`)**: a chat message is never saved as a key, a key is checked before it is saved, the key prompt masks input, and a rejected search key is reported instead of returning no results.
 - **Write permissions (`hotfix-harness`)**: a full path inside the workspace now allows that file.
+- **Forge baseline git (`hotfix-harness`)**: a newly forged build disables background git maintenance, so deleting the build cannot race a rewrite of `.git`.
 
 ### Added
 

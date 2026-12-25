@@ -17,6 +17,7 @@ The forge cases build a real fork under a throwaway `HOTFIX_HOME`; the model nev
 
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 
@@ -177,6 +178,13 @@ class ZeroDiffGuardTests(unittest.TestCase):
         listed = json.loads(manage.fn(action="list"))
         row = [item for item in listed["forged"] if item["version"] == "0.12.9-zero"][0]
         self.assertEqual(row["changed_files_count"], 0)
+        gc_auto = subprocess.run(
+            ["git", "config", "--get", "gc.auto"],
+            cwd=self.build_root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(gc_auto.stdout.strip(), "0")
         harness_row = [item for item in listed["harnesses"] if item["id"] == "hotfix-0.12.9-zero"][0]
         self.assertEqual(harness_row["changed_files_count"], 0)
 

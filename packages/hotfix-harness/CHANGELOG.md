@@ -12,6 +12,7 @@
 
 - **Keys**: chat text is never saved as a key, keys are checked before saving, and a rejected search key returns `SEARCH_KEY_REJECTED`.
 - **Write permissions**: a full path inside the workspace is treated as that relative path.
+- **Forge baseline git (`ext/version_forge.py`)**: `fork_harness_version` sets `gc.auto=0` and `maintenance.auto=false` on the baseline repo.
 
 ### Added
 
