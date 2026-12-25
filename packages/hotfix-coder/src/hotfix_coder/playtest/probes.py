@@ -93,6 +93,7 @@ def _probes():
         {"id": "key-card-composer", "sizes": ("default",), "scenario": _key_card(), "check": _check_key_card},
         {"id": "dialogs", "sizes": SIZES, "scenario": _dialogs(), "check": _check_dialogs},
         {"id": "mode-click", "sizes": SIZES, "scenario": _mode_click(), "check": _check_mode_click},
+        {"id": "model-click", "sizes": ("default", "wide"), "scenario": _model_click(), "check": _check_model_click},
         {"id": "mode-picker-fit", "sizes": ("narrow",), "scenario": _mode_open(), "check": _check_mode_fit},
         {"id": "language-cycle", "sizes": ("default",), "scenario": _language(), "check": _check_language},
         {"id": "theme-cycle", "sizes": ("default",), "scenario": _theme_cycle(), "check": _check_theme_cycle},
@@ -208,6 +209,15 @@ def _mode_click():
     return _script([
         {"action": "press", "key": "ctrl+m"},
         {"action": "click", "match": "Thinker"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _model_click():
+    """Open the model picker and click one visible model row once."""
+    return _script([
+        {"action": "press", "key": "ctrl+p"},
+        {"action": "click", "match": "GLM-5.3"},
         {"action": "stop", "reason": "goal_met"},
     ])
 
@@ -426,6 +436,31 @@ def _check_mode_click(record_dir, size):
     if "Select Mode" in text:
         return False, "After one click, the mode picker was still open."
     return True, "One click selected Thinker and closed the picker."
+
+
+def _check_model_click(record_dir, size):
+    """One click on a model row should select it, the same as Enter.
+
+    A certified row closes the picker. An uncertified row stays open and
+    writes a probe result under the table. Either outcome means the click
+    selected the row. At 80 columns that status line is clipped, so this
+    probe runs at the default and wide sizes.
+    """
+    del size
+    text = _screen(record_dir)
+    clicks = [row for row in _actions(record_dir) if row.get("action") == "click"]
+    if not clicks:
+        return False, "The click on a model row did not land."
+    blob = text
+    for row in _actions(record_dir):
+        blob += "\n" + str(row.get("viewport") or "")
+    if "Select Model" not in text:
+        return True, "One click selected a model and closed the picker."
+    if "not functional" in blob or "HTTP 401" in blob:
+        return True, "One click selected the model row and the picker reported the probe."
+    if clicks[0].get("dead_end"):
+        return False, "The first click on a model row left the screen unchanged."
+    return False, "After one click, the model picker neither closed nor reported a probe."
 
 
 def _check_mode_fit(record_dir, size):

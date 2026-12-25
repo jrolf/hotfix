@@ -1466,6 +1466,24 @@ def customize_inventory_rows(engine):
     return rows
 
 
+class PickerTable(DataTable):
+    """A row table where one click selects the row, the same as Enter.
+
+    Textual's ``DataTable`` moves the cursor on the first click and posts a
+    selection only when the clicked row is already the cursor row. A picker
+    should treat that first click as the choice, so this subclass selects
+    after a click that only moved the cursor.
+    """
+
+    async def _on_click(self, event):
+        """Move the cursor to the clicked row, then select it if the click only moved it."""
+        before = self.cursor_coordinate
+        await super()._on_click(event)
+        row_index = event.style.meta.get("row", -1)
+        if row_index >= 0 and self.cursor_coordinate != before:
+            self.action_select_cursor()
+
+
 class TablePickerModal(CenteredModal):
     """Keyboard-first multi-column picker with filter ``Input`` and ``DataTable``.
 
@@ -1520,8 +1538,8 @@ class TablePickerModal(CenteredModal):
         with Vertical(classes="modal-shell-picker"):
             yield Static(self._title, classes="modal-title")
             yield NeoInput(placeholder=t("Filter..."), id="tbl-filter", classes="modal-filter")
-            yield DataTable(id="tbl-picker", classes="modal-table", cursor_type="row")
-            yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
+            yield PickerTable(id="tbl-picker", classes="modal-table", cursor_type="row")
+            yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter or click select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
             with Horizontal(classes="modal-footer"):
                 if self._add_label:
                     yield Button(self._add_label, id="tbl-add", classes="modal-add-btn")
@@ -1719,10 +1737,10 @@ class ModelPickerModal(CenteredModal):
             yield NeoInput(placeholder=t("Filter..."), id="mdl-filter", classes="modal-filter")
             with Horizontal(id="mdl-panes", classes="model-picker-panes"):
                 yield OptionList(id="mdl-providers", classes="model-picker-left")
-                yield DataTable(id="mdl-models", classes="model-picker-right", cursor_type="row")
+                yield PickerTable(id="mdl-models", classes="model-picker-right", cursor_type="row")
             yield Static("", id="mdl-status", classes="modal-hints")
             yield Static(
-                t("Left/Right switch") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
+                t("Left/Right switch") + "  " + GLYPHS["dot"] + "  " + t("Enter or click select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
                 classes="modal-hints",
             )
             with Horizontal(classes="modal-footer"):
