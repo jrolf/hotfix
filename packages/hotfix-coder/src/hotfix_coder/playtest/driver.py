@@ -133,7 +133,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                         "dead_end": False,
                         "composer_after": screen.composer_text(app),
                         "viewport": _clip_tail(screen.viewport_text(app), 8000),
-                        "engine": screen.engine_snapshot(engine),
+                        "engine": screen.engine_state(engine),
                         "reply_streaming": _reply_streaming(app, engine),
                     })
                     _refresh_transcript(engine, app, record, started)
@@ -181,7 +181,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                     "dead_end": dead,
                     "composer_after": screen.composer_text(app),
                     "viewport": _clip_tail(screen.viewport_text(app), 8000),
-                    "engine": screen.engine_snapshot(engine),
+                    "engine": screen.engine_state(engine),
                     "screen_class": type(app.screen).__name__,
                     "reply_streaming": _reply_streaming(app, engine),
                 })
@@ -207,19 +207,19 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                 1 for turn in record["transcript"] if turn.get("role") == "user"
             )
             record["secrets_found"] = _secrets_leaked(home, record["transcript"])
-            record["engine"] = screen.engine_snapshot(engine)
+            record["engine"] = screen.engine_state(engine)
             record["reply_streaming"] = _reply_streaming(app, engine)
             interviewer = getattr(policy, "interview", None)
             if live_person and callable(interviewer):
                 record["interview"] = interviewer(observe(
                     app, engine, events, started, record, profile, workspace_digest, _budget(policy),
                 ))
-            snapshot = str((scenario.get("world") or {}).get("snapshot") or "")
-            if snapshot:
+            screenshot = str((scenario.get("world") or {}).get("screenshot") or "")
+            if screenshot:
                 try:
-                    app.save_screenshot(snapshot)
+                    app.save_screenshot(screenshot)
                 except Exception:
-                    record["snapshot_error"] = "The screen capture did not write."
+                    record["screenshot_error"] = "The screen capture did not write."
 
     asyncio.run(main())
     return record
@@ -252,7 +252,7 @@ def _opener(scenario, workspace):
 
 
 def _note_file_change(record, before, workspace, started):
-    """Record paths that differ from the opening snapshot, and the first time."""
+    """Record paths that differ from the opening tree, and the first time."""
     if not workspace:
         return
     changed = changed_paths(before, capture_tree(workspace))

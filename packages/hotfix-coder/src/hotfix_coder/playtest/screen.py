@@ -239,12 +239,12 @@ def ui_errors(app):
     return len(times)
 
 
-def engine_snapshot(engine):
+def engine_state(engine):
     """Return the mode, model, thinking level, and running flag the engine reports.
 
     A missing member is left out. Coverage reads this after each action.
     """
-    snap = {}
+    view = {}
     state_fn = getattr(engine, "state", None)
     if callable(state_fn):
         try:
@@ -253,7 +253,7 @@ def engine_snapshot(engine):
             state = {}
         for key in ("mode", "running", "thinking_effective", "suspended"):
             if key in state:
-                snap[key] = state[key]
+                view[key] = state[key]
     model_fn = getattr(engine, "current_model", None)
     if callable(model_fn):
         try:
@@ -261,12 +261,12 @@ def engine_snapshot(engine):
         except Exception:
             model = {}
         if isinstance(model, dict):
-            snap["model"] = model.get("model") or model.get("id") or ""
-            snap["provider"] = model.get("provider") or ""
+            view["model"] = model.get("model") or model.get("id") or ""
+            view["provider"] = model.get("provider") or ""
     harness = getattr(engine, "harness", None)
     if isinstance(harness, dict) and harness.get("id"):
-        snap["harness"] = harness.get("id")
-    return snap
+        view["harness"] = harness.get("id")
+    return view
 
 
 def size_of(scenario):

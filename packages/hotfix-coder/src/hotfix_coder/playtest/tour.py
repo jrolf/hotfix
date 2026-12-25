@@ -48,7 +48,7 @@ def run_tour(sizes=None, cache_dir="", vault_dir="", harness_id=""):
         scenario = _tour_scenario(name, harness_id)
         shot_dir = os.path.join(cache, batch, scenario["id"])
         os.makedirs(shot_dir, exist_ok=True)
-        scenario["world"]["snapshot"] = os.path.join(shot_dir, "tour-%s.svg" % name)
+        scenario["world"]["screenshot"] = os.path.join(shot_dir, "tour-%s.svg" % name)
         scenario_path = os.path.join(playtests_dir(), "generated", "tour-%s.json" % name)
         os.makedirs(os.path.dirname(scenario_path), exist_ok=True)
         _write_json(scenario_path, scenario)
@@ -67,7 +67,7 @@ def run_tour(sizes=None, cache_dir="", vault_dir="", harness_id=""):
         record = _load_record(record_dir)
         records.append(record)
         findings.extend(_mechanical(name, record))
-        _save_snapshot(record_dir, name, record)
+        _save_tour_screen(record_dir, name, record)
     batch_dir = os.path.join(vault, "debriefs", batch)
     write_coverage(batch_dir, records, vault)
     path = os.path.join(batch_dir, "tour-findings.md")
@@ -93,7 +93,7 @@ def _tour_scenario(size_name, harness_id):
             "kind": "host",
             "fixture": "calc",
             "size": size_name,
-            "snapshot": "",
+            "screenshot": "",
         },
         "agent": {
             "mode": "scripted",
@@ -129,7 +129,7 @@ def _mechanical(size_name, record):
     return findings
 
 
-def _save_snapshot(record_dir, size_name, record):
+def _save_tour_screen(record_dir, size_name, record):
     """Write the final viewport text beside the record."""
     path = os.path.join(record_dir, "tour-%s.txt" % size_name)
     with open(path, "w", encoding="utf-8") as handle:
