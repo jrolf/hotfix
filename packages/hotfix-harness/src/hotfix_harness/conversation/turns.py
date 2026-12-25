@@ -9,7 +9,7 @@ Everything here is plain functions over plain data and a ThoughtFlow ``MEMORY``:
 - the visible transcript: only what the person and the Strategist said,
 - the conversation brief the harness attaches to every specialist contract.
 
-See ``docs/V4B_CONVERSATION_DESIGN.md`` for the design these implement.
+See ``docs/ARCHITECTURE.md`` and ``docs/MODES.md`` for the design these implement.
 """
 
 from hotfix_harness.conversation.modes import (

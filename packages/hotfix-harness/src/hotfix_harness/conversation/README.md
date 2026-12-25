@@ -1,6 +1,6 @@
 # Conversation layer (`tfc/conversation/`)
 
-V4b's answer to "who owns the conversation": the harness does. This package holds the conversation state and behavior that every client shares, so the REPL, the Textual TUI, the JSONL RPC server, and the Harness IDE on top of it are all thin views with no conversation logic of their own. The full design, including the turn loop in Pseudo, is in [`docs/V4B_CONVERSATION_DESIGN.md`](../../docs/V4B_CONVERSATION_DESIGN.md).
+V4b's answer to "who owns the conversation": the harness does. This package holds the conversation state and behavior that every client shares, so the REPL, the Textual TUI, the JSONL RPC server, and the Harness IDE on top of it are all thin views with no conversation logic of their own. The current conversation behavior is described in [`docs/ARCHITECTURE.md`](../../../../../docs/ARCHITECTURE.md) and [`docs/MODES.md`](../../../../../docs/MODES.md).
 
 ## Modules
 

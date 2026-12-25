@@ -39,6 +39,9 @@ FORBIDDEN_TOKENS = (
     "taile" + "0825f",
 )
 
+# Live-tree scan only. Frozen folders keep the wording they shipped with.
+LIVE_FORBIDDEN_TOKENS = FORBIDDEN_TOKENS + ("AI-" + "SERVER-01",)
+
 # Hang ceilings. They sit above the documented budgets and well below a silent stall.
 UNIT_TEST_TIMEOUT_S = 360
 UV_PUBLISH_TIMEOUT_S = 180
@@ -133,7 +136,8 @@ def run_sanitization_audit(root):
                 problems.append("Forbidden secret file: %s" % rel)
             if low.endswith((".py", ".md", ".json", ".toml", ".js", ".html", ".css", ".txt")):
                 txt = Path(dirpath, fn).read_text(encoding="utf-8", errors="ignore")
-                for tok in FORBIDDEN_TOKENS:
+                tokens = FORBIDDEN_TOKENS if rel.parts and rel.parts[0] == "generations" else LIVE_FORBIDDEN_TOKENS
+                for tok in tokens:
                     if tok in txt:
                         problems.append("Forbidden token %r in %s" % (tok, rel))
     return problems

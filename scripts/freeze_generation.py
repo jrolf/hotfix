@@ -353,11 +353,19 @@ def main(argv=None):
     parser.add_argument("--signature-events", help="comma separated event types a healthy trial contains")
     parser.add_argument("--fallback-events", help="comma separated event types a healthy trial never contains")
     parser.add_argument("--eval-settings", help="JSON object of settings an eval adapter layers on")
+    parser.add_argument("--out-root", help="folder that receives generations/<id>; defaults to this repo's generations/")
     args = parser.parse_args(argv)
     if not re.match(r"^(hfx|tfc|neo)-[a-z0-9][a-z0-9._-]{0,40}$", args.generation_id):
         raise SystemExit("Generation ids look like hfx-v7b or neo-01a.")
     if args.tfc_from:
-        doc = freeze_tfc(args.generation_id, args.tfc_from, note=args.note, force=args.force, label=args.label)
+        doc = freeze_tfc(
+            args.generation_id,
+            args.tfc_from,
+            note=args.note,
+            force=args.force,
+            out_root=args.out_root,
+            label=args.label,
+        )
         print(json.dumps(doc, indent=2, sort_keys=True))
         return
     doc = freeze(
@@ -372,6 +380,7 @@ def main(argv=None):
         signature_events=_split_csv(args.signature_events),
         fallback_events=_split_csv(args.fallback_events),
         eval_settings=json.loads(args.eval_settings) if args.eval_settings else None,
+        out_root=args.out_root,
     )
     print(json.dumps(doc, indent=2, sort_keys=True))
 
