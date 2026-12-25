@@ -628,6 +628,22 @@ class RouteCardLayoutTests(unittest.TestCase):
         self.assertTrue(recovery_can_retry("ready"))
         self.assertTrue(recovery_can_retry(""))
 
+    def test_model_row_label_marks_current_and_untested_models(self):
+        """The picker name cell marks the current model and untested rows."""
+        from hotfix_coder.neo_v7 import i18n
+        from hotfix_coder.neo_v7.kit import model_row_label
+        from hotfix_coder.neo_v7.tokens import GLYPHS
+
+        previous = i18n.current_language()
+        self.addCleanup(i18n.set_language, previous)
+        i18n.set_language("en")
+        self.assertEqual(
+            model_row_label("DeepSeek", True, True),
+            GLYPHS["bullet_done"] + " DeepSeek",
+        )
+        self.assertEqual(model_row_label("Qwen", False, True), "  Qwen")
+        self.assertEqual(model_row_label("GLM", False, False), "  GLM  (not tested)")
+
 
 if __name__ == "__main__":
     unittest.main()

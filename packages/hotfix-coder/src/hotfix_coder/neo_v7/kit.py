@@ -1670,6 +1670,23 @@ MODEL_PICKER_CLOUD_ORDER = (
 )
 
 
+def model_row_label(name, is_current, certified):
+    """Build the model picker name cell.
+
+    The current model gets the done bullet. Every other row is indented by
+    two spaces so the names line up. An uncertified model also carries
+    ``(not tested)`` so the mark stays visible when later columns are clipped.
+    """
+    label = str(name or "")
+    if is_current:
+        text = GLYPHS["bullet_done"] + " " + label
+    else:
+        text = "  " + label
+    if not certified:
+        text = text + "  " + t("(not tested)")
+    return text
+
+
 class ModelPickerModal(CenteredModal):
     """Two-pane model picker: providers on the left, that provider's models on the right.
 
@@ -1753,11 +1770,11 @@ class ModelPickerModal(CenteredModal):
         super().on_mount()
         table = self.query_one("#mdl-models", DataTable)
         table.add_column(t("Model"), key="model")
-        table.add_column(t("ID"), key="id")
         table.add_column(t("$ in"), key="price_in")
         table.add_column(t("$ out"), key="price_out")
-        table.add_column(t("Context"), key="context")
         table.add_column(t("Thinking"), key="thinking")
+        table.add_column(t("Context"), key="context")
+        table.add_column(t("ID"), key="id")
         self._apply_width()
         self._paint_providers()
         self._paint_models()
@@ -1899,21 +1916,30 @@ class ModelPickerModal(CenteredModal):
         for index, row in enumerate(rows):
             name = str(row.get("name") or row.get("model") or "")
             row_id = str(row.get("id") or "")
-            if row_id == current_id:
-                name = GLYPHS["bullet_done"] + " " + name
+            is_current = row_id == current_id
+            if is_current:
                 active_row = index
+            name = model_row_label(name, is_current, bool(row.get("certified")))
             if want_cursor and row_id == want_cursor:
                 cursor_row = index
             if narrow:
-                table.add_row(name, "", str(row.get("price_in") or ""), str(row.get("price_out") or ""), "", "", key=row_id)
+                table.add_row(
+                    name,
+                    str(row.get("price_in") or ""),
+                    str(row.get("price_out") or ""),
+                    "",
+                    "",
+                    "",
+                    key=row_id,
+                )
             else:
                 table.add_row(
                     name,
-                    str(row.get("model") or ""),
                     str(row.get("price_in") or ""),
                     str(row.get("price_out") or ""),
-                    str(row.get("context") or ""),
                     str(row.get("thinking") or t("not certified")),
+                    str(row.get("context") or ""),
+                    str(row.get("model") or ""),
                     key=row_id,
                 )
         if rows:
