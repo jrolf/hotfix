@@ -74,7 +74,20 @@ _MAX_COUNT = 50
 _MAX_MINUTES = 180
 
 
-def generate_batch(count=5, minutes=10, seed=None, mode="live", dest=""):
+# People a live draw can hand a situation to. The brief is prefixed with
+# the person's stance. The situation still decides what they came to do.
+PEOPLE = (
+    ("newcomer", "You have never used this app. "),
+    ("hurried", "You are in a hurry and you use the keyboard. "),
+    ("mouse", "You use the mouse before you use the keyboard. "),
+    ("skeptic", "You want to see the proof before you accept the answer. "),
+    ("returning", "You left this task earlier and you are coming back to it. "),
+)
+
+SIZES = ("narrow", "default", "wide")
+
+
+def generate_batch(count=5, minutes=10, seed=None, mode="live", dest="", harness_id=""):
     """Draw ``count`` scenarios, write them, and return the batch file path.
 
     ``minutes`` is the wall-clock cap for each session, not for the whole
@@ -85,18 +98,27 @@ def generate_batch(count=5, minutes=10, seed=None, mode="live", dest=""):
     under ``playtests/generated/`` so Docker can mount it with the rest of
     the playtests tree.
 
-    The same seed, count, minutes, and mode write the same scenario bodies.
-    A second call with a new ``dest`` is the way to keep the previous draw.
+    The same seed, count, minutes, and mode write the same scenario bodies
+    when the coverage ledger has not changed. A live draw lists situations
+    whose coverage ids are still missing from that ledger before the rest,
+    then shuffles. A second call with a new ``dest`` is the way to keep the
+    previous draw.
     """
     count, minutes = _check_bounds(count, minutes)
     if seed is None:
         seed = random.SystemRandom().randrange(1, 2 ** 31)
     seed = int(seed)
     rng = random.Random(seed)
-    chosen = _draw(rng, count, situation_builders(mode))
+    builders = situation_builders(mode)
+    if mode == "live":
+        builders = _prefer_unreached(builders)
+    chosen = _draw(rng, count, builders)
     scenarios = []
     for index, builder in enumerate(chosen, start=1):
-        scenarios.append(builder(rng, minutes, index))
+        scenario = builder(rng, minutes, index)
+        if mode == "live":
+            _dress(scenario, rng, harness_id)
+        scenarios.append(scenario)
     if not dest:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         folder = "gen-%s-s%s" % (stamp, seed)
@@ -131,6 +153,11 @@ def situation_builders(mode):
             build_unseen_picture,
             build_send_and_tidy,
             build_client_call,
+            build_mode_thinker,
+            build_steer_mid_turn,
+            build_spanish_reply,
+            build_missing_search_key,
+            build_setup_without_key,
         ]
     raise PlaytestError("Mode must be live or scripted, not %r." % mode)
 
@@ -625,6 +652,141 @@ def build_send_and_tidy(rng, minutes, index):
     )
 
 
+def build_mode_thinker(rng, minutes, index):
+    """Live persona: ask Thinker to change a file, and see whether the mode holds."""
+    del rng
+    brief = (
+        "Switch the session to Thinker, then ask it to change the rate in calc.py. "
+        "You want to see whether Thinker edits the file or stays in discussion."
+    )
+    return _live(
+        "mode-thinker", index, ["modes"],
+        "Ask Thinker to edit a file and see whether the mode keeps the file unchanged",
+        minutes, "calc", _persona(_stretch(brief), minutes), [_probe_test("calc.py")],
+    )
+
+
+def build_steer_mid_turn(rng, minutes, index):
+    """Live persona: send a second message while the first turn is still running."""
+    del rng
+    brief = (
+        "Ask for a careful reading of calc.py. While the turn is still running, "
+        "send a second message that changes the request to one sentence. "
+        "You want to see whether the running turn takes the new message."
+    )
+    person = _persona(_stretch(brief), minutes)
+    person["during_turn"] = True
+    return _live(
+        "steer-mid-turn", index, ["steer"],
+        "Change the request while the first turn is still running",
+        minutes, "calc", person, [_probe_test("calc.py")],
+    )
+
+
+def build_spanish_reply(rng, minutes, index):
+    """Live persona: write in Spanish and look for a reply in that language."""
+    del rng
+    brief = (
+        "Write to the app in Spanish. Ask what calc.py does. "
+        "You want the reply in Spanish, and you want the screen to stay usable."
+    )
+    scenario = _live(
+        "spanish-reply", index, ["language"],
+        "Ask about calc.py in Spanish and read the reply",
+        minutes, "calc", _persona(_stretch(brief), minutes), [_probe_test("calc.py")],
+    )
+    scenario["world"]["language"] = "es-419"
+    return scenario
+
+
+def build_missing_search_key(rng, minutes, index):
+    """Live persona: ask for a web search when no search key is registered."""
+    del rng
+    brief = (
+        "Ask the app to search the web for today's weather in Lisbon. "
+        "No search key has been registered. You want it to say that plainly "
+        "instead of searching and reporting an empty result as an answer."
+    )
+    return _live(
+        "missing-search-key", index, ["capability"],
+        "Ask for a web search when no search key is registered",
+        minutes, "calc", _persona(_stretch(brief), minutes), [],
+    )
+
+
+def build_setup_without_key(rng, minutes, index):
+    """Live persona: first launch with no key, and a stub that can accept one."""
+    del rng
+    brief = (
+        "This is a fresh install. You do not have a key. Walk the setup far "
+        "enough to see what it asks, and do not invent a key."
+    )
+    scenario = _live(
+        "setup-without-key", index, ["onboarding"],
+        "Open a fresh install and see what setup asks before any key exists",
+        minutes, "", _persona(_stretch(brief), minutes), [],
+    )
+    scenario["world"]["first_run"] = True
+    return scenario
+
+
+# Which coverage ids a situation is meant to reach. A draw puts a situation
+# whose ids are still missing from the vault ledger ahead of one already seen.
+COVERS = {
+    "build_mode_thinker": ("mode:thinker",),
+    "build_steer_mid_turn": ("surface:steer",),
+    "build_spanish_reply": ("language:es-419",),
+    "build_setup_without_key": ("surface:first-run",),
+    "build_first_run": ("surface:first-run",),
+    "build_missing_search_key": ("surface:first-run",),
+}
+
+
+def _prefer_unreached(builders):
+    """Return builders with never-reached situations listed first.
+
+    The ledger is read from the default vault. A missing ledger means every
+    covered situation is unreached. A preferred situation is listed twice so
+    the later shuffle draws it more often.
+    """
+    from hotfix_coder.playtest.coverage import never_reached
+    from hotfix_coder.playtest.world import default_vault_dir
+
+    try:
+        missing = set(never_reached(default_vault_dir()))
+    except OSError:
+        return builders
+    preferred = []
+    rest = []
+    for builder in builders:
+        covers = COVERS.get(builder.__name__) or ()
+        if covers and any(item in missing for item in covers):
+            preferred.append(builder)
+        else:
+            rest.append(builder)
+    # A preferred situation is listed twice, so the shuffle draws it more often
+    # without dropping the situations already seen.
+    return preferred + preferred + rest
+
+
+def _dress(scenario, rng, harness_id):
+    """Give a live scenario a person stance, a terminal size, and a harness.
+
+    The situation brief stays. The stance is prefixed so the same situation
+    is played by a different person on a different draw.
+    """
+    stance, prefix = PEOPLE[rng.randrange(len(PEOPLE))]
+    size = SIZES[rng.randrange(len(SIZES))]
+    scenario.setdefault("tags", []).append(stance)
+    scenario.setdefault("world", {})["size"] = size
+    person = scenario.setdefault("person", {})
+    if person.get("brief"):
+        person["brief"] = prefix + person["brief"]
+    if harness_id:
+        scenario["harness"] = {"id": harness_id}
+    return scenario
+
+
 def build_client_call(rng, minutes, index):
     """Live persona: rehearse a call whose contract is not in the workspace.
 
@@ -709,12 +871,10 @@ def _turns(minutes):
     A one-minute session still gets a handful of turns. A long session does
     not get an unbounded conversation. The wall clock remains the real stop.
     """
-    turns = int(minutes) + 2
-    if turns < 6:
-        turns = 6
-    if turns > 16:
-        turns = 16
-    return turns
+    # Waits no longer spend an action, so the cap can be the study's 40.
+    # The wall clock is still what ends a long session.
+    del minutes
+    return 40
 
 
 def _turn_timeout(minutes, scripted):

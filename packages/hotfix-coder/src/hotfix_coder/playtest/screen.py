@@ -1,0 +1,290 @@
+"""What the playtest driver knows about the Neo V7 screen.
+
+The interface has been replaced several times. Everything that names a Neo V7
+widget, a screen class, or a painted label lives here, so the next interface
+costs this one file. The driver asks for the viewport, the surface, the
+composer text, and a cell that shows a piece of visible text. It does not
+import ``neo_v7`` itself.
+
+A click names words that are on the painted screen. ``find_text`` returns the
+cell of the first match, and the driver clicks that cell. A mode chip, a
+next-step row, a footer control, and a picker row are all just words.
+"""
+
+import io
+
+from rich.console import Console
+from textual.screen import ModalScreen
+
+
+# The three sizes a tour and a story can ask for. 130 by 46 is the default
+# a session uses when the scenario does not name one.
+SIZES = {
+    "narrow": (80, 24),
+    "default": (130, 46),
+    "wide": (200, 60),
+}
+DEFAULT_SIZE = SIZES["default"]
+
+
+def viewport_text(app):
+    """Return the painted terminal as plain text.
+
+    This is the compositor update Textual already renders for a screenshot,
+    exported as text. The person reads this string. Text that has scrolled
+    off the window is not included. A half-built screen returns an empty
+    string, and the next observation tries again.
+    """
+    driver = getattr(app, "_driver", None)
+    if driver is None:
+        return ""
+    width, height = app.size
+    console = Console(
+        width=width,
+        height=height,
+        file=io.StringIO(),
+        force_terminal=True,
+        color_system="truecolor",
+        record=True,
+        legacy_windows=False,
+        safe_box=False,
+    )
+    try:
+        screen_render = app.screen._compositor.render_update(
+            full=True,
+            screen_stack=getattr(app, "_background_screens", []),
+            simplify=False,
+        )
+    except Exception:
+        return ""
+    if screen_render is None:
+        return ""
+    console.print(screen_render)
+    return console.export_text(styles=False).rstrip()
+
+
+def composer_text(app):
+    """Return the draft in the Neo V7 composer, or an empty string."""
+    found = app.query("#neo-composer")
+    if not found:
+        return ""
+    return str(found.first().text or "")
+
+
+def current_surface(app):
+    """Return ``(surface, screen class name)``.
+
+    A modal covers the composer, so it wins. First-run setup is its own
+    surface, because the person is not yet in a conversation. A question
+    card or a mode offer that is still waiting for an answer is
+    ``question``. Otherwise the person is looking at the composer.
+    """
+    screen = app.screen
+    name = type(screen).__name__
+    if name == "OnboardingScreen":
+        return "onboarding", name
+    if isinstance(screen, ModalScreen):
+        return "modal", name
+    if _open_question(app):
+        return "question", ""
+    return "composer", ""
+
+
+def _open_question(app):
+    """Return True when a question card or a mode offer still wants an answer."""
+    from hotfix_coder.neo_v7.transcript import ModeSwitchCard, QuestionCard
+
+    for card in app.query(QuestionCard):
+        if not getattr(card, "_answered", False):
+            return True
+    for card in app.query(ModeSwitchCard):
+        if not getattr(card, "_answered", False):
+            return True
+    return False
+
+
+def find_text(viewport, needle):
+    """Return ``(x, y)`` of the first cell of ``needle`` in the painted text.
+
+    The match ignores case and runs on one line. A needle that wraps is not
+    found, because a click has to land on one row. ``None`` means the words
+    are not on this screen.
+    """
+    wanted = str(needle or "").strip()
+    if not wanted:
+        return None
+    folded = wanted.lower()
+    for y, line in enumerate(str(viewport or "").splitlines()):
+        x = line.lower().find(folded)
+        if x >= 0:
+            return (x, y)
+    return None
+
+
+def parse_cell(text):
+    """Return ``(x, y)`` when ``text`` is a cell such as ``12,4``, else None."""
+    raw = str(text or "").strip()
+    if "," not in raw:
+        return None
+    left, right = raw.split(",", 1)
+    try:
+        return (int(left.strip()), int(right.strip()))
+    except ValueError:
+        return None
+
+
+def click_cell(action, viewport):
+    """Return the cell a click or hover should land on, or None.
+
+    ``cell`` wins when it is set. Otherwise ``match`` or ``text`` is looked
+    up in the painted viewport. A miss returns None, and the driver records
+    that the words were not on screen.
+    """
+    cell = parse_cell(action.get("cell") or "")
+    if cell is not None:
+        return cell
+    needle = action.get("match") or action.get("text") or action.get("target") or ""
+    return find_text(viewport, needle)
+
+
+def transcript_rows(engine):
+    """Return the person-visible transcript as ``[{"role", "text"}]``.
+
+    The engine's own transcript is the record. ``assistant`` is stored as
+    ``agent`` so the rest of the playtest pipeline keeps one spelling.
+    """
+    reader = getattr(engine, "visible_messages", None)
+    if not callable(reader):
+        return []
+    rows = []
+    try:
+        messages = reader() or []
+    except Exception:
+        return []
+    for message in messages:
+        role = str(message.get("role") or "")
+        if role == "assistant":
+            role = "agent"
+        if role not in ("user", "agent"):
+            continue
+        rows.append({"role": role, "text": str(message.get("content") or "")})
+    return rows
+
+
+def scrollback_text(app):
+    """Return the transcript stage as plain text, including rows above the window.
+
+    Each widget is rendered through Rich so a group is its text. This file
+    is for the analyst. The person does not receive it.
+    """
+    stage = app.query("#neo-stage")
+    if not stage:
+        return ""
+    parts = []
+    for widget in stage.first().query("Static, Markdown, Button"):
+        rendered = _plain_widget(widget)
+        if rendered:
+            parts.append(rendered)
+    return "\n".join(parts)
+
+
+def _plain_widget(widget):
+    """Return one widget's renderable as plain text."""
+    renderable = None
+    render = getattr(widget, "render", None)
+    if callable(render):
+        try:
+            renderable = render()
+        except Exception:
+            renderable = None
+    if renderable is None:
+        renderable = getattr(widget, "content", None)
+    if renderable is None:
+        renderable = getattr(widget, "label", None)
+    if renderable is None:
+        return ""
+    console = Console(width=100, record=True, force_terminal=False, file=io.StringIO(), no_color=True)
+    try:
+        console.print(renderable)
+        return console.export_text(styles=False).strip()
+    except Exception:
+        return ""
+
+
+def notices(app):
+    """Return notice lines the Neo V7 screen is showing."""
+    lines = []
+    for widget in app.query("NoticeLine"):
+        text = _plain_widget(widget)
+        if text:
+            lines.append(text)
+    return lines
+
+
+def recovery_visible(app):
+    """Return True when a recovery card is mounted."""
+    from hotfix_coder.neo_v7.transcript import RecoveryCard
+
+    return len(app.query(RecoveryCard)) > 0
+
+
+def ui_errors(app):
+    """Return contained interface errors the app has recorded, if it keeps them.
+
+    Neo V7 writes a contained error to its own log. The playtest also keeps
+    the count the app exposes, so a tour can say the screen survived an
+    interface error instead of dying.
+    """
+    times = getattr(app, "_ui_error_times", None) or []
+    return len(times)
+
+
+def engine_snapshot(engine):
+    """Return the mode, model, thinking level, and running flag the engine reports.
+
+    A missing member is left out. Coverage reads this after each action.
+    """
+    snap = {}
+    state_fn = getattr(engine, "state", None)
+    if callable(state_fn):
+        try:
+            state = state_fn() or {}
+        except Exception:
+            state = {}
+        for key in ("mode", "running", "thinking_effective", "suspended"):
+            if key in state:
+                snap[key] = state[key]
+    model_fn = getattr(engine, "current_model", None)
+    if callable(model_fn):
+        try:
+            model = model_fn() or {}
+        except Exception:
+            model = {}
+        if isinstance(model, dict):
+            snap["model"] = model.get("model") or model.get("id") or ""
+            snap["provider"] = model.get("provider") or ""
+    harness = getattr(engine, "harness", None)
+    if isinstance(harness, dict) and harness.get("id"):
+        snap["harness"] = harness.get("id")
+    return snap
+
+
+def size_of(scenario):
+    """Return the terminal size for ``scenario``.
+
+    ``world.size`` may be a name (``narrow``, ``default``, ``wide``) or a
+    pair of integers. Anything else is the default 130 by 46.
+    """
+    world = (scenario or {}).get("world") or {}
+    raw = world.get("size")
+    if isinstance(raw, str) and raw in SIZES:
+        return SIZES[raw]
+    if isinstance(raw, (list, tuple)) and len(raw) == 2:
+        try:
+            width = int(raw[0])
+            height = int(raw[1])
+        except (TypeError, ValueError):
+            return DEFAULT_SIZE
+        if width >= 40 and height >= 12:
+            return (width, height)
+    return DEFAULT_SIZE

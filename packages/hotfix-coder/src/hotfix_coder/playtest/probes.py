@@ -1,0 +1,494 @@
+"""Scripted probes for Neo V7 bugs and regressions.
+
+Each probe is a host session with a scripted person and, when a reply is
+needed, a scripted agent. No model and no Docker. A probe records what it
+expected and what the screen did. A miss is a lead for the report. It is
+not yet a confirmed bug: the report replays it before saying confirmed.
+
+The probes cover the 24 December notes, the dialogs, the modes, themes,
+and languages, and the two leads from the earlier pilot: the first click
+on a mode row, and the mode picker at 80 columns.
+"""
+
+import json
+import os
+
+from hotfix_coder.playtest.session import run_scenario
+from hotfix_coder.playtest.world import PlaytestError, default_cache_dir, default_vault_dir
+
+
+SIZES = ("narrow", "default", "wide")
+
+
+def run_probes(cache_dir="", vault_dir=""):
+    """Run every probe and write ``probe-findings.md``. Return that path."""
+    cache = cache_dir or default_cache_dir()
+    vault = vault_dir or default_vault_dir()
+    batch = "probes"
+    rows = []
+    for probe in _probes():
+        rows.extend(_run_one(probe, cache, vault, batch))
+    out_dir = os.path.join(vault, "debriefs", batch)
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, "probe-findings.md")
+    lines = ["# Probe findings", ""]
+    misses = [row for row in rows if not row["ok"]]
+    lines.append("%s checks, %s misses." % (len(rows), len(misses)))
+    lines.append("")
+    for row in rows:
+        mark = "held" if row["ok"] else "miss"
+        lines.append("- %s [%s] %s: %s" % (row["id"], row["size"], mark, row["detail"]))
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines).rstrip() + "\n")
+    return path
+
+
+def _run_one(probe, cache, vault, batch):
+    """Run one probe at each size it asks for and return result rows."""
+    rows = []
+    sizes = probe.get("sizes") or SIZES
+    for size in sizes:
+        scenario = dict(probe["scenario"])
+        scenario["id"] = "%s-%s" % (probe["id"], size)
+        world = dict(scenario.get("world") or {})
+        world["kind"] = "host"
+        world["size"] = size
+        scenario["world"] = world
+        folder = os.path.join(cache, batch)
+        os.makedirs(folder, exist_ok=True)
+        scenario_path = os.path.join(folder, scenario["id"] + ".json")
+        with open(scenario_path, "w", encoding="utf-8") as handle:
+            json.dump(scenario, handle, indent=2)
+            handle.write("\n")
+        try:
+            run_scenario(
+                scenario_path,
+                cache_dir=cache,
+                vault_dir=vault,
+                batch_id=batch,
+                scenario=scenario,
+            )
+        except PlaytestError as exc:
+            rows.append({
+                "id": probe["id"],
+                "size": size,
+                "ok": False,
+                "detail": "the session failed: %s" % exc,
+            })
+            continue
+        record_dir = os.path.join(cache, batch, scenario["id"])
+        ok, detail = probe["check"](record_dir, size)
+        rows.append({"id": probe["id"], "size": size, "ok": ok, "detail": detail})
+    return rows
+
+
+def _probes():
+    """Return the probe list. Each item has an id, a scenario, and a check."""
+    return [
+        {"id": "theme-preview", "sizes": ("default",), "scenario": _theme_preview(), "check": _check_theme_preview},
+        {"id": "model-choice", "sizes": ("default",), "scenario": _model_choice(), "check": _check_model_choice},
+        {"id": "wordmark-top", "sizes": SIZES, "scenario": _hello(), "check": _check_wordmark},
+        {"id": "next-steps", "sizes": SIZES, "scenario": _next_steps(), "check": _check_next_steps},
+        {"id": "review-changes", "sizes": ("default",), "scenario": _review(), "check": _check_review},
+        {"id": "key-card-composer", "sizes": ("default",), "scenario": _key_card(), "check": _check_key_card},
+        {"id": "dialogs", "sizes": SIZES, "scenario": _dialogs(), "check": _check_dialogs},
+        {"id": "mode-click", "sizes": SIZES, "scenario": _mode_click(), "check": _check_mode_click},
+        {"id": "mode-picker-fit", "sizes": ("narrow",), "scenario": _mode_open(), "check": _check_mode_fit},
+        {"id": "language-cycle", "sizes": ("default",), "scenario": _language(), "check": _check_language},
+        {"id": "theme-cycle", "sizes": ("default",), "scenario": _theme_cycle(), "check": _check_theme_cycle},
+        {"id": "undo", "sizes": ("default",), "scenario": _undo(), "check": _check_undo},
+        {"id": "stop", "sizes": ("default",), "scenario": _stop(), "check": _check_stop},
+        {"id": "rename", "sizes": ("default",), "scenario": _rename(), "check": _check_rename},
+        {"id": "first-run-splash", "sizes": SIZES, "scenario": _first_run(), "check": _check_first_run},
+    ]
+
+
+def _script(steps, agent=None, world=None, brief="Probe the screen"):
+    """Build a host script scenario."""
+    scenario = {
+        "brief": brief,
+        "turn_timeout_s": 25,
+        "world": world or {"fixture": "calc"},
+        "agent": agent or {"mode": "scripted", "replies": [{"match": "hello", "steps": [{"text": "Hello."}]}]},
+        "person": {"policy": "script", "steps": steps},
+        "probes": [],
+        "tags": ["probe"],
+    }
+    return scenario
+
+
+def _theme_preview():
+    """Open settings, move the theme highlight, and leave with Escape."""
+    return _script([
+        {"action": "press", "key": "ctrl+s"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "escape"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _model_choice():
+    """Open the model picker and look for more than the current model."""
+    return _script([
+        {"action": "press", "key": "ctrl+p"},
+        {"action": "press", "key": "escape"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _hello():
+    """Send one message so the conversation has a top to scroll to."""
+    return _script([
+        {"action": "say", "text": "hello"},
+        {"action": "scroll", "direction": "up"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _next_steps():
+    """Ask for a reply that offers next steps, then click one."""
+    agent = {
+        "mode": "scripted",
+        "replies": [{
+            "match": "hello",
+            "steps": [
+                {"tool": "suggest_next_steps", "arguments": {"steps": ["Show the rate", "Leave the file alone"]}},
+                {"text": "calc.py defines add and sets RATE = 1."},
+            ],
+        }, {
+            "match": "Show the rate",
+            "steps": [{"text": "RATE is 1."}],
+        }],
+    }
+    return _script([
+        {"action": "say", "text": "hello"},
+        {"action": "hover", "match": "Show the rate"},
+        {"action": "click", "match": "Show the rate"},
+        {"action": "stop", "reason": "goal_met"},
+    ], agent=agent)
+
+
+def _review():
+    """A turn that changes no file should not offer Review changes."""
+    return _hello()
+
+
+def _key_card():
+    """Open a key card, then type a normal message in the composer."""
+    agent = {
+        "mode": "scripted",
+        "replies": [{
+            "match": "Search the web",
+            "steps": [{"tool": "request_secret", "arguments": {"name": "BRAVE_API_KEY", "purpose": "Search the web."}}],
+        }, {
+            "match": "Never mind",
+            "steps": [{"text": "The key request was dismissed."}],
+        }],
+    }
+    return _script([
+        {"action": "say", "text": "Search the web"},
+        {"action": "say", "text": "Never mind, just say hello", "when": "question"},
+        {"action": "stop", "reason": "goal_met"},
+    ], agent=agent)
+
+
+def _dialogs():
+    """Open each dialog by key and close it with Escape."""
+    steps = []
+    for key in ("ctrl+m", "ctrl+p", "ctrl+r", "ctrl+s", "ctrl+k", "ctrl+l"):
+        steps.append({"action": "press", "key": key})
+        steps.append({"action": "press", "key": "escape"})
+    steps.append({"action": "stop", "reason": "goal_met"})
+    return _script(steps)
+
+
+def _mode_click():
+    """Open the mode picker and click Thinker once."""
+    return _script([
+        {"action": "press", "key": "ctrl+m"},
+        {"action": "click", "match": "Thinker"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _mode_open():
+    """Open the mode picker and leave it open for the fit check."""
+    return _script([
+        {"action": "press", "key": "ctrl+m"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _language():
+    """Cycle the language once and look for a translated composer hint."""
+    return _script([
+        {"action": "press", "key": "ctrl+o"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _theme_cycle():
+    """Cycle the theme once."""
+    return _script([
+        {"action": "press", "key": "ctrl+t"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _undo():
+    """Send a message, then click Undo."""
+    return _script([
+        {"action": "say", "text": "hello"},
+        {"action": "click", "match": "Undo"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _stop():
+    """Start a delayed reply and stop it."""
+    agent = {
+        "mode": "scripted",
+        "delay_s": 8,
+        "replies": [{"match": "hello", "steps": [{"text": "This should not finish."}]}],
+    }
+    return _script([
+        {"action": "say", "text": "hello", "during": True},
+        {"action": "press", "key": "escape"},
+        {"action": "stop", "reason": "goal_met"},
+    ], agent=agent)
+
+
+def _rename():
+    """Open the session name and type a new one."""
+    return _script([
+        {"action": "click", "match": "Hotfix Coder"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _first_run():
+    """A fresh home should open on Get Started."""
+    return _script(
+        [{"action": "stop", "reason": "goal_met"}],
+        world={"first_run": True, "no_key": True},
+    )
+
+
+def _screen(record_dir):
+    """Read the final screen text."""
+    path = os.path.join(record_dir, "screen.txt")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return handle.read()
+    except OSError:
+        return ""
+
+
+def _actions(record_dir):
+    """Read the action rows."""
+    path = os.path.join(record_dir, "actions.jsonl")
+    rows = []
+    if not os.path.isfile(path):
+        return rows
+    with open(path, "r", encoding="utf-8") as handle:
+        for line in handle:
+            if line.strip():
+                rows.append(json.loads(line))
+    return rows
+
+
+def _viewport_after(record_dir, key):
+    """Return the viewport stored on the first action with this key or match."""
+    for row in _actions(record_dir):
+        if row.get("key") == key or row.get("match") == key:
+            return str(row.get("viewport") or "")
+    return ""
+
+
+def _check_theme_preview(record_dir, size):
+    """Escape from a theme highlight should leave settings, and the session should finish."""
+    del size
+    text = _screen(record_dir)
+    if "Settings" in text and "THEME" in text:
+        return False, "Escape left the settings dialog open."
+    return True, "Settings closed after a theme highlight and Escape."
+
+
+def _check_model_choice(record_dir, size):
+    """The model picker should list a model the person can choose."""
+    del size
+    view = _viewport_after(record_dir, "ctrl+p")
+    if "Model" not in view and "model" not in view.lower():
+        return False, "Ctrl+P did not show a model picker."
+    return True, "The model picker opened."
+
+
+def _check_wordmark(record_dir, size):
+    """After scrolling up, the wordmark should still be reachable at the top."""
+    del size
+    opening = ""
+    path = os.path.join(record_dir, "opening.txt")
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as handle:
+            opening = handle.read()
+    if "HOTFIX" not in opening and "Hotfix" not in opening:
+        return False, "The opening screen did not show the Hotfix wordmark."
+    scrolled = _viewport_after(record_dir, "") 
+    # The scroll action stores its own viewport. Find it.
+    for row in _actions(record_dir):
+        if row.get("action") == "scroll":
+            scrolled = str(row.get("viewport") or "")
+    if "HOTFIX" not in scrolled and "Hotfix" not in scrolled and "Patch fast" not in scrolled:
+        return False, "After scrolling up, the wordmark was not on screen."
+    return True, "The wordmark was on the opening screen and after scrolling up."
+
+
+def _check_next_steps(record_dir, size):
+    """Optional Next Steps should appear, and a click should send that row."""
+    del size
+    blob = _screen(record_dir)
+    for row in _actions(record_dir):
+        blob += "\n" + str(row.get("viewport") or "")
+    if "Optional Next Steps:" not in blob:
+        return False, "The heading Optional Next Steps: never appeared."
+    transcript = ""
+    path = os.path.join(record_dir, "transcript.md")
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as handle:
+            transcript = handle.read()
+    if "Show the rate" not in transcript:
+        return False, "Clicking the next-step row did not send its label."
+    if "Optional Next Steps:" in _screen(record_dir):
+        return False, "The next-step rows were still open after a choice."
+    return True, "Next steps appeared, a click sent the row, and the rows closed."
+
+
+def _check_review(record_dir, size):
+    """A reply that changed no file should not show Review changes."""
+    del size
+    if "Review changes" in _screen(record_dir) or "Review Changes" in _screen(record_dir):
+        return False, "Review changes appeared after a turn that changed no file."
+    return True, "Review changes stayed hidden when no file changed."
+
+
+def _check_key_card(record_dir, size):
+    """Typing in the composer should dismiss the key card."""
+    del size
+    path = os.path.join(record_dir, "transcript.md")
+    text = ""
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as handle:
+            text = handle.read()
+    if "dismissed" not in text.lower() and "Never mind" not in text:
+        return False, "The composer message did not dismiss the key card."
+    return True, "Typing in the composer dismissed the key card."
+
+
+def _check_dialogs(record_dir, size):
+    """Each dialog key should open a modal, and Escape should close it."""
+    misses = []
+    rows = _actions(record_dir)
+    for index, row in enumerate(rows):
+        if row.get("action") != "press" or row.get("key") == "escape":
+            continue
+        if row.get("settle") != "modal":
+            misses.append("%s did not open a dialog at %s" % (row.get("key"), size))
+        if index + 1 < len(rows) and rows[index + 1].get("key") == "escape":
+            if rows[index + 1].get("settle") == "modal":
+                misses.append("Escape did not close the dialog opened by %s" % row.get("key"))
+    if misses:
+        return False, "; ".join(misses)
+    return True, "Each dialog opened and Escape closed it."
+
+
+def _check_mode_click(record_dir, size):
+    """One click on Thinker should select Thinker."""
+    del size
+    text = _screen(record_dir)
+    clicks = [row for row in _actions(record_dir) if row.get("action") == "click"]
+    if not clicks:
+        return False, "The click on Thinker did not land."
+    if clicks[0].get("dead_end"):
+        return False, "The first click on Thinker left the screen unchanged."
+    if "Thinker" not in text:
+        return False, "After one click, the screen did not show Thinker."
+    if "Select Mode" in text:
+        return False, "After one click, the mode picker was still open."
+    return True, "One click selected Thinker and closed the picker."
+
+
+def _check_mode_fit(record_dir, size):
+    """At 80 columns the mode picker should still show the last mode."""
+    del size
+    view = _viewport_after(record_dir, "ctrl+m") or _screen(record_dir)
+    if "Breaker" not in view:
+        return False, "At 80 columns the mode picker did not show Breaker."
+    return True, "The mode picker showed Breaker at 80 columns."
+
+
+def _check_language(record_dir, size):
+    """Cycling language should change a visible English string."""
+    del size
+    text = _screen(record_dir)
+    if "Ask anything" in text:
+        return False, "Ctrl+O left the English composer hint on screen."
+    return True, "Ctrl+O changed the composer hint."
+
+
+def _check_theme_cycle(record_dir, size):
+    """Cycling the theme should change the screen."""
+    del size
+    rows = [row for row in _actions(record_dir) if row.get("key") == "ctrl+t"]
+    if not rows or rows[0].get("dead_end"):
+        return False, "Ctrl+T did not change the screen."
+    return True, "Ctrl+T changed the screen."
+
+
+def _check_undo(record_dir, size):
+    """Undo should remove the sent message from the transcript."""
+    del size
+    path = os.path.join(record_dir, "transcript.md")
+    text = ""
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as handle:
+            text = handle.read()
+    if "**Person.** hello" in text:
+        return False, "Undo left the message in the transcript."
+    return True, "Undo removed the message."
+
+
+def _check_stop(record_dir, size):
+    """Escape during a delayed reply should stop before that reply lands."""
+    del size
+    path = os.path.join(record_dir, "transcript.md")
+    text = ""
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as handle:
+            text = handle.read()
+    if "This should not finish." in text:
+        return False, "Escape did not stop the delayed reply."
+    return True, "Escape stopped the delayed reply."
+
+
+def _check_rename(record_dir, size):
+    """Clicking the header name should open a rename field or change the screen."""
+    del size
+    rows = [row for row in _actions(record_dir) if row.get("action") == "click"]
+    if not rows:
+        return False, "The header name was not on screen to click."
+    if rows[0].get("dead_end"):
+        return False, "Clicking the header name changed nothing."
+    return True, "Clicking the header name changed the screen."
+
+
+def _check_first_run(record_dir, size):
+    """A fresh home should show Get Started."""
+    del size
+    opening = ""
+    path = os.path.join(record_dir, "opening.txt")
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as handle:
+            opening = handle.read()
+    if "Get Started" not in opening:
+        return False, "A fresh home did not open on Get Started."
+    return True, "A fresh home opened on Get Started."

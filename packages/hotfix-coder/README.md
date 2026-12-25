@@ -68,8 +68,9 @@ Each accepts `--shots <dir>` for headless SVG captures. See [neo_v7/README.md](s
 Playtests drive the real TUI and write a debrief, not a score. Each debrief answers how the session could have gone better, felt better, gone faster, and been more intuitive, what the best outcome would have looked like, and whether that points at the harness or the Coder interface. Raw records stay in the cache. Debriefs stay in the vault.
 
 ```bash
+python -m hotfix_coder.playtest check
+python -m hotfix_coder.playtest tour
 python -m hotfix_coder.playtest run playtests/scenarios/question_card.json
-python -m hotfix_coder.playtest batch playtests/batches/span.json
 python -m hotfix_coder.playtest generate 5 --minutes 10 --run
 python -m hotfix_coder.playtest image
 ```

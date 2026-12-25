@@ -33,11 +33,69 @@ class PlaytestError(RuntimeError):
 IMAGE_TAG = "hotfix-playtest"
 CONTAINER_MEMORY = "8g"
 CONTAINER_PIDS = "256"
+# Docker label that records which source tree the image was built from.
+IMAGE_TREE_LABEL = "hotfix.playtest.tree"
 
-# Live sessions run this committed harness, not uncommitted work on the
-# current branch. v5c (0.8.0) is the stable variant. The playtest runner
-# itself still comes from the working tree, because that is where it lives.
-DEFAULT_HARNESS = "v5c"
+
+def installed_generation():
+    """Return the generation id a plain launch runs, which is the installed harness."""
+    from hotfix_harness import HARNESS_ID
+
+    return HARNESS_ID
+
+
+def generation_source_hash(generation_id):
+    """Return the frozen folder's ``source_hash``, or an empty string.
+
+    The installed generation may also have a frozen folder. A missing folder
+    is not an error: the record then carries the id and leaves the hash blank.
+    """
+    import json
+
+    folder = os.path.join(repo_root(), "generations", str(generation_id or ""), "GENERATION.json")
+    if not os.path.isfile(folder):
+        return ""
+    try:
+        with open(folder, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return ""
+    return str(data.get("source_hash") or "")
+
+
+def tree_hash():
+    """Return a short hash of the trees the playtest image copies.
+
+    A live run compares this with the image label. A mismatch means the
+    image was built from an older tree, and the run rebuilds it.
+    """
+    digest = hashlib.sha256()
+    roots = [
+        os.path.join(repo_root(), "packages", "hotfix-harness", "src"),
+        os.path.join(repo_root(), "packages", "hotfix-coder", "src"),
+        os.path.join(playtests_dir(), "Dockerfile"),
+    ]
+    for root in roots:
+        if os.path.isfile(root):
+            digest.update(root.encode("utf-8"))
+            with open(root, "rb") as handle:
+                digest.update(handle.read())
+            continue
+        if not os.path.isdir(root):
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [name for name in dirnames if name != "__pycache__"]
+            for name in sorted(filenames):
+                if not name.endswith((".py", ".json", ".md", ".tcss")):
+                    continue
+                path = os.path.join(dirpath, name)
+                digest.update(os.path.relpath(path, root).encode("utf-8"))
+                try:
+                    with open(path, "rb") as handle:
+                        digest.update(handle.read())
+                except OSError:
+                    continue
+    return digest.hexdigest()
 
 
 def package_root():
@@ -103,55 +161,6 @@ def rev_parse(ref):
     if completed.returncode != 0:
         return ""
     return (completed.stdout or "").strip()
-
-
-def export_harness_variant(variant=DEFAULT_HARNESS):
-    """Export the committed harness package for ``variant`` and return its ``src`` directory.
-
-    The export comes from ``git archive``, so uncommitted edits on the
-    current branch are not what the session imports. The result is cached
-    under the playtest cache, stamped with the commit SHA, and marked so
-    Dropbox ignores it before any file is written. A later commit on that
-    ref replaces the cache.
-    """
-    sha = rev_parse(variant)
-    if not sha:
-        raise PlaytestError("Could not resolve harness variant %s." % variant)
-    root = os.path.join(default_cache_dir(), "_harness")
-    ignore_dropbox(root)
-    dest = os.path.join(root, variant)
-    stamp_path = os.path.join(dest, "SHA")
-    src = os.path.join(dest, "packages", "hotfix-harness", "src")
-    package = os.path.join(src, "hotfix_harness")
-    if os.path.isfile(stamp_path) and os.path.isdir(package):
-        try:
-            with open(stamp_path, "r", encoding="utf-8") as handle:
-                stamped = handle.read().strip()
-        except OSError:
-            stamped = ""
-        if stamped == sha:
-            return src
-    if os.path.isdir(dest):
-        shutil.rmtree(dest)
-    os.makedirs(dest, exist_ok=True)
-    archive = subprocess.run(
-        ["git", "-C", repo_root(), "archive", variant, "packages/hotfix-harness/src"],
-        check=False,
-        capture_output=True,
-    )
-    if archive.returncode != 0 or not archive.stdout:
-        raise PlaytestError("Could not export harness variant %s." % variant)
-    extracted = subprocess.run(
-        ["tar", "-x", "-C", dest],
-        input=archive.stdout,
-        check=False,
-        capture_output=True,
-    )
-    if extracted.returncode != 0 or not os.path.isdir(package):
-        raise PlaytestError("The %s harness export did not contain hotfix_harness." % variant)
-    with open(stamp_path, "w", encoding="utf-8") as handle:
-        handle.write(sha + "\n")
-    return src
 
 
 def git_sha():
@@ -457,6 +466,8 @@ def prepare_world(scenario, record_dir, scenario_path=""):
         "image_id": os.environ.get("HOTFIX_PLAYTEST_IMAGE") or "host",
         "git_sha": os.environ.get("HOTFIX_PLAYTEST_SHA") or git_sha(),
         "harness_variant": os.environ.get("HOTFIX_PLAYTEST_HARNESS") or "",
+        "generation_id": os.environ.get("HOTFIX_PLAYTEST_HARNESS") or "",
+        "source_hash": os.environ.get("HOTFIX_PLAYTEST_SOURCE_HASH") or "",
     }
     try:
         fixture = resolve_fixture((scenario.get("world") or {}).get("fixture") or "", scenario_path)
@@ -471,11 +482,30 @@ def prepare_world(scenario, record_dir, scenario_path=""):
                 else:
                     shutil.copy2(source, target)
         _init_git(workspace)
+        world_spec = scenario.get("world") or {}
+        # A returning session has already chosen a language. A first run has not,
+        # so the splash can ask. Scripted proofs are returning sessions.
+        if not world_spec.get("first_run"):
+            language = str(world_spec.get("language") or "en")
+            with open(os.path.join(home, "settings.json"), "w", encoding="utf-8") as handle:
+                json.dump({"language": language}, handle)
+                handle.write("\n")
         agent = scenario.get("agent") or {}
-        if agent.get("mode") != "scripted":
+        if agent.get("mode") != "scripted" and not world_spec.get("no_key"):
             base_url = rewrite_loopback(agent.get("base_url") or "")
             if base_url:
                 seed_provider(home, agent.get("provider") or "", base_url, agent.get("model") or "")
+        if world_spec.get("model_stub"):
+            stub = os.path.join(playtests_dir(), "fixtures", "model_stub", "stub.py")
+            scenario = dict(scenario)
+            services = list(scenario.get("services") or [])
+            services.append({
+                "name": "model-stub",
+                "argv": ["python3", stub],
+                "cwd": "workspace",
+                "env": {"STUB_PORT": "8765"},
+            })
+            scenario["services"] = services
         _start_services(scenario, world)
     except Exception:
         destroy_world(world)
@@ -591,6 +621,37 @@ def image_present(tag=IMAGE_TAG):
     return completed.returncode == 0
 
 
+def image_tree_label(tag=IMAGE_TAG):
+    """Return the source-tree hash stamped on the image, or an empty string."""
+    try:
+        completed = subprocess.run(
+            [
+                "docker", "image", "inspect",
+                "--format", "{{index .Config.Labels \"%s\"}}" % IMAGE_TREE_LABEL,
+                tag,
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if completed.returncode != 0:
+        return ""
+    label = (completed.stdout or "").strip()
+    if label == "<no value>":
+        return ""
+    return label
+
+
+def image_is_current(tag=IMAGE_TAG):
+    """Return True when the image exists and was built from the current tree."""
+    if not image_present(tag):
+        return False
+    return image_tree_label(tag) == tree_hash()
+
+
 def image_id(tag=IMAGE_TAG):
     """Return the image id, or an empty string when the image is absent."""
     try:
@@ -618,7 +679,13 @@ def build_image(tag=IMAGE_TAG):
     if not os.path.isfile(dockerfile):
         raise PlaytestError("Dockerfile is missing: %s" % dockerfile)
     completed = subprocess.run(
-        ["docker", "build", "-f", dockerfile, "-t", tag, repo_root()],
+        [
+            "docker", "build",
+            "-f", dockerfile,
+            "-t", tag,
+            "--label", "%s=%s" % (IMAGE_TREE_LABEL, tree_hash()),
+            repo_root(),
+        ],
         check=False,
     )
     if completed.returncode != 0:
@@ -684,7 +751,7 @@ def session_deadline_s(scenario):
     return cap + 180
 
 
-def docker_run_argv(scenario_path, record_dir, vault_dir, batch_id, tag=IMAGE_TAG):
+def docker_run_argv(scenario_path, record_dir, vault_dir, batch_id, tag=IMAGE_TAG, generation_id="", no_key=False):
     """Return the ``docker run`` argv for one scenario.
 
     The container gets the source tree read-only, the record directory, and
@@ -695,15 +762,16 @@ def docker_run_argv(scenario_path, record_dir, vault_dir, batch_id, tag=IMAGE_TA
     original file under ``/playtest/data/...``, which is how a relative
     fixture still resolves from the scenario's own directory.
 
-    The harness on ``PYTHONPATH`` is the committed ``v5c`` export, mounted at
-    ``/playtest/harness-src``. The coder package, including this runner, stays
-    the working tree. Uncommitted harness edits are not imported.
+    The harness and the coder package both come from the mounted source
+    tree. A generation other than the installed one is opened from its
+    frozen folder under that same mount. ``generation_id`` is recorded on
+    the session. An empty id means the installed generation.
     """
     relative = playtest_relative(scenario_path)
     data_dir = playtests_dir()
     source = repo_root()
-    harness_src = export_harness_variant(DEFAULT_HARNESS)
-    harness_sha = rev_parse(DEFAULT_HARNESS) or git_sha()
+    chosen = generation_id or installed_generation()
+    source_hash = generation_source_hash(chosen)
     return [
         "docker",
         "run",
@@ -723,21 +791,23 @@ def docker_run_argv(scenario_path, record_dir, vault_dir, batch_id, tag=IMAGE_TA
         "-e",
         "HOTFIX_HOME=/playtest/home",
         "-e",
-        "HOTFIX_PLAYTEST_SHA=%s" % harness_sha,
+        "HOTFIX_PLAYTEST_SHA=%s" % git_sha(),
         "-e",
-        "HOTFIX_PLAYTEST_HARNESS=%s" % DEFAULT_HARNESS,
+        "HOTFIX_PLAYTEST_HARNESS=%s" % chosen,
+        "-e",
+        "HOTFIX_PLAYTEST_SOURCE_HASH=%s" % source_hash,
         "-e",
         "HOTFIX_PLAYTEST_IMAGE=%s" % (image_id(tag) or tag),
         "-e",
         "HOTFIX_PLAYTEST_DATA=/opt/hotfix-src/packages/hotfix-coder/playtests",
         "-e",
-        "PYTHONPATH=/playtest/harness-src:/opt/hotfix-src/packages/hotfix-coder/src",
-        "-v",
-        "%s:/playtest/harness-src:ro" % harness_src,
+        "PYTHONPATH=/opt/hotfix-src/packages/hotfix-harness/src:/opt/hotfix-src/packages/hotfix-coder/src",
         # Pass the name only. Docker copies the value from this process.
-        # The scenario file never contains the key.
+        # The scenario file never contains the key. A keyless setup session
+        # gets the persona key under a different name, so the product cannot
+        # treat the machine as already connected.
         "-e",
-        "OPENROUTER_API_KEY",
+        "HOTFIX_PLAYTEST_PERSONA_KEY" if no_key else "OPENROUTER_API_KEY",
         "-v",
         "%s:/opt/hotfix-src:ro" % source,
         "-v",
@@ -761,7 +831,7 @@ def docker_run_argv(scenario_path, record_dir, vault_dir, batch_id, tag=IMAGE_TA
     ]
 
 
-def launch_docker(scenario_path, record_dir, vault_dir, batch_id, tag=IMAGE_TAG, deadline_s=None):
+def launch_docker(scenario_path, record_dir, vault_dir, batch_id, tag=IMAGE_TAG, deadline_s=None, generation_id="", no_key=False):
     """Run one scenario inside Docker and return when the container exits.
 
     The debrief is written onto the vault mount by the in-container process.
@@ -779,13 +849,15 @@ def launch_docker(scenario_path, record_dir, vault_dir, batch_id, tag=IMAGE_TAG,
     ready, detail = docker_status()
     if not ready:
         raise PlaytestError(detail)
-    if not image_present(tag):
-        raise PlaytestError(
-            "Image %s is not built. Run: python -m hotfix_coder.playtest image" % tag
-        )
+    if not image_is_current(tag):
+        # A missing image, or one built from an older tree, is rebuilt here
+        # so a live run cannot silently test yesterday's interface.
+        build_image(tag)
     os.makedirs(record_dir, exist_ok=True)
     os.makedirs(vault_dir, exist_ok=True)
-    argv = docker_run_argv(scenario_path, record_dir, vault_dir, batch_id, tag=tag)
+    argv = docker_run_argv(
+        scenario_path, record_dir, vault_dir, batch_id, tag=tag, generation_id=generation_id, no_key=no_key,
+    )
     name = container_name(batch_id, scenario_path)
     if deadline_s is None:
         completed = subprocess.run(argv, check=False)

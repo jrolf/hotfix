@@ -45,16 +45,18 @@ The observation includes the painted screen as ``viewport`` and the text already
 Reply with one JSON object and nothing else. On every action include "impression": two or three sentences, what you see on the screen, what you expected, and what you are about to do. "why" stays one line. The object is one action:
 {"action": "type", "text": "text to add to the draft", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
 {"action": "send", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
-{"action": "click", "target": "an affordance id from the observation", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
+{"action": "click", "match": "the words on screen you are clicking", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
+{"action": "hover", "match": "the words on screen you are pointing at", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
 {"action": "scroll", "direction": "up", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
 {"action": "press", "key": "escape", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
+{"action": "wait", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
 {"action": "note", "text": "what felt slow, confusing, or harder than it needed to be", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
 {"action": "stop", "reason": "goal_met", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
 
-``type`` adds to the draft and does not send. ``send`` presses Enter on the draft that is already in the box. ``scroll`` direction is ``up`` or ``down`` and moves the transcript. ``say`` is accepted and means replace the box with ``text``, then send. Prefer ``send`` when the draft is already what you want.
+``type`` adds to the draft and does not send. ``send`` presses Enter on the draft that is already in the box. ``scroll`` direction is ``up`` or ``down`` and moves the transcript. ``say`` is accepted and means replace the box with ``text``, then send. Prefer ``send`` when the draft is already what you want. ``wait`` sits until the screen changes or about 15 seconds pass. A wait does not use up an action. While a turn is running you may steer by typing and sending, or stop with escape. If ``reply_streaming`` is true, the reply is still being written. Do not call a partial sentence cut off.
 
 Stop reasons you may choose: goal_met, stuck, confused, unsafe.
-Click only an affordance id that appears in the observation.
+Click or hover only words that are painted in ``viewport``.
 Do not assign a score. Do not talk about tests passing or failing.
 """
 
@@ -186,7 +188,14 @@ def pin_api_key(pin):
     env_name = str((pin or {}).get("api_key_env") or "")
     if not env_name:
         return ""
-    return os.environ.get(env_name) or ""
+    value = os.environ.get(env_name) or ""
+    if value:
+        return value
+    # A keyless world hides OPENROUTER_API_KEY from the product. The persona
+    # still reads the same secret from the playtest name.
+    if env_name == "OPENROUTER_API_KEY":
+        return os.environ.get("HOTFIX_PLAYTEST_PERSONA_KEY") or ""
+    return ""
 
 
 def make_policy(scenario, complete_fn=None):
@@ -219,7 +228,7 @@ def _persona_from(person, complete_fn):
     return PersonaPolicy(
         complete,
         brief=brief,
-        max_turns=int(person.get("max_turns") or 12),
+        max_turns=int(person.get("max_turns") or 40),
         max_seconds=float(person.get("max_seconds") or 600),
     )
 
@@ -324,7 +333,8 @@ class PersonaPolicy:
                     "impression": "",
                 }
         self._remember(observation, content, reasoning, action, repair=len(messages) > 2)
-        if action["action"] in ("say", "type", "send", "click", "press", "scroll"):
+        # A wait is the person watching. It spends time, not an action.
+        if action["action"] in ("say", "type", "send", "click", "press", "scroll", "hover"):
             self.product_turns += 1
         elif action["action"] == "note":
             self.notes += 1
@@ -348,6 +358,50 @@ class PersonaPolicy:
             "why": str(parsed.get("why") or ""),
             "impression": str(parsed.get("impression") or ""),
         })
+
+    def interview(self, observation):
+        """Ask the four exit questions and return the answers.
+
+        The questions are fixed. The answers are the person's own words.
+        A reply that is not JSON is kept as one note rather than discarded.
+        """
+        prompt = (
+            "The session is over. Answer these four questions in JSON with keys "
+            "got_it, hesitated, expected, better. Use your own words. Do not grade.\n"
+            "1. Did you get what you came for?\n"
+            "2. Where did you hesitate?\n"
+            "3. What did you expect instead?\n"
+            "4. What would have been a better way?\n\n"
+            + _persona_user(self.brief, observation)
+        )
+        raw = self.complete_fn([
+            {"role": "system", "content": "You just used the Hotfix Coder terminal app. Answer the interview. Reply with one JSON object."},
+            {"role": "user", "content": prompt},
+        ])
+        content, reasoning = _reply_parts(raw)
+        answers = {"got_it": "", "hesitated": "", "expected": "", "better": ""}
+        start = content.find("{")
+        end = content.rfind("}")
+        if start >= 0 and end > start:
+            try:
+                data = json.loads(content[start:end + 1])
+            except ValueError:
+                data = {}
+            if isinstance(data, dict):
+                for key in answers:
+                    answers[key] = str(data.get(key) or "")
+        if not any(answers.values()):
+            answers["got_it"] = content.strip()
+        self.traces.append({
+            "repair": False,
+            "observation": _observation_record(observation),
+            "content": _redact_secret(content),
+            "reasoning": _clip_trace(_redact_secret(reasoning)),
+            "action": "interview",
+            "why": "",
+            "impression": "",
+        })
+        return answers
 
 
 class HybridPolicy:
@@ -376,6 +430,10 @@ class HybridPolicy:
             self.script_done = True
         return self.persona.next(observation)
 
+    def interview(self, observation):
+        """The interview belongs to the persona, after the prefix is done."""
+        return self.persona.interview(observation)
+
 
 def _surface_matches(expected, observation):
     """Return True when ``expected`` is the surface name now on screen."""
@@ -394,11 +452,16 @@ def _normalize_step(step):
         result["direction"] = str(step.get("direction") or "down")
     elif action == "press":
         result["key"] = str(step.get("key") or "")
-    elif action == "click":
+    elif action == "click" or action == "hover":
         result["target"] = str(step.get("target") or "")
         result["match"] = str(step.get("match") or "")
+        result["cell"] = str(step.get("cell") or "")
+    elif action == "wait":
+        result["text"] = ""
     elif action == "stop":
         result["reason"] = str(step.get("reason") or "goal_met")
+    if step.get("during"):
+        result["during"] = True
     return result
 
 
@@ -418,6 +481,9 @@ def _persona_user(brief, observation):
         "elapsed_s": observation.get("elapsed_s"),
         "turn_index": observation.get("turn_index"),
         "budget_remaining": observation.get("budget_remaining"),
+        "running": observation.get("running"),
+        "reply_streaming": observation.get("reply_streaming"),
+        "screen_note": observation.get("screen_note") or "",
     }
     if observation.get("workspace_digest"):
         payload["workspace_digest"] = observation["workspace_digest"]
@@ -444,7 +510,7 @@ def _parse_action(raw):
     if not isinstance(data, dict):
         raise ValueError("not an object")
     action = str(data.get("action") or "")
-    if action not in ("say", "type", "send", "click", "press", "scroll", "note", "stop"):
+    if action not in ("say", "type", "send", "click", "hover", "press", "scroll", "wait", "note", "stop"):
         raise ValueError("unknown action %r" % action)
     data["action"] = action
     data["why"] = str(data.get("why") or "")
@@ -525,6 +591,8 @@ def _observation_record(observation):
         "elapsed_s": observation.get("elapsed_s"),
         "turn_index": observation.get("turn_index"),
         "budget_remaining": observation.get("budget_remaining"),
+        "running": observation.get("running"),
+        "reply_streaming": observation.get("reply_streaming"),
     }
 
 

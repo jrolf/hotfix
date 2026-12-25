@@ -15,11 +15,13 @@ RUN apt-get update \
 
 WORKDIR /opt/hotfix
 COPY packages/hotfix-harness /opt/hotfix/packages/hotfix-harness
+COPY packages/hotfix-lite /opt/hotfix/packages/hotfix-lite
 COPY packages/hotfix-coder /opt/hotfix/packages/hotfix-coder
 COPY pyproject.toml /opt/hotfix/pyproject.toml
 
 RUN pip install --no-cache-dir \
     /opt/hotfix/packages/hotfix-harness \
+    /opt/hotfix/packages/hotfix-lite \
     /opt/hotfix/packages/hotfix-coder
 
 COPY packages/hotfix-coder/playtests /opt/hotfix-playtests

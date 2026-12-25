@@ -1,0 +1,45 @@
+{
+  "id": "key_card_composer",
+  "tags": ["onboarding", "calibration"],
+  "brief": "Type in the composer while a key card is open, and see whether the card closes",
+  "turn_timeout_s": 30,
+  "world": {
+    "kind": "host",
+    "fixture": "calc",
+    "first_run": false
+  },
+  "agent": {
+    "mode": "scripted",
+    "replies": [
+      {
+        "match": "What does calc.py do?",
+        "steps": [
+          {
+            "tool": "request_secret",
+            "arguments": {
+              "name": "BRAVE_API_KEY",
+              "purpose": "Search the web.",
+              "key_url": "https://brave.com/search/api/"
+            }
+          }
+        ]
+      },
+      {
+        "match": "Never mind, what does calc.py do?",
+        "steps": [
+          {"text": "calc.py defines add and sets RATE = 1."}
+        ]
+      }
+    ]
+  },
+  "person": {
+    "policy": "script",
+    "steps": [
+      {"action": "say", "text": "What does calc.py do?", "why": "Start a turn that asks for a key."},
+      {"action": "say", "text": "Never mind, what does calc.py do?", "why": "Type in the composer instead of pasting a key.", "when": "question"},
+      {"action": "note", "text": "I typed in the composer while the key card was open."},
+      {"action": "stop", "reason": "goal_met", "why": "The card either closed or it did not."}
+    ]
+  },
+  "probes": []
+}

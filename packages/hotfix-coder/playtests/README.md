@@ -9,20 +9,23 @@ The runner does not know about coding, onboarding, video, or MCP. Those are scen
 From a checkout of this repo, with the packages installed:
 
 ```bash
+python -m hotfix_coder.playtest check
+python -m hotfix_coder.playtest tour
 python -m hotfix_coder.playtest run playtests/scenarios/question_card.json
 python -m hotfix_coder.playtest batch playtests/batches/span.json
 python -m hotfix_coder.playtest generate 5 --minutes 10 --run
 python -m hotfix_coder.playtest generate 5 --minutes 10 --scripted --run
+python -m hotfix_coder.playtest compare playtests/batches/span.json --harness hfx-v7c --harness neo-03
 python -m hotfix_coder.playtest image
 ```
 
-`question_card` is a host scenario with a scripted agent, so it runs without a model server and without Docker. The other three scenarios in `batches/span.json` run inside the `hotfix-playtest` image. Build that image first. One container at a time. The image is not pulled from a registry.
+The driver mounts Neo V7, the interface a plain `hotfix` opens. `check` proves that instrument on the host with a scripted agent. `tour` walks the screen at 80x24, 130x46, and 200x60. `question_card` is a host scenario with a scripted agent, so it runs without a model server and without Docker. The other three scenarios in `batches/span.json` run inside the `hotfix-playtest` image. A live run rebuilds that image when it was built from an older tree. One container at a time, two at most with `--width 2`. `--harness` names a generation id. The default is the installed generation. The image is not pulled from a registry.
 
 ## Generate a batch
 
 `generate 5 --minutes 10` draws five new scenarios and writes them under `playtests/generated/<id>/`, with a `batch.json` that records the seed. `--minutes` is the cap on each session, not on the batch. Five sessions at 10 minutes run one after another and can take about 50 minutes. `--run` plays that batch immediately. `--seed 7` repeats the same draw. The directory is gitignored. The checked-in files in `scenarios/` stay the acceptance set.
 
-A live session imports the committed `v5c` harness (`0.8.0`), exported from git into the playtest cache. Uncommitted work on the current branch is not the harness under test. The playtest runner still comes from this working tree.
+A live session opens a generation id the same way `hotfix --harness` does. The default is the installed generation. The coder package and the playtest runner come from this working tree.
 
 The default draw is live. The agent and the persona both use `deepseek/deepseek-v4.1-flash-1017` on OpenRouter (`https://openrouter.ai/api/v1`), which is the DeepSeek model already pinned in the harness catalog to DeepInfra FP8 with no fallback. The key is `OPENROUTER_API_KEY` in the environment or the Hotfix secrets file. It is not written into the scenario. The command does not start a local model server, and it does not build the image. A missing image or a missing key fails that session and says what to set.
 
