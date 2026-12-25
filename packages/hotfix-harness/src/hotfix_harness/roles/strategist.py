@@ -4203,7 +4203,7 @@ class StrategistSession:
         which answers from its read-only tools, delegates changes, or asks a question.
         The completion gate guards only files changed in this turn and speaks through
         control records, so the visible transcript holds only what the person and the
-        Strategist said. See ``docs/V4B_CONVERSATION_DESIGN.md`` for the turn loop.
+        Strategist said. See ``docs/ARCHITECTURE.md`` for the turn loop.
 
         Returns the same dict shape as the eval loop plus ``mode``, ``profile``, and
         ``changed_files``.
