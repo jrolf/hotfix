@@ -122,7 +122,7 @@ def _build_zone2_pair(memory, contract_or_rules, zone2_cap, model_id=None, calib
             return []
         trimmed = _truncate_to_token_cap(raw_body, zone2_cap - 16, model_id=model_id, calibrator=calibrator)
         frozen = "<epoch_context>\n%s\n</epoch_context>" % trimmed
-        memory.set_var("_mmu_zone2_frozen", frozen, desc="Epoch-pinned Zone 2 snapshot")
+        memory.set_var("_mmu_zone2_frozen", frozen, desc="Epoch-pinned Zone 2 record")
 
     return [
         cached_message("user", frozen),

@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 from hotfix_harness import __version__
 from hotfix_harness.config import hotfix_home, project_root
@@ -489,7 +490,12 @@ def test_harness_version(
     run_unit_tests=True,
     timeout_s=120,
 ):
-    """Verify constitutional guard, ``--self-check --bare``, unit tests, and optional smoke prompt."""
+    """Verify constitutional guard, ``--self-check --bare``, unit tests, and optional smoke prompt.
+
+    ``timeout_s`` is the hang ceiling for the forged folder's unit battery.
+    ``hotfix generation test`` passes 720 seconds. The report records
+    ``elapsed_s`` so a long self-check is visible.
+    """
     slug = _normalize_version_slug(version)
     harness_id = "hotfix-%s" % slug
     dest_dir = os.path.join(versions_root(home_dir=home_dir), harness_id)
@@ -500,6 +506,7 @@ def test_harness_version(
     with open(manifest_path, "r", encoding="utf-8") as handle:
         manifest = json.load(handle)
 
+    started = time.monotonic()
     changed = _collect_forged_changed_paths(dest_dir)
     violations = check_constitutional_guard(changed)
     if violations:
@@ -607,6 +614,7 @@ def test_harness_version(
         "tests_ok": tests_ok,
         "test_output": test_tail,
         "tested_at": _utc_iso(),
+        "elapsed_s": round(time.monotonic() - started, 3),
     }
     manifest["verified"] = ok
     manifest["last_test"] = report
@@ -730,9 +738,9 @@ def delete_forged_version(version, home_dir=None, active_root=None):
 def ensure_forged_harness(version, forge_home=None, source_root=None, refresh=False):
     """Ensure an immutable forged copy of ``hotfix-<version>`` exists and return its manifest.
 
-    Used by evaluation runners so a scored cell always executes from a frozen forged snapshot
+    Used by evaluation runners so a scored cell always executes from a frozen forged build
     rather than an editable working tree. When ``refresh=False`` and a forged build already
-    exists under ``forge_home``, returns the existing snapshot without overwriting it.
+    exists under ``forge_home``, returns the existing build without overwriting it.
     """
     slug = _normalize_version_slug(version)
     harness_id = "hotfix-%s" % slug

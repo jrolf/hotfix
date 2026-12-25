@@ -1,0 +1,20 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-01f",
+  "id": "neo-01f",
+  "label": "NEO-01F",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-01F Terminal-Bench graded-tree sync through tb_exec and visible check before done.",
+    "ref": ""
+  },
+  "source_hash": "369c4732790bb91741015108fa52633b81f3948040e6f586b2238cd739a5122b",
+  "version": "0.1.0"
+}

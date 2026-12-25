@@ -53,7 +53,7 @@ Builder and debugger dispositions, and the critic prompt, tell the model to keep
 
 ## 5. Workstreams
 
-W0. Identity. Version `0.11.0`. Adapter `hfx-v5e` expands from `hotfix-0.11` and `hotfix-v5e`, forged slug `v5e`, same eval enforcement and full token budget as `hfx-v5d`. The forge snapshot is built from the V5d source plus these corrections, not from the V6a working tree. `run_manifest` hash and resume guard are unchanged.
+W0. Identity. Version `0.11.0`. Adapter `hfx-v5e` expands from `hotfix-0.11` and `hotfix-v5e`, forged slug `v5e`, same eval enforcement and full token budget as `hfx-v5d`. The forged build is made from the V5d source plus these corrections, not from the V6a working tree. `run_manifest` hash and resume guard are unchanged.
 
 W1. Scout trust. `scout_map_grounded` requires one on-disk span or pointer. `host_can_execute_command` checks ecosystem and host facts from `probe_workspace_environment` (`has_package_json`, `has_pyproject`, `primary_ecosystem`). `_derive_builder_lease_from_scout_map` returns a full lease and descriptive checks when the map is ungrounded, and emits `hotfix_scout_fallback` with reason `ungrounded_scout_map`. Reproduce-first skips with `scout_command_not_host_executable` in the same cases.
 
@@ -73,4 +73,4 @@ Any edit to V6a. Beating peer harnesses in this pass. A Terminal-Bench breakthro
 
 ## 7. Implementation order
 
-W0, then W1 through W5, then unit tests, then the forged snapshot, then preflight and the flip tasks, then the full R1, then the certification readout. W1 and W2 are expected to neutralize the `sage_swep_005` class. W3 protects `sage_bcb_013` without discarding `sage_bcb_004`. W4 and W5 reduce repair noise and over-edits; they remain partly stochastic on a single seed.
+W0, then W1 through W5, then unit tests, then the forged build, then preflight and the flip tasks, then the full R1, then the certification readout. W1 and W2 are expected to neutralize the `sage_swep_005` class. W3 protects `sage_bcb_013` without discarding `sage_bcb_004`. W4 and W5 reduce repair noise and over-edits; they remain partly stochastic on a single seed.

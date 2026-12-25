@@ -1,4 +1,4 @@
-"""~30 ms throwaway-index git worktree snapshot & restore, plus file-bytes non-git fallback.
+"""~30 ms throwaway-index git worktree record & restore, plus file-bytes non-git fallback.
 
 Before any mutating Specialist (``builder`` or ``debugger``) runs on a git checkout, the gateway
 copies the real git index to a temporary ``GIT_INDEX_FILE``, runs ``git add -A`` and
@@ -32,8 +32,8 @@ def git_root(cwd):
     return out.decode("utf-8", errors="replace").strip()
 
 
-def snapshot_tree(cwd):
-    """Snapshot the working tree (tracked + untracked, excluding ignored) via throwaway index."""
+def capture_tree(cwd):
+    """Record the working tree (tracked + untracked, excluding ignored) via throwaway index."""
     root = git_root(cwd)
     if root is None:
         return None
@@ -56,7 +56,7 @@ def snapshot_tree(cwd):
 
         env = {"GIT_INDEX_FILE": temp_index}
         # Exclude internal .hotfix/ and .tfc/ runtime directories and transient Python bytecode caches
-        # from workspace code snapshots so undo and completion gates never treat traces or .pyc files as edits.
+        # from workspace code records so undo and completion gates never treat traces or .pyc files as edits.
         code, _ = _git(
             root,
             [
@@ -115,7 +115,7 @@ def diff_unified_since_tree(cwd, base_tree=None, paths=None):
     root = git_root(cwd)
     if root is None:
         return ""
-    current = snapshot_tree(cwd)
+    current = capture_tree(cwd)
     ref = base_tree or "HEAD"
     if current is None:
         return ""
@@ -131,7 +131,7 @@ def diff_unified_since_tree(cwd, base_tree=None, paths=None):
 def tree_changes(cwd, target_tree):
     """Preview ``{'path', 'action'}`` records that ``restore_tree(cwd, target_tree)`` would apply."""
     root = git_root(cwd)
-    current = snapshot_tree(cwd)
+    current = capture_tree(cwd)
     if root is None or current is None or not target_tree:
         return []
     action_map = {"M": "restore", "T": "restore", "A": "recreate", "D": "remove"}
@@ -158,7 +158,7 @@ def _prune_empty_dirs(folder, stop_root):
 def restore_tree(cwd, target_tree):
     """Restore ``cwd``'s git worktree to match ``target_tree`` without touching ``.tfc/``."""
     root = git_root(cwd)
-    current = snapshot_tree(cwd)
+    current = capture_tree(cwd)
     if root is None or current is None or not target_tree:
         return []
 
@@ -189,9 +189,9 @@ def restore_tree(cwd, target_tree):
     return applied
 
 
-def remember_file(snapshots, run_key, abs_path):
+def remember_file(records, run_key, abs_path):
     """Record original bytes for ``abs_path`` before first mutation when outside a git repo."""
-    bucket = snapshots.setdefault(run_key, {})
+    bucket = records.setdefault(run_key, {})
     if abs_path in bucket:
         return
     if os.path.isfile(abs_path):
@@ -201,10 +201,10 @@ def remember_file(snapshots, run_key, abs_path):
         bucket[abs_path] = None
 
 
-def restore_files(snapshots, run_key):
+def restore_files(records, run_key):
     """Restore remembered files for ``run_key`` in non-git workspaces."""
     applied = []
-    for abs_path, original in (snapshots.get(run_key) or {}).items():
+    for abs_path, original in (records.get(run_key) or {}).items():
         if original is None:
             if os.path.lexists(abs_path):
                 os.remove(abs_path)

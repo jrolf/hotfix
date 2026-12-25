@@ -251,7 +251,7 @@ class Slice4StrategistAndGraphTests(unittest.TestCase):
 
     def test_thin_strategist_5_tools_completion_gate_zero_cot_leak_and_undo(self):
         """Strategist holds ONLY 5 tools, blocks unverified build, catches bug via fresh verifier, and supports undo."""
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as home:
             subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
             subprocess.run(["git", "config", "user.email", "t@e.com"], cwd=tmp, check=True)
             subprocess.run(["git", "config", "user.name", "T"], cwd=tmp, check=True)
@@ -269,11 +269,14 @@ class Slice4StrategistAndGraphTests(unittest.TestCase):
 
             llm = MultiFileRefactorReplayLLM()
             events = []
+            # Isolate HOTFIX_HOME so a developer's ~/.hotfix/agents overlay cannot
+            # replace the built-in debugger/verifier prompts this scripted model matches.
             sess = StrategistSession(
                 cwd=tmp,
                 llm_builder=lambda role=None: (llm, {"model": "scripted", "cost": {}}),
                 config={"enable_fast_path": False},
                 emit_event=events.append,
+                home_dir=home,
             )
 
             out = sess.run_turn("Update compute(a, b) in math_ops.py to multiply a * b so test_math.py passes.")

@@ -49,7 +49,7 @@
 - Synchronized release `0.14.0` aligned with `hotfix-harness` (`0.14.0`) and `hotfix-coder` (`0.14.0`).
 - Connect Model (OpenRouter verify, OAuth start, and local server probe), a tabbed Settings drawer (environment, model, write-only secrets, and the twelve harness themes), session switching, and a searchable event log.
 - Chat turns render Markdown, thoughts, grouped tool traces, artifacts, pinned tool errors, a live presence line, recovery actions, and question cards including "Not now".
-- CodeMirror 6 editor with file and symbol jump, project search, Cmd+K inline rewrite, and Cmd+L pins. The diff tab reviews hunks in causal work-graph order with verifier headers, and the checkpoint timeline can restore any recorded snapshot.
+- CodeMirror 6 editor with file and symbol jump, project search, Cmd+K inline rewrite, and Cmd+L pins. The diff tab reviews hunks in causal work-graph order with verifier headers, and the checkpoint timeline can restore any recorded tree capture.
 - `hotfix-studio --doctor` reports Python, loopback bind, `@studio/`, the local model server, and whether credentials are present. It never prints secret values.
 
 ## [0.13.0] - 2026-12-10

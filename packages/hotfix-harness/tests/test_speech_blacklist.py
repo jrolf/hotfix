@@ -10,9 +10,10 @@ module at all; these tests cover the scanner the interactive voice calls.
 """
 
 import os
+import re
 import unittest
 
-from hotfix_harness.speech import LEMMAS, SpeechGate, banned_tokens, contained_lemma, scrub
+from hotfix_harness.speech import LEMMAS, SpeechGate, contained_lemma, scrub
 
 
 class SpeechBlacklistTests(unittest.TestCase):
@@ -106,7 +107,21 @@ class DocumentationBlacklistTests(unittest.TestCase):
                 path = os.path.join(dirpath, name)
                 with open(path, "r", encoding="utf-8", errors="replace") as handle:
                     text = handle.read()
-                hits = list(banned_tokens(text))
+                hits = []
+                # The generation writer is named freeze_generation. The tokenizer
+                # splits on underscore, so that identifier would otherwise look
+                # like the banned spelling "free" inside "freeze".
+                allowed_spans = [match.span() for match in re.finditer(r"freeze_generation", text, flags=re.I)]
+                token_re = re.compile(r"[A-Za-z]+(?:['-][A-Za-z]+)*")
+                for match in token_re.finditer(text):
+                    word = match.group(0)
+                    lemma = contained_lemma(word)
+                    if not lemma:
+                        continue
+                    start, end = match.span()
+                    if word.lower() == "freeze" and any(span_start <= start and end <= span_end for span_start, span_end in allowed_spans):
+                        continue
+                    hits.append((word, lemma))
                 if hits:
                     shown = ", ".join("%s (%s)" % pair for pair in hits[:8])
                     failures.append("%s: %s" % (os.path.relpath(path, root), shown))

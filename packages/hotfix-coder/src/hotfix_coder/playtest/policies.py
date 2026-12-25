@@ -341,7 +341,7 @@ class PersonaPolicy:
         parsed = action or {}
         self.traces.append({
             "repair": bool(repair),
-            "observation": _observation_snapshot(observation),
+            "observation": _observation_record(observation),
             "content": _redact_secret(content),
             "reasoning": _clip_trace(_redact_secret(reasoning)),
             "action": str(parsed.get("action") or ""),
@@ -508,10 +508,10 @@ def _reasoning_text(message):
     return "\n\n".join(parts)
 
 
-def _observation_snapshot(observation):
+def _observation_record(observation):
     """Copy the fields the persona was shown, and nothing the prompt omits.
 
-    The engine event list is not in this snapshot. The viewport is the
+    The engine event list is not in this record. The viewport is the
     screen that produced the decision, which is earlier than the viewport
     stored on the action after the hands move.
     """

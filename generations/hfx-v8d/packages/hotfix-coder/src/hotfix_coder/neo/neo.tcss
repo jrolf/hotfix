@@ -1,0 +1,1112 @@
+/* Neo Demo stylesheet: surfaces and spacing separate regions; borders mean focus or floating. */
+
+Screen {
+    background: $neo-stage;
+    color: $neo-paper;
+}
+
+/* ------------------------------------------------------------------ header */
+
+#neo-header {
+    height: 1;
+    padding: 0 2;
+    background: $neo-surface;
+}
+
+#neo-mark {
+    width: auto;
+    height: 1;
+    padding: 0 1 0 0;
+}
+
+#neo-workspace {
+    width: auto;
+    height: 1;
+    min-width: 8;
+    padding: 0 1;
+    border: none;
+    background: $neo-surface;
+    color: $neo-body;
+}
+
+#neo-workspace:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+#neo-sep {
+    width: auto;
+    height: 1;
+    color: $neo-faint;
+}
+
+#neo-session-btn {
+    width: 1fr;
+    height: 1;
+    min-width: 10;
+    padding: 0 1;
+    border: none;
+    background: $neo-surface;
+    color: $neo-muted;
+    content-align: left middle;
+}
+
+#neo-session-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+#neo-demo-badge {
+    width: auto;
+    height: 1;
+    margin: 0 1;
+    padding: 0 1;
+    background: $neo-raised;
+    color: $neo-heat-2;
+    text-style: bold;
+}
+
+#neo-nav-bar {
+    width: auto;
+    height: 1;
+    display: none;
+}
+
+Screen.nav-bar #neo-nav-bar {
+    display: block;
+}
+
+Screen.nav-bar #neo-menu-btn {
+    display: none;
+}
+
+.neo-nav-item {
+    width: auto;
+    min-width: 6;
+    height: 1;
+    margin: 0 1 0 0;
+    padding: 0 1;
+    border: none;
+    background: $neo-surface;
+    color: $neo-body;
+}
+
+.neo-nav-item:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+.neo-hdr-btn {
+    width: auto;
+    min-width: 5;
+    height: 1;
+    margin: 0 0 0 1;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-body;
+}
+
+.neo-hdr-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+.neo-hdr-btn.pressed {
+    background: $neo-void;
+}
+
+#neo-heatline {
+    height: 1;
+    width: 100%;
+    background: $neo-stage;
+}
+
+/* ------------------------------------------------------------------ body & rail */
+
+#neo-body {
+    height: 1fr;
+    width: 100%;
+}
+
+#neo-stage-wrap {
+    width: 1fr;
+    height: 100%;
+    background: $neo-stage;
+}
+
+#neo-stage {
+    width: 100%;
+    height: 1fr;
+    padding: 1 3;
+    align-horizontal: center;
+    background: $neo-stage;
+    scrollbar-size-vertical: 1;
+    scrollbar-background: $neo-stage;
+    scrollbar-color: $neo-line;
+    scrollbar-color-hover: $neo-heat-1;
+    scrollbar-color-active: $neo-heat-0;
+}
+
+#neo-stage > * {
+    width: 100%;
+    max-width: 100;
+}
+
+#neo-jump-latest {
+    display: none;
+    layer: overlay;
+    dock: bottom;
+    align: right bottom;
+    width: auto;
+    min-width: 16;
+    height: 1;
+    margin: 0 3 1 0;
+    padding: 0 2;
+    border: none;
+    background: $neo-raised;
+    color: $neo-ice;
+    text-style: bold;
+}
+
+#neo-jump-latest.shown {
+    display: block;
+}
+
+#neo-jump-latest:hover {
+    background: $neo-lift;
+}
+
+#neo-rail {
+    width: 34;
+    height: 100%;
+    padding: 0 2;
+    background: $neo-surface;
+    scrollbar-size-vertical: 1;
+    scrollbar-background: $neo-surface;
+    scrollbar-color: $neo-line;
+}
+
+Screen.rail-left #neo-body {
+    layout: horizontal;
+}
+
+Screen.rail-hidden #neo-rail {
+    display: none;
+}
+
+Screen.narrow #neo-rail {
+    display: none;
+}
+
+Screen.narrow.rail-slideover #neo-rail {
+    display: block;
+    dock: right;
+    layer: overlay;
+    background: $neo-raised;
+}
+
+Screen.focus-mode #neo-rail {
+    display: none;
+}
+
+Screen.focus-mode #neo-demo-badge,
+Screen.focus-mode #neo-lab-btn {
+    display: none;
+}
+
+NeoRail {
+    height: auto;
+}
+
+.rail-section {
+    height: auto;
+    margin-bottom: 0;
+}
+
+.rail-heading {
+    height: 1;
+    margin-top: 1;
+    color: $neo-faint;
+    text-style: bold;
+}
+
+.rail-text {
+    height: auto;
+    color: $neo-body;
+}
+
+.rail-muted {
+    height: auto;
+    color: $neo-muted;
+}
+
+.rail-btn {
+    width: 100%;
+    height: 1;
+    min-width: 8;
+    padding: 0 1;
+    border: none;
+    background: $neo-surface;
+    color: $neo-paper;
+    content-align: left middle;
+}
+
+.rail-btn:hover {
+    background: $neo-lift;
+}
+
+.rail-action-row {
+    height: 1;
+    margin-top: 1;
+}
+
+.rail-mini-btn {
+    width: auto;
+    min-width: 8;
+    height: 1;
+    margin: 0 1 0 0;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-body;
+}
+
+.rail-mini-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+.rail-spark {
+    height: 1;
+    margin-top: 0;
+    color: $neo-heat-2;
+}
+
+/* ------------------------------------------------------------------ dock & composer */
+
+#neo-dock {
+    dock: bottom;
+    height: auto;
+    padding: 0 3 1 3;
+    align-horizontal: center;
+    background: $neo-stage;
+}
+
+#neo-composer-box {
+    width: 100%;
+    max-width: 100;
+    height: auto;
+    padding: 0 1;
+    background: $neo-surface;
+    border: round $neo-line;
+}
+
+#neo-composer-box.focused {
+    border: round $neo-ice;
+}
+
+#neo-composer-box.running {
+    border: round $neo-heat-0;
+}
+
+#neo-composer-main {
+    height: auto;
+    width: 100%;
+}
+
+#neo-composer {
+    width: 1fr;
+    height: auto;
+    min-height: 3;
+    max-height: 8;
+    border: none;
+    background: $neo-surface;
+    color: $neo-paper;
+    padding: 0;
+}
+
+#neo-composer > .text-area--cursor-line {
+    background: $neo-surface;
+}
+
+#neo-composer > .text-area--cursor {
+    background: $neo-ice;
+    color: $neo-void;
+}
+
+#neo-composer > .text-area--placeholder {
+    color: $neo-faint;
+}
+
+#neo-primary-btn {
+    width: 12;
+    min-width: 12;
+    height: 3;
+    margin: 0 0 0 1;
+    border: none;
+    background: $neo-heat-0;
+    color: $neo-void;
+    text-style: bold;
+}
+
+#neo-primary-btn:hover {
+    background: $neo-heat-1;
+}
+
+#neo-primary-btn.stop {
+    background: $neo-error;
+    color: $neo-void;
+}
+
+#neo-primary-btn.stop:hover {
+    background: $neo-heat-0;
+}
+
+#neo-primary-btn.pressed {
+    background: $neo-heat-2;
+}
+
+#neo-controls-inside {
+    height: 1;
+    width: 100%;
+    margin-top: 0;
+}
+
+#neo-controls-strip {
+    display: none;
+    width: 100%;
+    max-width: 100;
+    height: 1;
+    margin-top: 0;
+    padding: 0 1;
+}
+
+Screen.controls-strip #neo-controls-inside {
+    display: none;
+}
+
+Screen.controls-strip #neo-controls-strip {
+    display: block;
+}
+
+.neo-chip-btn {
+    width: auto;
+    min-width: 8;
+    height: 1;
+    margin: 0 1 0 0;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-body;
+}
+
+.neo-chip-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+#neo-status-line {
+    width: 100%;
+    max-width: 100;
+    height: 1;
+    padding: 0 1;
+    color: $neo-muted;
+}
+
+/* ------------------------------------------------------------------ transcript items */
+
+.neo-user-msg {
+    height: auto;
+    margin: 0 0 1 0;
+    padding: 0 2;
+    border-left: solid $neo-ice;
+    background: $neo-stage;
+}
+
+.neo-msg-head {
+    height: 1;
+    width: 100%;
+}
+
+.neo-who-user {
+    width: auto;
+    color: $neo-ice;
+    text-style: bold;
+}
+
+.neo-time {
+    width: 1fr;
+    color: $neo-faint;
+    text-align: right;
+}
+
+.neo-hover-actions {
+    width: auto;
+    height: 1;
+    display: none;
+}
+
+.neo-user-msg:hover .neo-hover-actions,
+.neo-user-msg:focus-within .neo-hover-actions,
+.neo-prose-wrap:hover .neo-hover-actions,
+.neo-prose-wrap:focus-within .neo-hover-actions {
+    display: block;
+}
+
+.neo-hover-btn {
+    width: auto;
+    min-width: 6;
+    height: 1;
+    margin: 0 0 0 1;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-muted;
+}
+
+.neo-hover-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+.neo-user-body {
+    height: auto;
+    color: $neo-paper;
+}
+
+.neo-prose-wrap {
+    height: auto;
+    margin: 0 0 1 0;
+    padding: 0 2;
+    border-left: solid transparent;
+}
+
+.neo-prose-wrap.streaming {
+    border-left: solid $neo-heat-1;
+}
+
+.neo-prose-md {
+    height: auto;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: $neo-paper;
+}
+
+.neo-prose-md MarkdownBlock {
+    color: $neo-paper;
+}
+
+.neo-prose-md MarkdownFence {
+    background: $neo-surface;
+    padding: 1 2;
+    margin: 1 0;
+    border: none;
+}
+
+.neo-lane {
+    height: auto;
+    margin: 0 0 0 2;
+    padding: 0;
+}
+
+.neo-lane-head {
+    width: 100%;
+    height: 1;
+    min-width: 16;
+    padding: 0 1;
+    border: none;
+    background: $neo-stage;
+    color: $neo-body;
+    content-align: left middle;
+}
+
+.neo-lane-head:hover {
+    background: $neo-raised;
+}
+
+.neo-lane-body {
+    height: auto;
+    padding: 0 0 0 2;
+}
+
+.neo-lane-body.collapsed {
+    display: none;
+}
+
+.neo-lane-step {
+    height: 1;
+    color: $neo-muted;
+}
+
+.neo-crew-fold {
+    width: 100%;
+    height: 1;
+    min-width: 16;
+    margin: 0 0 1 2;
+    padding: 0 1;
+    border: none;
+    background: $neo-surface;
+    color: $neo-muted;
+    content-align: left middle;
+}
+
+.neo-crew-fold:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+.neo-diff-card {
+    height: auto;
+    margin: 1 0 1 2;
+    padding: 1 2;
+    background: $neo-surface;
+}
+
+.neo-diff-head {
+    height: 1;
+    width: 100%;
+    margin-bottom: 1;
+}
+
+.neo-diff-title {
+    width: 1fr;
+    height: 1;
+    color: $neo-paper;
+    text-style: bold;
+}
+
+.neo-diff-lines {
+    height: auto;
+}
+
+.neo-diff-more {
+    width: auto;
+    min-width: 14;
+    height: 1;
+    margin-top: 1;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-ice;
+}
+
+.neo-diff-more:hover {
+    background: $neo-lift;
+}
+
+.neo-code-card {
+    height: auto;
+    margin: 1 0 1 2;
+    padding: 1 2;
+    background: $neo-surface;
+}
+
+.neo-code-head {
+    height: 1;
+    width: 100%;
+}
+
+.neo-code-lang {
+    width: 1fr;
+    color: $neo-faint;
+}
+
+.neo-code-copy {
+    width: auto;
+    min-width: 8;
+    height: 1;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-muted;
+    display: none;
+}
+
+.neo-code-card:hover .neo-code-copy,
+.neo-code-card:focus-within .neo-code-copy {
+    display: block;
+}
+
+.neo-code-copy:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+.neo-question-card {
+    height: auto;
+    margin: 1 0 1 2;
+    padding: 1 2;
+    background: $neo-surface;
+    border-left: solid $neo-heat-2;
+}
+
+.neo-question-prompt {
+    height: auto;
+    margin-bottom: 1;
+    color: $neo-paper;
+    text-style: bold;
+}
+
+.neo-question-opt {
+    width: 100%;
+    height: 1;
+    min-width: 16;
+    margin-bottom: 0;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-paper;
+    content-align: left middle;
+}
+
+.neo-question-opt:hover {
+    background: $neo-lift;
+}
+
+.neo-question-custom {
+    margin-top: 1;
+    background: $neo-stage;
+    border: round $neo-line;
+    color: $neo-paper;
+}
+
+.neo-question-custom:focus {
+    border: round $neo-ice;
+}
+
+.neo-receipt {
+    height: auto;
+    margin: 1 0 2 2;
+    padding: 1 2;
+    background: $neo-surface;
+}
+
+.neo-receipt-top {
+    height: 1;
+    width: 100%;
+}
+
+.neo-receipt-status {
+    width: 1fr;
+    height: 1;
+    text-style: bold;
+}
+
+.neo-receipt-trace {
+    width: auto;
+    min-width: 12;
+    height: 1;
+    padding: 0 1;
+    border: none;
+    background: $neo-surface;
+    color: $neo-muted;
+}
+
+.neo-receipt-trace:hover {
+    background: $neo-lift;
+    color: $neo-ice;
+}
+
+.neo-receipt-summary {
+    height: 1;
+    color: $neo-muted;
+    margin-bottom: 1;
+}
+
+.neo-receipt-actions {
+    height: 1;
+}
+
+.neo-receipt-btn {
+    width: auto;
+    min-width: 12;
+    height: 1;
+    margin: 0 1 0 0;
+    padding: 0 2;
+    border: none;
+    background: $neo-raised;
+    color: $neo-paper;
+}
+
+.neo-receipt-btn:hover {
+    background: $neo-lift;
+}
+
+/* ------------------------------------------------------------------ empty state */
+
+#neo-empty {
+    height: auto;
+    margin: 2 0;
+    padding: 2 3;
+    background: $neo-surface;
+}
+
+#neo-empty-title {
+    height: 1;
+    color: $neo-paper;
+    text-style: bold;
+    margin-bottom: 1;
+}
+
+#neo-empty-lead {
+    height: auto;
+    color: $neo-muted;
+    margin-bottom: 1;
+}
+
+#neo-starters {
+    height: auto;
+    margin-bottom: 2;
+}
+
+.neo-starter-btn {
+    width: auto;
+    min-width: 18;
+    height: 1;
+    margin: 0 1 0 0;
+    padding: 0 2;
+    border: none;
+    background: $neo-raised;
+    color: $neo-paper;
+}
+
+.neo-starter-btn:hover {
+    background: $neo-lift;
+    color: $neo-heat-2;
+}
+
+.neo-recent-btn {
+    width: 100%;
+    height: 1;
+    min-width: 16;
+    padding: 0 1;
+    border: none;
+    background: $neo-surface;
+    color: $neo-body;
+    content-align: left middle;
+}
+
+.neo-recent-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+/* ------------------------------------------------------------------ popovers & screens */
+
+NeoPopover,
+DesignLabPopover {
+    background: rgba(11, 12, 15, 0.35);
+}
+
+#neo-popover-panel {
+    width: 44;
+    height: auto;
+    max-height: 22;
+    padding: 1 1;
+    background: $neo-raised;
+    border: none;
+}
+
+#neo-popover-filter {
+    margin-bottom: 1;
+    background: $neo-surface;
+    color: $neo-paper;
+    border: round $neo-line;
+}
+
+#neo-popover-filter:focus {
+    border: round $neo-ice;
+}
+
+#neo-popover-list {
+    height: auto;
+    max-height: 16;
+    background: $neo-raised;
+    scrollbar-size-vertical: 1;
+}
+
+.neo-pop-group {
+    height: 1;
+    padding: 0 1;
+    margin-top: 1;
+    color: $neo-faint;
+    text-style: bold;
+}
+
+.neo-pop-row {
+    width: 100%;
+    height: 1;
+    min-width: 12;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-paper;
+    content-align: left middle;
+}
+
+.neo-pop-row:hover {
+    background: $neo-lift;
+}
+
+.neo-pop-row.active {
+    color: $neo-heat-2;
+    text-style: bold;
+}
+
+DesignLabPopover #neo-popover-panel {
+    width: 68;
+    max-height: 28;
+    padding: 1 2;
+}
+
+.lab-row {
+    height: 1;
+    margin-bottom: 1;
+}
+
+.lab-label {
+    width: 12;
+    height: 1;
+    color: $neo-muted;
+}
+
+.lab-opt {
+    width: auto;
+    min-width: 8;
+    height: 1;
+    margin: 0 1 0 0;
+    padding: 0 1;
+    border: none;
+    background: $neo-surface;
+    color: $neo-body;
+}
+
+.lab-opt:hover {
+    background: $neo-lift;
+}
+
+.lab-opt.selected {
+    background: $neo-heat-0;
+    color: $neo-void;
+    text-style: bold;
+}
+
+/* ------------------------------------------------------------------ onboarding & review */
+
+OnboardingScreen {
+    background: $neo-stage;
+    align: center middle;
+}
+
+#onb-shell {
+    width: 84;
+    max-width: 94%;
+    height: auto;
+    padding: 2 3;
+    background: $neo-surface;
+}
+
+#onb-top {
+    height: 1;
+    margin-bottom: 1;
+}
+
+#onb-title {
+    width: 1fr;
+    color: $neo-paper;
+    text-style: bold;
+}
+
+#onb-dots {
+    width: auto;
+    color: $neo-heat-2;
+}
+
+#onb-wordmark {
+    height: auto;
+    margin: 1 0 2 0;
+    content-align: center middle;
+}
+
+#onb-cards {
+    height: auto;
+    margin: 1 0;
+}
+
+.onb-card {
+    width: 1fr;
+    height: auto;
+    padding: 1 2;
+    background: $neo-raised;
+}
+
+#onb-cloud-card {
+    margin-right: 1;
+}
+
+#onb-local-card {
+    margin-left: 1;
+}
+
+.onb-card-kicker {
+    height: 1;
+    color: $neo-faint;
+    text-style: bold;
+}
+
+.onb-card-name {
+    height: 1;
+    color: $neo-paper;
+    text-style: bold;
+    margin-bottom: 1;
+}
+
+.onb-card-copy {
+    height: auto;
+    color: $neo-muted;
+    margin-bottom: 1;
+}
+
+.onb-primary-btn {
+    width: 100%;
+    height: 3;
+    border: none;
+    background: $neo-heat-0;
+    color: $neo-void;
+    text-style: bold;
+    margin-bottom: 1;
+}
+
+.onb-primary-btn:hover {
+    background: $neo-heat-1;
+}
+
+.onb-link-btn {
+    width: auto;
+    min-width: 10;
+    height: 1;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-ice;
+}
+
+.onb-link-btn:hover {
+    background: $neo-lift;
+}
+
+#onb-key-input {
+    margin: 1 0;
+    background: $neo-stage;
+    border: round $neo-ice;
+}
+
+#onb-proof-list {
+    height: auto;
+    margin: 1 0 2 0;
+}
+
+.onb-proof-row {
+    height: 1;
+    margin-bottom: 1;
+}
+
+#onb-swatches {
+    height: auto;
+    margin: 1 0 2 0;
+}
+
+.onb-swatch {
+    width: 1fr;
+    height: 5;
+    margin: 0 1 0 0;
+    padding: 1 2;
+    border: none;
+    background: $neo-raised;
+    color: $neo-paper;
+}
+
+.onb-swatch:hover {
+    background: $neo-lift;
+}
+
+.onb-swatch.selected {
+    border: round $neo-heat-0;
+}
+
+#onb-footer {
+    height: 1;
+    margin-top: 1;
+}
+
+#onb-skip {
+    width: auto;
+    min-width: 12;
+    height: 1;
+    padding: 0 1;
+    border: none;
+    background: $neo-surface;
+    color: $neo-muted;
+}
+
+#onb-skip:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+ReviewScreen {
+    background: $neo-stage;
+}
+
+#rev-header {
+    dock: top;
+    height: 1;
+    padding: 0 2;
+    background: $neo-surface;
+}
+
+#rev-title {
+    width: 1fr;
+    color: $neo-paper;
+    text-style: bold;
+}
+
+#rev-back {
+    width: auto;
+    min-width: 10;
+    height: 1;
+    padding: 0 2;
+    border: none;
+    background: $neo-raised;
+    color: $neo-paper;
+}
+
+#rev-back:hover {
+    background: $neo-lift;
+}
+
+#rev-body {
+    height: 1fr;
+}
+
+#rev-files {
+    width: 30;
+    height: 100%;
+    padding: 1 1;
+    background: $neo-surface;
+}
+
+#rev-diff-pane {
+    width: 1fr;
+    height: 100%;
+    padding: 1 3;
+    background: $neo-stage;
+}
+
+ToastRack Toast {
+    background: $neo-raised;
+    border: none;
+    color: $neo-paper;
+}

@@ -582,7 +582,7 @@ class OpenRouterWireDefaultsTests(_IsolatedHome):
 
 class EngineModelTests(_IsolatedHome):
     def _engine(self, provider="openrouter", model="deepseek/deepseek-v4.1-flash-1017", extra_config=None):
-        from tests.test_v4b_conversation import CONVERSATION_SCRIPT, ScriptedConversationLLM, _make_repo, _make_session
+        from tests.conversation_fixtures import CONVERSATION_SCRIPT, ScriptedConversationLLM, _make_repo, _make_session
         from hotfix_harness.conversation import SessionEngine
 
         repo = tempfile.mkdtemp(dir=self._cwd.name)

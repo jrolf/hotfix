@@ -420,7 +420,7 @@ def _generation_subcommand(rest):
         if not folder_id.startswith("hotfix-"):
             sys.stderr.write("%s is not a side-by-side build.\n" % target)
             return 2
-        report = test_harness_version(folder_id, timeout_s=1800)
+        report = test_harness_version(folder_id, timeout_s=720)
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0 if report.get("ok") else 1
 

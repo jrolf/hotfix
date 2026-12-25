@@ -259,17 +259,17 @@ class VectorIndex:
         cutoff = self.min_cosine if min_score is None else float(min_score)
 
         with self._lock:
-            items_snapshot = list(self._items)
-            matrix_snapshot = self._matrix.copy() if (np is not None and self._matrix is not None) else None
-            tokens_snapshot = list(self._doc_tokens)
-            freqs_snapshot = dict(self._doc_freqs)
+            items_copy = list(self._items)
+            matrix_copy = self._matrix.copy() if (np is not None and self._matrix is not None) else None
+            tokens_copy = list(self._doc_tokens)
+            freqs_copy = dict(self._doc_freqs)
             total_len = self._total_doc_len
 
-        if not items_snapshot:
+        if not items_copy:
             return []
 
         mask = []
-        for idx, item in enumerate(items_snapshot):
+        for idx, item in enumerate(items_copy):
             if kind and item.get("kind") != kind:
                 continue
             if artifact_id and item.get("artifact_id") != artifact_id:
@@ -278,14 +278,14 @@ class VectorIndex:
         if not mask:
             return []
 
-        filtered_items = [items_snapshot[i] for i in mask]
+        filtered_items = [items_copy[i] for i in mask]
 
         # Path 1: Vector cosine via EMBED + NumPy BLAS when embeddings cover all items.
         if self.embed_client is not None:
             q_vec = self._embed_text(str(query))
             if q_vec is not None:
-                if np is not None and matrix_snapshot is not None and matrix_snapshot.shape[0] == len(items_snapshot):
-                    sub_matrix = matrix_snapshot[mask]
+                if np is not None and matrix_copy is not None and matrix_copy.shape[0] == len(items_copy):
+                    sub_matrix = matrix_copy[mask]
                     hits = rank_chunks_cosine(q_vec, sub_matrix, filtered_items, top_k=top_k, min_score=cutoff)
                     if hits:
                         return hits
@@ -295,7 +295,7 @@ class VectorIndex:
                         return hits
 
         # Path 2: Pure-Python Okapi BM25 lexical fallback.
-        return self._search_bm25(query, mask, items_snapshot, tokens_snapshot, freqs_snapshot, total_len, top_k=top_k)
+        return self._search_bm25(query, mask, items_copy, tokens_copy, freqs_copy, total_len, top_k=top_k)
 
     def _search_bm25(self, query, mask, items, doc_tokens, doc_freqs, total_len, top_k=8):
         """Score candidate chunks using Okapi BM25 (k1=1.5, b=0.75)."""

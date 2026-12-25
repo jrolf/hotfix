@@ -72,4 +72,4 @@ See [playtests/README.md](playtests/README.md).
 
 The full-screen session keeps an unsent draft visible, a short "You said" strip, a presence line on the open turn, letter and proof cards, tool errors beside the reply, and background runs that collapse to one line and open again. `/self` names the engine and interface directories this process loaded. The plan for that session is [HOTFIX_CODER_IDE_PLAN.md](../../docs/HOTFIX_CODER_IDE_PLAN.md).
 
-See the monorepo [README](../../README.md).
+See the monorepo [README](../../README.md). Unit tests live in [`tests/`](tests/README.md) and follow [`docs/TESTING.md`](../../docs/TESTING.md). Playtests are a separate layer; see [playtests/README.md](playtests/README.md).

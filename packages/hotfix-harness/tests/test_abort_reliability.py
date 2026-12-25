@@ -22,7 +22,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from test_v4b_conversation import ScriptedConversationLLM, _call, _final, _make_repo, _make_session, _verdict
+from conversation_fixtures import ScriptedConversationLLM, _call, _final, _make_repo, _make_session, _verdict
 
 from hotfix_harness.conversation import SessionEngine
 from hotfix_harness.tools.bash_scoped import recursive_scan_refusal

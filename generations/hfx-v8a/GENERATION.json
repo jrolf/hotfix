@@ -1,0 +1,19 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "hfx-v8a",
+  "id": "hfx-v8a",
+  "label": "HFX-V8A",
+  "signature_events": [
+    "hotfix_v8a_lane"
+  ],
+  "source": {
+    "commit": "4fde20ca2358202c4ddce11e59acc906a64397f9",
+    "dirty": false,
+    "kind": "git",
+    "note": "Branch v8a tip: Lane A close on the warm builder, advisory Lane B lease, call-site sweep, artifact floor",
+    "ref": "v8a"
+  },
+  "source_hash": "3ed2e3108cd0b5a45038358fc2c9ab5001b35830c708e60d6c8aed5bdd8f25e7",
+  "version": "0.15.1"
+}

@@ -30,7 +30,7 @@ from hotfix_harness.prompt.identity_router import match_identity_topics
 from hotfix_harness.roles.strategist import StrategistSession
 
 sys.path.insert(0, os.path.dirname(__file__))
-from test_v4b_conversation import ScriptedConversationLLM, _call, _final, _make_repo
+from conversation_fixtures import ScriptedConversationLLM, _call, _final, _make_repo
 
 
 def _session(tmp, llm, home, config=None, events=None):

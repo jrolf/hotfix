@@ -1,0 +1,20 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-02d",
+  "id": "neo-02d",
+  "label": "NEO-02D",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-02D locked definition of done on the neo-02 base.",
+    "ref": ""
+  },
+  "source_hash": "2a5ea6c925eae478ae101d66a26726448ed4a144f739780eeebde535dde6d270",
+  "version": "0.1.0"
+}

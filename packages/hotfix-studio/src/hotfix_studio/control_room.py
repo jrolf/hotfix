@@ -119,7 +119,7 @@ def provider_credentials_status():
     return rows
 
 
-def snapshot():
+def record():
     """Aggregate control room picture (read-only)."""
     return redact_object(
         {

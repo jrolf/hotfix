@@ -1,0 +1,601 @@
+"""The seven NEO tools: read, search, edit, write, shell, job, delegate.
+
+``run_tool`` never raises. ``ctx`` carries cwd, policy, jobs, agent, env,
+redact, protected, changed, denied, delegate, and cancel.
+"""
+
+import difflib
+import os
+import re
+import shutil
+import subprocess
+
+from hotfix_harness.neo.policy import PolicyError, eval_shell_escape, resolve_path
+
+READ_DEFAULT_LIMIT = 400
+READ_MAX_CHARS = 40000
+LINE_MAX_CHARS = 2000
+LISTING_MAX = 200
+SEARCH_DETAIL_HITS = 40
+SEARCH_DETAIL_FILES = 3
+SEARCH_MAX_LINES = 150
+SEARCH_MAX_CHARS = 20000
+SHELL_DEFAULT_WAIT_S = 20
+WAIT_CAP_S = 120
+SKIP_DIRS = (".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache")
+READ_TOOLS = ("read", "search")
+_REGEX_CHARS = set(".^$*+?()[]{}|\\")
+_LEADING_CD = re.compile(r"^\s*cd\s+(\"[^\"]+\"|'[^']+'|\S+)\s*&&\s*")
+
+def _schema(name, description, properties, required):
+    """Return one OpenAI function-calling tool declaration."""
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": {"type": "object", "properties": properties, "required": required},
+        },
+    }
+
+SCHEMAS = {
+    "read": _schema(
+        "read",
+        "Read a file with line numbers, or list a directory. Use start and limit to page through long files.",
+        {
+            "path": {"type": "string", "description": "File or directory, relative to the workspace."},
+            "start": {"type": "integer", "description": "First line to show (1-based). Default 1."},
+            "limit": {"type": "integer", "description": "Maximum lines to show. Default 400."},
+        },
+        ["path"],
+    ),
+    "search": _schema(
+        "search",
+        "Search file contents (ripgrep). Plain text is matched literally; regex metacharacters make it a regex. "
+        "More than 40 hits across more than 3 files returns per-file counts; narrow path or glob to see lines.",
+        {
+            "pattern": {"type": "string", "description": "Text or regular expression."},
+            "path": {"type": "string", "description": "Directory or file to search. Default the workspace."},
+            "glob": {"type": "string", "description": "Optional file filter, for example '*.py'."},
+            "files_only": {"type": "boolean", "description": "Return matching file paths only."},
+        },
+        ["pattern"],
+    ),
+    "edit": _schema(
+        "edit",
+        "Replace exact text in a file. 'old' must match the file exactly, including indentation. "
+        "count is how many occurrences you expect to replace (0 replaces all).",
+        {
+            "path": {"type": "string"},
+            "old": {"type": "string", "description": "Exact existing text."},
+            "new": {"type": "string", "description": "Replacement text."},
+            "count": {"type": "integer", "description": "Expected occurrences. Default 1."},
+        },
+        ["path", "old", "new"],
+    ),
+    "write": _schema(
+        "write",
+        "Create or overwrite a whole file. Prefer edit for changes to existing files.",
+        {"path": {"type": "string"}, "content": {"type": "string"}},
+        ["path", "content"],
+    ),
+    "shell": _schema(
+        "shell",
+        "Run a bash command in the workspace. You wait up to wait_s seconds (default 20, max 120). "
+        "A command still running after that is NOT killed: it continues as a job and you get a notice "
+        "with its result when it finishes. Use job to wait for it or stop it.",
+        {
+            "command": {"type": "string"},
+            "wait_s": {"type": "integer", "description": "Seconds to wait before it becomes a background job."},
+        },
+        ["command"],
+    ),
+    "job": _schema(
+        "job",
+        "Inspect your jobs. No id: list them. With id: show status and output, waiting up to wait_s "
+        "seconds (max 120) for it to finish. stop=true stops it.",
+        {
+            "id": {"type": "string"},
+            "wait_s": {"type": "integer"},
+            "stop": {"type": "boolean"},
+        },
+        [],
+    ),
+    "delegate": _schema(
+        "delegate",
+        "Start a full clone of yourself on an independent slice. It runs in the background "
+        "and its receipt arrives as a notice; keep working meanwhile. When a task has independent "
+        "slices (files, failing tests, directories), start those slices together in one wave. "
+        "Give each clone a precise goal, the files to start from, the check to run, and what a "
+        "complete receipt contains, including files_changed.",
+        {
+            "goal": {"type": "string", "description": "The slice the clone must change and check."},
+            "why": {"type": "string", "description": "Why this slice is independent."},
+            "where": {"type": "array", "items": {"type": "string"}, "description": "Paths to start from."},
+            "done_when": {"type": "string", "description": "What a complete receipt contains."},
+        },
+        ["goal"],
+    ),
+}
+
+TOOL_ORDER = ("read", "search", "edit", "write", "shell", "job", "delegate")
+
+def tool_schemas(agent, denied=()):
+    """Return the tool declarations ``agent`` may use.
+
+    Full-capability agents get all seven tools. Read-capability clones (the
+    neo-01a path, when ``neo_force_clones`` is off) get read and search only.
+    ``delegate`` stays on depth 0 and, when clones are full agents, on depth 1.
+    Depth 2 is the leaf and never sees ``delegate``. The session mode's denied
+    tools are removed so the model never sees a tool it cannot use.
+    """
+    if agent["capability"] == "read":
+        names = list(READ_TOOLS)
+    else:
+        names = list(TOOL_ORDER)
+    force = bool(agent.get("force_clones", True))
+    leaf_depth = 2 if force else 1
+    if agent["depth"] >= leaf_depth and "delegate" in names:
+        names.remove("delegate")
+    out = []
+    for name in names:
+        if name not in denied:
+            out.append(SCHEMAS[name])
+    return out
+
+def _outcome(text, is_error=False, error_code="", exit_code=None, job_id=""):
+    """Return a tool outcome dict."""
+    return {
+        "text": text,
+        "is_error": bool(is_error),
+        "error_code": error_code,
+        "exit_code": exit_code,
+        "job_id": job_id,
+    }
+
+def run_tool(ctx, name, args):
+    """Run one tool call and return its outcome dict (never raises).
+
+    Denied, unknown, and malformed calls come back as error outcomes the model
+    can read and correct.
+    """
+    allowed = []
+    for schema in tool_schemas(ctx["agent"], ctx.get("denied") or ()):
+        allowed.append(schema["function"]["name"])
+    if name not in allowed:
+        if name in TOOL_ORDER:
+            return _outcome("Tool %r is not available to you here." % name, True, "denied_by_mode")
+        return _outcome("Unknown tool %r. Available: %s." % (name, ", ".join(allowed)), True, "unknown_tool")
+    handler = _HANDLERS[name]
+    try:
+        outcome = handler(ctx, args or {})
+    except PolicyError as exc:
+        outcome = _outcome(str(exc), True, "path_denied")
+    except (TypeError, ValueError, KeyError) as exc:
+        outcome = _outcome("Bad arguments for %s: %s" % (name, exc), True, "bad_args")
+    except OSError as exc:
+        outcome = _outcome("%s failed: %s" % (name, exc), True, "os_error")
+    redact = ctx.get("redact")
+    if redact is not None:
+        outcome["text"] = redact(outcome["text"])
+    return outcome
+
+# ---------------------------------------------------------------------- read
+
+def _note_read(ctx, label):
+    """Record a file read in the calling agent's ledger (clone receipts list them)."""
+    files = ctx["agent"]["ledger"]["files_read"]
+    if label not in files:
+        files.append(label)
+
+def tool_read(ctx, args):
+    """Return numbered lines of a file, or a directory listing."""
+    full, label = resolve_path(ctx["policy"], ctx["cwd"], args.get("path"))
+    if os.path.isdir(full):
+        return _outcome(_list_dir(full, label))
+    if not os.path.isfile(full):
+        return _outcome("No such file: %s" % label, True, "not_found")
+    with open(full, "rb") as handle:
+        data = handle.read()
+    if b"\0" in data[:8192]:
+        return _outcome("%s is a binary file (%d bytes)." % (label, len(data)))
+    lines = data.decode("utf-8", "replace").splitlines()
+    start = max(1, int(args.get("start") or 1))
+    limit = max(1, int(args.get("limit") or READ_DEFAULT_LIMIT))
+    chunk = lines[start - 1:start - 1 + limit]
+    out = []
+    used = 0
+    shown_end = start - 1
+    for offset, line in enumerate(chunk):
+        if len(line) > LINE_MAX_CHARS:
+            line = line[:LINE_MAX_CHARS] + " [line truncated]"
+        rendered = "%6d\t%s" % (start + offset, line)
+        used += len(rendered) + 1
+        if used > READ_MAX_CHARS:
+            break
+        out.append(rendered)
+        shown_end = start + offset
+    _note_read(ctx, label)
+    if not lines:
+        return _outcome("%s is empty." % label)
+    if shown_end < len(lines) or start > 1:
+        out.append("[%s: lines %d-%d of %d; continue with start=%d]" % (label, start, shown_end, len(lines), shown_end + 1))
+    return _outcome("\n".join(out))
+
+def _list_dir(full, label):
+    """Return a directory listing with ``/`` on subdirectories."""
+    names = sorted(os.listdir(full))
+    rows = []
+    for name in names[:LISTING_MAX]:
+        if os.path.isdir(os.path.join(full, name)):
+            rows.append(name + "/")
+        else:
+            rows.append(name)
+    if len(names) > LISTING_MAX:
+        rows.append("[%d more entries]" % (len(names) - LISTING_MAX))
+    return "%s/ (%d entries)\n%s" % (label.rstrip("/"), len(names), "\n".join(rows))
+
+# ---------------------------------------------------------------------- search
+
+def tool_search(ctx, args):
+    """Search file contents with ripgrep, or a pure-Python walk when ripgrep is absent."""
+    pattern = str(args.get("pattern") or "")
+    if not pattern:
+        raise ValueError("pattern is required; use read to list a directory")
+    full, label = resolve_path(ctx["policy"], ctx["cwd"], args.get("path") or ".")
+    literal = not any(char in _REGEX_CHARS for char in pattern)
+    glob = str(args.get("glob") or "")
+    files_only = bool(args.get("files_only"))
+    hits = _rg_hits(full, pattern, literal, glob)
+    if hits is None:
+        hits = _walk_hits(full, pattern, literal, glob)
+    root = os.path.realpath(ctx["cwd"])
+    rows = []
+    for path, line_no, text in hits:
+        rows.append((_display(path, root), line_no, text))
+    if not rows:
+        where = "the workspace" if label == "." else label
+        return _outcome("No matches for %r in %s." % (pattern, where))
+    files = []
+    counts = {}
+    for path, _, _ in rows:
+        if path not in counts:
+            files.append(path)
+            counts[path] = 0
+        counts[path] += 1
+    if files_only:
+        return _outcome(_cap("\n".join(files), SEARCH_MAX_CHARS))
+    if len(rows) > SEARCH_DETAIL_HITS and (len(files) > SEARCH_DETAIL_FILES or len(rows) > SEARCH_MAX_LINES):
+        ranked = sorted(files, key=lambda p: (-counts[p], p))
+        lines = ["%d matches in %d files (narrow with path or glob to see lines):" % (len(rows), len(files))]
+        for path in ranked[:60]:
+            lines.append("%5d  %s" % (counts[path], path))
+        return _outcome("\n".join(lines))
+    lines = []
+    for path, line_no, text in rows:
+        lines.append("%s:%d: %s" % (path, line_no, text[:300]))
+    return _outcome(_cap("\n".join(lines), SEARCH_MAX_CHARS))
+
+def _display(path, root):
+    """Return ``path`` relative to the workspace when inside it."""
+    real = os.path.realpath(path)
+    if real == root:
+        return "."
+    if real.startswith(root + os.sep):
+        return os.path.relpath(real, root)
+    return real
+
+def _rg_hits(full, pattern, literal, glob):
+    """Return ``[(path, line, text)]`` from ripgrep, or ``None`` when ripgrep is unavailable."""
+    binary = shutil.which("rg")
+    if not binary:
+        return None
+    cmd = [binary, "--no-heading", "--line-number", "--color", "never", "--max-count", "500", "--max-columns", "400"]
+    if literal:
+        cmd.append("--fixed-strings")
+    if glob:
+        cmd.extend(["--glob", glob])
+    # ``**/*`` makes ripgrep walk ``.git``. Exclude SKIP_DIRS last so they win.
+    for skip in SKIP_DIRS:
+        cmd.extend(["--glob", "!%s" % skip, "--glob", "!%s/**" % skip, "--glob", "!**/%s/**" % skip])
+    cmd.extend(["--", pattern, full])
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode not in (0, 1):
+        raise ValueError(proc.stderr.decode("utf-8", "replace").strip()[:300] or "search failed")
+    hits = []
+    single_file = os.path.isfile(full)
+    for raw in proc.stdout.decode("utf-8", "replace").splitlines():
+        if single_file:
+            line_no, _, text = raw.partition(":")
+            path = full
+        else:
+            path, _, rest = raw.partition(":")
+            line_no, _, text = rest.partition(":")
+        if line_no.isdigit():
+            hits.append((path, int(line_no), text.strip()))
+    return hits
+
+def _walk_hits(full, pattern, literal, glob):
+    """Return ``[(path, line, text)]`` by walking files in Python (ripgrep fallback)."""
+    import fnmatch
+
+    if literal:
+        matcher = re.compile(re.escape(pattern))
+    else:
+        matcher = re.compile(pattern)
+    paths = []
+    if os.path.isfile(full):
+        paths.append(full)
+    else:
+        for root, dirs, names in os.walk(full):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+            for name in names:
+                if glob and not fnmatch.fnmatch(name, glob):
+                    continue
+                paths.append(os.path.join(root, name))
+    hits = []
+    for path in sorted(paths):
+        try:
+            if os.path.getsize(path) > 2 * 1024 * 1024:
+                continue
+            with open(path, "rb") as handle:
+                data = handle.read()
+        except OSError:
+            continue
+        if b"\0" in data[:8192]:
+            continue
+        for index, line in enumerate(data.decode("utf-8", "replace").splitlines()):
+            if matcher.search(line):
+                hits.append((path, index + 1, line.strip()))
+    return hits
+
+def _cap(text, limit):
+    """Return ``text`` cut to ``limit`` characters with a marker."""
+    if len(text) <= limit:
+        return text
+    return text[:limit] + "\n[output truncated at %d chars]" % limit
+
+# ---------------------------------------------------------------------- edit and write
+
+def _check_writable(ctx, label):
+    """Raise ``PolicyError`` when ``label`` is a protected baseline test."""
+    if label in (ctx.get("protected") or {}):
+        raise PolicyError("%s is a protected baseline test and cannot be changed. Fix the code under test instead." % label)
+
+def _note_change(ctx, label):
+    """Record a changed file for the turn and in the agent's ledger."""
+    ctx["changed"].add(label)
+    files = ctx["agent"]["ledger"]["files_changed"]
+    if label not in files:
+        files.append(label)
+
+def tool_edit(ctx, args):
+    """Replace exact text in a file; a miss returns the closest lines so the model can retry."""
+    full, label = resolve_path(ctx["policy"], ctx["cwd"], args.get("path"))
+    _check_writable(ctx, label)
+    old = str(args.get("old") or "")
+    new = str(args.get("new") if args.get("new") is not None else "")
+    expected = int(args.get("count") if args.get("count") is not None else 1)
+    if not old:
+        raise ValueError("old must not be empty (use write to create a file)")
+    if not os.path.isfile(full):
+        return _outcome("No such file: %s (use write to create it)." % label, True, "not_found")
+    with open(full, "r", encoding="utf-8", errors="replace", newline="") as handle:
+        text = handle.read()
+    found = text.count(old)
+    if found == 0:
+        return _outcome(_miss_hint(text, old, label), True, "no_match")
+    if expected and found != expected:
+        message = "%s: 'old' occurs %d times, expected %d. Add surrounding lines to make it unique, or set count=%d."
+        return _outcome(message % (label, found, expected, found), True, "ambiguous_match")
+    updated = text.replace(old, new)
+    with open(full, "w", encoding="utf-8", newline="") as handle:
+        handle.write(updated)
+    _note_change(ctx, label)
+    first_line = text[:text.index(old)].count("\n") + 1
+    snippet = updated.splitlines()[max(0, first_line - 3):first_line + new.count("\n") + 3]
+    rendered = []
+    for offset, line in enumerate(snippet):
+        rendered.append("%6d\t%s" % (max(1, first_line - 2) + offset, line[:LINE_MAX_CHARS]))
+    head = "Edited %s (%d replacement%s, first at line %d):" % (label, found, "" if found == 1 else "s", first_line)
+    return _outcome(head + "\n" + "\n".join(rendered))
+
+def _miss_hint(text, old, label):
+    """Return a no-match message with the file lines closest to the first line of ``old``."""
+    lines = text.splitlines()
+    probe = ""
+    for line in old.splitlines():
+        if line.strip():
+            probe = line.strip()
+            break
+    stripped = [line.strip() for line in lines]
+    close = difflib.get_close_matches(probe, stripped, n=3, cutoff=0.5)
+    out = ["%s: 'old' text not found." % label]
+    if close:
+        out.append("Closest lines in the file:")
+        for candidate in close:
+            index = stripped.index(candidate)
+            out.append("%6d\t%s" % (index + 1, lines[index]))
+        out.append("Read the surrounding lines and retry with the exact text.")
+    return "\n".join(out)
+
+def tool_write(ctx, args):
+    """Create or overwrite a whole file."""
+    full, label = resolve_path(ctx["policy"], ctx["cwd"], args.get("path"))
+    _check_writable(ctx, label)
+    content = args.get("content")
+    if content is None:
+        raise ValueError("content is required")
+    parent = os.path.dirname(full)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(full, "w", encoding="utf-8", newline="") as handle:
+        handle.write(str(content))
+    _note_change(ctx, label)
+    return _outcome("Wrote %s (%d lines)." % (label, str(content).count("\n") + 1))
+
+# ---------------------------------------------------------------------- shell and job
+
+def strip_leading_cd(command, cwd):
+    """Drop a leading ``cd <workspace> &&`` (commands already run in the workspace).
+
+    Example::
+
+        >>> strip_leading_cd("cd /w && pytest -q", "/w")
+        'pytest -q'
+        >>> strip_leading_cd("cd sub && make", "/w")
+        'cd sub && make'
+    """
+    match = _LEADING_CD.match(command)
+    if not match:
+        return command
+    target = match.group(1).strip("\"'")
+    target = os.path.expanduser(target)
+    if not os.path.isabs(target):
+        target = os.path.join(cwd, target)
+    if os.path.realpath(target) != os.path.realpath(cwd):
+        return command
+    return command[match.end():]
+
+def _eval_deletes_solution(command):
+    """Return True when an eval shell command would remove the artifact ``solution.py``.
+
+    ``test_solution.py`` is a different file and may be removed.
+    """
+    text = " ".join(str(command or "").split())
+    if not re.search(r"(^|[\s/'\"])solution\.py($|[\s'\"])", text):
+        return False
+    padded = " " + text + " "
+    return " rm " in padded or text.startswith("rm ") or " rm\t" in text
+
+def tool_shell(ctx, args):
+    """Run a command; return its result, or its job handle when it outlives the wait."""
+    command = str(args.get("command") or "").strip()
+    if not command:
+        raise ValueError("command is required")
+    command = strip_leading_cd(command, ctx["cwd"])
+    if ctx["policy"]["confine_to_workspace"]:
+        escaped = eval_shell_escape(command, ctx["cwd"])
+        if escaped:
+            return _outcome(
+                "Refused: %s is outside the workspace. Use a relative path." % escaped,
+                True,
+                "path_denied",
+            )
+    if ctx["policy"]["name"] == "eval" and _eval_deletes_solution(command):
+        return _outcome(
+            "Refused: this eval session may not delete solution.py. Edit or rewrite it instead.",
+            True,
+            "protected_artifact",
+        )
+    wait_s = args.get("wait_s")
+    if wait_s is None:
+        wait_s = SHELL_DEFAULT_WAIT_S
+    wait_s = min(WAIT_CAP_S, max(0, int(wait_s)))
+    owner = ctx["agent"]["id"]
+    ctx["agent"]["ledger"]["commands"].append(command)
+    job = ctx["jobs"].start_shell(owner, command, ctx["cwd"], ctx["env"])
+    job = ctx["jobs"].wait(job["job_id"], wait_s, ctx.get("cancel"))
+    if job["status"] == "running":
+        job["backgrounded"] = True
+        text = (
+            "Still running after %ds; it continues as job %s (latest output: %s). "
+            "You will get a notice when it finishes. Keep working, or call job(id=%r, wait_s=60)."
+        ) % (wait_s, job["job_id"], job["latest"] or "none yet", job["job_id"])
+        return _outcome(text, job_id=job["job_id"])
+    job["delivered"] = True
+    return _finished_shell_outcome(ctx, job)
+
+def _finished_shell_outcome(ctx, job):
+    """Return the outcome for a finished shell job: status line plus output."""
+    output = ctx["jobs"].output_text(job["job_id"])
+    status = "exit %s in %.1fs" % (job["exit_code"], job["elapsed_s"])
+    if job["status"] in ("killed", "stopped"):
+        status = "%s (%s) after %.1fs" % (job["status"], job["reason"], job["elapsed_s"])
+    text = "[%s] %s\n%s" % (job["job_id"], status, output.rstrip() or "(no output)")
+    failed = job["status"] != "done"
+    code = ""
+    if job["status"] == "failed":
+        code = "nonzero_exit"
+    elif failed:
+        code = job["status"]
+    return _outcome(text, failed, code, job["exit_code"], job["job_id"])
+
+def describe_job(job):
+    """Return one status line for a job (used by the job tool and the status render)."""
+    subject = str(job["subject"]).replace("\n", " ")
+    if len(subject) > 80:
+        subject = subject[:77] + "..."
+    line = "%-4s %-5s %-8s %6.1fs  %s" % (job["job_id"], job["kind"], job["status"], job["elapsed_s"], subject)
+    if job["latest"] and job["status"] == "running":
+        line += "  | " + job["latest"][:80]
+    return line
+
+def receipt_text(job):
+    """Return the model-facing text of a finished clone job's receipt."""
+    receipt = job.get("receipt") or {}
+    files = ", ".join(receipt.get("files_read") or []) or "none"
+    changed = ", ".join(receipt.get("files_changed") or []) or "none"
+    cost = receipt.get("cost") or {}
+    return "[clone %s %s, %.0fs, %d calls, $%.4f]\nGoal: %s\n%s\nFiles read: %s\nFiles changed: %s" % (
+        job["job_id"],
+        job["status"],
+        float(cost.get("seconds") or 0.0),
+        int(cost.get("calls") or 0),
+        float(cost.get("usd") or 0.0),
+        job["subject"],
+        str(receipt.get("outcome") or "").strip() or "(no outcome)",
+        files,
+        changed,
+    )
+
+def tool_job(ctx, args):
+    """List, wait on, or stop the caller's jobs."""
+    jobs = ctx["jobs"]
+    owner = ctx["agent"]["id"]
+    job_id = str(args.get("id") or "").strip()
+    # Models sometimes pass the JSON null through as the string "None".
+    if job_id.lower() in ("none", "null"):
+        job_id = ""
+    if not job_id:
+        mine = jobs.list(owner=owner)
+        if not mine:
+            return _outcome("You have no jobs.")
+        return _outcome("\n".join(describe_job(job) for job in mine))
+    job = jobs.get(job_id)
+    if job is None or job["owner"] != owner:
+        return _outcome("No job %r of yours." % job_id, True, "not_found")
+    if args.get("stop"):
+        job = jobs.stop(job_id)
+    else:
+        wait_s = min(WAIT_CAP_S, max(0, int(args.get("wait_s") or 0)))
+        job = jobs.wait(job_id, wait_s, ctx.get("cancel"))
+    if job["status"] == "running":
+        return _outcome(describe_job(job), job_id=job_id)
+    job["delivered"] = True
+    if job["kind"] == "agent":
+        record = ctx.get("record_clone_receipt")
+        if record is not None:
+            record(job)
+        return _outcome(receipt_text(job), job_id=job_id)
+    return _finished_shell_outcome(ctx, job)
+
+def tool_delegate(ctx, args):
+    """Hand the brief to the session's delegation gate."""
+    gate = ctx.get("delegate")
+    if gate is None:
+        return _outcome("Delegation is not available here.", True, "denied_by_mode")
+    return gate(args)
+
+_HANDLERS = {
+    "read": tool_read,
+    "search": tool_search,
+    "edit": tool_edit,
+    "write": tool_write,
+    "shell": tool_shell,
+    "job": tool_job,
+    "delegate": tool_delegate,
+}

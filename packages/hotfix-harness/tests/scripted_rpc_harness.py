@@ -2,8 +2,8 @@
 
 This is a test fixture for clients (the Harness IDE's JsonlDriver in particular). It
 behaves exactly like ``bin/hotfix --mode rpc`` except that the model is
-``ScriptedConversationLLM`` playing the V4b suite's ``CONVERSATION_SCRIPT`` followed by
-its ``PLAN_SCRIPT`` (plan mode: propose, then "Build it"), so a client can run the whole
+``ScriptedConversationLLM`` playing ``conversation_fixtures.CONVERSATION_SCRIPT`` followed by
+``PLAN_SCRIPT`` (plan mode: propose, then "Build it"), so a client can run the whole
 scripted conversation offline and for free.
 
 Usage (from this project root, with the project venv):
@@ -24,7 +24,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from tests.test_v4b_conversation import CONVERSATION_SCRIPT, PLAN_SCRIPT, ScriptedConversationLLM, _make_session  # noqa: E402
+from tests.conversation_fixtures import CONVERSATION_SCRIPT, PLAN_SCRIPT, ScriptedConversationLLM, _make_session  # noqa: E402
 from hotfix_harness.rpc.rpc_server import StudioRPCServer  # noqa: E402
 
 

@@ -1,0 +1,33 @@
+{
+  "default": "hfx-v7a",
+  "generations": [
+    {
+      "id": "hfx-v7a",
+      "label": "HFX-V7A",
+      "status": "default",
+      "branch": "develop",
+      "summary": "Certified on SAGE-50-V1. The harness every install runs unless you pick another."
+    },
+    {
+      "id": "hfx-v7b",
+      "label": "HFX-V7B",
+      "status": "experimental",
+      "branch": "v7b",
+      "summary": "V7A with a larger completion critic, failing probes routed to repair, 32768-token builder and debugger output, and shell-guard path masking. Not certified."
+    },
+    {
+      "id": "hfx-v7c",
+      "label": "HFX-V7C",
+      "status": "experimental",
+      "branch": "v7c",
+      "summary": "V7B plus scope before search: survey, prune, target, the acceleration check, and parallel waves. Not certified."
+    },
+    {
+      "id": "hfx-v8a",
+      "label": "HFX-V8A",
+      "status": "experimental",
+      "branch": "v8a",
+      "summary": "V7C with a warm Lane A close, an advisory Lane B lease with a call-site sweep into the critic, path-seeded Scout, artifact floors, and platform guard repairs. Not certified."
+    }
+  ]
+}

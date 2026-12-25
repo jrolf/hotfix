@@ -25,4 +25,4 @@ hotfix-harness -p "summarize AGENTS.md" --profile eval
 hotfix-harness --mode rpc
 ```
 
-See the monorepo [README](../../README.md) and [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md).
+See the monorepo [README](../../README.md) and [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md). Unit tests live in [`tests/`](tests/README.md) and follow [`docs/TESTING.md`](../../docs/TESTING.md).

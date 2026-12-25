@@ -9,7 +9,7 @@ import tempfile
 import uuid
 
 from hotfix_harness.config import project_hotfix_dir
-from hotfix_harness.graph.undo import git_root, snapshot_tree
+from hotfix_harness.graph.undo import git_root, capture_tree
 
 
 def paths_are_strictly_disjoint(path_lists):
@@ -171,7 +171,7 @@ class WorktreeManager:
                     fut.result()
 
             # Merge each worktree's disjoint mutated files back into main checkout via git diff/apply + untracked copy.
-            pre_merge_tree = snapshot_tree(root)
+            pre_merge_tree = capture_tree(root)
             merged_mutated = []
             for idx, res in enumerate(results):
                 if not res or not res.get("ok", True) and res.get("run_id") == "rejected":
@@ -218,7 +218,7 @@ class WorktreeManager:
                     if mp not in merged_mutated:
                         merged_mutated.append(mp)
 
-            post_merge_tree = snapshot_tree(root)
+            post_merge_tree = capture_tree(root)
             if gateway.work_graph is not None:
                 for res in results:
                     if res and res.get("run_id") != "rejected":

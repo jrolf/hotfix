@@ -4,5 +4,5 @@ This package wraps `thoughtflow.CHRON` for unattended recurring coding tasks and
 
 ## Modules
 
-- [`inbox.py`](inbox.py): `InboxStore` persisting suspended `MEMORY` JSON snapshots and closing inbox items (`status = "resolved"`) **strictly after** durable post-resume session persistence succeeds.
+- [`inbox.py`](inbox.py): `InboxStore` persisting suspended `MEMORY` JSON records and closing inbox items (`status = "resolved"`) **strictly after** durable post-resume session persistence succeeds.
 - [`chron_runner.py`](chron_runner.py): `ChronService` loading global (`<HOTFIX_HOME>/chron.json`) and trusted workspace (`.tfc/chron.json`) job definitions into `thoughtflow.CHRON`, executing due jobs via `StrategistSession`, and routing suspended runs into `InboxStore`.

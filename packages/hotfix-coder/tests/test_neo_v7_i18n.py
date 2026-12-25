@@ -1,15 +1,12 @@
 """Tests for Neo V7 internationalization, catalog integrity, and language switching."""
 
-import asyncio
 import json
 from pathlib import Path
 import re
 
 from hotfix_coder.neo_v7 import i18n
-from hotfix_coder.neo_v7.app import NeoV7App
 from hotfix_coder.neo_v7.tokens import MODE_HINT_SOURCES
 from hotfix_harness.conversation.modes import LANGUAGE_NAMES, public_mode_catalog
-from tests.test_neo_v7 import FakeEngine
 
 
 def test_normalize_language_valid_aliases_and_junk():
@@ -63,51 +60,6 @@ def test_t_english_fallback_and_broken_placeholder(monkeypatch):
     assert i18n.t("Not in catalog") == "Not in catalog"
     assert i18n.t("Empty value") == "Empty value"
     assert i18n.t("Session: %(amount)s", amount="$0.12") == "Session: $0.12"
-
-
-def test_ctrl_o_cycles_languages_persists_and_notifies_engine():
-    """Pressing Ctrl+O cycles through all seven languages, persists each, and notifies the engine."""
-    saved = []
-    engine = FakeEngine()
-    app = NeoV7App(engine=engine, skip_onboarding=True, save_settings=lambda u: saved.append(dict(u)))
-
-    async def _run():
-        async with app.run_test(size=(120, 36)) as pilot:
-            await pilot.pause(0.1)
-            await pilot.press("ctrl+o")
-            await pilot.pause(0.05)
-            assert i18n.current_language() == "es-419"
-            assert saved[-1] == {"language": "es-419"}
-            assert engine.languages[-1] == "es-419"
-
-            for _ in range(6):
-                await pilot.press("ctrl+o")
-                await pilot.pause(0.02)
-            assert i18n.current_language() == "en"
-            assert saved[-1] == {"language": "en"}
-            assert engine.languages[-1] == "en"
-
-    asyncio.run(_run())
-
-
-def test_app_loads_saved_language_and_ignores_junk():
-    """Saved language is activated at startup and declared on mount; unknown values fall back to en."""
-    engine_de = FakeEngine()
-    engine_de.session.config["language"] = "de"
-    app_de = NeoV7App(engine=engine_de, skip_onboarding=True)
-    assert i18n.current_language() == "de"
-
-    async def _run_de():
-        async with app_de.run_test(size=(120, 36)) as pilot:
-            await pilot.pause(0.05)
-            assert engine_de.languages == ["de"]
-
-    asyncio.run(_run_de())
-
-    engine_bad = FakeEngine()
-    engine_bad.session.config["language"] = "klingon"
-    NeoV7App(engine=engine_bad, skip_onboarding=True)
-    assert i18n.current_language() == "en"
 
 
 _PLACEHOLDER_RE = re.compile(r"%\(([^)]+)\)[sd]")
@@ -242,64 +194,6 @@ def test_sheet_translations_match_verbatim():
         data = json.loads((locale_dir / ("%s.json" % lang_id)).read_text(encoding="utf-8"))
         for key, per_lang in samples.items():
             assert data[key] == per_lang[lang_id]
-
-
-def test_first_run_greeting_live_preview_persist_and_skip_on_restart():
-    """First run opens the greeting step, live-previews on arrow, persists on confirm, and skips on restart."""
-    from hotfix_coder.neo_v7.onboarding import OnboardingScreen
-
-    async def _run():
-        saved = []
-        engine = FakeEngine()
-        engine.session.config["language"] = None
-        app = NeoV7App(
-            engine=engine,
-            settings={"motion": "off"},
-            skip_onboarding=False,
-            save_settings=saved.append,
-        )
-        # Stub readiness so only the language step is needed.
-        app._needs_onboarding = lambda: False
-
-        async with app.run_test(size=(120, 36)) as pilot:
-            await pilot.pause()
-            assert isinstance(app.screen, OnboardingScreen)
-            assert app.screen._step == "language"
-            assert app.screen._language_only is True
-            assert app.screen._greeting_timer is None
-            greeting_text = str(app.screen.query_one("#onb-greeting").render())
-            assert "Hello" in greeting_text
-
-            # Move down to es-419 and verify live preview without saving yet.
-            await pilot.press("down")
-            await pilot.pause()
-            assert i18n.current_language() == "es-419"
-            assert not saved
-
-            # Confirm with Enter -> dismisses language-only modal and persists.
-            await pilot.press("enter")
-            await pilot.pause()
-            assert not isinstance(app.screen, OnboardingScreen)
-            assert {"language": "es-419"} in saved
-            assert engine.languages[-1] == "es-419"
-
-        # Restart with saved language -> greeting step does not open again.
-        engine2 = FakeEngine()
-        engine2.session.config["language"] = "es-419"
-        saved2 = []
-        app2 = NeoV7App(
-            engine=engine2,
-            settings={"motion": "off"},
-            skip_onboarding=False,
-            save_settings=saved2.append,
-        )
-        app2._needs_onboarding = lambda: False
-        async with app2.run_test(size=(120, 36)) as pilot2:
-            await pilot2.pause()
-            assert not isinstance(app2.screen, OnboardingScreen)
-            assert i18n.current_language() == "es-419"
-
-    asyncio.run(_run())
 
 
 

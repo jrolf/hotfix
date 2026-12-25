@@ -31,7 +31,7 @@ from hotfix_coder.interface import (
     UserMessage,
 )
 from hotfix_coder.playtest.policies import take_persona_traces
-from hotfix_coder.playtest.world import PlaytestError, changed_paths, snapshot_tree
+from hotfix_coder.playtest.world import PlaytestError, changed_paths, capture_tree
 
 
 SIZE = (130, 46)
@@ -43,7 +43,7 @@ PASTE_AT = 80
 def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None):
     """Run the session and return the record dict (without probes filled in).
 
-    ``workspace`` and ``home`` are the closed world. The driver snapshots the
+    ``workspace`` and ``home`` are the closed world. The driver records the
     workspace around each action so the fact sheet can say when the first
     file change showed up, and it scans the home secrets file so a leaked
     value becomes a fact without the value being copied into the debrief.
@@ -56,7 +56,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
     record = _empty_record(scenario)
     timeout = float((scenario.get("world") or {}).get("turn_timeout_s") or scenario.get("turn_timeout_s") or 120)
     profile = str((scenario.get("person") or {}).get("observe") or "user")
-    opening = snapshot_tree(workspace) if workspace else {}
+    opening = capture_tree(workspace) if workspace else {}
 
     async def main():
         """Open the app, walk the person's actions, and fill ``record``."""
@@ -167,10 +167,10 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
 
 
 def _note_file_change(record, before, workspace, started):
-    """Record paths that differ from the opening snapshot, and the first time."""
+    """Record paths that differ from the opening record, and the first time."""
     if not workspace:
         return
-    changed = changed_paths(before, snapshot_tree(workspace))
+    changed = changed_paths(before, capture_tree(workspace))
     record["changed_files"] = changed
     if changed and record.get("first_file_change_s") is None:
         record["first_file_change_s"] = round(time.monotonic() - started, 3)
