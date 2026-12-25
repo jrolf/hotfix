@@ -100,6 +100,7 @@ def _probes():
         {"id": "stop", "sizes": ("default",), "scenario": _stop(), "check": _check_stop},
         {"id": "rename", "sizes": ("default",), "scenario": _rename(), "check": _check_rename},
         {"id": "first-run-splash", "sizes": SIZES, "scenario": _first_run(), "check": _check_first_run},
+        {"id": "rail-beside-chat", "sizes": SIZES, "scenario": _rail_beside_chat(), "check": _check_rail_beside_chat},
     ]
 
 
@@ -272,6 +273,16 @@ def _first_run():
         [{"action": "stop", "reason": "goal_met"}],
         world={"first_run": True, "no_key": True},
     )
+
+
+def _rail_beside_chat():
+    """Open the side panel, then send one message."""
+    return _script([
+        {"action": "press", "key": "ctrl+b"},
+        {"action": "say", "text": "hello"},
+        {"action": "scroll", "direction": "up"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
 
 
 def _screen(record_dir):
@@ -492,3 +503,32 @@ def _check_first_run(record_dir, size):
     if "Get Started" not in opening:
         return False, "A fresh home did not open on Get Started."
     return True, "A fresh home opened on Get Started."
+
+
+def _check_rail_beside_chat(record_dir, size):
+    """The open panel should sit beside the chat, and Ctrl+B should change the screen."""
+    del size
+    text = _screen(record_dir)
+    has_model = False
+    you_column = -1
+    for line in text.splitlines():
+        if "MODEL" in line:
+            has_model = True
+        if "YOU" in line and you_column < 0:
+            you_column = line.find("YOU")
+    if you_column < 0:
+        for row in _actions(record_dir):
+            for line in str(row.get("viewport") or "").splitlines():
+                if "YOU" in line:
+                    you_column = line.find("YOU")
+                    break
+            if you_column >= 0:
+                break
+    if not has_model:
+        return False, "The open panel did not show the MODEL heading."
+    if you_column < 26:
+        return False, "YOU started at column %s, so the panel was not beside the chat." % you_column
+    presses = [row for row in _actions(record_dir) if row.get("key") == "ctrl+b"]
+    if not presses or presses[0].get("dead_end"):
+        return False, "Ctrl+B did not change the screen."
+    return True, "The panel sat beside the chat and Ctrl+B opened it."

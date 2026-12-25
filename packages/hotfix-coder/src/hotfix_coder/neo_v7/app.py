@@ -1443,13 +1443,16 @@ class NeoV7App(App):
             )
 
     def _sync_responsive(self):
-        """Auto-hide the left rail below 120 columns."""
+        """Mark the screen narrow below 120 columns so the panel can shrink.
+
+        The panel stays in the layout at every width. Below 120 columns it
+        narrows from 32 cells to 26. Open or closed is ``self._settings["rail"]``.
+        """
         width = int(self.size.width or 120)
         if width < 120:
             self.screen.add_class("narrow")
         else:
             self.screen.remove_class("narrow")
-            self.screen.remove_class("rail-slideover")
 
     def on_resize(self):
         """Update responsive rail and measured credit layout when terminal width changes."""
@@ -4919,13 +4922,10 @@ class NeoV7App(App):
             self._log("settings", "Could not save sidebar: %s" % exc)
 
     def action_toggle_rail(self):
-        """Toggle the left control rail (or slide-over when narrow)."""
-        if self.screen.has_class("narrow"):
-            self.screen.toggle_class("rail-slideover")
-        else:
-            self._settings["rail"] = "hidden" if self._settings["rail"] == "left" else "left"
-            self._persist_rail()
-            self._apply_settings()
+        """Show or hide the left control rail and remember the choice."""
+        self._settings["rail"] = "hidden" if self._settings["rail"] == "left" else "left"
+        self._persist_rail()
+        self._apply_settings()
 
     def action_quit_app(self):
         """Abort any active run and exit."""
