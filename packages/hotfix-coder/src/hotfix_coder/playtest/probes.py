@@ -104,6 +104,7 @@ def _probes():
         {"id": "setup-cards-fit", "sizes": SIZES, "scenario": _setup_cards_fit(), "check": _check_setup_cards_fit},
         {"id": "skip-setup", "sizes": ("default",), "scenario": _skip_setup(), "check": _check_skip_setup},
         {"id": "rail-beside-chat", "sizes": SIZES, "scenario": _rail_beside_chat(), "check": _check_rail_beside_chat},
+        {"id": "rail-resume", "sizes": ("default",), "scenario": _rail_resume(), "check": _check_rail_resume},
     ]
 
 
@@ -625,9 +626,31 @@ def _check_rail_beside_chat(record_dir, size):
                 break
     if not has_model:
         return False, "The open panel did not show the MODEL heading."
+    if "Resume a session" not in text:
+        return False, "The open panel did not show Resume a session."
     if you_column < 26:
         return False, "YOU started at column %s, so the panel was not beside the chat." % you_column
     presses = [row for row in _actions(record_dir) if row.get("key") == "ctrl+b"]
     if not presses or presses[0].get("dead_end"):
         return False, "Ctrl+B did not change the screen."
     return True, "The panel sat beside the chat and Ctrl+B opened it."
+
+
+def _rail_resume():
+    """Open the side panel and click Resume a session."""
+    return _script([
+        {"action": "press", "key": "ctrl+b"},
+        {"action": "click", "match": "Resume a session"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _check_rail_resume(record_dir, size):
+    """Clicking Resume a session should open the resume dialog."""
+    del size
+    clicks = [row for row in _actions(record_dir) if row.get("action") == "click"]
+    if not clicks:
+        return False, "Resume a session was not on screen to click."
+    if clicks[0].get("settle") != "modal":
+        return False, "Clicking Resume a session did not open a dialog."
+    return True, "Clicking Resume a session opened the resume dialog."
