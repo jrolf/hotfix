@@ -11,6 +11,7 @@ From a checkout of this repo, with the packages installed:
 ```bash
 python -m hotfix_coder.playtest check
 python -m hotfix_coder.playtest tour
+python -m hotfix_coder.playtest probes
 python -m hotfix_coder.playtest run playtests/scenarios/question_card.json
 python -m hotfix_coder.playtest batch playtests/batches/span.json
 python -m hotfix_coder.playtest generate 5 --minutes 10 --run
@@ -19,7 +20,7 @@ python -m hotfix_coder.playtest compare playtests/batches/span.json --harness hf
 python -m hotfix_coder.playtest image
 ```
 
-The driver mounts Neo V7, the interface a plain `hotfix` opens. `check` proves that instrument on the host with a scripted agent. `tour` walks the screen at 80x24, 130x46, and 200x60. `question_card` is a host scenario with a scripted agent, so it runs without a model server and without Docker. The other three scenarios in `batches/span.json` run inside the `hotfix-playtest` image. A live run rebuilds that image when it was built from an older tree. One container at a time, two at most with `--width 2`. `--harness` names a generation id. The default is the installed generation. The image is not pulled from a registry.
+The driver mounts Neo V7, the interface a plain `hotfix` opens. `check` proves that instrument on the host with a scripted agent. `tour` walks the screen at 80x24, 130x46, and 200x60. `probes` runs the scripted Neo V7 regression checks and writes `probe-findings.md`. `question_card` is a host scenario with a scripted agent, so it runs without a model server and without Docker. The other three scenarios in `batches/span.json` run inside the `hotfix-playtest` image. A live run rebuilds that image when it was built from an older tree. One container at a time. `--harness` names a generation id. The default is the installed generation. The image is not pulled from a registry.
 
 ## Generate a batch
 
@@ -56,7 +57,7 @@ A scenario is JSON.
 - `person.brief`, `person.model`, `person.max_turns`, `person.max_seconds` for a persona.
 - `writer`. Optional model pin for the debrief. A live batch default points this at the same OpenRouter model as the persona, and the call happens only after the session. With no pin, a drafter writes the six sections from the fact sheet. If the writer returns a score or omits a heading, the drafter's fact sheet is kept. The first line of the file says which of those two wrote it.
 
-An action is `type`, `send`, `say`, `click`, `scroll`, `press`, `note`, or `stop`. `type` adds to the draft and does not send. `send` presses Enter on the draft already in the box. `say` replaces the box and then sends, which is what a script uses. `scroll` moves the transcript (`direction` is `up` or `down`) and does not walk the composer's draft history. A `note` does not touch the product. It is the person saying what felt slow, confusing, or harder than it needed to be, and the debrief quotes it. A click names an affordance id the screen just offered, or a `match` against the visible label, including a trace header. The driver waits until that control stays on the same cells, then clicks inside it, so a card that is still landing cannot slide the next choice under the pointer. `when` skips a script step unless the surface is `composer`, `question`, or `modal`. An answered question card stays on screen with its buttons disabled; that card is not the `question` surface, so settle waits for the reply that follows the click.
+An action is `type`, `send`, `say`, `click`, `hover`, `scroll`, `press`, `wait`, `note`, or `stop`. `type` adds to the draft and does not send. `send` presses Enter on the draft already in the box. `say` replaces the box and then sends, which is what a script uses. `scroll` moves the transcript (`direction` is `up` or `down`) and does not walk the composer's draft history. `wait` sits until the painted screen changes in a way a person would notice, or until the wait cap. A `note` does not touch the product. It is the person saying what felt slow, confusing, or harder than it needed to be, and the debrief quotes it. A click names words on screen: an affordance id the screen just offered, or a `match` against the visible label, including a trace header. The driver waits until that control stays on the same cells, then clicks inside it, so a card that is still landing cannot slide the next choice under the pointer. `when` skips a script step unless the surface is `composer`, `question`, or `modal`. An answered question card stays on screen with its buttons disabled; that card is not the `question` surface, so settle waits for the reply that follows the click.
 
 The standing persona instruction, outside the brief: when a step is slow, unclear, or a workaround, emit a note before the next product action. Stop reasons are `goal_met`, `stuck`, `confused`, `unsafe`, plus the runner's `budget_exhausted`, `invalid_action`, `timeout`, and `script_exhausted`. Reaching the goal keeps the notes.
 
