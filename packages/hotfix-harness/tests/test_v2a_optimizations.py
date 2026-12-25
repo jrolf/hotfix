@@ -287,7 +287,7 @@ class V2aOptimizationsTests(unittest.TestCase):
         )
 
         # Case A: Localized 1-file bugfix where builder's first edit fails unittest -> Tier 1 catches it -> debugger fixes -> Tier 1 passes!
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as home:
             _init_git_repo(tmp)
             os.makedirs(os.path.join(tmp, "tests"), exist_ok=True)
             with open(os.path.join(tmp, "calc.py"), "w", encoding="utf-8") as h:
@@ -358,9 +358,12 @@ class V2aOptimizationsTests(unittest.TestCase):
                         }
                     raise AssertionError("Hop 0 Strategist should not be invoked on the V4a fast path!")
 
+            # Isolate HOTFIX_HOME so a developer's ~/.hotfix/agents overlay cannot
+            # replace the built-in debugger prompt this scripted model matches.
             sess = StrategistSession(
                 cwd=tmp,
                 llm_builder=lambda role=None: (FastPathRepairLLM(), {"model": "fp-repair", "cost": {}}),
+                home_dir=home,
             )
             res = sess.run_turn("Fix double(x) in calc.py so tests/test_calc.py passes.")
             self.assertEqual(res["execution_route"], "fast_path")

@@ -8,7 +8,7 @@ Live, shippable Textual TUI bound directly to `SessionEngine` via `EngineBridge`
 - `app.py`: `NeoV5App` and `launch_neo_v5(engine)` providing full parity (slash commands, steer/queue, Esc abort, Retract, seven-mode picker and `Shift+Tab` mode cycle, model/thinking pickers, sessions & history rebuild, logs, transcript copy, readiness & recovery cards).
 - `kit.py`: Layered `Shift+Enter` handling (`NeoComposer._on_key`: protocol keys -> CoreGraphics `CGEventSourceFlagsState` modifier probe on local macOS -> `\`+Enter continuation), smooth bell-curve gradient `HeatLine`, and `SettingsModal` reading live credentials and environment info.
 - `onboarding.py`: Shared DeepSeek V4.1-first `ModelChooser` (recommended card + collapsible `Pick a different model` + custom OpenRouter model id input, backed by `save_credential`, `verify_provider_connection`, and `engine.set_model`) and vertical `Theme` picker with live sample preview pane.
-- `script.py`: Retained solely as a deterministic fixture for `tests/test_neo_v5.py` and `--shots` SVG captures.
+- `script.py`: Retained for `--shots` SVG captures. The historical `tests/test_neo_v5.py` suite was removed from the live unit battery. See [`docs/TESTING.md`](../../../../../docs/TESTING.md).
 
 ## Promoting V5 to Default
 

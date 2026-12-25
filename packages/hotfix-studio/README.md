@@ -20,7 +20,7 @@ hotfix studio --workspace .
 
 - [`src/hotfix_studio/`](src/hotfix_studio/README.md): Python daemon (REST + SSE), workspace jail, arena scratch copies, session hub, loopback LLM gateway, control room probes.
 - [`src/hotfix_studio/web/`](src/hotfix_studio/web/README.md): Static ES-module frontend (no npm build step).
-- [`tests/`](tests/README.md): Offline `unittest` suite.
+- [`tests/`](tests/README.md): Offline `unittest` suite. Governing rule: [`docs/TESTING.md`](../../docs/TESTING.md).
 - [`docs/`](docs/README.md): Product vision and strategy notes.
 
 ## Security defaults

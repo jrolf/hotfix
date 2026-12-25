@@ -61,4 +61,4 @@ Both renderers return `(listener, view)`. The engine calls `listener(event)`; th
 
 ## Persistence switch
 
-`SessionEngine(session, sessions_dir=None)` keeps everything in memory, which is what library callers and unit tests want. The CLI, TUI, and RPC entry points pass `store.default_sessions_dir()`.
+`SessionEngine(session, sessions_dir=None)` keeps everything in memory, which is what library callers and unit tests want. The CLI, TUI, and RPC entry points pass `store.default_sessions_dir()`. Unit tests that exercise this engine follow [`docs/TESTING.md`](../../../../../docs/TESTING.md): in-process fakes, no painted screen, no multi-turn RPC conversation in the default battery.

@@ -1,0 +1,20 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-01c",
+  "id": "neo-01c",
+  "label": "NEO-01C",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-01C forceful writable warm-spine clones; same clone doctrine as NEO-01B plus parent-context fork.",
+    "ref": ""
+  },
+  "source_hash": "3b8f976a7625c3e167c600279f76278321e582f281f83b4edd0645440f200006",
+  "version": "0.1.0"
+}

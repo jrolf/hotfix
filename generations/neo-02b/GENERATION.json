@@ -1,0 +1,20 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-02b",
+  "id": "neo-02b",
+  "label": "NEO-02B",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-02B named file-set close on the neo-02 base.",
+    "ref": ""
+  },
+  "source_hash": "9ffa6f3f7870a802dc4f0265e21252b024d69c9615dfa177507214e2b3f9ae20",
+  "version": "0.1.0"
+}

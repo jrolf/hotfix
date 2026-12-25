@@ -18,7 +18,7 @@ Neo V6 builds on the live, engine-bound `neo_v5` interface with a sharper visual
 
 ### Pipes (`PipeFrame` in `transcript.py`)
 
-`TurnPipe`, `LaneCard`, and the parallel group no longer use CSS borders. Each is a `PipeFrame` that draws its own gutter in `render_line`: a rounded top elbow on the header row, a vertical rail down the body, and a rounded bottom elbow on the footer row. Children always start exactly three columns to the right of their parent's rail, so curves line up by construction at any nesting depth and any width. `test_pipe_geometry_is_unbroken_at_every_width_and_density` checks this on the composited screen at three widths. `ThoughtBlock` timers stop when the block closes.
+`TurnPipe`, `LaneCard`, and the parallel group no longer use CSS borders. Each is a `PipeFrame` that draws its own gutter in `render_line`: a rounded top elbow on the header row, a vertical rail down the body, and a rounded bottom elbow on the footer row. Children always start exactly three columns to the right of their parent's rail, so curves line up by construction at any nesting depth and any width. The painted-screen check that once measured pipe geometry at three widths lived in the deleted Neo V6 Textual suite and is not in the default unit battery. See [`docs/TESTING.md`](../../../../../docs/TESTING.md). `ThoughtBlock` timers stop when the block closes.
 
 ### Scroll follow (`TranscriptScroll` in `kit.py`)
 

@@ -1,0 +1,20 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-02c",
+  "id": "neo-02c",
+  "label": "NEO-02C",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-02C clone receipt merge on the neo-02 base.",
+    "ref": ""
+  },
+  "source_hash": "52a2f00e9578ee9b6237e4eeaa1e8f7b6132da0ec6afbd2d4d195fbd53805e42",
+  "version": "0.1.0"
+}

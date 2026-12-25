@@ -1,0 +1,20 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-01e",
+  "id": "neo-01e",
+  "label": "NEO-01E",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-01E contract restatement; keys/values only when TASK.md talks about keys; third refused write is allowed if the model never restates.",
+    "ref": ""
+  },
+  "source_hash": "e0cde71320d9f7605bd084fb2d65a6cc8b770026307154ecdacb6da8a195b9fa",
+  "version": "0.1.0"
+}
