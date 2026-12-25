@@ -1,0 +1,21 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-03c",
+  "id": "neo-03c",
+  "label": "NEO-03C",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close",
+    "hotfix_neo_reader"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-03 plus a cold reader that reviews the task and diff at the first finish and reopens once.",
+    "ref": ""
+  },
+  "source_hash": "6aa52f2071b33391ee04a1750e7f90a703d259cce980ff9b10f22a8405ccdf74",
+  "version": "0.1.0"
+}
