@@ -13,7 +13,7 @@ A generation is a complete Hotfix harness. `develop` is the development line. Sh
 - `hfx-v7c` - **V7C**, the installed harness on `develop`. A plain launch runs this tree and reports `HFX-V7C`.
 - `hfx-v7a` through `hfx-v7h`, and `hfx-v8a` through `hfx-v8f` - pinnable frozen folders. The registry lists each one. Pinning any id other than `hfx-v7c` runs that folder.
 - `neo-01a` - **NEO-01A**, the first NEO family member. Certified on `SAGE-50-V1` Qwen 4 at hash `23910959`. Frozen folder `generations/neo-01a`. Family: [`NEO_FAMILY.md`](NEO_FAMILY.md). It pins and switches like any other registered generation.
-- `neo-01b` through `neo-01f`, `neo-02` through `neo-02d`, and `neo-03`, `neo-03a`, `neo-03b`, `neo-03d` - later NEO members, each a frozen folder registered as experimental. They pin and switch like any other registered generation.
+- `neo-01b` through `neo-01f`, `neo-02` through `neo-02d`, and `neo-03`, `neo-03a`, `neo-03b`, `neo-03c`, `neo-03d` - later NEO members, each a frozen folder registered as experimental. They pin and switch like any other registered generation.
 
 Later generations never land on `develop` as edits to the shared harness. They ship beside the installed tree so they can be evaluated against it on equal terms. The next promotion is two edits: set `HARNESS_ID` to the new id, and move `default` in `generations.json`. The previous id stays in the registry and launches from its frozen folder.
 
