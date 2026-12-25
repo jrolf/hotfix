@@ -101,6 +101,7 @@ def _probes():
         {"id": "stop", "sizes": ("default",), "scenario": _stop(), "check": _check_stop},
         {"id": "rename", "sizes": ("default",), "scenario": _rename(), "check": _check_rename},
         {"id": "first-run-splash", "sizes": SIZES, "scenario": _first_run(), "check": _check_first_run},
+        {"id": "setup-cards-fit", "sizes": SIZES, "scenario": _setup_cards_fit(), "check": _check_setup_cards_fit},
         {"id": "rail-beside-chat", "sizes": SIZES, "scenario": _rail_beside_chat(), "check": _check_rail_beside_chat},
     ]
 
@@ -277,10 +278,33 @@ def _rename():
     ])
 
 
+def _live_setup_agent():
+    """A live-style pin so first-run setup asks for a model. The person is a script."""
+    return {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "base_url": "https://openrouter.ai/api/v1",
+    }
+
+
 def _first_run():
     """A fresh home should open on Get Started."""
     return _script(
         [{"action": "stop", "reason": "goal_met"}],
+        agent=_live_setup_agent(),
+        world={"first_run": True, "no_key": True},
+    )
+
+
+def _setup_cards_fit():
+    """Walk first-run as far as the two setup choices."""
+    return _script(
+        [
+            {"action": "click", "match": "Get Started"},
+            {"action": "click", "match": "Continue"},
+            {"action": "stop", "reason": "goal_met"},
+        ],
+        agent=_live_setup_agent(),
         world={"first_run": True, "no_key": True},
     )
 
@@ -538,6 +562,17 @@ def _check_first_run(record_dir, size):
     if "Get Started" not in opening:
         return False, "A fresh home did not open on Get Started."
     return True, "A fresh home opened on Get Started."
+
+
+def _check_setup_cards_fit(record_dir, size):
+    """Both setup choices should be fully named on the route step."""
+    del size
+    text = _screen(record_dir)
+    if "Connect Cloud API" not in text:
+        return False, "The route step did not show Connect Cloud API."
+    if "Connect Local Server" not in text:
+        return False, "The route step did not show Connect Local Server."
+    return True, "Both setup choices were on screen."
 
 
 def _check_rail_beside_chat(record_dir, size):

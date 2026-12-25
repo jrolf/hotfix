@@ -1402,6 +1402,31 @@ OnboardingScreen.-splash {
     margin: 1 0;
 }
 
+#onb-cards.-stacked {
+    layout: vertical;
+    margin: 0;
+}
+
+#onb-cards.-stacked .onb-card {
+    width: 100%;
+    margin: 0 0 1 0;
+    padding: 0 2;
+}
+
+#onb-cards.-stacked .onb-card-copy {
+    display: none;
+}
+
+#onb-cards.-stacked .onb-card-name {
+    margin-bottom: 0;
+}
+
+#onb-cards.-stacked .onb-primary-btn {
+    height: 1;
+    border: none;
+    margin-top: 0;
+}
+
 .onb-card {
     width: 1fr;
     height: auto;

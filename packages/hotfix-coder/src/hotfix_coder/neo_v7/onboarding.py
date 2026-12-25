@@ -41,6 +41,16 @@ from hotfix_coder.neo_v7.tokens import (
 from hotfix_coder.neo_v7.wordmark import choose_wordmark, render_wordmark
 
 
+def route_cards_stacked(width, height):
+    """Return True when the two setup cards should stack instead of sitting side by side.
+
+    Below 100 columns the two cards and their buttons no longer fit on one
+    row. Below 30 rows the stacked copy would crowd the buttons, so the
+    cards stack and the copy is hidden.
+    """
+    return int(width or 0) < 100 or int(height or 0) < 30
+
+
 def _recommended_model_id():
     """Return the single canonical recommended OpenRouter model ID from harness onboarding."""
     try:
@@ -358,6 +368,7 @@ class OnboardingScreen(CenteredModal):
         if self._step == "welcome":
             self._paint_splash()
         self._fit_body()
+        self._sync_route_cards()
 
     def on_click(self, event):
         """Cancel setup on a click outside the box; pick a route card on a click inside it.
@@ -696,6 +707,7 @@ class OnboardingScreen(CenteredModal):
         body.mount(Static(t("Choose how you want to run models:"), classes="rail-row"))
         cards = Horizontal(id="onb-cards")
         body.mount(cards)
+        cards.set_class(route_cards_stacked(self.app.size.width, self.app.size.height), "-stacked")
 
         api_cls = "onb-card selected" if self._route == "api" else "onb-card"
         api_card = Vertical(id="onb-api-card", classes=api_cls)
@@ -730,6 +742,9 @@ class OnboardingScreen(CenteredModal):
         card past what it holds. Widths are matched because an odd leftover cell can
         leave one card wider.
         """
+        boxes = list(self.query("#onb-cards"))
+        if boxes and boxes[0].has_class("-stacked"):
+            return
         cards = list(self.query("#onb-api-card, #onb-local-card"))
         copies = list(self.query("#onb-cards .onb-card-copy"))
         if len(cards) != 2 or len(copies) != 2:
@@ -745,6 +760,16 @@ class OnboardingScreen(CenteredModal):
             copy.styles.height = rows
         for card in cards:
             card.styles.width = narrowest
+
+    def _sync_route_cards(self):
+        """Stack the two route cards when the window is too small to show them side by side."""
+        boxes = list(self.query("#onb-cards"))
+        if not boxes:
+            return
+        stacked = route_cards_stacked(self.app.size.width, self.app.size.height)
+        boxes[0].set_class(stacked, "-stacked")
+        if not stacked:
+            self._match_route_card_heights()
 
     def _render_provider_step(self, body, hints):
         """Render the cloud provider list as one line per row, with key status in one column.

@@ -608,5 +608,17 @@ class HarnessSwitchTests(unittest.TestCase):
         stub._focus_composer.assert_called_once_with()
 
 
+class RouteCardLayoutTests(unittest.TestCase):
+    """Pure layout choices for the first-run route cards."""
+
+    def test_route_cards_stack_on_a_small_window(self):
+        """The two setup cards stack below 100 columns or 30 rows."""
+        from hotfix_coder.neo_v7.onboarding import route_cards_stacked
+
+        self.assertTrue(route_cards_stacked(80, 24))
+        self.assertFalse(route_cards_stacked(130, 46))
+        self.assertFalse(route_cards_stacked(200, 60))
+
+
 if __name__ == "__main__":
     unittest.main()
