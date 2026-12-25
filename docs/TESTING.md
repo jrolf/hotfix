@@ -18,7 +18,7 @@ The default Hotfix unit battery is the three package runs that `scripts/release.
 python -m unittest discover -s tests -p 'test_*.py'
 ```
 
-Run once in each of `packages/hotfix-harness`, `packages/hotfix-coder`, and `packages/hotfix-studio`, with `PYTHONPATH` set to the three package `src` trees. That combined wall time must stay under 4 minutes on this class of workstation, including ordinary machine load.
+Run once in each of `packages/hotfix-harness`, `packages/hotfix-coder`, and `packages/hotfix-studio`, with `PYTHONPATH` set to the three package `src` trees. That combined wall time must stay under 4 minutes on this class of workstation, including ordinary machine load. `packages/hotfix-lite` has its own small battery and does not raise that ceiling.
 
 The ceiling is a product requirement. A battery that cannot finish in a few minutes cannot be applied ten times while a feature branch is being made ready for `develop`. Slow tests also hide hangs: a 45-second poll looks like progress until the suite is killed.
 

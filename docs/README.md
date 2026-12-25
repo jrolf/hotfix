@@ -72,5 +72,6 @@ To preserve it, merge the feature branch into `develop` and write the frozen fol
 - [`MODES.md`](MODES.md) - The interactive modes.
 - [`NEO_FAMILY.md`](NEO_FAMILY.md) - The NEO harness family and its frozen folders.
 - [`TESTING.md`](TESTING.md) - Unit-test doctrine. The live three-package battery must finish in under 4 minutes.
+- [`LEAN_INSTALL.md`](LEAN_INSTALL.md) - One-generation install for serverless and other small runtimes. `hotfix generation pack` wrote a layer zip for all 29 registered generations on 2026-12-24. The `neo-03a` wheel installed in a clean Python 3.12 container and passed `--self-check --bare`.
 
 Historical plans, certification readouts, and the earlier conversation and cost studies are kept outside this repository. The frozen folders under `generations/` are the runnable record of each generation from HFX-V7A onward.

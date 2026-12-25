@@ -40,8 +40,10 @@ classifiers = [
 ]
 dependencies = [
     "thoughtflow>=0.3.1",
-    "numpy>=1.26",
 ]
+
+[project.optional-dependencies]
+embed = ["numpy>=1.26"]
 
 [project.urls]
 Homepage = "https://hotfixcoder.com"

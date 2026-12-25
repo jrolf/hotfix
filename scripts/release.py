@@ -176,6 +176,7 @@ def run_all_unit_tests(root, python_bin, durations=None):
         str(root / "packages" / "hotfix-harness" / "src"),
         str(root / "packages" / "hotfix-coder" / "src"),
         str(root / "packages" / "hotfix-studio" / "src"),
+        str(root / "packages" / "hotfix-lite" / "src"),
     ]
     env = dict(os.environ)
     existing_pp = env.get("PYTHONPATH", "")
@@ -184,7 +185,7 @@ def run_all_unit_tests(root, python_bin, durations=None):
     env["HOTFIX_HOME"] = home
     env["TFC_HOME"] = home
     try:
-        for pkg_name in ("hotfix-harness", "hotfix-coder", "hotfix-studio"):
+        for pkg_name in ("hotfix-harness", "hotfix-coder", "hotfix-studio", "hotfix-lite"):
             pkg_dir = root / "packages" / pkg_name
             proc = run_timed(
                 "unittest:%s" % pkg_name,

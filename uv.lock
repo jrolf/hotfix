@@ -6,16 +6,18 @@ requires-python = ">=3.12"
 members = [
     "hotfix-coder",
     "hotfix-harness",
+    "hotfix-lite",
     "hotfix-studio",
     "hotfix-workspace",
 ]
 
 [[package]]
 name = "hotfix-coder"
-version = "0.15.0"
+version = "0.16.2"
 source = { editable = "packages/hotfix-coder" }
 dependencies = [
-    { name = "hotfix-harness" },
+    { name = "hotfix-harness", extra = ["embed"] },
+    { name = "hotfix-lite" },
     { name = "hotfix-studio" },
     { name = "rich" },
     { name = "textual" },
@@ -29,7 +31,8 @@ studio = [
 
 [package.metadata]
 requires-dist = [
-    { name = "hotfix-harness", editable = "packages/hotfix-harness" },
+    { name = "hotfix-harness", extras = ["embed"], editable = "packages/hotfix-harness" },
+    { name = "hotfix-lite", editable = "packages/hotfix-lite" },
     { name = "hotfix-studio", editable = "packages/hotfix-studio" },
     { name = "hotfix-studio", marker = "extra == 'studio'", editable = "packages/hotfix-studio" },
     { name = "rich", specifier = ">=13.7" },
@@ -40,22 +43,38 @@ provides-extras = ["studio"]
 
 [[package]]
 name = "hotfix-harness"
-version = "0.15.0"
+version = "0.16.2"
 source = { editable = "packages/hotfix-harness" }
 dependencies = [
-    { name = "numpy" },
     { name = "thoughtflow" },
+]
+
+[package.optional-dependencies]
+embed = [
+    { name = "numpy" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "numpy", specifier = ">=1.26" },
+    { name = "numpy", marker = "extra == 'embed'", specifier = ">=1.26" },
     { name = "thoughtflow", specifier = ">=0.3.1" },
 ]
+provides-extras = ["embed"]
+
+[[package]]
+name = "hotfix-lite"
+version = "0.16.2"
+source = { editable = "packages/hotfix-lite" }
+dependencies = [
+    { name = "hotfix-harness" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "hotfix-harness", editable = "packages/hotfix-harness" }]
 
 [[package]]
 name = "hotfix-studio"
-version = "0.15.0"
+version = "0.16.2"
 source = { editable = "packages/hotfix-studio" }
 dependencies = [
     { name = "hotfix-harness" },

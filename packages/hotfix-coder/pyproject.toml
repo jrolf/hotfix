@@ -39,7 +39,8 @@ classifiers = [
     "Topic :: Terminals",
 ]
 dependencies = [
-    "hotfix-harness>=0.16.2",
+    "hotfix-harness[embed]>=0.16.2",
+    "hotfix-lite>=0.16.2",
     "hotfix-studio>=0.16.2",
     "textual>=0.85",
     "rich>=13.7",
