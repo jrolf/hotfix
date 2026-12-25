@@ -448,6 +448,8 @@ def _generation_subcommand(rest):
     folder_id = generation_folder_id(build_id) if is_generation_id(build_id) else build_id
 
     if action == "test":
+        if is_generation_id(build_id):
+            folder_id = generation_folder_id(build_id)
         if not folder_id.startswith("hotfix-"):
             sys.stderr.write("%s is not a side-by-side build.\n" % target)
             return 2

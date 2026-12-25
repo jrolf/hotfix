@@ -424,6 +424,14 @@ class ResolveLaunchBuildTests(unittest.TestCase):
         self.assertIsNone(choice["build"])
         self.assertIn("installed hotfix", choice["error"])
 
+    def test_a_checkout_folder_makes_a_registered_generation_available(self):
+        """A source checkout can offer a registered generation before any bundle is packed."""
+        folder = generations.checkout_generation_folder("neo-03a")
+        self.assertTrue(folder.endswith(os.path.join("generations", "neo-03a")))
+        rows = {row["id"]: row for row in list_generations(home_dir=self.home)}
+        self.assertTrue(rows["neo-03a"]["available"])
+        self.assertIn(rows["neo-03a"]["source"], ("checkout", "folder", "bundled"))
+
     def test_a_verified_neo_folder_is_the_launch_target(self):
         _plant_verified_folder(self.home, "hotfix-neo-01a", "NEO-01A", "neo-01a")
         self._pin("neo-01a")

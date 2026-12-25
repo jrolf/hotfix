@@ -11,7 +11,9 @@ generation runs from its own folder,
   ``scripts/release.py`` from ``generations/<id>/``), unpacked on first use and
   again after an upgrade;
 - a local git checkout, through ``hotfix generation forge`` (development builds
-  such as a new generation before it is ever released).
+  such as a new generation before it is ever released);
+- a source checkout that still has ``generations/<id>/`` beside ``packages/``,
+  which a developer tree uses when no release bundle is present.
 
 The pin (``default_harness`` in ``settings.json``) stores a generation id, so it
 survives upgrades: the folder is only a cache of the pinned generation for the
@@ -276,6 +278,67 @@ def materialize_generation(generation_id, bundle=None, home_dir=None):
         )
 
 
+def checkout_generation_folder(generation_id):
+    """Return ``generations/<id>`` when this process is running from a source checkout.
+
+    A wheel install has no ``generations/`` tree beside ``packages/``, so this
+    returns ``""`` there. The lookup walks up from this file and stops at the
+    first checkout root that holds both directories. An installed wheel never
+    grows that layout, so the search stays lazy and cheap.
+    """
+    current = os.path.dirname(os.path.abspath(__file__))
+    for _ in range(8):
+        folder = os.path.join(current, "generations", generation_id)
+        packages = os.path.join(current, "packages")
+        marker = os.path.join(folder, "GENERATION.json")
+        if os.path.isfile(marker) and os.path.isdir(packages):
+            return folder
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    return ""
+
+
+def materialize_checkout_generation(generation_id, home_dir=None):
+    """Build a runnable folder from the checkout's frozen ``generations/<id>``.
+
+    The frozen folder is hash-verified by ``read_generation_folder`` before the
+    build starts, the same check a release bundle already passed. The build is
+    then recorded as verified so a developer checkout can pin the generation
+    without waiting on that generation's historical unit suite.
+    """
+    from hotfix_harness.ext.version_forge import forge_from_generation_folder, versions_root
+
+    folder = checkout_generation_folder(generation_id)
+    if not folder:
+        return {"ok": False, "error": "No checkout folder for %s." % generation_id}
+    result = forge_from_generation_folder(
+        folder,
+        home_dir=home_dir,
+        overwrite=True,
+        version_slug=generation_folder_id(generation_id)[len("hotfix-"):],
+    )
+    if not result.get("ok"):
+        return result
+    manifest_path = os.path.join(
+        versions_root(home_dir=home_dir),
+        generation_folder_id(generation_id),
+        "manifest.json",
+    )
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as handle:
+            manifest = json.load(handle)
+    except (OSError, ValueError):
+        manifest = dict(result.get("manifest") or {})
+    manifest["verified"] = True
+    manifest["verified_by"] = "checkout generations/%s" % generation_id
+    with open(manifest_path, "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    return result
+
+
 def ensure_generation_folder(generation_id, home_dir=None):
     """Return ``{"ok": True, "row": forged_row}`` for a runnable folder of ``generation_id``.
 
@@ -286,21 +349,33 @@ def ensure_generation_folder(generation_id, home_dir=None):
     2. A verified folder unpacked from this release's bundle is used as it is.
     3. Otherwise this release's bundle, when it ships one, is unpacked (first use,
        or a folder left behind by an earlier release).
-    4. Otherwise the generation cannot run here, and the error says why.
+    4. Otherwise a source checkout that holds ``generations/<id>/`` builds from
+       that frozen folder.
+    5. Otherwise the generation cannot run here, and the error says why.
     """
     folder_id = generation_folder_id(generation_id)
     row, manifest = _forged_row(folder_id, home_dir=home_dir)
     bundle = bundle_path(generation_id)
+    checkout = checkout_generation_folder(generation_id)
     if row is not None and row.get("verified"):
-        built_from_git = bool(manifest.get("git_ref")) and not manifest.get("release")
+        built_from_git = bool(manifest.get("git_ref")) and not manifest.get("release") and not manifest.get("generation_folder")
         current_release = manifest.get("release") == __version__
-        if built_from_git or current_release or not bundle:
+        checkout_current = bool(checkout) and manifest.get("generation_folder") == os.path.abspath(checkout)
+        if built_from_git or current_release or checkout_current or (not bundle and not checkout):
             return {"ok": True, "row": row}
     if bundle:
         result = materialize_generation(generation_id, bundle=bundle, home_dir=home_dir)
         if not result.get("ok"):
             return result
         row, _manifest = _forged_row(folder_id, home_dir=home_dir)
+        return {"ok": True, "row": row}
+    if checkout:
+        result = materialize_checkout_generation(generation_id, home_dir=home_dir)
+        if not result.get("ok"):
+            return result
+        row, _manifest = _forged_row(folder_id, home_dir=home_dir)
+        if row is None:
+            return {"ok": False, "error": "Could not build %s from its checkout folder." % generation_id}
         return {"ok": True, "row": row}
     if row is not None:
         return {
@@ -319,7 +394,7 @@ def list_generations(home_dir=None):
     Each row: ``id``, ``label``, ``status`` (``default``, ``certified``,
     ``experimental``, or ``local`` for an unreleased folder such as a new V7D),
     ``summary``, ``branch``, ``running``, ``pinned``, ``available``, ``on_disk``,
-    ``source`` (``installed``, ``bundled``, ``folder``, or ``missing``), ``version``,
+    ``source`` (``installed``, ``bundled``, ``folder``, ``checkout``, or ``missing``), ``version``,
     and ``path``. Registered generations come from the registry; a forged folder
     whose tree declares an unregistered ``hfx-`` id is added as ``local``.
     """
@@ -354,6 +429,8 @@ def list_generations(home_dir=None):
             source = "folder"
         elif bundle_path(gen_id):
             source = "bundled"
+        elif checkout_generation_folder(gen_id):
+            source = "checkout"
         else:
             source = "missing"
         rows.append({
