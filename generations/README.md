@@ -46,6 +46,10 @@ The eval resolver in `sage-bench` builds a runnable side-by-side folder from her
 
 `hfx-v8d` is the frozen V8D generation: a universal warm direct spine with friction-triggered escalation, built beside `hfx-v8b`. Signature event `hotfix_v8d_adaptive_spine`.
 
+`hfx-v8e` is V8D with budget-aware clocks and evidence-based latches, built beside `hfx-v8d`. Signature events are `hotfix_v8e_route` and `hotfix_v8e_adaptive_spine`. See [`docs/HOTFIX_V8E_MASTER_PLAN.md`](../docs/HOTFIX_V8E_MASTER_PLAN.md).
+
+`hfx-v8f` is V8E with translated shell inspection, a workspace primer, and a non-blocking scout, built beside `hfx-v8e`. Signature events are `hotfix_v8f_route` and `hotfix_v8f_adaptive_spine`. See [`docs/HOTFIX_V8F_MASTER_PLAN.md`](../docs/HOTFIX_V8F_MASTER_PLAN.md).
+
 `neo-01a` is the first frozen folder of the NEO family: a new elemental kernel (one agent loop, a job table, a notice queue, and a status render) inside a compatibility shell adopted from the V8 line. Its signature events are `hotfix_neo_route` and `hotfix_neo_close`. The certified Qwen 4 cell is hash `23910959`. The family, its rules, and how to add the next member are in [`docs/NEO_FAMILY.md`](../docs/NEO_FAMILY.md). Do not edit this folder in place.
 
 ## ThoughtFlow Coder generations

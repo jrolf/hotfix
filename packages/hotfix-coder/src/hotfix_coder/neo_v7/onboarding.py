@@ -1,6 +1,7 @@
 """First-run onboarding (splash, language, route, connect, theme), the welcome forge, and pickers for Neo V7."""
 
 import os
+import threading
 import urllib.parse
 
 from rich.cells import cell_len
@@ -156,6 +157,41 @@ def _local_status_label(option):
     return t("not running")
 
 
+def found_route_label(row):
+    """Return one list row for a connection discovery found: name, model, and where it is."""
+    name = str(row.get("provider_name") or row.get("provider") or "")
+    model = short_model_name(str(row.get("model") or ""))
+    if row.get("kind") == "local":
+        where = t("running at %(address)s", address=_url_site(row.get("base_url") or ""))
+    else:
+        where = t("key found in %(source)s", source=str(row.get("source") or ""))
+    return "%s   %s   (%s)" % (name, model, where)
+
+
+def pending_from_found_route(row):
+    """Build the pending-connection dict for a found route.
+
+    ``raw_key`` stays empty and ``stored_key`` is True, so certification resolves the
+    key where it already lives and nothing is copied into ``secrets.json``.
+    ``auto_pick`` tells ``_connection_ready`` to certify ``default_model`` directly
+    instead of opening the model list. A cloud route sends no base URL, so the
+    catalog address is used and no provider override is written.
+    """
+    is_local = row.get("kind") == "local"
+    return {
+        "provider": str(row.get("provider") or ""),
+        "base_url": str(row.get("base_url") or "") if is_local else "",
+        "raw_key": "",
+        "slot": str(row.get("secret_slot") or ""),
+        "label": str(row.get("provider_name") or row.get("provider") or ""),
+        "custom": False,
+        "local": is_local,
+        "default_model": str(row.get("model") or ""),
+        "auto_pick": True,
+        "stored_key": True,
+    }
+
+
 def render_theme_preview(palette_name):
     """Build a Rich ``Text`` sample showing user msg, prose, code, diff, and heat bar."""
     pal = get_palette(palette_name)
@@ -189,6 +225,8 @@ class OnboardingScreen(CenteredModal):
 
     - ``welcome``: a brand new install. The animated wordmark with one "Get Started" button.
     - ``language``: language only or language first (``language_only`` decides).
+    - ``found`` (first run only, and only when something is already usable): connections
+      already on this machine. One button connects. A link opens the normal flow.
     - ``route``: Cloud API or Local server. Every add-model entry starts here; nothing
       assumes a cloud provider or OpenRouter.
     - ``provider`` (cloud only): OpenRouter, Anthropic, Gemini, OpenAI, Cerebras, Groq, DeepSeek, or Custom.
@@ -198,8 +236,8 @@ class OnboardingScreen(CenteredModal):
     - ``models``: the provider's live model list from that check, filterable, and any typed
       id is accepted. Picking one saves the connection (``models.json``) and key
       (``secrets.json``). A failed check never reaches this step, so it saves nothing.
-      When the check leaves seven or fewer chat models, all of them are registered and
-      this step is skipped.
+      The step always shows, with the recommended model highlighted, so Enter keeps it.
+      Only a found connection that already names its model goes past it.
     - ``switch`` (``single_purpose`` only): "Switch to <new> now" or "Keep <current>".
     - ``theme`` (first run only): "You're connected" plus the theme picker.
 
@@ -227,6 +265,7 @@ class OnboardingScreen(CenteredModal):
         single_purpose=False,
         on_language_preview=None,
         language_only=False,
+        found_routes=None,
     ):
         super().__init__(motion=settings.get("motion", "full"))
         self._settings = settings
@@ -238,6 +277,17 @@ class OnboardingScreen(CenteredModal):
         self._started_at_language = start_step in ("welcome", "language")
         self._single_purpose = bool(single_purpose)
         self._language_only = bool(language_only)
+        # None means discovery has not run yet. The add-model flow never offers found routes.
+        if self._single_purpose:
+            self._found_routes = []
+        elif found_routes is not None:
+            self._found_routes = list(found_routes)
+        else:
+            self._found_routes = None
+        # True after the person connects from the found step, so Back returns there.
+        self._via_found = False
+        # A threading.Event while a browser sign-in is waiting for OpenRouter.
+        self._signin_cancel = None
         self._selected_language = normalize_language(settings.get("language")) or detect_system_language()
         self._greeting_index = 0
         self._greeting_timer = None
@@ -249,6 +299,8 @@ class OnboardingScreen(CenteredModal):
         self._model_id = _recommended_model_id()
         self._local_options = []
         self._selected_palette = settings.get("palette", "crimson")
+        # Highlighting a theme only previews it, so Esc can return to this one.
+        self._opening_palette = self._selected_palette
         self._allow_offline = False
         # True while a connection check worker is out; repeat clicks and Enter are ignored.
         self._connecting = False
@@ -286,11 +338,20 @@ class OnboardingScreen(CenteredModal):
         super().on_mount()
         if self._motion == "full":
             fade_in(self.query_one("#onb-shell"), duration=0.25)
+        if self._step == "route":
+            self._step = self._first_connect_step()
         self._render_step()
 
     def on_unmount(self):
-        """Stop the greeting and ember timers when the modal closes."""
+        """Stop the greeting and ember timers, and any browser sign-in, when the modal closes."""
+        self._cancel_signin()
         self._stop_greeting_timer()
+
+    def _cancel_signin(self):
+        """Stop a waiting browser sign-in so the loopback listener does not outlive the step."""
+        if self._signin_cancel is not None:
+            self._signin_cancel.set()
+            self._signin_cancel = None
 
     def on_resize(self, event):
         """Re-fit the splash wordmark to the new window size."""
@@ -345,6 +406,9 @@ class OnboardingScreen(CenteredModal):
         if self._step != "language" or not self.is_mounted:
             self._stop_greeting_timer()
             return
+        # Resting (see ``kit.ambient_awake``): keep the greeting that is showing.
+        if not getattr(self.app, "ambient_awake_now", True):
+            return
         widgets = list(self.query("#onb-greeting"))
         if not widgets:
             return
@@ -365,6 +429,12 @@ class OnboardingScreen(CenteredModal):
         order = []
         if self._started_at_language:
             order.append("language")
+        if self._found_routes:
+            order.append("found")
+        # A found route skips the route, provider, and key steps.
+        if self._via_found:
+            order.extend(["models", "theme"])
+            return order
         order.append("route")
         if self._route == "api":
             order.append("provider")
@@ -438,6 +508,8 @@ class OnboardingScreen(CenteredModal):
             model_list.styles.max_height = max(3, min(12, budget - 10))
         for provider_list in self.query("#onb-provider-list"):
             provider_list.styles.max_height = max(4, min(14, budget - 6))
+        for found_list in self.query("#onb-found-list"):
+            found_list.styles.max_height = max(2, min(8, budget - 9))
 
     def _build_step(self):
         """Rebuild body, step dots, hints, and footer for ``self._step``."""
@@ -445,6 +517,8 @@ class OnboardingScreen(CenteredModal):
         # Any rebuild replaces the Connect widgets, so a check still in flight is stale
         # (``_after_verify`` drops it) and the offline retry offer starts over.
         self._connect_attempt += 1
+        # Back, or any other step change, stops a browser sign-in that is still waiting.
+        self._cancel_signin()
         self._connecting = False
         self._allow_offline = False
         pal = get_palette(self._selected_palette)
@@ -484,10 +558,18 @@ class OnboardingScreen(CenteredModal):
                 footer.mount(Button(t("Skip for now"), name="onb-skip", classes="onb-foot-btn"))
             return
 
+        if self._step == "found":
+            title.update(t("Found on This Machine"))
+            self._render_found_step(body, hints)
+            if self._started_at_language:
+                footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
+            footer.mount(Button(skip_label, name="onb-skip", classes="onb-foot-btn"))
+            return
+
         if self._step == "route":
             title.update(t("Add Model Connection") if self._single_purpose else t("Welcome to Hotfix Coder"))
             self._render_route_step(body, hints)
-            if self._started_at_language:
+            if self._started_at_language or self._found_routes:
                 footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
             footer.mount(Button(skip_label, name="onb-skip", classes="onb-foot-btn"))
             return
@@ -535,6 +617,8 @@ class OnboardingScreen(CenteredModal):
         if self._step != "welcome" or not self.is_attached:
             self._stop_greeting_timer()
             return
+        if not getattr(self.app, "ambient_awake_now", True):
+            return
         self._ember_phase = (self._ember_phase + 0.09) % 1.0
         self._paint_splash()
 
@@ -576,6 +660,37 @@ class OnboardingScreen(CenteredModal):
             self._greeting_timer = self.set_interval(2.0, self._advance_greeting)
         self.call_after_refresh(lambda: self.query_one("#onb-language-list", OptionList).focus())
 
+    def _render_found_step(self, body, hints):
+        """Render connections already usable on this machine, with one Connect button.
+
+        The list and status ids are distinct from ``#onb-status`` and ``#onb-links``.
+        ``remove_children`` is asynchronous, so reusing those ids can collide when
+        the person moves to another step before the old widgets are gone.
+        """
+        body.mount(Static(t("Already set up on this machine. Pick one to start:"), classes="rail-row"))
+        found_list = OptionList(id="onb-found-list", classes="modal-options")
+        body.mount(found_list)
+        for idx, row in enumerate(self._found_routes or []):
+            found_list.add_option(Option(found_route_label(row), id=str(idx)))
+        found_list.highlighted = 0
+        body.mount(Button(t("Connect"), id="onb-found-connect", classes="onb-primary-btn"))
+        body.mount(Static("", id="onb-found-status"))
+        links = Horizontal(id="onb-found-links")
+        body.mount(links)
+        links.mount(Button(t("Set up a different connection"), id="onb-found-other", classes="onb-link-btn"))
+        hints.update(
+            t("Up/Down choose")
+            + "  "
+            + GLYPHS["dot"]
+            + "  "
+            + t("Enter connect")
+            + "  "
+            + GLYPHS["dot"]
+            + "  "
+            + t("Esc skip")
+        )
+        self.call_after_refresh(lambda: self.query_one("#onb-found-list", OptionList).focus())
+
     def _render_route_step(self, body, hints):
         """Render Tier 1: Cloud API vs Local Server cards."""
         body.mount(Static(t("Choose how you want to run models:"), classes="rail-row"))
@@ -602,28 +717,33 @@ class OnboardingScreen(CenteredModal):
         target = "#onb-choose-api" if self._route == "api" else "#onb-choose-local"
         self.call_after_refresh(lambda: self.query_one(target, Button).focus())
         # Textual has no stretch align, so equal size is applied after layout, twice:
-        # the first pass can still see 1fr rounding, and the second pass locks it in.
+        # the second pass measures the copy again at the equalized width.
         self.call_after_refresh(self._match_route_card_heights)
         self.call_after_refresh(lambda: self.call_after_refresh(self._match_route_card_heights))
 
     def _match_route_card_heights(self):
-        """Give both route cards the same width and the height of the taller one.
+        """Give both route cards the same width and the same content height.
 
-        Copy length changes with language and window width. ``1fr`` can also leave
-        one card a cell wider when the row has an odd leftover cell. Measuring after
-        layout keeps the cards equal without guessing a size a translation would
-        later overflow. The buttons then sit on the same bottom row because the
-        copy block grows to fill the extra height.
+        Copy length changes with language and window width. The cards differ only in
+        their copy text, so giving both copy blocks the taller one's rows makes the
+        cards equal and puts the two buttons on one row, without stretching either
+        card past what it holds. Widths are matched because an odd leftover cell can
+        leave one card wider.
         """
         cards = list(self.query("#onb-api-card, #onb-local-card"))
-        if len(cards) != 2:
+        copies = list(self.query("#onb-cards .onb-card-copy"))
+        if len(cards) != 2 or len(copies) != 2:
             return
-        tallest = max(card.outer_size.height for card in cards)
         narrowest = min(card.outer_size.width for card in cards)
-        if tallest < 1 or narrowest < 1:
+        if narrowest < 1 or min(copy.content_size.width for copy in copies) < 1:
             return
+        rows = max(
+            copy.get_content_height(copy.container_size, self.app.size, copy.content_size.width)
+            for copy in copies
+        )
+        for copy in copies:
+            copy.styles.height = rows
         for card in cards:
-            card.styles.height = tallest
             card.styles.width = narrowest
 
     def _render_provider_step(self, body, hints):
@@ -706,6 +826,12 @@ class OnboardingScreen(CenteredModal):
             else:
                 link_label = t("Get a key at %(site)s", site=_url_site(keys_url))
             links.mount(Button(link_label, id="onb-get-key", classes="onb-link-btn"))
+        # Browser sign-in is a second way to connect OpenRouter, and only on this step.
+        # It gets its own row because two links on one row clip at 80 columns in longer languages.
+        if pid == "openrouter" and self._engine is not None:
+            signin = Horizontal(id="onb-signin-links")
+            body.mount(signin)
+            signin.mount(Button(t("Or sign in with your browser"), id="onb-browser-signin", classes="onb-link-btn"))
         hints.update(t("Enter connect") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
         first = "#onb-api-url" if pid == "custom_api" else "#onb-api-key"
         self.call_after_refresh(lambda: self.query_one(first, Input).focus())
@@ -728,7 +854,7 @@ class OnboardingScreen(CenteredModal):
         body.mount(
             NeoInput(
                 value=self._custom_url or first_url,
-                placeholder=t("Base URL (e.g. http://localhost:8741/v1)"),
+                placeholder=t("Base URL (e.g. http://localhost:8080/v1)"),
                 id="onb-local-url",
                 classes="onb-input",
             )
@@ -780,8 +906,8 @@ class OnboardingScreen(CenteredModal):
         """Render the last step: the connected note, theme list with live preview, and Start chatting.
 
         After a verified connection this is the "You're connected" screen. Picking a theme
-        is optional; the one big button (or Enter on the list) closes setup and puts the
-        cursor in the composer, ready for the first message.
+        is optional. Highlighting a row previews it and Enter or a click keeps it and moves
+        focus to the one big button, which closes setup and puts the cursor in the composer.
         """
         if self._connected_note:
             pal = get_palette(self._selected_palette)
@@ -805,7 +931,7 @@ class OnboardingScreen(CenteredModal):
         split.mount(preview)
         body.mount(Button(t("Start chatting"), id="onb-done", classes="onb-primary-btn"))
 
-        hints.update(t("Up/Down preview theme") + "  " + GLYPHS["dot"] + "  " + t("Enter start chatting"))
+        hints.update(t("Up/Down preview theme") + "  " + GLYPHS["dot"] + "  " + t("Enter selects, then Start chatting"))
         self.call_after_refresh(lambda: self.query_one("#onb-theme-list", OptionList).focus())
 
     def _set_status(self, message, kind="muted", detail=""):
@@ -819,7 +945,10 @@ class OnboardingScreen(CenteredModal):
         text = Text(str(message), style=colors.get(kind, pal["muted"]))
         if detail:
             text.append("\n" + str(detail), style=pal["faint"])
-        for st in list(self.query("#onb-status")) + list(self.query("#onb-switch-status")):
+        status_widgets = list(self.query("#onb-status"))
+        status_widgets.extend(self.query("#onb-switch-status"))
+        status_widgets.extend(self.query("#onb-found-status"))
+        for st in status_widgets:
             st.update(text)
             if kind in ("err", "warn"):
                 # On a short window the message can sit below the fold; bring it into view.
@@ -926,6 +1055,135 @@ class OnboardingScreen(CenteredModal):
         session = getattr(self._engine, "session", None)
         return str(getattr(session, "provider", "") or ""), str(getattr(session, "model", "") or "")
 
+    def _load_found_routes(self):
+        """Return connections this machine can already use, or ``[]`` when discovery must not run.
+
+        Fixture engines and ``--shots`` do not use the runtime LLM builder, so they
+        never probe the host. The add-model flow also skips discovery.
+        """
+        if self._single_purpose or self._engine is None:
+            return []
+        try:
+            from hotfix_harness.onboarding import discover_ready_routes, uses_runtime_llm_builder
+
+            if not uses_runtime_llm_builder(self._engine):
+                return []
+            home_dir = None
+            session = getattr(self._engine, "session", None)
+            if session is not None:
+                home_dir = getattr(session, "home_dir", None)
+            return list(
+                discover_ready_routes(
+                    config=self._config(),
+                    home_dir=home_dir,
+                    cwd=self._cwd(),
+                    timeout=0.25,
+                )
+                or []
+            )
+        except Exception:
+            return []
+
+    def _first_connect_step(self):
+        """Return ``found`` when something is already usable, otherwise ``route``.
+
+        The lookup is lazy on purpose. On a brand-new install it happens when the
+        person leaves the language step, not while the splash is painting.
+        """
+        if self._single_purpose:
+            return "route"
+        if self._found_routes is None:
+            self._found_routes = self._load_found_routes()
+        if self._found_routes:
+            return "found"
+        return "route"
+
+    def _connect_found(self):
+        """Connect the highlighted found route through the same check and certification as any other."""
+        if self._connecting or not self._found_routes:
+            return
+        index = 0
+        for found_list in self.query("#onb-found-list"):
+            if found_list.highlighted is not None:
+                index = found_list.highlighted
+        if index >= len(self._found_routes):
+            return
+        pending = pending_from_found_route(self._found_routes[index])
+        self._via_found = True
+        self._route = "local" if pending["local"] else "api"
+        if not pending["local"]:
+            # Status lines read the provider label, so a provider outside the packaged
+            # list (a saved custom endpoint) gets a stand-in entry with its own name.
+            chosen = {"id": pending["provider"], "label": pending["label"], "fast": False}
+            for prov in API_PROVIDERS:
+                if prov["id"] == pending["provider"]:
+                    chosen = prov
+            self._provider = chosen
+        self._pending = pending
+        key = self._saved_key(pending["provider"]) if pending["slot"] else ""
+        timeout = 3.0 if pending["local"] else 8.0
+        self._run_check(pending["provider"], pending["base_url"], key, timeout)
+
+    def _start_browser_signin(self):
+        """Open OpenRouter in the browser and wait for the returned key.
+
+        The key is held in memory only. It is checked the same way a pasted key is,
+        and it is saved only after a model answers.
+        """
+        if self._connecting or self._engine is None:
+            return
+        self._signin_cancel = threading.Event()
+        self._set_connecting(True)
+        self._set_status(t("Your browser is opening OpenRouter. Approve Hotfix there, then return here."))
+        attempt = self._connect_attempt
+        worker = threading.Thread(
+            target=self._signin_in_thread,
+            args=(self._signin_cancel, attempt),
+            daemon=True,
+        )
+        worker.start()
+
+    def _signin_in_thread(self, cancel, attempt):
+        """Ask the harness for an OpenRouter key, then hand the result back to the interface thread."""
+        try:
+            from hotfix_harness.onboarding import request_openrouter_oauth_key
+
+            result = request_openrouter_oauth_key(
+                timeout=180.0,
+                cancel_event=cancel,
+            )
+        except Exception as exc:
+            result = {"ok": False, "key": "", "message": str(exc)}
+        try:
+            self.app.call_from_thread(self._after_signin, result, attempt)
+        except Exception:
+            # The app closed while sign-in was still waiting. The answer has nowhere to go.
+            pass
+
+    def _after_signin(self, result, attempt):
+        """Treat a returned browser key exactly like a pasted key, or show why sign-in failed."""
+        if not self.is_mounted or attempt != self._connect_attempt:
+            return
+        self._signin_cancel = None
+        self._set_connecting(False)
+        if not result.get("ok") or not result.get("key"):
+            message = str(result.get("message") or "") or t("The key could not be checked. Click Connect to try again.")
+            self._set_status(message, "err")
+            return
+        # From here the key is treated exactly like a pasted key. It is never shown or logged.
+        key = str(result.get("key") or "")
+        self._pending = {
+            "provider": "openrouter",
+            "base_url": "",
+            "raw_key": key,
+            "slot": self._secret_slot("openrouter"),
+            "label": self._provider_name(),
+            "custom": False,
+            "local": False,
+            "default_model": "",
+        }
+        self._run_check("openrouter", "", key, timeout=8.0)
+
     def _load_local_options(self):
         """Probe policy-allowed local servers via ``hotfix_harness.onboarding.list_local_provider_options``.
 
@@ -975,6 +1233,11 @@ class OnboardingScreen(CenteredModal):
         for btn in self.query("#onb-save-local"):
             btn.disabled = self._connecting
             btn.label = t("Checking...") if self._connecting else t("Check & Continue")
+        for btn in self.query("#onb-found-connect"):
+            btn.disabled = self._connecting
+            btn.label = t("Checking...") if self._connecting else t("Connect")
+        for btn in self.query("#onb-browser-signin"):
+            btn.disabled = self._connecting
         if not self._connecting:
             return
         if self._route == "local":
@@ -1135,7 +1398,7 @@ class OnboardingScreen(CenteredModal):
             typed_name = inp.value.strip()
         raw_key = "".join(self.query_one("#onb-local-key", Input).value.split())
         if not url.startswith(("http://", "https://")):
-            self._set_status(t("Enter the server's base URL first (for example http://localhost:8741/v1)."), "err")
+            self._set_status(t("Enter the server's base URL first (for example http://localhost:8080/v1)."), "err")
             return
         self._custom_url = url
         preset = self._local_selection()
@@ -1194,12 +1457,10 @@ class OnboardingScreen(CenteredModal):
 
     # Models, save, and switch
     def _connection_ready(self, models, note):
-        """The check passed (or was waived): register a short list, or open the model step.
+        """The check passed (or was waived): open the model step.
 
-        Seven or fewer chat models are all saved and the picking step is skipped.
-        An empty list (offline, or a provider that does not list) keeps today's
-        picking step so the catalog can still be offered. More than seven keeps
-        the picking step as well.
+        The person chooses the model even when the key can use only a few. The one
+        exception is a found connection (``auto_pick``), which already names its model.
         """
         from hotfix_harness.onboarding import filter_chat_models
 
@@ -1208,14 +1469,15 @@ class OnboardingScreen(CenteredModal):
         self._listed_rows = list(chat)
         self._models_note = str(note or "")
         self._skipped_models = False
-        # Nothing is written until a model answers. A short list still auto-picks
-        # the preferred id; connect_provider records the other listed rows after.
-        if 1 <= len(chat) <= 7 and self._engine is not None:
-            _rows, preferred = self._model_candidates()
-            if preferred:
+        # A found route already names its model. Certify it directly when the live list
+        # has it (or the provider listed nothing), so one click reaches the first chat.
+        wanted = str(self._pending.get("default_model") or "")
+        if self._pending.get("auto_pick") and wanted:
+            if not self._live_models or wanted in self._live_models:
                 self._skipped_models = True
-                self._save_connection(preferred)
+                self._save_connection(wanted)
                 return
+        # Nothing is written until the chosen model answers.
         self._step = "models"
         self._render_step()
 
@@ -1343,7 +1605,9 @@ class OnboardingScreen(CenteredModal):
         pending = dict(self._pending)
         pid = pending.get("provider") or self._provider["id"]
         key = str(pending.get("raw_key") or "").strip()
-        if not key:
+        # A found route passes no key, so the harness resolves it in place and
+        # ``connect_provider`` copies nothing into ``secrets.json``.
+        if not key and not pending.get("stored_key"):
             key = self._saved_key(pid)
         home_dir = None
         session = getattr(self._engine, "session", None) if self._engine is not None else None
@@ -1466,7 +1730,7 @@ class OnboardingScreen(CenteredModal):
                 self._step = order[idx - 1]
                 # A short detected list skipped the picking step; Back should too.
                 if self._step == "models" and getattr(self, "_skipped_models", False):
-                    self._step = "config"
+                    self._step = "found" if self._via_found else "config"
         self._render_step()
 
     def on_key(self, event):
@@ -1494,7 +1758,7 @@ class OnboardingScreen(CenteredModal):
         if self._language_only:
             self.dismiss(self._dismiss_payload(skipped=False))
             return
-        self._step = "route"
+        self._step = self._first_connect_step()
         self._render_step()
 
     def on_option_list_option_highlighted(self, event):
@@ -1553,11 +1817,14 @@ class OnboardingScreen(CenteredModal):
                 self._on_language_preview(self._selected_language)
             self._advance_from_language()
         elif lid == "onb-theme-list":
+            # Enter or a click picks the theme but keeps setup open; the button closes it.
             self._selected_palette = str(event.option.id)
             self._on_palette_preview(self._selected_palette)
-            self.dismiss(self._dismiss_payload(skipped=False))
+            self.query_one("#onb-done", Button).focus()
         elif lid == "onb-provider-list":
             self._choose_provider(str(event.option.id))
+        elif lid == "onb-found-list":
+            self._connect_found()
         elif lid == "onb-local-list":
             self.query_one("#onb-local-url", Input).focus()
         elif lid == "onb-model-list":
@@ -1590,6 +1857,13 @@ class OnboardingScreen(CenteredModal):
             self._advance_from_language()
         elif bid == "onb-back":
             self._go_back()
+        elif bid == "onb-found-connect":
+            self._connect_found()
+        elif bid == "onb-found-other":
+            self._via_found = False
+            self._pending = {}
+            self._step = "route"
+            self._render_step()
         elif bid == "onb-choose-api":
             self._choose_route("api")
         elif bid == "onb-choose-local":
@@ -1598,6 +1872,8 @@ class OnboardingScreen(CenteredModal):
             self._choose_provider(self._provider["id"])
         elif bid == "onb-connect":
             self._start_connect()
+        elif bid == "onb-browser-signin":
+            self._start_browser_signin()
         elif bid == "onb-get-key":
             keys_url = self._keys_url(self._provider["id"])
             self.app.open_url(keys_url)
@@ -1623,6 +1899,9 @@ class OnboardingScreen(CenteredModal):
         if self._step == "switch" and self._added:
             self._finish_add(switch=False)
             return
+        if self._selected_palette != self._opening_palette:
+            self._selected_palette = self._opening_palette
+            self._on_palette_preview(self._opening_palette)
         self.dismiss(self._dismiss_payload(skipped=True))
 
 
@@ -1715,7 +1994,14 @@ def mode_rows(widths, available, gap=1):
 
 
 class WelcomeForge(Vertical):
-    """Forge welcome screen: animated ember wordmark, mode chip rows, and three action buttons."""
+    """Forge welcome screen: animated ember wordmark, mode chip rows, and three action buttons.
+
+    The card is the transcript's crown. It starts full; ``condense`` shrinks it to the
+    wordmark and tagline once a conversation begins, and ``expand`` restores it.
+    """
+
+    # ``TranscriptScroll`` keeps a crown above the turns and never releases or clears it.
+    is_crown = True
 
     # (button id, label) for the action row, in display order.
     _ACTIONS = [
@@ -1782,9 +2068,23 @@ class WelcomeForge(Vertical):
             self._timer.stop()
             self._timer = None
 
+    def condense(self):
+        """Keep only the wordmark and tagline (the stylesheet hides the rest)."""
+        self.add_class("condensed")
+
+    def expand(self):
+        """Show the full welcome card again."""
+        self.remove_class("condensed")
+
     def _tick_ember(self):
         """Shift the ember phase so heat travels left to right across the wordmark."""
         if not self.is_attached or self._motion == "off":
+            return
+        if not getattr(self.app, "ambient_awake_now", True):
+            return
+        stage = self.parent
+        if stage is not None and stage.scroll_y > self.outer_size.height:
+            # Scrolled off the top: repainting it would cost time nobody can see.
             return
         # 0.09 per 0.12 s tick: one full sweep about every 1.3 s.
         self._phase = (self._phase + 0.09) % 1.0

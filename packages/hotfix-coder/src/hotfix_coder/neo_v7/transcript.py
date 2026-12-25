@@ -2,6 +2,7 @@
 
 from datetime import datetime
 import os
+import re
 import time
 
 from rich.cells import cell_len
@@ -146,6 +147,43 @@ class UserMessage(Vertical):
                 undo(self.turn_id)
 
 
+# A closing "Next steps" line (heading marks and a colon allowed) and one list item.
+_NEXT_STEPS_HEAD = re.compile(r"^\s*#*\s*\**\s*(?:optional\s+)?next\s+steps\s*\**\s*:?\s*\**\s*$", re.IGNORECASE)
+_LIST_ITEM = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s+(\S.*)$")
+
+
+def split_trailing_next_steps(text):
+    """Split a reply that ends in a written next-steps list into ``(body, steps)``.
+
+    Models sometimes write the list into the reply when it should have been offered
+    with ``suggest_next_steps``. Only a list at the very end counts: a ``Next steps``
+    line followed by two to five bullet or numbered lines and nothing else. Anything
+    else returns ``(text, [])`` unchanged.
+
+    Example::
+
+        >>> split_trailing_next_steps("Done.\n\nNext steps:\n- Run tests\n- Ship it")
+        ('Done.', ['Run tests', 'Ship it'])
+    """
+    source = str(text or "")
+    lines = source.rstrip().split("\n")
+    steps = []
+    index = len(lines) - 1
+    while index >= 0:
+        line = lines[index]
+        item = _LIST_ITEM.match(line)
+        if item:
+            steps.append(item.group(1).replace("**", "").strip())
+        elif line.strip():
+            break
+        index -= 1
+    if not 2 <= len(steps) <= 5 or index < 0 or not _NEXT_STEPS_HEAD.match(lines[index]):
+        return source, []
+    steps.reverse()
+    body = "\n".join(lines[:index]).rstrip()
+    return body, steps
+
+
 class ProseBlock(Vertical):
     """Agent prose block: bright text, streaming rail, Copy Msg, and the laser-etch edge.
 
@@ -166,6 +204,8 @@ class ProseBlock(Vertical):
         self._mounted = False
         self._finished = False
         self._settled = False
+        # Set by ``set_text``: the widget still shows the older, longer source.
+        self._rewritten = False
         self._etch_timer = None
 
     def compose(self):
@@ -206,6 +246,11 @@ class ProseBlock(Vertical):
             md.etch_tick(colors)
             if self._etch_timer is None:
                 self._etch_timer = self.set_interval(STREAM_TICK_SECONDS, self._paint_etch)
+
+    def set_text(self, text):
+        """Replace the reply's source. Call before ``finish``, which repaints it."""
+        self._buffer = str(text or "")
+        self._rewritten = True
 
     def finish(self):
         """Stop the streaming rail and show one Markdown widget per finished block.
@@ -257,12 +302,12 @@ class ProseBlock(Vertical):
         if not self._mounted or not self.is_attached:
             return
         blocks = split_markdown_blocks(self._buffer)
-        if len(blocks) <= 1:
+        if len(blocks) <= 1 and not self._rewritten:
             self._settled = True
             return
         host = self.query_one(".neo-prose-blocks")
         current = self._markdown_blocks()
-        if len(current) == len(blocks):
+        if len(current) == len(blocks) and not self._rewritten:
             self._settled = True
             return
         # Wait out any append still in flight, then give the streaming widget the
@@ -270,7 +315,8 @@ class ProseBlock(Vertical):
         md = current[0]
         while md.feeding():
             await md._drain_feed()
-        await md.update(blocks[0])
+        await md.update(blocks[0] if blocks else "")
+        self._rewritten = False
         for block in blocks[1:]:
             await host.mount(NeoMarkdown(block, classes="neo-prose-md"))
         self._settled = True
@@ -960,8 +1006,10 @@ class CodeBlockCard(Vertical):
 class QuestionCard(Vertical):
     """Rounded multiple-choice question card backed by keyboard-navigable ``OptionList``."""
 
-    def __init__(self, prompt, options, on_answer, turn_id=0, answer_with_id=False, **kwargs):
+    def __init__(self, prompt, options, on_answer, turn_id=0, answer_with_id=False, secret=False, **kwargs):
         super().__init__(classes="neo-question-card", **kwargs)
+        # ``secret`` is a key prompt: one masked field and nothing to choose from.
+        self._secret = bool(secret)
         self._prompt = prompt
         self._answer_with_id = bool(answer_with_id)
         norm = []
@@ -976,18 +1024,27 @@ class QuestionCard(Vertical):
         self._answered = False
 
     def compose(self):
-        """Compose prompt, ``OptionList``, and custom input."""
+        """Compose the prompt, an ``OptionList`` when there are options, and the text field."""
         yield Static(self._prompt, classes="neo-question-prompt")
-        yield OptionList(classes="neo-question-list")
-        yield NeoInput(placeholder=t("Or type a custom answer and press Enter..."), classes="neo-question-custom")
+        if self._options:
+            yield OptionList(classes="neo-question-list")
+        if self._secret:
+            placeholder = t("Paste the key and press Enter")
+        elif self._options:
+            placeholder = t("Or type a custom answer and press Enter...")
+        else:
+            placeholder = t("Type your answer and press Enter")
+        yield NeoInput(placeholder=placeholder, password=self._secret, classes="neo-question-custom")
 
     def on_mount(self):
-        """Populate options and highlight the first one."""
+        """Fill and focus the option list, or focus the field when there is none."""
+        if not self._options:
+            self.query_one(NeoInput).focus()
+            return
         olist = self.query_one(OptionList)
         for opt in self._options:
             olist.add_option(Option(opt["label"], id=opt["id"]))
-        if self._options:
-            olist.highlighted = 0
+        olist.highlighted = 0
         olist.focus()
 
     def on_key(self, event):
@@ -1023,13 +1080,19 @@ class QuestionCard(Vertical):
 
     def _finish_with(self, answer):
         """Disable inputs and notify the app so the scenario continues."""
+        self.close()
+        if callable(self._on_answer):
+            self._on_answer(answer)
+
+    def close(self):
+        """Stop taking answers (one was given, or a typed message replaced the question)."""
         self._answered = True
         for olist in self.query(OptionList):
             olist.disabled = True
         for inp in self.query(".neo-question-custom"):
+            if self._secret:
+                inp.value = ""
             inp.disabled = True
-        if callable(self._on_answer):
-            self._on_answer(answer)
 
 
 class ModeSwitchCard(Vertical):
@@ -1095,8 +1158,8 @@ class ModeSwitchCard(Vertical):
 class TurnFooter(Horizontal):
     """One-row, subdued turn summary that doubles as the strategist pipe's tail row.
 
-    Left: status glyph, status and duration, turn cost, session cost, and a
-    ``Review changes`` link. Right: ``Trace: abcd...`` (copies the full id), ``Copy Msg``
+    Left: status glyph, status and duration, turn cost, session cost, and, when the
+    turn changed files (``show_review``), a ``Review changes`` link. Right: ``Trace: abcd...`` (copies the full id), ``Copy Msg``
     (copies the agent's reply), and, when ``allow_fork`` (a live engine), the fork icon
     that opens the conversation through this exchange in a new terminal window
     (``app.fork_from``). Mounted via ``TurnPipe.close_turn`` so the rounded bottom
@@ -1116,9 +1179,12 @@ class TurnFooter(Horizontal):
         allow_fork=False,
         turn_cost_known=True,
         session_cost_known=True,
+        show_review=False,
         **kwargs
     ):
         super().__init__(classes="neo-turn-footer", **kwargs)
+        # Only a turn that changed files has anything to review.
+        self._show_review = bool(show_review)
         self._allow_fork = bool(allow_fork)
         self._status = status
         self._duration = int(duration)
@@ -1132,9 +1198,10 @@ class TurnFooter(Horizontal):
         self.turn_id = turn_id
 
     def compose(self):
-        """Compose meta text, Review changes, a spacer, Trace, and Copy Msg on one row."""
+        """Compose meta text, Review changes when files changed, a spacer, Trace, and Copy Msg."""
         yield Static("", classes="neo-footer-meta")
-        yield Button(t("Review changes"), classes="neo-footer-link neo-footer-review neo-rec-review")
+        if self._show_review:
+            yield Button(t("Review changes"), classes="neo-footer-link neo-footer-review neo-rec-review")
         yield Static("", classes="neo-footer-spacer")
         if self._trace_id:
             yield Button("Trace: " + self._trace_id[:4] + "...", classes="neo-footer-trace")
@@ -1193,7 +1260,7 @@ class NextStepChips(Vertical):
     so ignored suggestions simply disappear ("silence means drop it" from the identity
     layer's ``SOUL.md``).
 
-    Each step is one full-width row under a muted ``Optional Next Steps:`` line,
+    Each step is one full-width bulleted row under a muted ``Optional Next Steps:`` line,
     left-aligned with the reply text. A label that does not fit the row is shown
     truncated with ``...``; the click still sends the full original text.
     """
@@ -1221,13 +1288,13 @@ class NextStepChips(Vertical):
         return str(step)
 
     def _visible_label(self, step, width):
-        """Return the on-screen chip text: chevron, space, then ``step`` or a ``...`` cut.
+        """Return the on-screen chip text: bullet, space, then ``step`` or a ``...`` cut.
 
         ``width`` is the row's cell count. The full ``step`` is what a click sends;
         this string is only what the person sees.
         """
         step = self._step_label(step)
-        prefix = GLYPHS["chevron"] + " "
+        prefix = GLYPHS["bullet_done"] + " "
         room = int(width) - cell_len(prefix)
         if room < 1:
             room = 1

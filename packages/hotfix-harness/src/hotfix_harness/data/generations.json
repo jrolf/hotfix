@@ -72,6 +72,24 @@
       "label": "HFX-V8D",
       "status": "experimental",
       "summary": "V8D universal warm direct spine with friction-triggered escalation, built beside frozen hfx-v8b"
+    },
+    {
+      "id": "hfx-v8e",
+      "label": "HFX-V8E",
+      "status": "experimental",
+      "summary": "V8E V8D with budget-aware clocks and evidence-based latches, built beside frozen hfx-v8d"
+    },
+    {
+      "id": "hfx-v8f",
+      "label": "HFX-V8F",
+      "status": "experimental",
+      "summary": "V8F V8E with translated shell inspection, a workspace primer, and a non-blocking scout, built beside frozen hfx-v8e"
+    },
+    {
+      "id": "neo-01a",
+      "label": "NEO-01A",
+      "status": "certified",
+      "summary": "NEO-01A, the first NEO family member. Certified on SAGE-50-V1 Qwen 4 at hash 23910959."
     }
   ]
 }

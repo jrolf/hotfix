@@ -149,7 +149,7 @@ class OnboardingScreen(ModalScreen):
 
         local.mount(Static("LOCAL   " + GLYPHS["bullet_done"] + " LIVE", classes="onb-card-kicker"))
         local.mount(Static("MLX server on this Mac", classes="onb-card-name"))
-        local.mount(Static("Found at localhost:8741\nserving qwen4-35b", classes="onb-card-copy"))
+        local.mount(Static("Found at localhost:8080\nserving qwen4-35b", classes="onb-card-copy"))
         local.mount(Button("Use this server", id="onb-local-use", classes="onb-primary-btn"))
         local.mount(Static("Simulated detection (demo)", classes="rail-muted"))
 

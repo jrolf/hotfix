@@ -89,6 +89,7 @@ MODE_PROMISE_SOURCES = {
 HEADER_TOOLTIPS = {
     "neo-rail-btn": mark("Show or hide the side panel"),
     "neo-brand": mark("Open hotfixcoder.com in your browser"),
+    "neo-harness-btn": mark("Switch harness"),
     "neo-header-name": mark("Rename this chat"),
     "neo-shortcuts-btn": mark("See every keyboard shortcut"),
     "neo-copy-chat-btn": mark("Copy the whole conversation"),
@@ -155,7 +156,7 @@ API_PROVIDERS = [
 ]
 
 LOCAL_PROVIDERS = [
-    {"id": "ai-server-01", "label": "MLX / AI-SERVER-01", "hint": mark("Local MLX server on port 8741"), "port": 8741, "fast": True},
+    {"id": "mlx", "label": "MLX", "hint": mark("Local MLX server on port 8080"), "port": 8080, "fast": True},
     {"id": "ollama", "label": "Ollama", "hint": mark("Local Ollama server on port 11434"), "port": 11434, "fast": True},
     {"id": "vllm", "label": "vLLM", "hint": mark("OpenAI-compatible vLLM server URL + model ID"), "port": 8000, "fast": False},
     {"id": "sglang", "label": "SGLang", "hint": mark("SGLang server endpoint + model ID"), "port": 30000, "fast": False},
@@ -220,7 +221,7 @@ CODE_ROLES = ("keyword", "function", "type", "string", "number", "builtin", "ope
 
 PALETTES = {
     "crimson": {
-        "label": "Charcoal & Crimson (Default)",
+        "label": "Crimson",
         "dark": True,
         "void": "#10131a",
         "stage": "#14171f",
@@ -258,7 +259,7 @@ PALETTES = {
         "pulse": ["#ef4444", "#f59e0b", "#63e2a2", "#67c8ff", "#a78bfa"],
     },
     "slate-neon": {
-        "label": "Slate & Warm Paper",
+        "label": "Slate",
         "dark": True,
         "void": "#0d1017",
         "stage": "#0f1117",
@@ -294,7 +295,7 @@ PALETTES = {
         "heat": ["#6366f1", "#8b9cf7", "#7dd3fc", "#5cc8ff", "#e0f2fe"],
     },
     "arcade": {
-        "label": "Arcade Duotone",
+        "label": "Arcade",
         "dark": True,
         "void": "#0c0a12",
         "stage": "#110f1a",
@@ -330,7 +331,7 @@ PALETTES = {
         "heat": ["#ff2bd6", "#d93df0", "#b14dff", "#6e9bff", "#19e3ff"],
     },
     "emerald": {
-        "label": "Obsidian & Emerald",
+        "label": "Emerald",
         "dark": True,
         "void": "#0b1110",
         "stage": "#0f1615",
@@ -366,7 +367,7 @@ PALETTES = {
         "heat": ["#059669", "#10b981", "#34d399", "#6ee7b7", "#a7f3d0"],
     },
     "cobalt": {
-        "label": "Cobalt & Gold",
+        "label": "Cobalt",
         "dark": True,
         "void": "#0a0e1a",
         "stage": "#0e1424",
@@ -402,7 +403,7 @@ PALETTES = {
         "heat": ["#2563eb", "#3b82f6", "#60a5fa", "#fbbf24", "#fde68a"],
     },
     "rosewood": {
-        "label": "Rosewood & Sand",
+        "label": "Rosewood",
         "dark": True,
         "void": "#140f12",
         "stage": "#1a1317",
@@ -438,7 +439,7 @@ PALETTES = {
         "heat": ["#be185d", "#db2777", "#ec4899", "#f472b6", "#fbcfe8"],
     },
     "nordic": {
-        "label": "Nordic Frost",
+        "label": "Nordic",
         "dark": True,
         "void": "#11151c",
         "stage": "#161b24",

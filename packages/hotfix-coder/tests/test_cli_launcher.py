@@ -32,6 +32,7 @@ class DefaultLauncherTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(cli, "exec_pending_switch"))
             # A pin in the developer's own settings must not redirect these launches.
             stack.enter_context(mock.patch.object(cli, "exec_launch_build", return_value=None))
+            stack.enter_context(mock.patch.object(cli, "_launch_choice", return_value=({"build": None, "id": ""}, None)))
             stack.enter_context(mock.patch.object(cli, "check_model_readiness", return_value={"ready": True}))
             stack.enter_context(mock.patch.object(cli, "classify_turn_failure", return_value=None))
             stack.enter_context(mock.patch.object(cli.sys.stdin, "isatty", return_value=tty))
@@ -93,3 +94,91 @@ class LaunchBuildRedirectTests(unittest.TestCase):
 
     def test_generation_is_a_management_subcommand(self):
         self.assertIn("generation", cli.MANAGEMENT_SUBCOMMANDS)
+
+
+class HostedLaunchTests(unittest.TestCase):
+    """A Neo V7 launch hosts another generation under this interface instead of execing it."""
+
+    BUILD = {"id": "hotfix-v8d", "bin": "/forge/hotfix-v8d/bin/hotfix", "pythonpath": "/forge/hotfix-v8d/src"}
+
+    def _run_cli(self, argv, error="", open_error=None):
+        """Run ``cli.main(argv)`` on a tty with ``hfx-v8d`` as the launch target.
+
+        Returns the patched ``open_engine``, ``launch_neo_v7``, ``build_session``,
+        and ``execv`` mocks plus the exit code.
+        """
+        from hotfix_harness import generations
+
+        choice = {"build": None if error else self.BUILD, "id": "hfx-v8d", "error": error}
+        engine = _fake_engine()
+        calls = {}
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(generations, "resolve_launch_build", return_value=choice))
+            stack.enter_context(mock.patch.object(generations, "forged_manifest_for", return_value=None))
+            calls["open"] = stack.enter_context(
+                mock.patch.object(cli, "open_engine", return_value=engine, side_effect=open_error)
+            )
+            calls["build"] = stack.enter_context(
+                mock.patch.object(cli, "build_session", return_value=engine.session)
+            )
+            stack.enter_context(mock.patch.object(cli, "SessionEngine", return_value=engine))
+            stack.enter_context(mock.patch.object(cli, "exec_pending_switch"))
+            stack.enter_context(mock.patch.object(cli, "check_model_readiness", return_value={"ready": True}))
+            stack.enter_context(mock.patch.object(cli, "classify_turn_failure", return_value=None))
+            stack.enter_context(mock.patch.object(cli.sys.stdin, "isatty", return_value=True))
+            stack.enter_context(mock.patch.object(cli.sys.stdout, "isatty", return_value=True))
+            calls["launch"] = stack.enter_context(mock.patch.object(neo_v7_app, "launch_neo_v7"))
+            calls["execv"] = stack.enter_context(mock.patch.object(cli.os, "execv"))
+            calls["rc"] = cli.main(argv)
+        return calls
+
+    def test_a_pinned_generation_is_hosted_not_execed(self):
+        calls = self._run_cli(["--model", "m9", "--resume", "abc"])
+
+        self.assertEqual(0, calls["rc"])
+        calls["execv"].assert_not_called()
+        calls["build"].assert_not_called()
+        self.assertEqual("hfx-v8d", calls["open"].call_args[0][0])
+        self.assertEqual("abc", calls["open"].call_args[1]["resume"])
+        overrides = calls["open"].call_args[1]["overrides"]
+        self.assertEqual("m9", overrides["default_model"])
+        # The hosted tree supplies its own profile defaults.
+        self.assertNotIn("profile", overrides)
+        self.assertTrue(callable(calls["launch"].call_args[1]["open_engine"]))
+
+    def test_headless_runs_still_exec_the_generation(self):
+        calls = self._run_cli(["-p", "hi"])
+
+        calls["execv"].assert_called_once()
+        calls["open"].assert_not_called()
+
+    def test_a_stale_pin_starts_the_installed_harness(self):
+        calls = self._run_cli([], error="hfx-v8d is not installed.")
+
+        self.assertEqual(0, calls["rc"])
+        calls["open"].assert_not_called()
+        calls["build"].assert_called_once()
+        calls["launch"].assert_called_once()
+
+    def test_a_pin_that_fails_to_start_falls_back(self):
+        calls = self._run_cli([], open_error=ValueError("The HFX-V8D harness stopped while starting."))
+
+        self.assertEqual(0, calls["rc"])
+        calls["build"].assert_called_once()
+
+    def test_a_flag_that_fails_to_start_is_an_error(self):
+        calls = self._run_cli(["--harness", "hfx-v8d"], open_error=ValueError("broken"))
+
+        self.assertEqual(2, calls["rc"])
+        calls["build"].assert_not_called()
+        calls["launch"].assert_not_called()
+
+    def test_the_opener_adds_what_is_in_use_now_to_the_launch_settings(self):
+        with mock.patch.object(cli, "open_engine") as open_engine:
+            opener = cli._generation_opener("/work", {"default_model": "launch", "bare": True})
+            opener("hfx-v7a", resume="s1", workspace="/other", carry={"default_model": "now"})
+
+        open_engine.assert_called_once_with(
+            "hfx-v7a", "/other", overrides={"default_model": "now", "bare": True}, resume="s1",
+            session_id="default",
+        )

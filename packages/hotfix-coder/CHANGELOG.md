@@ -1,5 +1,25 @@
 # Changelog (`hotfix-coder`)
 
+## [0.16.2] - 2026-12-24
+
+### Fixed
+
+- **Idle CPU (`neo_v7`)**: decorative motion rests when the terminal is unfocused or after 30 seconds without input, and the stream drain sleeps while nothing is streaming.
+- **December 24 playtest (`neo_v7`)**: theme preview then confirm with Esc restoring, one-word theme names, a model step after every key check, a condensed welcome wordmark that stays at the top of the chat, bulleted next-step rows (a list written into the reply becomes rows), Review changes only on turns that changed files, icon-only top bar buttons, content-height setup cards, and a masked key prompt that closes when you type instead.
+- **Local server naming**: the local preset is `MLX` on port 8080.
+
+### Added
+
+- **Harness badge and live switch (`neo_v7`)**: the top bar names the running generation, and choosing another one moves the saved conversation, model, mode, and thinking level to it without restarting. A harness that cannot start leaves the current one in place.
+- **Hosted generations (`engine_host.py`, `engine_client.py`)**: the installed interface runs another generation's harness in a child process over JSON lines. `scripts/check_hosted_generations.py` opens every registered generation.
+- **Found connections at first run (`neo_v7`, CLI)**: first-run Neo V7 opens on connections already usable on this machine when any are found. `hotfix setup` offers the same connections as lettered choices above the unchanged numbered menu.
+- **Browser sign-in in Neo V7 (`neo_v7`)**: the OpenRouter key step offers a quieter browser sign-in link under the paste field. The returned key is saved only after certification.
+
+### Changed
+
+- **A pinned or `--harness` generation opens in the installed interface**: the full-screen `hotfix` no longer runs that folder's copy of the TUI. Headless, RPC, REPL, classic, workbench, and team runs still do.
+- **`hotfix doctor` and the headless hint**: when the active route is not ready, both name a found connection that can run now.
+
 ## [0.16.1] - 2026-12-22
 
 ### Added

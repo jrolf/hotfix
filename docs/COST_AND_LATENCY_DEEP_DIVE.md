@@ -130,7 +130,7 @@ Even after accounting for `3.01x` more tool calls, `tfc-v2` emitted **`3.47x` mo
 
 ### Root Cause 4: `Zone 4` Last-Message Mutation Invalidates Prefix KV-Caching (`69.5%` vs `89.5%` Cache Hit)
 
-`tfc-v2` achieved only a **`69.5%` cache hit ratio** (`1,549,601` uncached input tokens) compared to **`89.5%` in `monolithic-50k`** (`289,938` uncached input tokens) and **`90.0%` in `tfc-v1-16k`** - **`5.34x` more uncached prefill tokens**, which increases Time-To-First-Token (TTFT) on every step and on local MLX (`AI-SERVER-01`) will hurt even more because local Apple Silicon prefill is compute-bound!
+`tfc-v2` achieved only a **`69.5%` cache hit ratio** (`1,549,601` uncached input tokens) compared to **`89.5%` in `monolithic-50k`** (`289,938` uncached input tokens) and **`90.0%` in `tfc-v1-16k`** - **`5.34x` more uncached prefill tokens**, which increases Time-To-First-Token (TTFT) on every step and on local MLX will hurt even more because local Apple Silicon prefill is compute-bound!
 
 The culprit is `_attach_zone4_tail` in [`../tfc/mmu/compiler.py`](../tfc/mmu/compiler.py) (lines `187-200`):
 
@@ -143,7 +143,7 @@ The culprit is `_attach_zone4_tail` in [`../tfc/mmu/compiler.py`](../tfc/mmu/com
 Look at what happens on the wire between Step `N` and Step `N+1`:
 - **Step `N`**: Message `k` (`role="tool"`) is the last message, so OpenRouter/MLX caches `msg[k]` with `\n\n<live_tail>[MMU: 6420 / 50000 | Remaining steps: 22/24]</live_tail>` concatenated onto its `content`.
 - **Step `N+1`**: Because `MEMORY` was not mutated, `msg[k]` now appears in the middle of the history **without** `<live_tail>`, while `<live_tail>` moves to `msg[k+2]`!
-- **Result**: The byte sequence of `msg[k]` changed! On automatic prefix-caching backends (`OpenRouter`, `OpenAI`, `AI-SERVER-01` MLX radix cache), mutating the tail bytes of `msg[k]` invalidates the KV cache from `msg[k]` onward **on every single step of the agent loop**, forcing constant re-prefill of the prior turn's tool output and assistant response.
+- **Result**: The byte sequence of `msg[k]` changed! On automatic prefix-caching backends (`OpenRouter`, `OpenAI`, the local MLX radix cache), mutating the tail bytes of `msg[k]` invalidates the KV cache from `msg[k]` onward **on every single step of the agent loop**, forcing constant re-prefill of the prior turn's tool output and assistant response.
 
 ---
 
@@ -245,7 +245,7 @@ Define "project_zone3_with_batched_snip", given [messages, recent_keep, batch_si
   1. **Stop Mutating `out[-1]["content"]` in `_attach_zone4_tail`**: Never concatenate `<live_tail>` onto an existing `tool` or `user` message that will later become part of the historical Zone 3 prefix. Instead:
      - Omit `<live_tail>` completely when `used_tokens < 0.50 * cap_tokens` and `remaining_steps > 5` (which is true on `~85%` of steps! That also removes the step-counter distraction that inflates `glm-5.3` reasoning!).
      - When `used_tokens >= 0.50 * cap_tokens` or `remaining_steps <= 5`, append `<live_tail>` as a **standalone trailing ephemeral message** (`out.append({"role": "user", "content": tail_text})`) that is never stored in `MEMORY`, keeping `100%` of `out[:-1]` byte-identical step over step.
-- **Expected Impact**: Raises `tfc-v2` cache hit rate from **`69.5%` to `~86-90%`**, cutting uncached prefill volume by `~60%` and dramatically speeding up TTFT on local MLX (`AI-SERVER-01`).
+- **Expected Impact**: Raises `tfc-v2` cache hit rate from **`69.5%` to `~86-90%`**, cutting uncached prefill volume by `~60%` and dramatically speeding up TTFT on local MLX.
 - **Disruption / Risk**: Surgical (`12` lines in `tfc/mmu/compiler.py`).
 
 ---

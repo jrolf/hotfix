@@ -275,6 +275,27 @@ def flash_press(widget, motion="full"):
     widget.set_timer(SNAP, lambda: widget.remove_class("pressed"))
 
 
+# How long after the last key, click, paste, or mouse move the resting interface
+# keeps its ambient motion. After this the screen holds still until the next input.
+AMBIENT_AWAKE_SECONDS = 30.0
+
+
+def ambient_awake(running, focused, seconds_since_input):
+    """Return True when decorative motion is worth its CPU cost.
+
+    Every ambient frame repaints cells that the terminal must redraw, so a window
+    left open for days should cost nothing. A running turn always animates, because
+    the motion reports progress. At rest it animates only while the terminal has
+    focus and the person touched it within ``AMBIENT_AWAKE_SECONDS``. The time
+    limit also covers terminals that never report focus changes.
+
+    Example: ``ambient_awake(False, True, 120.0)`` is False.
+    """
+    if running:
+        return True
+    return bool(focused) and seconds_since_input < AMBIENT_AWAKE_SECONDS
+
+
 class HeatLine(Static):
     """One-row energy bar beneath the header: calm ambient drift at rest, fast sweep while running."""
 
@@ -350,6 +371,9 @@ class HeatLine(Static):
     def _advance_idle(self):
         """Advance the smooth 10 Hz ambient idle drift (+25% over V5)."""
         if self._state != "idle" or not self.is_attached:
+            return
+        # Resting: hold the last frame so the terminal has nothing to redraw.
+        if not getattr(self.app, "ambient_awake_now", True):
             return
         self._phase = (self._phase + 0.0109375) % 1.0
         self._paint()
@@ -741,6 +765,10 @@ class TranscriptScroll(VerticalScroll):
     (which mounts before the spacer) and clear with ``clear_entries`` (which keeps it).
 
     ``on_follow_change(follow)`` lets the app show or hide the Jump to latest pill.
+
+    A widget with ``is_crown`` set (the welcome wordmark) sits above the upper band
+    spacer. It is not a turn: the window never releases it, clearing the chat keeps
+    it, and ``crown_rows`` lets the window arithmetic skip over it.
     """
 
     TAIL_PAD = 7
@@ -783,10 +811,35 @@ class TranscriptScroll(VerticalScroll):
             self.mount(widget)
         return widget
 
+    def mount_crown(self, widget):
+        """Mount ``widget`` at the very top, above the upper band spacer."""
+        if self.band_above.parent is self:
+            self.mount(widget, before=self.band_above)
+        else:
+            self.mount(widget)
+        return widget
+
+    def crown_rows(self):
+        """Return how many rows the crown takes above the first transcript entry."""
+        rows = 0
+        for child in self.children:
+            if getattr(child, "is_crown", False) and child.display:
+                margin = child.styles.margin
+                rows += child.outer_size.height + margin.top + margin.bottom
+        return rows
+
+    def _entries(self):
+        """Return every child that is a transcript entry: not a spacer and not the crown."""
+        spacers = (self.band_above, self.band_below, self._spacer)
+        return [
+            child
+            for child in self.children
+            if child not in spacers and not getattr(child, "is_crown", False)
+        ]
+
     def band_turns(self):
         """Return the turn widgets the window is currently keeping, in transcript order."""
-        skip = (self.band_above, self.band_below, self._spacer)
-        return [child for child in self.children if child not in skip]
+        return self._entries()
 
     def set_band_rows(self, above, below):
         """Set both stand-in heights from the released turns on each side."""
@@ -794,21 +847,9 @@ class TranscriptScroll(VerticalScroll):
         self.band_below.set_rows(below)
 
     def clear_entries(self):
-        """Remove every transcript entry but keep the band and tail spacers."""
-        skip = (self.band_above, self.band_below, self._spacer)
-        for child in list(self.children):
-            if child not in skip:
-                child.remove()
-
-    def mount_entry(self, widget):
-        """Mount ``widget`` as the newest transcript entry (just above the lower band spacer)."""
-        if self.band_below.parent is self:
-            self.mount(widget, before=self.band_below)
-        elif self._spacer.parent is self:
-            self.mount(widget, before=self._spacer)
-        else:
-            self.mount(widget)
-        return widget
+        """Remove every transcript entry but keep the crown and the spacers."""
+        for child in self._entries():
+            child.remove()
 
     def set_tail_pad(self, visible):
         """Show or hide the tail spacer (hidden under the welcome card, which has no tail)."""
@@ -1251,7 +1292,26 @@ class OptionPickerModal(CenteredModal):
             self.dismiss(None)
 
 
-def _harness_summary():
+def running_harness(engine):
+    """Return ``{"id", "label", "version"}`` of the harness answering in ``engine``.
+
+    A hosted engine (``engine_client.RemoteEngine``) carries its own identity,
+    plus ``path`` for the folder it was imported from. Anything else runs the
+    installed harness, so the installed constants answer.
+
+    Example::
+
+        running_harness(None)["label"]   # "HFX-V7C"
+    """
+    harness = getattr(engine, "harness", None)
+    if isinstance(harness, dict):
+        return harness
+    from hotfix_harness import HARNESS_GENERATION, HARNESS_ID, __version__
+
+    return {"id": HARNESS_ID, "label": HARNESS_GENERATION, "version": __version__}
+
+
+def _harness_summary(engine=None):
     """Return the Settings line for the harness: running generation, plus the pin when it differs.
 
     Example: ``HFX-V7C`` or ``HFX-V7C (pinned: hfx-v7b)``. The pin is what the
@@ -1259,15 +1319,15 @@ def _harness_summary():
     only takes effect on restart, or when another window changed the pin.
     """
     try:
-        from hotfix_harness import HARNESS_GENERATION, HARNESS_ID
         from hotfix_harness.generations import current_pin
 
+        running = running_harness(engine)
         pinned = current_pin()
     except Exception:
         return "-"
-    if pinned == HARNESS_ID:
-        return HARNESS_GENERATION
-    return "%s (%s: %s)" % (HARNESS_GENERATION, t("pinned"), pinned)
+    if pinned == running["id"]:
+        return running["label"]
+    return "%s (%s: %s)" % (running["label"], t("pinned"), pinned)
 
 
 def format_self_report(engine):
@@ -1277,22 +1337,27 @@ def format_self_report(engine):
     identity facts classic ``/self`` prints, then adds the three-speed map.
     """
     from hotfix_coder import __version__ as coder_version
-    from hotfix_harness import HARNESS_GENERATION, HARNESS_ID
     from hotfix_harness.tools.common import coder_package_root, harness_package_root
     from hotfix_harness.tools.introspect import build_self_introspection_report
 
-    session = getattr(engine, "session", None)
+    running = running_harness(engine)
+    # A hosted harness is another tree in another process, so the installed
+    # introspection cannot describe it; its own identity and folder can.
+    hosted = isinstance(getattr(engine, "harness", None), dict)
+    session = None if hosted else getattr(engine, "session", None)
     identity = {}
-    if session is not None:
+    if hosted:
+        identity = {"harness_version": running.get("version") or "?"}
+    elif session is not None:
         try:
             report = build_self_introspection_report(session, section="summary")
             identity = report.get("identity") or {}
         except Exception as exc:
             identity = {"error": "%s: %s" % (type(exc).__name__, exc)}
-    engine_root = harness_package_root()
+    engine_root = running.get("path") or harness_package_root()
     coder_root = coder_package_root() or ""
     lines = [
-        "Harness %s (%s)" % (HARNESS_GENERATION, HARNESS_ID),
+        "Harness %s (%s)" % (running["label"], running["id"]),
         "hotfix-harness %s | hotfix-coder %s" % (identity.get("harness_version", "?"), coder_version),
         "Engine %s" % engine_root,
         "Interface %s" % coder_root,
@@ -1330,7 +1395,17 @@ def customize_inventory_rows(engine):
     identity = {}
     extensions = {}
     versions = {}
-    if session is not None:
+    # The installed introspection cannot look inside a hosted harness, so its
+    # skills and servers read as unknown (``-``) rather than as none.
+    hosted = isinstance(getattr(engine, "harness", None), dict)
+    if hosted:
+        from hotfix_harness.tools.common import coder_package_root
+
+        identity = {
+            "active_build_source": engine.harness.get("path"),
+            "coder_source_root": coder_package_root(),
+        }
+    elif session is not None:
         try:
             summary = build_self_introspection_report(session, section="summary")
             identity = summary.get("identity") or {}
@@ -1343,7 +1418,7 @@ def customize_inventory_rows(engine):
         except Exception:
             versions = {}
 
-    rows.append((t("Harness"), _harness_summary()))
+    rows.append((t("Harness"), _harness_summary(engine)))
     try:
         pinned = current_pin(home_dir=home_dir) or "-"
     except Exception:
@@ -1358,10 +1433,11 @@ def customize_inventory_rows(engine):
             skill_names.append(str(item["name"]))
         elif item:
             skill_names.append(str(item))
-    rows.append((t("Skills"), ", ".join(skill_names) if skill_names else t("none")))
+    missing = "-" if hosted else t("none")
+    rows.append((t("Skills"), ", ".join(skill_names) if skill_names else missing))
 
     mcp_names = [str(name) for name in (extensions.get("mcp_servers") or []) if name]
-    rows.append((t("MCP servers"), ", ".join(mcp_names) if mcp_names else t("none")))
+    rows.append((t("MCP servers"), ", ".join(mcp_names) if mcp_names else missing))
 
     overlay_bits = []
     try:
@@ -2004,6 +2080,8 @@ class SettingsModal(CenteredModal):
         self._on_update = on_update
         self._engine = engine
         self._initial_tab = initial_tab or "tab-appearance"
+        # Highlighting a theme row only previews it; this is what Esc and Close go back to.
+        settings.setdefault("saved_palette", settings.get("palette"))
 
     def compose(self):
         """Compose ``TabbedContent`` with Appearance, Model, Keys, and Environment."""
@@ -2082,7 +2160,7 @@ class SettingsModal(CenteredModal):
         self._fill_radio_list(
             "set-palette-list",
             [(k, v["label"]) for k, v in PALETTES.items()],
-            self._settings["palette"],
+            self._settings["saved_palette"],
         )
         self._fill_radio_list(
             "set-rail-list",
@@ -2118,7 +2196,7 @@ class SettingsModal(CenteredModal):
         tbl.add_row(t("Model route"), route)
         tbl.add_row(t("Mode"), get_mode_spec(self._state["mode"])["label"])
         tbl.add_row(t("Thinking depth"), think_chip_label(self._state))
-        tbl.add_row(t("Harness"), _harness_summary())
+        tbl.add_row(t("Harness"), _harness_summary(self._engine))
         acts = self.query_one("#set-model-actions", OptionList)
         acts.clear_options()
         acts.add_option(Option(t("Switch model..."), id="open_model"))
@@ -2170,6 +2248,18 @@ class SettingsModal(CenteredModal):
         tbl.add_columns(t("Item"), t("Value"))
         for label, value in customize_inventory_rows(self._engine):
             tbl.add_row(label, value)
+
+    def on_option_list_option_highlighted(self, event):
+        """Preview the highlighted theme without saving it."""
+        if event.option_list.id == "set-palette-list":
+            self._on_update("palette_preview", str(event.option.id))
+
+    def dismiss(self, result=None):
+        """Close Settings, putting the saved theme back when a preview was never confirmed."""
+        saved = self._settings.get("saved_palette")
+        if self._settings.get("palette") != saved:
+            self._on_update("palette_preview", saved)
+        return super().dismiss(result)
 
     def on_option_list_option_selected(self, event):
         """Handle radio changes and action selections."""

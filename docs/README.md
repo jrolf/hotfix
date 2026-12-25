@@ -11,8 +11,8 @@ The governing rule for unit tests is [`TESTING.md`](TESTING.md). Read that docum
 A generation is a complete Hotfix harness. `develop` is the development line. Short-lived feature branches are fine for active work and merge back into `develop`. Every preserved generation lives as a frozen folder under [`generations/<id>`](../generations/README.md) on `develop`. The registry, [`hotfix_harness/data/generations.json`](../packages/hotfix-harness/src/hotfix_harness/data/generations.json), lists every generation a release ships and names the default. The full rule, including why a generation is never a long-lived branch, is [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md).
 
 - `hfx-v7c` - **V7C**, the installed harness on `develop`. A plain launch runs this tree and reports `HFX-V7C`.
-- `hfx-v7a` through `hfx-v7h`, and `hfx-v8a` through `hfx-v8d` - pinnable frozen folders. The registry lists each one. Pinning any id other than `hfx-v7c` runs that folder.
-- `neo-01a` - **NEO-01A**, the first NEO family member. Certified on `SAGE-50-V1` Qwen 4 at hash `23910959`. Frozen folder `generations/neo-01a`. Family: [`NEO_FAMILY.md`](NEO_FAMILY.md). The pin does not take `neo-` ids yet, so it runs from its forged folder.
+- `hfx-v7a` through `hfx-v7h`, and `hfx-v8a` through `hfx-v8f` - pinnable frozen folders. The registry lists each one. Pinning any id other than `hfx-v7c` runs that folder.
+- `neo-01a` - **NEO-01A**, the first NEO family member. Certified on `SAGE-50-V1` Qwen 4 at hash `23910959`. Frozen folder `generations/neo-01a`. Family: [`NEO_FAMILY.md`](NEO_FAMILY.md). It pins and switches like any other registered generation.
 
 Later generations never land on `develop` as edits to the shared harness. They ship beside the installed tree so they can be evaluated against it on equal terms. The next promotion is two edits: set `HARNESS_ID` to the new id, and move `default` in `generations.json`. The previous id stays in the registry and launches from its frozen folder.
 
@@ -27,11 +27,13 @@ hotfix generation use default            pin the default (V7C) again
 hotfix --harness hfx-v7a                 one launch on the frozen V7A folder; the pin is unchanged
 ```
 
-Inside the TUI, bare `/harness` (or Settings > Model > Switch harness...) opens a picker of the same rows. Choosing a row pins it, so it is also what the next launch runs. If it is not the harness running now, the session is saved and resumes in the chosen one at once. `/harness hfx-v7b` does the same from the prompt, and the classic interface's picker (`Ctrl+O`) and RPC `switch_harness` use the same engine call.
+Inside the TUI, the badge beside the Hotfix Coder name shows the running generation. Clicking it, typing bare `/harness`, or Settings > Model > Switch harness... opens a picker of the same rows. Choosing a row pins it, so it is also what the next launch runs. If it is not the harness running now, the session is saved and resumes in the chosen one at once, in the same window. `/harness hfx-v7b` does the same from the prompt. The classic interface's picker (`Ctrl+O`) and RPC `switch_harness` exec the chosen build instead.
 
 ### How a generation runs
 
 V7C is the installed package. Every other generation runs from its own folder, `~/.hotfix/versions/hotfix-<gen>` (for example `hotfix-v7a`), never as an edit to the installed harness. Harness, coder, studio, and harness tests all come from one frozen generation folder (or from one git commit while a generation is still being built), so the folder is a complete, internally consistent build with its own `bin/hotfix`. Two terminals can run two generations at once.
+
+The default full-screen `hotfix` (Neo V7) is the exception to "the folder runs itself": it stays on screen and runs the folder's harness in a child process, so every registered generation is used through the current interface. Every other surface execs the folder's `bin/hotfix`. [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md) section 3.2 has the rule.
 
 The folder comes from one of two places:
 
@@ -63,6 +65,8 @@ To preserve it, merge the feature branch into `develop` and write the frozen fol
 
 ## Active Roadmap and Empirical Forensics
 
+- [`HOTFIX_V8F_MASTER_PLAN.md`](HOTFIX_V8F_MASTER_PLAN.md) - **V8F (`HFX-V8F` / `hfx-v8f`, `0.15.1`) [PARKED as frozen folder `generations/hfx-v8f`, not in production]**: V8E that translates a shell inspection it used to refuse, primes the builder with the workspace, and runs the stall scout without blocking it. Experimental, not scored.
+- [`HOTFIX_V8E_MASTER_PLAN.md`](HOTFIX_V8E_MASTER_PLAN.md) - **V8E (`HFX-V8E` / `hfx-v8e`, `0.15.1`) [PARKED as frozen folder `generations/hfx-v8e`, not in production]**: V8D with budget-aware clocks and evidence-based latches. Experimental, not scored.
 - **V8D (`HFX-V8D` / `hfx-v8d`, `0.15.1`) [PARKED as frozen folder `generations/hfx-v8d`, not in production]**: universal warm direct spine with friction-triggered escalation. Latch A fires one clean-room Scout on a localization stall, Latch B escalates to the Critic after a tool-ledger or call-site sweep hit, and Latch C escalates to the Debugger after a failed warm repair. Experimental, not certified, and pinnable from its frozen folder. Built beside frozen `hfx-v8b`.
 - [`HOTFIX_V8B_MASTER_PLAN.md`](HOTFIX_V8B_MASTER_PLAN.md) - **V8B (`HFX-V8B` / `hfx-v8b`, `0.15.1`) [PARKED as frozen folder `generations/hfx-v8b`, not in production]**: V8A orchestration plus the V8C YOLO layer, built as a three-way merge over V7C. Experimental, not certified, and pinnable from its frozen folder. The comparison arm is V8A.
 - [`HOTFIX_V7B_MASTER_PLAN.md`](HOTFIX_V7B_MASTER_PLAN.md) - **V7b (`HFX-V7B` / `hfx-v7b`) [PARKED as frozen folder `generations/hfx-v7b`, not in production]** subtractive and critic/ceiling unblock**: raises `completion_critic` synthesis ceiling (`2048 -> 8192`) and turns (`2 -> 4`) while routing failing probe runs to repair, raises `builder`/`debugger` output ceiling (`10240 -> 32768`) clamped to model `maxTokens`, removes the Lane A `deterministic_only` warm-repair bounce, turns off `DRAFT_GATE_LOCKED` and `RECON_REDIRECT` by default, and fixes `bash_scoped.py` false positives plus per-trial `MPLCONFIGDIR`.
@@ -74,7 +78,7 @@ To preserve it, merge the feature branch into `develop` and write the frozen fol
 - [`HOTFIX_V5_MASTER_PLAN.md`](HOTFIX_V5_MASTER_PLAN.md) - **Master Architecture & Implementation Plan (`0.6.0`)**: Unifies (1) true 3-level hierarchical & parallel delegation (`Strategist -> Architect -> Parallel Worktree Builders & Scouts` + intra-turn concurrent read batching), (2) calibrated codebase reconnaissance (`~/.hotfix/bin` toolchain, upgraded `grep` + `ast_search`, pre-flight `bash_scoped` governor), (3) runtime self-awareness (`<harness_identity>`, `@self/` read-only introspection, horizontal Version Forge, live `MCPConnectionManager`, conversational `manage_mcp` / `manage_capability`), and (4) KV-cache-preserving execution physics.
 - [`SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md`](SAGE50_V2_FORENSICS_AND_V5_PHYSICS.md) - **1,750-Trial `SAGE-50 v2` Forensic Audit**: Exact structural slice breakdown and root-cause analysis of the six V4c pathologies (`draft_gate` tool hiding, `828k` double token haircut & `59.9%` `0.0 s` dead repairs, `378` aborted `45 s` streams, `80.2%` KV-cache erosion, `56%` false-green cold LLM verifier + `partial` bug, and `bigcodebench` spec drift) and the V5 Warm Spine execution specification.
 - [`FILESYSTEM_RECONNAISSANCE_PLAYBOOK.md`](FILESYSTEM_RECONNAISSANCE_PLAYBOOK.md) - **30-Command Progressive Context Acquisition Specification**: Coarse-to-fine repository discovery, syntactic AST search, structured `jq` querying, and upward specialist evidence handoff conventions.
-- [`LOCAL_MODELS_AND_QWEN.md`](LOCAL_MODELS_AND_QWEN.md) - **Local Inference & Qwen 3.8 / Qwen 4 Guide**: Pre-tuned `qwen-chat-template` profiles, OpenAI-compatible local presets (`mlx-local` `:8741`, `vllm`, `sglang`, `llamacpp`, `ollama`), and opt-in `STRICT_AI_SERVER_POLICY`.
+- [`LOCAL_MODELS_AND_QWEN.md`](LOCAL_MODELS_AND_QWEN.md) - **Local Inference & Qwen 3.8 / Qwen 4 Guide**: Pre-tuned `qwen-chat-template` profiles, OpenAI-compatible local presets (`mlx-local` `:8080`, `vllm`, `sglang`, `llamacpp`, `ollama`), and opt-in `STRICT_LOCAL_POLICY`.
 - [`MODEL_CERTIFICATION.md`](MODEL_CERTIFICATION.md) - **Model certification**: a provider is connected only after a model answers the wake question and its thinking levels are resolved by live calls. The record, the three wire rules, and `/connections`.
 
 ## Unit tests

@@ -1,6 +1,6 @@
 # Models, Providers, and Local Servers
 
-Packaged catalogs live in `hotfix_harness/data/models.json` with OpenRouter presets, four direct cloud providers, and local OpenAI-compatible backends (MLX :8741, vLLM :8000, SGLang :30000, llama.cpp :8080, Ollama :11434) using `qwen-chat-template` compat for Qwen 3.8 and Qwen 4.
+Packaged catalogs live in `hotfix_harness/data/models.json` with OpenRouter presets, four direct cloud providers, and local OpenAI-compatible backends (MLX :8080, vLLM :8000, SGLang :30000, llama.cpp :8080, Ollama :11434) using `qwen-chat-template` compat for Qwen 3.8 and Qwen 4. The MLX row has provider id `mlx` and reads `MLX_API_KEY`, or a key from the script named by `HOTFIX_LOCAL_KEY_HELPER`. MLX and llama.cpp share the default port 8080, so give one of them another port if you run both. A setting saved under an earlier built-in MLX provider id is not migrated: reconnect it with Add Model Connection, Local Server.
 
 ## Routes
 
@@ -23,13 +23,13 @@ Any other OpenAI-compatible cloud (Z.ai, Groq, Together, a company gateway) is a
 
 ## Adding a model
 
-Neo V7 and `hotfix setup` share one flow: choose Cloud API or Local first, then the provider, then the key or server URL. Hotfix checks the connection live and lists the models that key or server can actually use, or you can type any model id. Only a working connection is saved: the model goes to `~/.hotfix/models.json` (merged per model with the packaged catalog, so adding one model never hides the rest) and the key to `~/.hotfix/secrets.json` (mode `0600`). When you add a model from inside a session, Hotfix then asks whether to switch to it now or keep the current model, and reopens the model picker on the new row.
+Neo V7 and `hotfix setup` share one flow: a connection already usable on the machine is offered first, then choose Cloud API or Local, then the provider, then the key or server URL. Hotfix checks the connection live and lists the models that key or server can actually use, or you can type any model id. Only a working connection is saved: the model goes to `~/.hotfix/models.json` (merged per model with the packaged catalog, so adding one model never hides the rest) and the key to `~/.hotfix/secrets.json` (mode `0600`). When you add a model from inside a session, Hotfix then asks whether to switch to it now or keep the current model, and reopens the model picker on the new row.
 
 ## Switching models
 
-In Neo V7, `Ctrl+P`, the model chip, the rail's model link, and Settings -> Model all open one picker listing the models your serving policy allows for providers that are set up (the route in use, a cloud provider with a saved key, or a local server saved during setup), with its route (`OpenRouter`, `Anthropic`, `Local :8741`), id, price, and context window. A setup that connected only Anthropic lists Anthropic models. The chip and the next model call read the same session config, so the provider on the chip is the provider the Strategist calls. Typing filters the list; a typed id that is not listed becomes a "Use:" row. `/model <id>` switches directly. Both resolve a typed id with the same rules:
+In Neo V7, `Ctrl+P`, the model chip, the rail's model link, and Settings -> Model all open one picker listing the models your serving policy allows for providers that are set up (the route in use, a cloud provider with a saved key, or a local server saved during setup), with its route (`OpenRouter`, `Anthropic`, `Local :8080`), id, price, and context window. A setup that connected only Anthropic lists Anthropic models. The chip and the next model call read the same session config, so the provider on the chip is the provider the Strategist calls. Typing filters the list; a typed id that is not listed becomes a "Use:" row. `/model <id>` switches directly. Both resolve a typed id with the same rules:
 
-1. `provider/model` when the head names a known provider (`anthropic/claude-sonnet-5-5`, `ai-server-01/default`).
+1. `provider/model` when the head names a known provider (`anthropic/claude-sonnet-5-5`, `mlx/default`).
 2. An exact id on the current provider stays on the current provider.
 3. A bare id while on a local server stays on that server.
 4. An id that exactly one catalog provider owns goes to that provider.

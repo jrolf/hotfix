@@ -21,6 +21,8 @@ On a fresh installation without API keys or a running local endpoint, `hotfix-co
 
 Only a connection that checks out is saved: the model to `~/.hotfix/models.json` and the key to `~/.hotfix/secrets.json` (`0600`). Added mid-session, Hotfix asks "Switch to it now" or "Keep current", then reopens the model picker on the new row. The picker lists models for providers that are set up, and the model on the chip is the model the next turn calls. See [Models, Providers, and Local Servers](../../docs/LOCAL_MODELS_AND_QWEN.md) for routes, the picker, and how typed model ids resolve.
 
+When a cloud key or a live local server is already on the machine, first-run Neo V7, `hotfix setup`, `hotfix doctor`, and the `hotfix -p` hint offer that connection first. The person confirms it with one click or one lettered choice. The key stays where it was found. On the OpenRouter key step, browser sign-in is a second way to connect, after pasting a key.
+
 Modules: `cli`, `onboarding`, `interface`, `panels`, `workbench`, `repl`, `rich_repl`, `state`, `surface`, `themes` (Textual CSS variables `$hotfix-*` and legacy `$tfc-*`), `playtest`.
 
 ## The full-screen interface
@@ -44,6 +46,10 @@ Modules: `cli`, `onboarding`, `interface`, `panels`, `workbench`, `repl`, `rich_
 - **A turn** draws reasoning in a collapsed thought group that opens on click, tool rows in collapsible groups, and the reply as Markdown. Once a reply is finished, each fenced code block becomes a card with its own copy control, and the footer carries elapsed time, per-turn and session cost, changed files, a local timestamp, the turn's 16-character event id, and a second copy control.
 - **Copy** is everywhere it is useful: per message (header and footer), per code block, per event, the whole chat as Markdown, and the whole run as machine-readable metadata. Highlighting text auto-copies it and offers `Copy` and `Quote & Reply` in the selection bar.
 - **Keys.** Enter send, Shift+Enter / Option+Enter / Ctrl+J newline, Shift+Tab next mode, Ctrl+G quote, Ctrl+V paste, Esc stop, Ctrl+Q quit. Terminal.app and iTerm2 intercept `Cmd+S` and `Cmd+L` before they reach the app, so the buttons are the reliable path there; the Settings Environment tab lists the exact remap for each.
+
+## Switching harness
+
+The badge beside the Hotfix Coder name shows the running harness generation. Click it, or type `/harness`, to continue the conversation in another generation without leaving the window. The choice is saved, so the next `hotfix` launch starts on it. See [Harness generations](../../docs/README.md#harness-generations).
 
 ## Neo interfaces
 

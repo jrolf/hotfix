@@ -10,7 +10,7 @@ from thoughtflow import LLM, MEMORY, ReplayEMBED
 
 from hotfix_harness.config import (
     DEFAULT_CONFIG,
-    STRICT_AI_SERVER_POLICY,
+    STRICT_LOCAL_POLICY,
     assert_policy_safe_provider,
     load_config,
     merge_config,
@@ -63,13 +63,13 @@ class Slice1MMUAndIndexTests(unittest.TestCase):
 
         assert_policy_safe_provider("ollama", base_url="http://localhost:11434/v1")
         assert_policy_safe_provider("vllm", base_url="http://localhost:8000/v1")
-        assert_policy_safe_provider("mlx-local", base_url="http://localhost:8741/v1")
-        strict = merge_config(DEFAULT_CONFIG, STRICT_AI_SERVER_POLICY)
+        assert_policy_safe_provider("mlx-local", base_url="http://localhost:8080/v1")
+        strict = merge_config(DEFAULT_CONFIG, dict(STRICT_LOCAL_POLICY, allowed_local_ports=[8080]))
         with self.assertRaises(ValueError):
             assert_policy_safe_provider("ollama", base_url="http://localhost:11434/v1", config=strict)
         with self.assertRaises(ValueError):
-            assert_policy_safe_provider("ai-server-01", base_url="http://localhost:8081/v1", config=strict)
-        assert_policy_safe_provider("ai-server-01", base_url="http://localhost:8741/v1", config=strict)
+            assert_policy_safe_provider("mlx", base_url="http://localhost:8081/v1", config=strict)
+        assert_policy_safe_provider("mlx", base_url="http://localhost:8080/v1", config=strict)
         assert_policy_safe_provider("openrouter", base_url="https://openrouter.ai/api/v1", model_id="z-ai/glm-5.3")
 
     def test_35_synthetic_6kb_files_stay_under_8k_zone3_and_search_under_2ms(self):

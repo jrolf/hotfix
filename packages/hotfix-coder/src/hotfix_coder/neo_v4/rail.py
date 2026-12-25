@@ -40,7 +40,7 @@ def _provider_for_model(model_id):
         if entry["id"] == model_id:
             return entry["provider"]
     if model_id.startswith("mlx/"):
-        return "MLX :8741"
+        return "MLX :8080"
     if model_id.startswith("ollama/"):
         return "Ollama :11434"
     return "Custom"

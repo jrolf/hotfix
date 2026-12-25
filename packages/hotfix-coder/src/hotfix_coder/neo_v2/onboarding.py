@@ -70,7 +70,7 @@ class OnboardingScreen(CenteredModal):
             cloud.mount(Button("Paste API key", id="onb-paste-key", classes="onb-link-btn"))
             local.mount(Static("LOCAL", classes="onb-card-kicker"))
             local.mount(Static("MLX Local Server", classes="onb-card-name"))
-            local.mount(Static("Simulated local endpoint on port 8741 with zero cloud egress.", classes="onb-card-copy"))
+            local.mount(Static("Simulated local endpoint on port 8080 with zero cloud egress.", classes="onb-card-copy"))
             local.mount(Button("Use Local", id="onb-choose-local", classes="onb-primary-btn"))
             local.mount(Button("Detect local server", id="onb-detect-local", classes="onb-link-btn"))
             return
@@ -136,7 +136,7 @@ class OnboardingScreen(CenteredModal):
             self._render_beat()
             self.set_timer(0.25, self._advance_proof)
         elif bid == "onb-choose-local":
-            self._route_label = "Local MLX (:8741)"
+            self._route_label = "Local MLX (:8080)"
             self._model_label = "mlx/qwen4-35b-4bit"
             self._beat = 3
             self._proof_step = 0
@@ -148,7 +148,7 @@ class OnboardingScreen(CenteredModal):
                 body.mount(Input(placeholder="Paste sk-or-... and press Enter (simulated)", password=True, id="onb-key-input"))
                 body.query_one("#onb-key-input", Input).focus()
         elif bid == "onb-detect-local":
-            self.app.notify("Simulated: found MLX server at localhost:8741")
+            self.app.notify("Simulated: found MLX server at localhost:8080")
         elif bid == "onb-next-3":
             self._beat = 4
             self._render_beat()

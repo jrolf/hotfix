@@ -41,7 +41,7 @@ def _provider_for_model(state):
         return prov
     model_id = str(state.get("model") or "")
     if model_id.startswith("mlx/"):
-        return "ai-server-01"
+        return "mlx"
     if model_id.startswith("ollama/"):
         return "ollama"
     return "openrouter"

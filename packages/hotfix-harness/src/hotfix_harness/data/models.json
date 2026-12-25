@@ -1,11 +1,11 @@
 {
   "$schema": "https://pi.dev/schemas/models.schema.json",
   "providers": {
-    "ai-server-01": {
-      "name": "AI-SERVER-01 (MLX, this machine)",
-      "baseUrl": "http://localhost:8741/v1",
+    "mlx": {
+      "name": "MLX server (this machine)",
+      "baseUrl": "http://localhost:8080/v1",
       "api": "openai-completions",
-      "apiKey": "$AI_SERVER_API_KEY",
+      "apiKey": "$MLX_API_KEY",
       "compat": {
         "supportsStore": false,
         "supportsDeveloperRole": false,
@@ -17,7 +17,7 @@
       "models": [
         {
           "id": "default",
-          "name": "AI-SERVER-01 default (whatever MLX model is mounted)",
+          "name": "MLX default (whatever model is mounted)",
           "reasoning": true,
           "input": [
             "text"
@@ -31,7 +31,7 @@
           }
         }
       ],
-      "shortName": "AI-SERVER-01"
+      "shortName": "MLX"
     },
     "openrouter": {
       "name": "OpenRouter (remote API)",

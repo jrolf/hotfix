@@ -58,7 +58,7 @@ MODES = [
 MODELS = [
     {"id": "qwen/qwen4-35b-a3b", "provider": "OpenRouter", "price": "$0.14", "context": "128k"},
     {"id": "anthropic/claude-sonnet-5.5", "provider": "Anthropic", "price": "$3.00", "context": "200k"},
-    {"id": "mlx/qwen4-35b-4bit", "provider": "MLX :8741", "price": "$0.00", "context": "64k"},
+    {"id": "mlx/qwen4-35b-4bit", "provider": "MLX :8080", "price": "$0.00", "context": "64k"},
     {"id": "ollama/qwen3-coder:32b", "provider": "Ollama :11434", "price": "$0.00", "context": "64k"},
     {"id": "openai/gpt-5.4", "provider": "OpenAI", "price": "$2.50", "context": "256k"},
 ]
@@ -82,7 +82,7 @@ API_PROVIDERS = [
 
 LOCAL_PROVIDERS = [
     {"id": "ollama", "label": "Ollama (Recommended)", "hint": "Auto-detect localhost:11434 and pick a served model", "port": 11434, "fast": True, "models": ["qwen3-coder:32b", "deepseek-r1:14b", "llama3.3:70b"]},
-    {"id": "mlx", "label": "MLX", "hint": "Auto-detect localhost:8741 and pick a served model", "port": 8741, "fast": True, "models": ["mlx/qwen4-35b-4bit", "mlx/qwen3-coder-30b-8bit"]},
+    {"id": "mlx", "label": "MLX", "hint": "Auto-detect localhost:8080 and pick a served model", "port": 8080, "fast": True, "models": ["mlx/qwen4-35b-4bit", "mlx/qwen3-coder-30b-8bit"]},
     {"id": "vllm", "label": "vLLM", "hint": "OpenAI-compatible vLLM server URL + model ID", "port": 8000, "fast": False, "models": []},
     {"id": "lmstudio", "label": "LM Studio", "hint": "LM Studio local server URL + model ID", "port": 1234, "fast": False, "models": []},
     {"id": "llamacpp", "label": "llama.cpp server", "hint": "llama-server HTTP endpoint + model ID", "port": 8080, "fast": False, "models": []},

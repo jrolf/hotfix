@@ -1,5 +1,11 @@
 # Changelog (`hotfix-studio`)
 
+## [0.16.2] - 2026-12-24
+
+### Changed
+
+- The local server endpoint is named `mlx` and defaults to port 8080.
+
 ## [0.16.1] - 2026-12-22
 
 ### Changed

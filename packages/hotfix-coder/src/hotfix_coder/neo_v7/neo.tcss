@@ -40,6 +40,24 @@ Screen {
     color: $neo-heat-3;
 }
 
+/* The harness badge: which generation is answering, and the way to change it. */
+#neo-harness-btn {
+    width: auto;
+    min-width: 7;
+    height: 1;
+    margin: 0 1 0 0;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-heat-3;
+    text-style: bold;
+}
+
+#neo-harness-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
 #neo-header-name {
     width: auto;
     height: 1;
@@ -67,9 +85,10 @@ Screen {
     color: $neo-muted;
 }
 
+/* Icon only; each button's tooltip names it. */
 .neo-hdr-btn {
     width: auto;
-    min-width: 8;
+    min-width: 3;
     height: 1;
     margin: 0 0 0 1;
     padding: 0 1;
@@ -968,9 +987,11 @@ Screen.narrow.rail-slideover #neo-rail {
     text-align: left;
 }
 
+/* A clear lift on hover, so each row reads as something to click. */
 .neo-next-step:hover {
-    background: $neo-raised;
-    text-style: underline;
+    background: $neo-lift;
+    color: $neo-paper;
+    text-style: bold;
 }
 
 /* ------------------------------------------------------------------ empty state */
@@ -984,6 +1005,26 @@ Screen.narrow.rail-slideover #neo-rail {
     align-horizontal: center;
     background: $neo-surface;
     border: round $neo-line;
+}
+
+/* Once the chat starts the card is only a heading: no box, and nothing to click. */
+#neo-empty.condensed {
+    /* Full width, so the wordmark centers over the chat instead of hugging the left. */
+    max-width: 100%;
+    border: none;
+    background: transparent;
+    padding: 0 1;
+    margin: 0 0 1 0;
+}
+
+#neo-empty.condensed #neo-welcome-modes,
+#neo-empty.condensed #neo-welcome-actions,
+#neo-empty.condensed #neo-welcome-status {
+    display: none;
+}
+
+#neo-empty.condensed #neo-welcome-tagline {
+    margin-bottom: 0;
 }
 
 /* Full width + centered text: every wordmark row is padded to the same width, so
@@ -1402,7 +1443,7 @@ OnboardingScreen.-splash {
 }
 
 .onb-card-copy {
-    height: 1fr;
+    height: auto;
     color: $neo-muted;
     margin-bottom: 1;
 }
@@ -1609,6 +1650,7 @@ ReviewModal .modal-shell-logs {
 #onb-get-started,
 #onb-lang-continue,
 #onb-connect,
+#onb-found-connect,
 #onb-done {
     background: $neo-heat-1;
     border: round $neo-heat-2;
@@ -1618,13 +1660,15 @@ ReviewModal .modal-shell-logs {
 #onb-get-started:hover,
 #onb-lang-continue:hover,
 #onb-connect:hover,
+#onb-found-connect:hover,
 #onb-done:hover {
     background: $neo-heat-2;
     border: round $neo-heat-3;
     color: $neo-void;
 }
 
-#onb-connect:disabled {
+#onb-connect:disabled,
+#onb-found-connect:disabled {
     background: $neo-raised;
     border: round $neo-line;
     color: $neo-muted;
@@ -1652,7 +1696,7 @@ ReviewModal .modal-shell-logs {
 }
 
 /* Status wraps: an error must be readable to the end, never cut off at the box edge. */
-#onb-status {
+#onb-status, #onb-found-status {
     height: auto;
     margin: 1 0 0 0;
 }
@@ -1663,7 +1707,7 @@ ReviewModal .modal-shell-logs {
     margin-bottom: 1;
 }
 
-#onb-model-list, #onb-provider-list {
+#onb-model-list, #onb-provider-list, #onb-found-list {
     height: auto;
     max-height: 12;
     margin: 1 0;
@@ -1673,9 +1717,14 @@ ReviewModal .modal-shell-logs {
     margin-top: 1;
 }
 
-#onb-links {
+#onb-links, #onb-found-links {
     height: 1;
     margin: 1 0 0 0;
+}
+
+#onb-signin-links {
+    height: 1;
+    margin: 0;
 }
 
 .onb-link-btn {

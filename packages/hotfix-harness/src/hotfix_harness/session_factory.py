@@ -6,6 +6,8 @@ import os
 import sys
 
 from hotfix_harness.config import hotfix_home
+from hotfix_harness.conversation.turns import resolve_profile
+from hotfix_harness.tools.common import resolve_scratch_root
 from hotfix_harness.llm_factory import (
     attach_config_holder,
     build_dm,
@@ -91,6 +93,13 @@ def build_session(
         from hotfix_harness.team import apply_team_to_runtime_config
 
         config = apply_team_to_runtime_config(config, resolved_team)
+
+    # A person's session gets its own scratch folder under the Hotfix home, so probes
+    # and proactive work never land in whatever directory they launched from. The eval
+    # profile keeps whatever its runner configured.
+    if resolve_profile(config) == "interactive" and resolve_scratch_root(config=config) is None:
+        scratch_name = os.path.basename(str(session_id)) or "default"
+        config = dict(config, scratch_root=os.path.join(hfx_home, "scratch", scratch_name))
 
     llm_builder = make_runtime_llm_builder(config)
     dm_client = None
@@ -409,6 +418,7 @@ def _generation_subcommand(rest):
         ensure_generation_folder,
         format_harness_listing,
         generation_folder_id,
+        is_generation_id,
         save_harness_pin,
     )
 
@@ -435,7 +445,7 @@ def _generation_subcommand(rest):
         return 0 if result.get("ok") else 1
 
     build_id = normalize_harness_id(target)
-    folder_id = generation_folder_id(build_id) if build_id.startswith("hfx-") else build_id
+    folder_id = generation_folder_id(build_id) if is_generation_id(build_id) else build_id
 
     if action == "test":
         if not folder_id.startswith("hotfix-"):
@@ -446,7 +456,7 @@ def _generation_subcommand(rest):
         return 0 if report.get("ok") else 1
 
     if action == "use":
-        if build_id.startswith("hfx-"):
+        if is_generation_id(build_id):
             if build_id != HARNESS_ID:
                 folder = ensure_generation_folder(build_id)
                 if not folder.get("ok"):

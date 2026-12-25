@@ -2,7 +2,7 @@
 
 Covers:
   1. Pre-flight readiness detection for OpenRouter and local OpenAI-compatible servers.
-  2. Policy-respecting passive local server discovery (``STRICT_AI_SERVER_POLICY`` vs open-source defaults)
+  2. Policy-respecting passive local server discovery (``STRICT_LOCAL_POLICY`` vs open-source defaults)
      against a real ephemeral loopback HTTP server.
   3. Live handshake verification and custom local endpoint persistence in ``models.json``.
   4. Raw error translation (``classify_turn_failure``) across HTTP 401 (missing vs invalid key),
@@ -27,7 +27,7 @@ from unittest import mock
 
 from hotfix_coder import __version__, cli, onboarding
 from hotfix_coder.repl import make_renderer, run_repl
-from hotfix_harness.config import STRICT_AI_SERVER_POLICY, load_config
+from hotfix_harness.config import STRICT_LOCAL_POLICY, load_config
 from hotfix_harness.sovereignty.secrets import get_secret, set_secret
 
 
@@ -251,15 +251,15 @@ class OnboardingCoreTests(unittest.TestCase):
             self.assertTrue(readiness["ready"])
             self.assertTrue(readiness["is_local"])
 
-            # Under STRICT_AI_SERVER_POLICY, disallowed backends (ollama/llamacpp) and non-8741 ports are filtered out.
+            # Under STRICT_LOCAL_POLICY, disallowed backends (ollama/llamacpp) and non-8080 ports are filtered out.
             strict_opts = onboarding.list_local_provider_options(
-                config=STRICT_AI_SERVER_POLICY,
+                config=dict(STRICT_LOCAL_POLICY, allowed_local_ports=[8080]),
                 probe=False,
                 home_dir=self._home.name,
                 cwd=self._cwd.name,
             )
             strict_ids = [row["provider"] for row in strict_opts]
-            self.assertIn("ai-server-01", strict_ids)
+            self.assertIn("mlx", strict_ids)
             self.assertNotIn("ollama", strict_ids)
             self.assertNotIn("llamacpp", strict_ids)
             self.assertNotIn("mlx-ephemeral", strict_ids)
@@ -267,7 +267,7 @@ class OnboardingCoreTests(unittest.TestCase):
             # When allowed_local_ports permits our ephemeral port, live custom server sorts first
             # (and we never probe host Ollama/8080 ports during unit tests).
             open_opts = onboarding.list_local_provider_options(
-                config={"allowed_local_ports": [port, 8741]},
+                config={"allowed_local_ports": [port, 8080]},
                 probe=True,
                 home_dir=self._home.name,
                 cwd=self._cwd.name,
@@ -281,12 +281,12 @@ class OnboardingCoreTests(unittest.TestCase):
     def test_auth_gated_local_server_requests_key_and_verifies(self):
         server, base_url, _ = _start_ephemeral_server(require_bearer="local-secret-xyz")
         try:
-            rejected = onboarding.verify_provider_connection("ai-server-01", base_url=base_url, api_key="")
+            rejected = onboarding.verify_provider_connection("mlx", base_url=base_url, api_key="")
             self.assertFalse(rejected["ok"])
             self.assertTrue(rejected["auth_required"])
 
             accepted = onboarding.verify_provider_connection(
-                "ai-server-01",
+                "mlx",
                 base_url=base_url,
                 api_key="local-secret-xyz",
             )
@@ -336,12 +336,12 @@ class OnboardingCoreTests(unittest.TestCase):
 
         # Unreachable local server.
         raw_local = (
-            "(No reply: the model call to ai-server-01/default failed: "
+            "(No reply: the model call to mlx/default failed: "
             "<urlopen error [Errno 61] Connection refused>)"
         )
         local_err = onboarding.classify_turn_failure(reply=raw_local, home_dir=self._home.name, env={})
         self.assertEqual(local_err["kind"], "local_unreachable")
-        self.assertIn("localhost:8741", local_err["summary"])
+        self.assertIn("localhost:8080", local_err["summary"])
 
         # Normal assistant replies and aborted turns return None.
         self.assertIsNone(onboarding.classify_turn_failure(reply="Here is how calc.py works."))
@@ -445,6 +445,102 @@ class OnboardingCoreTests(unittest.TestCase):
                 )
             self.assertFalse(res_bad["configured"])
             self.assertEqual(get_secret("OPENAI_API_KEY", home_dir=self._home.name, check_keychain=False), "")
+
+    def _found_anthropic_row(self):
+        """A hand-written discovery row. Tests patch discovery so no host port is probed."""
+        return {
+            "kind": "cloud",
+            "provider": "anthropic",
+            "provider_name": "Anthropic",
+            "model": "claude-sonnet-5-5",
+            "base_url": "https://api.anthropic.com",
+            "secret_slot": "ANTHROPIC_API_KEY",
+            "source": "environment",
+            "detail": "ANTHROPIC_API_KEY found in environment",
+        }
+
+    def test_cli_setup_wizard_offers_a_found_route_first_and_copies_no_key(self):
+        """Enter accepts the lettered found route, certifies it, and copies no key into secrets.json."""
+        cfg = load_config(cwd=self._cwd.name)
+        engine = _DummyEngine(cfg, self._cwd.name)
+        row = self._found_anthropic_row()
+        recorded = mock.Mock(return_value={
+            "ok": True,
+            "levels": ["medium"],
+            "provider": row["provider"],
+            "model": row["model"],
+        })
+        out = io.StringIO()
+        with mock.patch("hotfix_coder.onboarding.list_local_provider_options", return_value=[]), mock.patch(
+            "hotfix_coder.onboarding.discover_ready_routes",
+            return_value=[row],
+        ), mock.patch("hotfix_coder.onboarding.connect_provider", recorded):
+            result = onboarding.run_cli_setup_wizard(
+                engine=engine,
+                home_dir=self._home.name,
+                input_fn=lambda prompt="": "",
+                out=out,
+            )
+        self.assertTrue(result["configured"])
+        self.assertEqual(result["provider"], row["provider"])
+        self.assertEqual(result["model"], row["model"])
+        text = out.getvalue()
+        self.assertIn("Already set up on this machine", text)
+        self.assertIn("[a]", text)
+        self.assertEqual(recorded.call_args.kwargs.get("api_key", ""), "")
+        self.assertEqual(engine.saved_models[-1], (row["provider"], row["model"]))
+        self.assertEqual(
+            get_secret("ANTHROPIC_API_KEY", home_dir=self._home.name, check_keychain=False, env={}),
+            "",
+        )
+
+    def test_cli_setup_numbers_stay_stable_when_routes_are_found(self):
+        """Choosing 5 still cancels, even when a found route is offered as [a]."""
+        cfg = load_config(cwd=self._cwd.name)
+        engine = _DummyEngine(cfg, self._cwd.name)
+        row = self._found_anthropic_row()
+        recorded = mock.Mock()
+        with mock.patch("hotfix_coder.onboarding.list_local_provider_options", return_value=[]), mock.patch(
+            "hotfix_coder.onboarding.discover_ready_routes",
+            return_value=[row],
+        ), mock.patch("hotfix_coder.onboarding.connect_provider", recorded):
+            result = onboarding.run_cli_setup_wizard(
+                engine=engine,
+                home_dir=self._home.name,
+                input_fn=lambda prompt="": "5",
+                out=io.StringIO(),
+            )
+        self.assertFalse(result["configured"])
+        recorded.assert_not_called()
+
+    def test_headless_hint_and_doctor_name_a_found_route(self):
+        """The headless hint and doctor name a found route before asking for a new key."""
+        row = self._found_anthropic_row()
+        found_help = onboarding.format_cli_readiness_help(
+            {"headline": "x", "secret_slot": "OPENROUTER_API_KEY"},
+            found_routes=[row],
+        )
+        self.assertIn("hotfix --provider anthropic --model", found_help)
+        self.assertLess(found_help.index("hotfix --provider anthropic --model"), found_help.index("hotfix setup"))
+        plain_help = onboarding.format_cli_readiness_help(
+            {"headline": "x", "secret_slot": "OPENROUTER_API_KEY"},
+        )
+        self.assertIn("hotfix setup", plain_help)
+        self.assertIn("hotfix secrets set OPENROUTER_API_KEY", plain_help)
+
+        doc_out = io.StringIO()
+        with mock.patch("hotfix_coder.onboarding.list_local_provider_options", return_value=[]), mock.patch(
+            "hotfix_coder.onboarding.discover_ready_routes",
+            return_value=[row],
+        ):
+            rc = onboarding.run_cli_doctor(
+                config={"default_provider": "openrouter", "default_model": "deepseek/deepseek-v4.1-flash-1017"},
+                home_dir=self._home.name,
+                out=doc_out,
+                current_version="0.13.0",
+            )
+        self.assertEqual(rc, 1)
+        self.assertIn("[INFO] Ready to connect: anthropic/", doc_out.getvalue())
 
     def test_clipboard_detection_smart_default_and_update_doctor(self):
         self.assertEqual(
@@ -572,6 +668,44 @@ class OnboardingCoreTests(unittest.TestCase):
             get_secret("OPENROUTER_API_KEY", home_dir=self._home.name, check_keychain=False),
             "sk-or-oauth-loopback-123456",
         )
+
+    def test_browser_sign_in_key_request_writes_nothing_when_cancelled(self):
+        """A cancelled browser sign-in returns no key and writes no secrets.json."""
+        event = threading.Event()
+        event.set()
+        result = onboarding.request_openrouter_oauth_key(
+            open_browser=False,
+            timeout=2.0,
+            cancel_event=event,
+        )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["message"], "Sign-in cancelled.")
+        self.assertFalse(os.path.exists(os.path.join(self._home.name, "secrets.json")))
+
+    def test_browser_sign_in_flow_saves_only_after_a_key_is_returned(self):
+        """The saving flow writes nothing on failure, and saves the key only after one is returned."""
+        cfg = load_config(cwd=self._cwd.name)
+        engine = _DummyEngine(cfg, self._cwd.name)
+        with mock.patch(
+            "hotfix_harness.onboarding.request_openrouter_oauth_key",
+            return_value={"ok": False, "key": "", "message": "Sign-in cancelled."},
+        ):
+            failed = onboarding.run_openrouter_oauth_flow(engine=engine, home_dir=self._home.name)
+        self.assertFalse(failed["configured"])
+        self.assertEqual(get_secret("OPENROUTER_API_KEY", home_dir=self._home.name, check_keychain=False, env={}), "")
+
+        fake_key = "sk-or-v1-test-not-a-real-key"
+        with mock.patch(
+            "hotfix_harness.onboarding.request_openrouter_oauth_key",
+            return_value={"ok": True, "key": fake_key, "message": "OpenRouter connected."},
+        ):
+            result = onboarding.run_openrouter_oauth_flow(engine=engine, home_dir=self._home.name)
+        self.assertTrue(result["configured"])
+        self.assertEqual(
+            get_secret("OPENROUTER_API_KEY", home_dir=self._home.name, check_keychain=False, env={}),
+            fake_key,
+        )
+        self.assertNotIn("sk-or-", json.dumps(result))
 
 
 class FullStackOnboardingTests(unittest.TestCase):
