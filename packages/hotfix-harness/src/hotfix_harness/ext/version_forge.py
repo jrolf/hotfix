@@ -441,6 +441,10 @@ def fork_harness_version(
         subprocess.run(["git", "init", "-q"], cwd=stage_dir, capture_output=True)
         subprocess.run(["git", "config", "user.email", "forge@hotfix.local"], cwd=stage_dir, capture_output=True)
         subprocess.run(["git", "config", "user.name", "Hotfix Version Forge"], cwd=stage_dir, capture_output=True)
+        # A forged baseline is a short-lived local repo. Background gc or maintenance
+        # can rewrite `.git` after `git status` returns, which races a later delete.
+        subprocess.run(["git", "config", "gc.auto", "0"], cwd=stage_dir, capture_output=True)
+        subprocess.run(["git", "config", "maintenance.auto", "false"], cwd=stage_dir, capture_output=True)
         subprocess.run(["git", "add", "-A"], cwd=stage_dir, capture_output=True)
         subprocess.run(["git", "commit", "-qm", "Fork baseline %s" % harness_id], cwd=stage_dir, capture_output=True)
 
