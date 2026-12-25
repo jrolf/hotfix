@@ -287,6 +287,7 @@
   "SGLang server endpoint + model ID": "SGLang 服务端点 + 模型 ID",
   "Save": "保存",
   "Saved output is no longer on disk.": "保存的输出已不在磁盘上。",
+  "Saved. Esc returns to the chat.": "已保存。Esc 返回聊天。",
   "See every keyboard shortcut": "查看所有键盘快捷键",
   "See what Hotfix has been doing": "查看 Hotfix 的运行记录",
   "Select Harness": "选择框架",

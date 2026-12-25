@@ -287,6 +287,7 @@
   "SGLang server endpoint + model ID": "Endpoint de SGLang + ID del modelo",
   "Save": "Guardar",
   "Saved output is no longer on disk.": "La salida guardada ya no está en el disco.",
+  "Saved. Esc returns to the chat.": "Guardado. Esc vuelve al chat.",
   "See every keyboard shortcut": "Ver todos los atajos de teclado",
   "See what Hotfix has been doing": "Ver lo que Hotfix ha estado haciendo",
   "Select Harness": "Seleccionar harness",

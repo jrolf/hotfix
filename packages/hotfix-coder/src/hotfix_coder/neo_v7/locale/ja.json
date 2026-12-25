@@ -287,6 +287,7 @@
   "SGLang server endpoint + model ID": "SGLang エンドポイント + モデルID",
   "Save": "保存",
   "Saved output is no longer on disk.": "保存した出力はディスク上にありません。",
+  "Saved. Esc returns to the chat.": "保存しました。Esc でチャットに戻ります。",
   "See every keyboard shortcut": "すべてのキーボードショートカットを表示",
   "See what Hotfix has been doing": "Hotfix の動作履歴を表示",
   "Select Harness": "ハーネスを選択",

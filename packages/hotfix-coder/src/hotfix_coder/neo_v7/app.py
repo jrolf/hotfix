@@ -4758,6 +4758,8 @@ class NeoV7App(App):
                     CredentialEditModal(cwd=self._state.get("cwd"), motion=self._settings["motion"]),
                     _on_cred_done,
                 )
+            else:
+                self._focus_composer()
 
         self.push_screen(
             SettingsModal(

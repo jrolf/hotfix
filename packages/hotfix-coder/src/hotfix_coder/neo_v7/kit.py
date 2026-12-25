@@ -2161,6 +2161,7 @@ class SettingsModal(CenteredModal):
                     with VerticalScroll(classes="settings-pane"):
                         yield localized(Static("", classes="settings-label"), "CUSTOMIZE")
                         yield DataTable(id="set-customize-kv", classes="settings-kv", show_header=False)
+            yield Static("", id="set-status", classes="modal-hints")
             yield Static(
                 t("Left/Right switch tabs") + "  " + GLYPHS["dot"] + "  " + t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
                 classes="modal-hints",
@@ -2317,20 +2318,30 @@ class SettingsModal(CenteredModal):
             self._populate_keys()
             self._populate_env()
             self._populate_customize()
+            self._mark_saved()
         elif lid == "set-palette-list":
             self._on_update("palette", oid)
             self._populate_appearance()
+            self._mark_saved()
         elif lid == "set-rail-list":
             self._on_update("rail", oid)
             self._populate_appearance()
+            self._mark_saved()
         elif lid == "set-density-list":
             self._on_update("density", oid)
             self._populate_appearance()
+            self._mark_saved()
         elif lid == "set-motion-list":
             self._on_update("motion", oid)
             self._populate_appearance()
+            self._mark_saved()
         elif lid in ("set-model-actions", "set-keys-actions"):
             self.dismiss("replay_onboarding" if oid.startswith("replay_onboarding") else oid)
+
+    def _mark_saved(self):
+        """Tell the person the choice was kept and how to return to the chat."""
+        for node in self.query("#set-status"):
+            node.update(t("Saved. Esc returns to the chat."))
 
     TAB_ORDER = ("tab-appearance", "tab-model", "tab-keys", "tab-env", "tab-customize")
 

@@ -105,6 +105,7 @@ def _probes():
         {"id": "skip-setup", "sizes": ("default",), "scenario": _skip_setup(), "check": _check_skip_setup},
         {"id": "rail-beside-chat", "sizes": SIZES, "scenario": _rail_beside_chat(), "check": _check_rail_beside_chat},
         {"id": "rail-resume", "sizes": ("default",), "scenario": _rail_resume(), "check": _check_rail_resume},
+        {"id": "settings-saved", "sizes": ("default",), "scenario": _settings_saved(), "check": _check_settings_saved},
     ]
 
 
@@ -654,3 +655,20 @@ def _check_rail_resume(record_dir, size):
     if clicks[0].get("settle") != "modal":
         return False, "Clicking Resume a session did not open a dialog."
     return True, "Clicking Resume a session opened the resume dialog."
+
+
+def _settings_saved():
+    """Open Settings and confirm the highlighted choice."""
+    return _script([
+        {"action": "press", "key": "ctrl+s"},
+        {"action": "press", "key": "enter"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _check_settings_saved(record_dir, size):
+    """After a Settings choice, the dialog should say the choice was saved."""
+    del size
+    if "Saved." not in _screen(record_dir):
+        return False, "Settings did not say the choice was saved."
+    return True, "Settings said the choice was saved."
