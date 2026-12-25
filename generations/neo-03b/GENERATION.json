@@ -1,0 +1,21 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-03b",
+  "id": "neo-03b",
+  "label": "NEO-03B",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close",
+    "hotfix_neo_room"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-03 plus room facts: verified workspace facts in the prefix.",
+    "ref": ""
+  },
+  "source_hash": "7534d7369199c018fba9f25131e6428ad21c3687b2849055fd5ffe9945972878",
+  "version": "0.1.0"
+}

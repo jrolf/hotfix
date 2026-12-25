@@ -1,0 +1,20 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-01d",
+  "id": "neo-01d",
+  "label": "NEO-01D",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-01D land the write: named-file commit, empty-done refusal, keep last diff on token budget.",
+    "ref": ""
+  },
+  "source_hash": "d9cd072268dca3f5963b54f0df6ab922f300b9c3f4b7b04da2fd0f60287c6bda",
+  "version": "0.1.0"
+}

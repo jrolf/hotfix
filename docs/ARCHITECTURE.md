@@ -145,4 +145,4 @@ Interactive sessions use the seven-mode catalog in `packages/hotfix-harness/src/
 
 ## Tests
 
-`tests/test_v4a_stage_clock.py`, `tests/test_v4a_call_ceiling.py`, `tests/test_v4a_green_closure.py`, and `tests/test_v4a_verifier_verdict.py` cover the slices; see [`tests/README.md`](../tests/README.md). Run the suite with `.venv/bin/python -m pytest -q tests`.
+`tests/test_v4a_stage_clock.py`, `tests/test_v4a_call_ceiling.py`, `tests/test_v4a_green_closure.py`, and `tests/test_v4a_verifier_verdict.py` cover the slices; see [`packages/hotfix-harness/tests/README.md`](../packages/hotfix-harness/tests/README.md). Run the suite with `python -m unittest discover -s tests -p 'test_*.py'` from `packages/hotfix-harness`. The governing rule for what may enter that suite is [`TESTING.md`](TESTING.md).

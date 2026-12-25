@@ -1,0 +1,20 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-02a",
+  "id": "neo-02a",
+  "label": "NEO-02A",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-02A skills loader and operating manuals on the neo-02 base.",
+    "ref": ""
+  },
+  "source_hash": "215b5c02aad3c486a910c773fbfbfdb301051b5bf09f467e86353d797efdaf71",
+  "version": "0.1.0"
+}

@@ -1,0 +1,20 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-02",
+  "id": "neo-02",
+  "label": "NEO-02",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-02 promoted base: neo-01c warm-spine clones plus ported 01D land-write and 01F graded-tree delivery.",
+    "ref": ""
+  },
+  "source_hash": "6d26eee0e7ba214c8132814f9b549184a0c1cae938db6c153043e83eaa97437b",
+  "version": "0.1.0"
+}

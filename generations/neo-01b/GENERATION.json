@@ -1,0 +1,20 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-01b",
+  "id": "neo-01b",
+  "label": "NEO-01B",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-01B forceful writable white-room clones, depth 2, harness-started parallel wave.",
+    "ref": ""
+  },
+  "source_hash": "c2649b31847f390930cbf18826ef877d3e8eef07b6cdc8dc6c41923e08ff7502",
+  "version": "0.1.0"
+}
