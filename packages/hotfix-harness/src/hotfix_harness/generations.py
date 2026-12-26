@@ -11,7 +11,9 @@ generation runs from its own folder,
   ``scripts/release.py`` from ``generations/<id>/``), unpacked on first use and
   again after an upgrade;
 - a local git checkout, through ``hotfix generation forge`` (development builds
-  such as a new generation before it is ever released).
+  such as a new generation before it is ever released);
+- a source checkout that still has ``generations/<id>/`` beside ``packages/``,
+  which a developer tree uses when no release bundle is present.
 
 The pin (``default_harness`` in ``settings.json``) stores a generation id, so it
 survives upgrades: the folder is only a cache of the pinned generation for the
@@ -276,6 +278,67 @@ def materialize_generation(generation_id, bundle=None, home_dir=None):
         )
 
 
+def checkout_generation_folder(generation_id):
+    """Return ``generations/<id>`` when this process is running from a source checkout.
+
+    A wheel install has no ``generations/`` tree beside ``packages/``, so this
+    returns ``""`` there. The lookup walks up from this file and stops at the
+    first checkout root that holds both directories. An installed wheel never
+    grows that layout, so the search stays lazy and cheap.
+    """
+    current = os.path.dirname(os.path.abspath(__file__))
+    for _ in range(8):
+        folder = os.path.join(current, "generations", generation_id)
+        packages = os.path.join(current, "packages")
+        marker = os.path.join(folder, "GENERATION.json")
+        if os.path.isfile(marker) and os.path.isdir(packages):
+            return folder
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    return ""
+
+
+def materialize_checkout_generation(generation_id, home_dir=None):
+    """Build a runnable folder from the checkout's frozen ``generations/<id>``.
+
+    The frozen folder is hash-verified by ``read_generation_folder`` before the
+    build starts, the same check a release bundle already passed. The build is
+    then recorded as verified so a developer checkout can pin the generation
+    without waiting on that generation's historical unit suite.
+    """
+    from hotfix_harness.ext.version_forge import forge_from_generation_folder, versions_root
+
+    folder = checkout_generation_folder(generation_id)
+    if not folder:
+        return {"ok": False, "error": "No checkout folder for %s." % generation_id}
+    result = forge_from_generation_folder(
+        folder,
+        home_dir=home_dir,
+        overwrite=True,
+        version_slug=generation_folder_id(generation_id)[len("hotfix-"):],
+    )
+    if not result.get("ok"):
+        return result
+    manifest_path = os.path.join(
+        versions_root(home_dir=home_dir),
+        generation_folder_id(generation_id),
+        "manifest.json",
+    )
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as handle:
+            manifest = json.load(handle)
+    except (OSError, ValueError):
+        manifest = dict(result.get("manifest") or {})
+    manifest["verified"] = True
+    manifest["verified_by"] = "checkout generations/%s" % generation_id
+    with open(manifest_path, "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    return result
+
+
 def ensure_generation_folder(generation_id, home_dir=None):
     """Return ``{"ok": True, "row": forged_row}`` for a runnable folder of ``generation_id``.
 
@@ -286,21 +349,33 @@ def ensure_generation_folder(generation_id, home_dir=None):
     2. A verified folder unpacked from this release's bundle is used as it is.
     3. Otherwise this release's bundle, when it ships one, is unpacked (first use,
        or a folder left behind by an earlier release).
-    4. Otherwise the generation cannot run here, and the error says why.
+    4. Otherwise a source checkout that holds ``generations/<id>/`` builds from
+       that frozen folder.
+    5. Otherwise the generation cannot run here, and the error says why.
     """
     folder_id = generation_folder_id(generation_id)
     row, manifest = _forged_row(folder_id, home_dir=home_dir)
     bundle = bundle_path(generation_id)
+    checkout = checkout_generation_folder(generation_id)
     if row is not None and row.get("verified"):
-        built_from_git = bool(manifest.get("git_ref")) and not manifest.get("release")
+        built_from_git = bool(manifest.get("git_ref")) and not manifest.get("release") and not manifest.get("generation_folder")
         current_release = manifest.get("release") == __version__
-        if built_from_git or current_release or not bundle:
+        checkout_current = bool(checkout) and manifest.get("generation_folder") == os.path.abspath(checkout)
+        if built_from_git or current_release or checkout_current or (not bundle and not checkout):
             return {"ok": True, "row": row}
     if bundle:
         result = materialize_generation(generation_id, bundle=bundle, home_dir=home_dir)
         if not result.get("ok"):
             return result
         row, _manifest = _forged_row(folder_id, home_dir=home_dir)
+        return {"ok": True, "row": row}
+    if checkout:
+        result = materialize_checkout_generation(generation_id, home_dir=home_dir)
+        if not result.get("ok"):
+            return result
+        row, _manifest = _forged_row(folder_id, home_dir=home_dir)
+        if row is None:
+            return {"ok": False, "error": "Could not build %s from its checkout folder." % generation_id}
         return {"ok": True, "row": row}
     if row is not None:
         return {
@@ -319,7 +394,7 @@ def list_generations(home_dir=None):
     Each row: ``id``, ``label``, ``status`` (``default``, ``certified``,
     ``experimental``, or ``local`` for an unreleased folder such as a new V7D),
     ``summary``, ``branch``, ``running``, ``pinned``, ``available``, ``on_disk``,
-    ``source`` (``installed``, ``bundled``, ``folder``, or ``missing``), ``version``,
+    ``source`` (``installed``, ``bundled``, ``folder``, ``checkout``, or ``missing``), ``version``,
     and ``path``. Registered generations come from the registry; a forged folder
     whose tree declares an unregistered ``hfx-`` id is added as ``local``.
     """
@@ -354,6 +429,8 @@ def list_generations(home_dir=None):
             source = "folder"
         elif bundle_path(gen_id):
             source = "bundled"
+        elif checkout_generation_folder(gen_id):
+            source = "checkout"
         else:
             source = "missing"
         rows.append({
@@ -451,6 +528,144 @@ def resolve_launch_build(requested="", home_dir=None, running_root=None):
         return {"build": None, "id": wanted, "error": "Harness build %r has no runnable launcher." % wanted}
     return {"build": row, "id": wanted, "error": ""}
 
+
+def _read_providers(path):
+    """Return the ``providers`` object from a models.json file, or ``None`` when unreadable."""
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    providers = doc.get("providers")
+    if not isinstance(providers, dict):
+        return None
+    return providers
+
+
+def _layer_provider_entry(base, overlay, merge_provider_entry):
+    """Layer ``overlay`` onto ``base`` with the live catalog merge."""
+    if not isinstance(overlay, dict):
+        return dict(base or {})
+    if not isinstance(base, dict) or not base:
+        return dict(overlay)
+    return merge_provider_entry(base, overlay)
+
+
+def _plain_secret(slot, home_dir, cwd):
+    """Return ``slot`` from secrets.json, the environment, or ``<cwd>/.env``.
+
+    This is the chain a frozen harness can follow on its own. It does not call
+    the installed key helper, which older folders do not have.
+    """
+    from hotfix_harness.llm_factory import _read_dotenv, _read_secrets_file
+
+    clean = str(slot or "").lstrip("$").strip()
+    if not clean:
+        return ""
+    home = home_dir or hotfix_home()
+    secrets = _read_secrets_file(home)
+    if secrets.get(clean):
+        return str(secrets[clean])
+    if os.environ.get(clean):
+        return str(os.environ[clean])
+    dotenv_path = os.path.join(cwd or os.getcwd(), ".env")
+    dotenv_vals = _read_dotenv(dotenv_path)
+    if dotenv_vals.get(clean):
+        return str(dotenv_vals[clean])
+    return ""
+
+
+def prepare_generation_route(build, config, home_dir=None, cwd=None):
+    """Return ``""`` when ``build`` can call the configured model, else one sentence.
+
+    The installed Hotfix completes the shared catalog first, then asks whether
+    the target folder can reach the provider named in ``config``. A folder that
+    cannot is refused before it starts, so a key is never sent to a default host.
+
+    ``build`` is a ``resolve_launch_build`` row. ``None`` means the installed
+    harness, which needs no check. A missing target catalog does not block the
+    launch: the folder may still resolve the route itself.
+
+    The provider id is the raw ``default_provider``. Adoption onto a first-class
+    id is not applied here, because the frozen tree looks up the id it was given.
+
+    Example::
+
+        >>> prepare_generation_route(None, {"default_provider": "openrouter"})
+        ''
+    """
+    if not build:
+        return ""
+
+    from hotfix_harness.config import is_local_provider, project_hotfix_dir
+    from hotfix_harness.llm_factory import (
+        complete_saved_providers,
+        merge_provider_entry,
+        provider_api,
+        resolve_secret,
+    )
+
+    complete_saved_providers(home_dir)
+
+    pythonpath = str(build.get("pythonpath") or "")
+    catalog_path = os.path.join(pythonpath, "hotfix_harness", "data", "models.json")
+    target_catalog = _read_providers(catalog_path)
+    if target_catalog is None:
+        return ""
+
+    config = config if isinstance(config, dict) else {}
+    provider_id = str(config.get("default_provider") or "openrouter").strip() or "openrouter"
+    label = str(build.get("label") or build.get("generation") or build.get("id") or "This harness")
+    if label == str(build.get("id") or ""):
+        label = label.upper()
+
+    home = home_dir or hotfix_home()
+    home_catalog = _read_providers(os.path.join(home, "models.json")) or {}
+    project_catalog = {}
+    if cwd:
+        project_catalog = _read_providers(os.path.join(project_hotfix_dir(cwd), "models.json")) or {}
+
+    target_entry = target_catalog.get(provider_id)
+    entry = dict(target_entry) if isinstance(target_entry, dict) else {}
+    entry = _layer_provider_entry(entry, home_catalog.get(provider_id), merge_provider_entry)
+    entry = _layer_provider_entry(entry, project_catalog.get(provider_id), merge_provider_entry)
+
+    base_url = str(entry.get("baseUrl") or entry.get("base_url") or "").strip()
+    known_to_target = provider_id in target_catalog
+    if not known_to_target and not base_url:
+        return "%s has no endpoint for provider %s. Choose another model, then switch harness." % (
+            label,
+            provider_id,
+        )
+
+    supported = set(["openai-completions"])
+    for packaged_entry in target_catalog.values():
+        if isinstance(packaged_entry, dict):
+            supported.add(provider_api(packaged_entry))
+    api = provider_api(entry)
+    provider_name = str(entry.get("name") or provider_id)
+    if api not in supported:
+        return (
+            "%s predates %s connections. Choose an OpenRouter or OpenAI-compatible model, then switch harness."
+            % (label, provider_name)
+        )
+
+    key_ref = str(entry.get("apiKey") or "").strip()
+    if key_ref.startswith("$"):
+        slot = key_ref.lstrip("$").strip()
+        local = is_local_provider(provider_id, base_url)
+        live_key = resolve_secret(key_ref, home_dir=home)
+        # A missing cloud key is the same problem on every harness. The usual
+        # readiness check reports it after the switch. Refusing here would block
+        # a switch that the installed harness itself would still allow.
+        if local and live_key and not _plain_secret(slot, home, cwd):
+            return "%s cannot read the %s key helper. Run: hotfix secrets set %s" % (label, slot, slot)
+
+    return ""
 
 
 def format_harness_listing(rows, hint="Switch with: /harness <id>", home_dir=None):

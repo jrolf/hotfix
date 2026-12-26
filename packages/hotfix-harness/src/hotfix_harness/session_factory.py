@@ -383,12 +383,13 @@ def handle_management_subcommand(argv, cwd, config):
 
 
 _GENERATION_USAGE = (
-    "Usage: hotfix generation [list | forge <hfx-id> [--ref REF] [--repo DIR] [--force] | test <hfx-id> | use <hfx-id>]\n"
+    "Usage: hotfix generation [list | forge <id> [--ref REF] [--repo DIR] [--force] | test <id> | use <id> | pack <id>]\n"
     "Every release ships all registered generations; exactly one is pinned and a plain `hotfix` runs it.\n"
     "  list    show every generation and local build, the pin (*), and what is running (>)\n"
     "  use     pin what a plain `hotfix` launch runs (`use default` goes back to the default)\n"
     "  forge   build a generation from a git ref into its folder (default ref: the branch named after it)\n"
     "  test    run a folder's self-check and unit tests; a forged build must pass before it can run\n"
+    "  pack    write a Lambda layer zip and a wheel for one generation into ./dist-lite\n"
     "One launch without changing the pin: hotfix --harness <hfx-id>\n"
 )
 
@@ -447,7 +448,29 @@ def _generation_subcommand(rest):
     build_id = normalize_harness_id(target)
     folder_id = generation_folder_id(build_id) if is_generation_id(build_id) else build_id
 
+    if action == "pack":
+        from hotfix_harness import __version__
+        from hotfix_lite.pack import pack_generation
+
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", ".."))
+        # A source checkout has generations/ beside packages/. An installed wheel
+        # does not, so pack then uses the current directory as the checkout.
+        if not os.path.isdir(os.path.join(repo_root, "generations")):
+            repo_root = os.getcwd()
+        generation_id = build_id if is_generation_id(build_id) else target
+        manifest = pack_generation(
+            repo_root,
+            generation_id,
+            os.path.join(os.getcwd(), "dist-lite"),
+            HARNESS_ID,
+            __version__,
+        )
+        print(json.dumps(manifest, indent=2, sort_keys=True))
+        return 0
+
     if action == "test":
+        if is_generation_id(build_id):
+            folder_id = generation_folder_id(build_id)
         if not folder_id.startswith("hotfix-"):
             sys.stderr.write("%s is not a side-by-side build.\n" % target)
             return 2

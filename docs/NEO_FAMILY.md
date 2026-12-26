@@ -1,6 +1,6 @@
 # The NEO harness family
 
-NEO is a family of Hotfix harness generations built from a small kernel instead of from the accumulated V5 to V8 machinery. Each member is a frozen folder under [`generations/`](../generations/README.md) with an id of the form `neo-<number><letter>` (`neo-01a`, then `neo-01b`, and so on). The first member, `neo-01a` (label `NEO-01A`, version `0.1.0`), is frozen at hash `23910959` after a certified `SAGE-50-V1` Qwen 4 cell. Later members add one mechanism at a time and measure what each one buys. Do not edit `generations/neo-01a` in place.
+NEO is a family of Hotfix harness generations built from a small kernel instead of from the accumulated V5 to V8 machinery. Each member is a frozen folder under [`generations/`](../generations/README.md) with an id of the form `neo-<number><letter>` (`neo-01a`, then `neo-01b`, and so on). The first member, `neo-01a` (label `NEO-01A`, version `0.1.0`), is frozen at hash `23910959` after a certified `SAGE-50-V1` Qwen 4 cell. Later members add one mechanism at a time and measure what each one buys. The members now frozen and registered are `neo-01a` through `neo-01f`, `neo-02` through `neo-02d`, and `neo-03`, `neo-03a`, `neo-03b`, `neo-03c`, `neo-03d`. Do not edit a NEO frozen folder in place.
 
 NEO generations follow every rule in [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md). They are frozen folders, never branches. They are built beside the shared harness, never as edits to it. They are scored on `SAGE-50-V1` against same-window controls, and none replaces the default until it beats V7A by the North Star score.
 
@@ -60,4 +60,4 @@ python3 scripts/freeze_generation.py neo-01b --from-packages <staging> \
 ## Known limits of NEO-01A
 
 - No web tools, no team mode, no RPC server, no chron scheduler. Clients that reach for them get a one-line refusal.
-- Scripted Coder playtests construct the V8F Strategist and do not run on NEO; live playtests do.
+- Scripted Coder playtests mount Neo V7 with a scripted agent on the installed harness. Live playtests open the named generation the same way `hotfix --harness` does.

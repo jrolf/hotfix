@@ -981,6 +981,126 @@ def save_model_connection(
     return path
 
 
+# Provider fields a frozen harness cannot invent for itself. The installed
+# catalog owns them. A home entry that only saved a key and a model list is
+# enough for this install, and not enough for a folder that never reads that
+# catalog.
+_CATALOG_OWNED_FIELDS = ("baseUrl", "api", "apiKey", "name", "compat")
+
+
+def _read_json_object(path):
+    """Return the JSON object at ``path``, or ``None`` when it is missing or unreadable."""
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    return doc
+
+
+def _write_json_object(path, doc):
+    """Write ``doc`` to ``path`` through a sibling temp file, then replace."""
+    tmp_path = path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as handle:
+        json.dump(doc, handle, indent=2)
+        handle.write("\n")
+    os.replace(tmp_path, path)
+
+
+def _packaged_field_value(provider_id, packaged_entry, field):
+    """Return the packaged value for one catalog-owned field, or empty when there is none.
+
+    ``baseUrl`` falls back to the built-in default for a provider whose packaged
+    row has no URL, except OpenRouter: that default reads ``OPENROUTER_BASE_URL``,
+    and a test proxy must not be written into the shared catalog.
+    """
+    value = packaged_entry.get(field)
+    if field == "baseUrl" and not value and provider_id != "openrouter":
+        value = provider_base_url(provider_id, {})
+    if value in (None, "", {}, []):
+        return None
+    return value
+
+
+def complete_saved_providers(home_dir=None):
+    """Fill packaged connection fields into ``<HOTFIX_HOME>/models.json``.
+
+    A frozen harness reads this home file and its own packaged catalog. It never
+    reads the installed catalog. Onboarding often saves only ``apiKey`` and
+    ``models`` for a provider this install already knows, which leaves a frozen
+    folder with no endpoint. The generic OpenAI-compatible client then sends the
+    key to its default host.
+
+    For each provider that is in both the packaged catalog and the home file,
+    this writes ``baseUrl``, ``api``, ``apiKey``, ``name``, and ``compat`` when
+    the home entry lacks them. A field the person set by hand is left alone. A
+    field this function wrote is listed in ``catalogFields``, so a later
+    packaged change can refresh the copy instead of being shadowed by it.
+    Custom providers that are not in the packaged catalog are not touched.
+
+    Returns True when the home file was rewritten.
+
+    Example::
+
+        >>> complete_saved_providers(home_dir="/tmp/hotfix")  # doctest: +SKIP
+        True
+    """
+    home = home_dir or hotfix_home()
+    home_path = os.path.join(home, "models.json")
+    home_doc = _read_json_object(home_path)
+    if home_doc is None:
+        return False
+    providers = home_doc.get("providers")
+    if not isinstance(providers, dict):
+        return False
+
+    packaged_doc = _read_json_object(os.path.join(packaged_data_dir(), "models.json"))
+    packaged = (packaged_doc or {}).get("providers")
+    if not isinstance(packaged, dict):
+        return False
+
+    changed = False
+    for provider_id, entry in list(providers.items()):
+        if not isinstance(entry, dict):
+            continue
+        packaged_entry = packaged.get(provider_id)
+        if not isinstance(packaged_entry, dict):
+            continue
+        listed = []
+        for name in entry.get("catalogFields") or []:
+            cleaned = str(name or "").strip()
+            if cleaned:
+                listed.append(cleaned)
+        owned = set(listed)
+        for field in _CATALOG_OWNED_FIELDS:
+            present = field in entry and entry.get(field) not in (None, "")
+            if present and field not in owned:
+                continue
+            value = _packaged_field_value(provider_id, packaged_entry, field)
+            if value is None:
+                continue
+            if entry.get(field) != value:
+                entry[field] = value
+                changed = True
+            if field not in owned:
+                owned.add(field)
+                changed = True
+        if owned:
+            sorted_fields = sorted(owned)
+            if entry.get("catalogFields") != sorted_fields:
+                entry["catalogFields"] = sorted_fields
+                changed = True
+
+    if not changed:
+        return False
+    _write_json_object(home_path, home_doc)
+    return True
+
+
 # Custom endpoints saved before Cerebras and Groq were named providers still
 # point at these hosts. Resolution treats them as the first-class catalog ids.
 _FIRST_CLASS_HOSTS = {
@@ -1509,6 +1629,13 @@ def build_raw_llm(spec, params, sock_timeout):
             key=spec["api_key"],
             request_timeout=sock_timeout,
             **params,
+        )
+    # An empty URL makes the generic client use its default host. That host is
+    # not this provider, and the key must not be sent there.
+    if not str(spec.get("base_url") or "").strip():
+        raise ValueError(
+            "Provider %r has no endpoint. Add it with /model or hotfix setup."
+            % (spec.get("provider") or "")
         )
     return OpenAICompatibleLLM(
         model=spec["model"],

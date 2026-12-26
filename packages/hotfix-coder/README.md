@@ -68,14 +68,15 @@ Each accepts `--shots <dir>` for headless SVG captures. See [neo_v7/README.md](s
 Playtests drive the real TUI and write a debrief, not a score. Each debrief answers how the session could have gone better, felt better, gone faster, and been more intuitive, what the best outcome would have looked like, and whether that points at the harness or the Coder interface. Raw records stay in the cache. Debriefs stay in the vault.
 
 ```bash
+python -m hotfix_coder.playtest check
+python -m hotfix_coder.playtest tour
 python -m hotfix_coder.playtest run playtests/scenarios/question_card.json
-python -m hotfix_coder.playtest batch playtests/batches/span.json
 python -m hotfix_coder.playtest generate 5 --minutes 10 --run
 python -m hotfix_coder.playtest image
 ```
 
 See [playtests/README.md](playtests/README.md).
 
-The full-screen session keeps an unsent draft visible, a short "You said" strip, a presence line on the open turn, letter and proof cards, tool errors beside the reply, and background runs that collapse to one line and open again. `/self` names the engine and interface directories this process loaded. The plan for that session is [HOTFIX_CODER_IDE_PLAN.md](../../docs/HOTFIX_CODER_IDE_PLAN.md).
+The full-screen session keeps an unsent draft visible, a short "You said" strip, a presence line on the open turn, letter and proof cards, tool errors beside the reply, and background runs that collapse to one line and open again. `/self` names the engine and interface directories this process loaded. The current interface notes are in [`neo_v7/README.md`](src/hotfix_coder/neo_v7/README.md).
 
-See the monorepo [README](../../README.md).
+See the monorepo [README](../../README.md). Unit tests live in [`tests/`](tests/README.md) and follow [`docs/TESTING.md`](../../docs/TESTING.md). Playtests are a separate layer; see [playtests/README.md](playtests/README.md).

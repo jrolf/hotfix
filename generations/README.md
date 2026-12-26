@@ -48,10 +48,10 @@ The eval resolver in `sage-bench` builds a runnable side-by-side folder from her
 
 `hfx-v8e` is V8D with budget-aware clocks and evidence-based latches, built beside `hfx-v8d`. Signature events are `hotfix_v8e_route` and `hotfix_v8e_adaptive_spine`. See [`docs/HOTFIX_V8E_MASTER_PLAN.md`](../docs/HOTFIX_V8E_MASTER_PLAN.md).
 
-`hfx-v8f` is V8E with translated shell inspection, a workspace primer, and a non-blocking scout, built beside `hfx-v8e`. Signature events are `hotfix_v8f_route` and `hotfix_v8f_adaptive_spine`. See [`docs/HOTFIX_V8F_MASTER_PLAN.md`](../docs/HOTFIX_V8F_MASTER_PLAN.md).
+`hfx-v8f` is V8E with translated shell inspection, a workspace primer, and a non-blocking scout, built beside `hfx-v8e`. Signature events are `hotfix_v8f_route` and `hotfix_v8f_adaptive_spine`.
 
-`neo-01a` is the first frozen folder of the NEO family: a new elemental kernel (one agent loop, a job table, a notice queue, and a status render) inside a compatibility shell adopted from the V8 line. Its signature events are `hotfix_neo_route` and `hotfix_neo_close`. The certified Qwen 4 cell is hash `23910959`. The family, its rules, and how to add the next member are in [`docs/NEO_FAMILY.md`](../docs/NEO_FAMILY.md). Do not edit this folder in place.
+`neo-01a` is the first frozen folder of the NEO family: a new elemental kernel (one agent loop, a job table, a notice queue, and a status render) inside a compatibility shell adopted from the V8 line. Its signature events are `hotfix_neo_route` and `hotfix_neo_close`. The certified Qwen 4 cell is hash `23910959`. Later registered members are `neo-01b` through `neo-01f`, `neo-02` through `neo-02d`, and `neo-03`, `neo-03a`, `neo-03b`, `neo-03c`, `neo-03d`. The family, its rules, and how to add the next member are in [`docs/NEO_FAMILY.md`](../docs/NEO_FAMILY.md). Do not edit a NEO folder in place.
 
 ## ThoughtFlow Coder generations
 
-`generations/tfc-v4c/` is the frozen ThoughtFlow Coder V4c (`0.4.2a0`, commit `19785c0`). It is not a Hotfix tree: the package is `tfc/` (plus `tests/` and `pyproject.toml`), it needs only `thoughtflow` and `numpy`, and evals run it directly with `PYTHONPATH=generations/tfc-v4c`. `source_hash` is the hash of `tfc/` under the same rule Hotfix trees use. Write one with `python3 scripts/freeze_generation.py tfc-v4c --tfc-from <project tree>`; absolute home paths in docstrings are rewritten to `/home/user` and the change is noted in `GENERATION.json`.
+ThoughtFlow Coder generations from before HFX-V7A are kept outside this repository. `python3 scripts/freeze_generation.py tfc-v4c --tfc-from <project tree> --out-root <lab generations folder>` writes one there.

@@ -1,0 +1,21 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-03d",
+  "id": "neo-03d",
+  "label": "NEO-03D",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close",
+    "hotfix_neo_proof"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-03 plus a shadow proof recorder that reruns a failing reproduction at close and has no authority.",
+    "ref": ""
+  },
+  "source_hash": "9c9249fb58820137c288a7c7a81e70da4bbb3ab3cc53091fd2b381d20fe2610f",
+  "version": "0.1.0"
+}

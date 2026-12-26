@@ -45,7 +45,7 @@ There are three folders in this design. They look similar and they do different 
 
 `generations/<id>/` on `develop` is the preserved generation. It holds the complete `packages/` tree that generation ran, plus `GENERATION.json`.
 
-Current preserved folders on `develop` are `hfx-v5c`, `hfx-v7a` through `hfx-v8f`, `tfc-v4c`, and `neo-01a`. The registry that a release ships names `hfx-v7c` as the installed default and lists `hfx-v7a` through `hfx-v7h`, `hfx-v8a` through `hfx-v8f`, and `neo-01a` as pinnable generations. A generation can be preserved and scored without being shipped in the picker of every install. Shipping is a registry decision. Preservation is a folder.
+Current preserved folders on `develop` are the generations from HFX-V7A onward: `hfx-v7a` through `hfx-v7h`, `hfx-v8a` through `hfx-v8f`, and the registered NEO members. Generations from before HFX-V7A are kept outside this repository. The registry names `hfx-v7c` as the installed default and lists every registered generation as pinnable. A generation can be preserved and scored without being shipped in the picker of every install. Shipping is a registry decision. Preservation is a folder.
 
 Rules for a frozen folder:
 
@@ -109,6 +109,8 @@ hotfix --harness hfx-v7a                 one launch on the frozen V7A folder; th
 Inside the TUI, bare `/harness` or Settings > Model > Switch harness... opens the same rows. The badge beside the Hotfix Coder name shows the running generation and opens the same rows. Choosing a row pins it. If that row is not the harness running now, the session is saved and resumes in the chosen generation. In Neo V7 that happens in the open window: the new harness starts while the old one stays in use, the pin moves only after it has started, and a harness that cannot start leaves everything as it was. `/harness hfx-v7b` does the same from the prompt. The classic interface picker and RPC `switch_harness` use `engine.switch_harness`, which saves the session and execs the chosen build.
 
 A switch carries the saved conversation, the model, the mode, and the thinking level. The transcript is redrawn from the saved messages, so tool rows and diff cards from earlier turns are not redrawn, and a pasted key that was never saved stays with the harness that received it. A tree older than the current mode names takes the older name for the same intent (`coder` is `agent`, `planner` is `plan`); a mode with no older name becomes the read-only `ask`.
+
+Before a folder starts, the installed Hotfix completes the shared catalog and checks the route. `complete_saved_providers` copies the packaged endpoint, protocol, key slot, name, and compat into `~/.hotfix/models.json` for providers the person already saved, because a frozen folder reads that file and not the installed catalog. `prepare_generation_route` then asks whether that folder can reach the current provider. A harness that cannot is refused with the reason, and the current harness stays in use. The switch carries the raw provider and model ids from the session config, not a rewritten display id.
 
 Launch resolution is deliberately strict:
 
@@ -183,7 +185,8 @@ The coherent future state is one development line, many preserved folders, one p
 ## 9. Where the machinery lives
 
 - Registry: [`packages/hotfix-harness/src/hotfix_harness/data/generations.json`](../packages/hotfix-harness/src/hotfix_harness/data/generations.json)
-- Pin, listing, launch, and bundle unpack: [`packages/hotfix-harness/src/hotfix_harness/generations.py`](../packages/hotfix-harness/src/hotfix_harness/generations.py)
+- Pin, listing, launch, bundle unpack, and the route check before a folder starts: [`packages/hotfix-harness/src/hotfix_harness/generations.py`](../packages/hotfix-harness/src/hotfix_harness/generations.py) (`prepare_generation_route`)
+- Completing the shared catalog a frozen folder reads: [`packages/hotfix-harness/src/hotfix_harness/llm_factory.py`](../packages/hotfix-harness/src/hotfix_harness/llm_factory.py) (`complete_saved_providers`)
 - Frozen-folder read and forge: [`packages/hotfix-harness/src/hotfix_harness/ext/version_forge.py`](../packages/hotfix-harness/src/hotfix_harness/ext/version_forge.py)
 - Hosting another generation under the installed interface: [`packages/hotfix-coder/src/hotfix_coder/engine_host.py`](../packages/hotfix-coder/src/hotfix_coder/engine_host.py) (child process) and [`engine_client.py`](../packages/hotfix-coder/src/hotfix_coder/engine_client.py) (`open_engine`, `RemoteEngine`)
 - Open every registered generation: [`scripts/check_hosted_generations.py`](../scripts/check_hosted_generations.py)

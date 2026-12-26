@@ -54,6 +54,7 @@ from hotfix_coder.neo_v7.kit import (
     copy_native_clipboard,
     flash_press,
     open_terminal_window,
+    carried_model,
     running_harness,
 )
 from hotfix_coder.neo_v7.onboarding import (
@@ -67,6 +68,7 @@ from hotfix_coder.neo_v7.model import (
     append_segment,
     copy_chat_from_model,
     drop_turns_from,
+    engine_turn_index,
     extend_segment_text,
     has_turn,
     prose_text_for_segment,
@@ -374,6 +376,12 @@ class NeoV7App(App):
         self._bridge = EngineBridge(engine, self) if engine is not None else None
         self._replayer = ScriptReplayer(self, speed=self._speed)
         self._turn_counter = 0
+        # Editing a sent message (see ``begin_edit``): the turn being edited (0 for none),
+        # the unsent draft it set aside, and True while an edited message waits for the
+        # old turn to stop.
+        self._editing_tid = 0
+        self._edit_draft = ""
+        self._resending = False
         self._active_turn_id = 0
         self._active_turn_pipe = None
         # Stop bookkeeping (see ``stop_run``): the turn being stopped, the turn the
@@ -637,6 +645,7 @@ class NeoV7App(App):
                                 placeholder=t(self.COMPOSER_PLACEHOLDER_IDLE),
                                 id="neo-composer",
                             )
+                            yield localized(Button("", id="neo-cancel-edit"), "Cancel")
                             yield localized(Button("", id="neo-primary-btn"), "Send")
                         with _ControlsRow(id="neo-controls-inside"):
                             yield Button("", id="neo-mode-btn", classes="neo-chip-btn")
@@ -842,6 +851,14 @@ class NeoV7App(App):
                 self._certify_active_model_if_needed()
                 return
         self._certify_active_model_if_needed()
+        if isinstance(result, dict) and result.get("skipped") and self._needs_onboarding():
+            try:
+                from hotfix_harness.onboarding import check_model_readiness
+
+                readiness = check_model_readiness(self._engine, probe_local=False)
+                self._mount_to_stage(RecoveryCard(readiness, can_retry=False))
+            except Exception:
+                pass
         self.query_one("#neo-composer", NeoComposer).focus()
 
     def _set_palette(self, name, persist=True, apply=True):
@@ -1443,13 +1460,16 @@ class NeoV7App(App):
             )
 
     def _sync_responsive(self):
-        """Auto-hide the left rail below 120 columns."""
+        """Mark the screen narrow below 120 columns so the panel can shrink.
+
+        The panel stays in the layout at every width. Below 120 columns it
+        narrows from 32 cells to 26. Open or closed is ``self._settings["rail"]``.
+        """
         width = int(self.size.width or 120)
         if width < 120:
             self.screen.add_class("narrow")
         else:
             self.screen.remove_class("narrow")
-            self.screen.remove_class("rail-slideover")
 
     def on_resize(self):
         """Update responsive rail and measured credit layout when terminal width changes."""
@@ -2638,6 +2658,7 @@ class NeoV7App(App):
 
     def _clear_conversation_view(self):
         """Forget the transcript on screen and show the welcome card."""
+        self._end_edit()
         self._active_turn_pipe = None
         self._active_prose = None
         self._active_thought = None
@@ -2686,14 +2707,35 @@ class NeoV7App(App):
         if self._switching_harness:
             self.notify(t("Switching harness. Send again in a moment."))
             return True
+        if self._resending:
+            self.notify(t("Waiting for the stopped turn to finish..."))
+            return True
         stopped = getattr(self._engine, "stopped", "")
         if isinstance(stopped, str) and stopped:
             self.notify(t("This harness stopped. Pick another one from the top bar."), severity="error")
             return True
         return False
 
-    def _submit_prompt(self, prompt):
-        """Handle slash commands or submit a real prompt to ``SessionEngine``."""
+    def _send_from_composer(self, text):
+        """Send the composer's ``text`` (Enter and the Send button both land here).
+
+        An open edit is closed first, so a slash command typed while editing runs as
+        usual and leaves the conversation alone.
+        """
+        text = str(text or "").strip()
+        if not text or self._cannot_send(text):
+            return
+        comp = self.query_one("#neo-composer", NeoComposer)
+        comp.record_sent(text)
+        comp.clear()
+        edit_tid = self._end_edit()
+        self._submit_prompt(text, edit_tid=edit_tid)
+
+    def _submit_prompt(self, prompt, edit_tid=0):
+        """Handle slash commands or submit a real prompt to ``SessionEngine``.
+
+        ``edit_tid`` names the message this prompt replaces, or 0 for a new message.
+        """
         text = str(prompt or "").strip()
         if not text or self._cannot_send(text):
             return
@@ -2748,7 +2790,10 @@ class NeoV7App(App):
                 return
 
         if self._engine is None:
-            self._begin_fixture_turn(text)
+            if edit_tid:
+                self._resend_edited(edit_tid, text)
+            else:
+                self._begin_fixture_turn(text)
             return
 
         try:
@@ -2757,10 +2802,26 @@ class NeoV7App(App):
             if uses_runtime_llm_builder(self._engine):
                 readiness = check_model_readiness(self._engine, probe_local=False)
                 if not readiness.get("ready", True):
-                    self._mount_to_stage(RecoveryCard(readiness))
+                    from hotfix_coder.neo_v7.transcript import recovery_can_retry
+
+                    for card in self.query(RecoveryCard):
+                        card.remove()
+                    self._mount_to_stage(
+                        RecoveryCard(
+                            readiness,
+                            can_retry=recovery_can_retry(readiness.get("reason")),
+                        )
+                    )
+                    if edit_tid:
+                        # Nothing was sent, so the edit is still open.
+                        self.begin_edit(edit_tid, text=text)
                     return
         except Exception:
             pass
+
+        if edit_tid:
+            self._resend_edited(edit_tid, text)
+            return
 
         unwinding = self._engine.is_running() and (
             self._stopping_tid is not None or self._abandoned_tid is not None or not self._state.get("running")
@@ -2798,6 +2859,71 @@ class NeoV7App(App):
         if self._last_prompt:
             self._submit_prompt(self._last_prompt)
 
+    def begin_edit(self, turn_id, text=None):
+        """Put sent message ``turn_id`` back in the composer so it can be changed and resent.
+
+        Nothing in the conversation changes yet. Send replaces the message and
+        everything after it (``_resend_edited``); Cancel or Esc closes the edit
+        (``cancel_edit``). An unsent draft is set aside and comes back either way.
+        ``text`` reopens an edit whose send did not go through.
+        """
+        tid = int(turn_id or 0)
+        if self._resending or tid < 1 or tid > self._turn_counter:
+            return
+        comp = self.query_one("#neo-composer", NeoComposer)
+        if not self._editing_tid:
+            self._edit_draft = comp.text
+        self._editing_tid = tid
+        comp.load_text(self._turn_prompts.get(tid, "") if text is None else text)
+        comp.move_cursor(comp.document.end)
+        self.query_one("#neo-composer-box").add_class("editing")
+        comp.focus()
+
+    def _end_edit(self):
+        """Close an open edit, bring back the draft, and return the edited turn (0 for none)."""
+        tid = self._editing_tid
+        if not tid:
+            return 0
+        self._editing_tid = 0
+        self.query_one("#neo-composer-box").remove_class("editing")
+        comp = self.query_one("#neo-composer", NeoComposer)
+        comp.load_text(self._edit_draft)
+        comp.move_cursor(comp.document.end)
+        self._edit_draft = ""
+        return tid
+
+    def cancel_edit(self):
+        """Drop the open edit. The conversation was never touched, so there is nothing to restore."""
+        self._end_edit()
+        self._focus_composer()
+
+    def _resend_edited(self, tid, text):
+        """Replace message ``tid`` and everything after it with ``text``.
+
+        This is Undo followed by a send. A running turn is stopped first, and new sends
+        wait until it has (``_resending``). If the rewind cannot happen, the conversation
+        is unchanged and the edit reopens with the person's text.
+        """
+        def _rewind_and_send():
+            self._resending = False
+            if not self._apply_undo(tid, resend=True):
+                self.begin_edit(tid, text=text)
+            elif self._engine is None:
+                self._begin_fixture_turn(text)
+            else:
+                self._send_to_engine(text)
+
+        def _still_busy():
+            self._resending = False
+            self.begin_edit(tid, text=text)
+            self.notify(t("The engine is still busy; send again in a moment."), severity="error")
+
+        self._resending = True
+        running = self._engine is not None and self._engine.is_running()
+        if running or self._replayer.running:
+            self.stop_run()
+        self._when_engine_idle(_rewind_and_send, attempts=100, on_timeout=_still_busy)
+
     def undo_from(self, turn_id):
         """Undo person message ``turn_id`` and everything after it, then continue from the prior reply.
 
@@ -2808,7 +2934,7 @@ class NeoV7App(App):
         worker needs for its last events) until the engine is idle.
         """
         tid = int(turn_id or 0)
-        if tid < 1 or tid > self._turn_counter:
+        if self._resending or tid < 1 or tid > self._turn_counter:
             return
         running = self._engine is not None and self._engine.is_running()
         if running or self._replayer.running:
@@ -2841,15 +2967,30 @@ class NeoV7App(App):
         if chips is not None and chips.is_attached:
             chips.remove()
 
-    def _apply_undo(self, tid):
-        """Rewind the engine to before message ``tid`` and remove that turn and all later ones."""
+    def _apply_undo(self, tid, resend=False):
+        """Rewind the engine to before message ``tid`` and remove that turn and all later ones.
+
+        ``resend`` means an edited message follows at once: the draft in the composer, the
+        condensed welcome card, and the notice are left alone. Returns False, with
+        nothing changed, when the engine refuses.
+        """
         if self._engine is not None and hasattr(self._engine, "rewind"):
             try:
-                self._engine.rewind(tid)
+                messages = []
+                if hasattr(self._engine, "visible_messages"):
+                    messages = self._engine.visible_messages()
+                self._engine.rewind(engine_turn_index(messages, self._turn_prompts, tid))
             except Exception as exc:
                 # The view never drops turns the engine still remembers.
                 self.notify(t("Undo failed: %(detail)s", detail=exc), severity="error")
-                return
+                return False
+        self._end_edit()
+        if self._stopping_tid is not None:
+            # A hosted harness can be idle before its last events are drawn. Drop them
+            # with the turn they belong to, so they cannot land in the next one.
+            ended = any(ev["type"] == "turn_end" for ev in self._ui_backlog)
+            self._abandoned_tid = None if ended else self._stopping_tid
+            self._clear_stop_watch()
         self._discard_backlog()
         self._flush_stream_queues()
         self._prose_queue = None
@@ -2879,15 +3020,18 @@ class NeoV7App(App):
         self._active_lanes = {}
         self._active_groups = {}
         self._open_group_id = None
-        if self._turn_counter == 0:
-            self._mount_welcome()
         comp = self.query_one("#neo-composer", NeoComposer)
-        comp.load_text("")
+        if not resend:
+            if self._turn_counter == 0:
+                self._mount_welcome()
+            comp.load_text("")
         comp.focus()
         self._sync_chips()
         self._sync_rail()
         self._resume_follow()
-        self.notify(t("Undid message %(number)d and everything after it", number=tid))
+        if not resend:
+            self.notify(t("Undid message %(number)d and everything after it", number=tid))
+        return True
 
     def _begin_fixture_turn(self, prompt, scenario_key=None):
         """Replay a deterministic fixture turn when running without a live engine."""
@@ -3602,7 +3746,11 @@ class NeoV7App(App):
             # The sender already saved its choice; only follow it here.
             self._set_palette(ev.get("theme"), persist=False)
         elif kind == "session_changed":
+            before = self._state.get("session_id")
             self._refresh_from_engine()
+            # A rename sends this event too, and must not close an open edit.
+            if self._state.get("session_id") != before:
+                self._end_edit()
             self._rebuild_history()
             self._sync_chips()
             self._sync_rail()
@@ -4042,9 +4190,12 @@ class NeoV7App(App):
         if self._engine is None:
             return
         try:
-            from hotfix_harness.onboarding import uses_runtime_llm_builder
+            from hotfix_harness.onboarding import check_model_readiness, uses_runtime_llm_builder
 
             if not uses_runtime_llm_builder(self._engine):
+                return
+            readiness = check_model_readiness(self._engine, probe_local=False)
+            if not readiness.get("ready", True):
                 return
         except Exception:
             return
@@ -4514,11 +4665,9 @@ class NeoV7App(App):
                 return
             resume = session_id if saved else ""
 
-        # The model in use may be newer than any launch flag.
-        current = self._engine_current_model() or {}
-        carry = {}
-        if current.get("provider") and current.get("model"):
-            carry = {"default_provider": current["provider"], "default_model": current["model"]}
+        # The model in use may be newer than any launch flag. Carry the raw
+        # config ids, not the adopted names ``current_model()`` may report.
+        carry = carried_model(engine)
 
         request = {
             "generation_id": generation_id,
@@ -4735,6 +4884,8 @@ class NeoV7App(App):
                     CredentialEditModal(cwd=self._state.get("cwd"), motion=self._settings["motion"]),
                     _on_cred_done,
                 )
+            else:
+                self._focus_composer()
 
         self.push_screen(
             SettingsModal(
@@ -4919,13 +5070,10 @@ class NeoV7App(App):
             self._log("settings", "Could not save sidebar: %s" % exc)
 
     def action_toggle_rail(self):
-        """Toggle the left control rail (or slide-over when narrow)."""
-        if self.screen.has_class("narrow"):
-            self.screen.toggle_class("rail-slideover")
-        else:
-            self._settings["rail"] = "hidden" if self._settings["rail"] == "left" else "left"
-            self._persist_rail()
-            self._apply_settings()
+        """Show or hide the left control rail and remember the choice."""
+        self._settings["rail"] = "hidden" if self._settings["rail"] == "left" else "left"
+        self._persist_rail()
+        self._apply_settings()
 
     def action_quit_app(self):
         """Abort any active run and exit."""
@@ -4934,7 +5082,7 @@ class NeoV7App(App):
         self.exit()
 
     def action_handle_escape(self):
-        """Dismiss an open modal, or stop an active run."""
+        """Dismiss an open modal, stop an active run, or cancel an open edit."""
         if isinstance(self.screen, ModalScreen):
             self.screen.dismiss(None)
             return
@@ -4944,6 +5092,11 @@ class NeoV7App(App):
         card = self._mode_switch_card
         if card is not None and card.is_attached and not card._answered:
             card.answer("stay")
+            return
+        # Esc keeps meaning Stop while a turn runs, as the live row says.
+        busy = self._replayer.running or (self._engine is not None and self._engine.is_running())
+        if self._editing_tid and not busy:
+            self.cancel_edit()
             return
         self.stop_run()
 
@@ -5041,13 +5194,7 @@ class NeoV7App(App):
 
     def on_neo_composer_submitted(self, event):
         """Send prompt when Enter is pressed in the composer."""
-        comp = self.query_one("#neo-composer", NeoComposer)
-        text = event.text.strip()
-        if not text or self._cannot_send(text):
-            return
-        comp.record_sent(text)
-        comp.clear()
-        self._submit_prompt(text)
+        self._send_from_composer(event.text)
 
     def on_button_pressed(self, event):
         """Route header, selection bar, composer, and jump-to-latest clicks."""
@@ -5086,12 +5233,9 @@ class NeoV7App(App):
             self.open_think_modal()
         elif bid == "neo-primary-btn":
             # Send always sends; during a run ``_submit_prompt`` turns it into a steer.
-            comp = self.query_one("#neo-composer", NeoComposer)
-            text = comp.text.strip()
-            if text and not self._cannot_send(text):
-                comp.record_sent(text)
-                comp.clear()
-                self._submit_prompt(text)
+            self._send_from_composer(self.query_one("#neo-composer", NeoComposer).text)
+        elif bid == "neo-cancel-edit":
+            self.cancel_edit()
         elif bid == "neo-jump-latest":
             self.action_jump_latest()
 

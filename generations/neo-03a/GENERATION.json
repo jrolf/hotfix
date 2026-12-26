@@ -1,0 +1,21 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-03a",
+  "id": "neo-03a",
+  "label": "NEO-03A",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close",
+    "hotfix_neo_clock"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-03 plus the convergence clock: write deadline, idle stop, and cap stop on the owner's budget share.",
+    "ref": ""
+  },
+  "source_hash": "28b935a7c748cc461cb90592ab3995f2a953bcc41b540b91b0fbd2a553edc42b",
+  "version": "0.1.0"
+}

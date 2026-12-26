@@ -22,8 +22,8 @@ from hotfix_harness.generations import default_generation_id, load_registry
 def _other_generation():
     """Return a registered generation that is neither running nor the default.
 
-    The suite also runs inside each generation's own tree (the release gate
-    tests every branch), so the target cannot be a fixed id like ``hfx-v7b``.
+    The suite also runs inside each generation's own tree, so the target cannot
+    be a fixed id like ``hfx-v7b``.
     """
     for row in load_registry()["generations"]:
         if row["id"] not in (HARNESS_ID, default_generation_id()):

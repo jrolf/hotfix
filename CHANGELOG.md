@@ -2,6 +2,31 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [0.16.3] - 2026-12-25
+
+### Fixed
+
+- **Side panel beside the chat (`hotfix-coder`)**: the left rail stays in the layout at every width, narrows below 120 columns, and remembers whether it is open.
+- **One click selects a picker row (`hotfix-coder`)**: Mode, Model, Resume, and Harness pickers select on the first click, the same as Enter.
+- **Setup choices on a small window (`hotfix-coder`)**: the Cloud API and Local Server cards stack when the window is under 100 columns or 30 rows, so both buttons stay on screen.
+- **Skipping setup with no model (`hotfix-coder`)**: Skip shows one Connect Model prompt, hides Retry Last when it cannot work, and does not post a failed certification.
+- **Undo after steering (`hotfix-coder`)**: when a message was sent mid-run, Undo on a later message removed the steer and its reply as well. It now removes only that message and what follows it.
+- **Untested models in the picker (`hotfix-coder`)**: an uncertified row is marked `(not tested)` in the name cell, and the price columns stay in view.
+- **Switching harness keeps the current model (`hotfix-harness`, `hotfix-coder`)**: a harness other than the default can now use Cerebras, Groq, and a local MLX server. If that harness cannot use the current model, Hotfix says so and stays where it is, instead of failing in the chat with a key error from the wrong host.
+
+### Added
+
+- **Edit a sent message (`hotfix-coder`)**: each message has an Edit button beside Undo. It puts the message back in the composer. Send continues the chat from the edited message, and Cancel or Esc leaves the chat as it was.
+- **Session links on the side panel (`hotfix-coder`)**: the rail now offers New chat and Resume a session.
+- **Playtest probes (`hotfix-coder`)**: `python -m hotfix_coder.playtest probes` runs the scripted Neo V7 regression checks.
+- **`neo-03c` generation (`hotfix-harness`)**: frozen, registered, and selectable like the other Neo generations.
+- **Lean install (`hotfix-lite`)**: a new package and `hotfix generation pack` for serverless artifacts. It is in the repository and is not published to PyPI.
+- **Generations from a source checkout (`hotfix-harness`)**: a registered generation builds from `generations/<id>/` when no release bundle is present.
+
+### Changed
+
+- **Settings says a choice was saved (`hotfix-coder`)**: after a language, theme, rail, density, or motion choice, Settings shows `Saved. Esc returns to the chat.` Closing Settings returns focus to the composer.
+
 ## [0.16.2] - 2026-12-24
 
 ### Changed

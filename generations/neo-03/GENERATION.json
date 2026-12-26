@@ -1,0 +1,20 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-03",
+  "id": "neo-03",
+  "label": "NEO-03",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-02 plus three surface repairs: patternless search lists files, an invalid regex is matched as plain text, and a stray file no longer satisfies the single-file change rule.",
+    "ref": ""
+  },
+  "source_hash": "a85f2a6a3a11084d3b91a81c2cae06272c761c734da02313586f7a4467451183",
+  "version": "0.1.0"
+}

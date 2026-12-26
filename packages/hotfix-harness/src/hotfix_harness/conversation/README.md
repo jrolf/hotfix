@@ -1,6 +1,6 @@
 # Conversation layer (`tfc/conversation/`)
 
-V4b's answer to "who owns the conversation": the harness does. This package holds the conversation state and behavior that every client shares, so the REPL, the Textual TUI, the JSONL RPC server, and the Harness IDE on top of it are all thin views with no conversation logic of their own. The full design, including the turn loop in Pseudo, is in [`docs/V4B_CONVERSATION_DESIGN.md`](../../docs/V4B_CONVERSATION_DESIGN.md).
+V4b's answer to "who owns the conversation": the harness does. This package holds the conversation state and behavior that every client shares, so the REPL, the Textual TUI, the JSONL RPC server, and the Harness IDE on top of it are all thin views with no conversation logic of their own. The current conversation behavior is described in [`docs/ARCHITECTURE.md`](../../../../../docs/ARCHITECTURE.md) and [`docs/MODES.md`](../../../../../docs/MODES.md).
 
 ## Modules
 
@@ -61,4 +61,4 @@ Both renderers return `(listener, view)`. The engine calls `listener(event)`; th
 
 ## Persistence switch
 
-`SessionEngine(session, sessions_dir=None)` keeps everything in memory, which is what library callers and unit tests want. The CLI, TUI, and RPC entry points pass `store.default_sessions_dir()`.
+`SessionEngine(session, sessions_dir=None)` keeps everything in memory, which is what library callers and unit tests want. The CLI, TUI, and RPC entry points pass `store.default_sessions_dir()`. Unit tests that exercise this engine follow [`docs/TESTING.md`](../../../../../docs/TESTING.md): in-process fakes, no painted screen, no multi-turn RPC conversation in the default battery.

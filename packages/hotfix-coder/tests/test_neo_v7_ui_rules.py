@@ -271,6 +271,26 @@ class NeoV7UiRulesTests(unittest.TestCase):
             self.assertEqual(node.notified, 3)
             self.assertEqual(node.refreshed, 3)
 
+    def test_side_panel_stays_in_the_layout(self):
+        """The side panel is never a slide-over and never drawn on an overlay layer."""
+        path = os.path.join(
+            os.path.dirname(__file__),
+            "..",
+            "src",
+            "hotfix_coder",
+            "neo_v7",
+            "neo.tcss",
+        )
+        with open(path, "r", encoding="utf-8") as handle:
+            css = handle.read()
+        self.assertNotIn("rail-slideover", css)
+        for block in css.split("}"):
+            if "{" not in block:
+                continue
+            selector, body = block.split("{", 1)
+            if "#neo-rail" in selector:
+                self.assertNotIn("layer: overlay", body)
+
     def test_click_outside_the_setup_box_cancels_setup(self):
         """A click on the setup screen itself does what Esc does; an inner click does not."""
         from hotfix_coder.neo_v7.onboarding import OnboardingScreen

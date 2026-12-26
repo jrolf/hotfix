@@ -1,5 +1,27 @@
 # Changelog (`hotfix-coder`)
 
+## [0.16.3] - 2026-12-25
+
+### Fixed
+
+- **Side panel beside the chat (`neo_v7`)**: the left rail stays in the layout at every width, narrows below 120 columns, and remembers whether it is open.
+- **One click selects a picker row (`neo_v7`)**: Mode, Model, Resume, and Harness pickers select on the first click, the same as Enter.
+- **Setup choices on a small window (`neo_v7`)**: the Cloud API and Local Server cards stack when the window is under 100 columns or 30 rows, so both buttons stay on screen.
+- **Skipping setup with no model (`neo_v7`)**: Skip shows one Connect Model prompt, hides Retry Last when it cannot work, and does not post a failed certification.
+- **Undo after steering (`neo_v7`)**: when a message was sent mid-run, Undo on a later message removed the steer and its reply as well. It now removes only that message and what follows it.
+- **Untested models in the picker (`neo_v7`)**: an uncertified row is marked `(not tested)` in the name cell, and the price columns stay in view.
+
+### Added
+
+- **Edit a sent message (`neo_v7`)**: each message has an Edit button beside Undo. It puts the message back in the composer. Send continues the chat from the edited message, and Cancel or Esc leaves the chat as it was.
+- **Session links on the side panel (`neo_v7`)**: the rail now offers New chat and Resume a session.
+- **Playtest probes (`playtest`)**: `python -m hotfix_coder.playtest probes` runs the scripted Neo V7 regression checks.
+
+### Changed
+
+- **Settings says a choice was saved (`neo_v7`)**: after a language, theme, rail, density, or motion choice, Settings shows `Saved. Esc returns to the chat.` Closing Settings returns focus to the composer.
+- **Harness switching (`engine_client`, `cli`)**: a harness that cannot reach the current model is refused with one sentence, and the current model carries across a switch.
+
 ## [0.16.2] - 2026-12-24
 
 ### Fixed

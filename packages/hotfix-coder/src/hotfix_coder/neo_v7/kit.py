@@ -1292,6 +1292,41 @@ class OptionPickerModal(CenteredModal):
             self.dismiss(None)
 
 
+def carried_model(engine):
+    """Return the provider and model ids a harness switch should carry.
+
+    The session config holds the id the person selected. ``current_model()``
+    may rewrite a saved custom host onto a first-class catalog id, and a frozen
+    harness then looks up a different entry and a different key. Carry the raw
+    ids. Fall back to ``current_model()`` only when the config names neither.
+
+    Returns ``{"default_provider", "default_model"}``, or ``{}`` when nothing
+    is known.
+
+    Example::
+
+        carried_model(engine)["default_provider"]   # "cerebras-ai"
+    """
+    config = getattr(getattr(engine, "session", None), "config", None) or {}
+    provider = str(config.get("default_provider") or "").strip()
+    model = str(config.get("default_model") or "").strip()
+    if provider and model:
+        return {"default_provider": provider, "default_model": model}
+
+    current = {}
+    getter = getattr(engine, "current_model", None)
+    if callable(getter):
+        try:
+            current = getter() or {}
+        except Exception:
+            current = {}
+    provider = str(current.get("provider") or "").strip()
+    model = str(current.get("model") or "").strip()
+    if provider and model:
+        return {"default_provider": provider, "default_model": model}
+    return {}
+
+
 def running_harness(engine):
     """Return ``{"id", "label", "version"}`` of the harness answering in ``engine``.
 
@@ -1466,6 +1501,24 @@ def customize_inventory_rows(engine):
     return rows
 
 
+class PickerTable(DataTable):
+    """A row table where one click selects the row, the same as Enter.
+
+    Textual's ``DataTable`` moves the cursor on the first click and posts a
+    selection only when the clicked row is already the cursor row. A picker
+    should treat that first click as the choice, so this subclass selects
+    after a click that only moved the cursor.
+    """
+
+    async def _on_click(self, event):
+        """Move the cursor to the clicked row, then select it if the click only moved it."""
+        before = self.cursor_coordinate
+        await super()._on_click(event)
+        row_index = event.style.meta.get("row", -1)
+        if row_index >= 0 and self.cursor_coordinate != before:
+            self.action_select_cursor()
+
+
 class TablePickerModal(CenteredModal):
     """Keyboard-first multi-column picker with filter ``Input`` and ``DataTable``.
 
@@ -1520,8 +1573,8 @@ class TablePickerModal(CenteredModal):
         with Vertical(classes="modal-shell-picker"):
             yield Static(self._title, classes="modal-title")
             yield NeoInput(placeholder=t("Filter..."), id="tbl-filter", classes="modal-filter")
-            yield DataTable(id="tbl-picker", classes="modal-table", cursor_type="row")
-            yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
+            yield PickerTable(id="tbl-picker", classes="modal-table", cursor_type="row")
+            yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter or click select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
             with Horizontal(classes="modal-footer"):
                 if self._add_label:
                     yield Button(self._add_label, id="tbl-add", classes="modal-add-btn")
@@ -1652,6 +1705,23 @@ MODEL_PICKER_CLOUD_ORDER = (
 )
 
 
+def model_row_label(name, is_current, certified):
+    """Build the model picker name cell.
+
+    The current model gets the done bullet. Every other row is indented by
+    two spaces so the names line up. An uncertified model also carries
+    ``(not tested)`` so the mark stays visible when later columns are clipped.
+    """
+    label = str(name or "")
+    if is_current:
+        text = GLYPHS["bullet_done"] + " " + label
+    else:
+        text = "  " + label
+    if not certified:
+        text = text + "  " + t("(not tested)")
+    return text
+
+
 class ModelPickerModal(CenteredModal):
     """Two-pane model picker: providers on the left, that provider's models on the right.
 
@@ -1719,10 +1789,10 @@ class ModelPickerModal(CenteredModal):
             yield NeoInput(placeholder=t("Filter..."), id="mdl-filter", classes="modal-filter")
             with Horizontal(id="mdl-panes", classes="model-picker-panes"):
                 yield OptionList(id="mdl-providers", classes="model-picker-left")
-                yield DataTable(id="mdl-models", classes="model-picker-right", cursor_type="row")
+                yield PickerTable(id="mdl-models", classes="model-picker-right", cursor_type="row")
             yield Static("", id="mdl-status", classes="modal-hints")
             yield Static(
-                t("Left/Right switch") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
+                t("Left/Right switch") + "  " + GLYPHS["dot"] + "  " + t("Enter or click select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
                 classes="modal-hints",
             )
             with Horizontal(classes="modal-footer"):
@@ -1735,11 +1805,11 @@ class ModelPickerModal(CenteredModal):
         super().on_mount()
         table = self.query_one("#mdl-models", DataTable)
         table.add_column(t("Model"), key="model")
-        table.add_column(t("ID"), key="id")
         table.add_column(t("$ in"), key="price_in")
         table.add_column(t("$ out"), key="price_out")
-        table.add_column(t("Context"), key="context")
         table.add_column(t("Thinking"), key="thinking")
+        table.add_column(t("Context"), key="context")
+        table.add_column(t("ID"), key="id")
         self._apply_width()
         self._paint_providers()
         self._paint_models()
@@ -1881,21 +1951,30 @@ class ModelPickerModal(CenteredModal):
         for index, row in enumerate(rows):
             name = str(row.get("name") or row.get("model") or "")
             row_id = str(row.get("id") or "")
-            if row_id == current_id:
-                name = GLYPHS["bullet_done"] + " " + name
+            is_current = row_id == current_id
+            if is_current:
                 active_row = index
+            name = model_row_label(name, is_current, bool(row.get("certified")))
             if want_cursor and row_id == want_cursor:
                 cursor_row = index
             if narrow:
-                table.add_row(name, "", str(row.get("price_in") or ""), str(row.get("price_out") or ""), "", "", key=row_id)
+                table.add_row(
+                    name,
+                    str(row.get("price_in") or ""),
+                    str(row.get("price_out") or ""),
+                    "",
+                    "",
+                    "",
+                    key=row_id,
+                )
             else:
                 table.add_row(
                     name,
-                    str(row.get("model") or ""),
                     str(row.get("price_in") or ""),
                     str(row.get("price_out") or ""),
-                    str(row.get("context") or ""),
                     str(row.get("thinking") or t("not certified")),
+                    str(row.get("context") or ""),
+                    str(row.get("model") or ""),
                     key=row_id,
                 )
         if rows:
@@ -2117,6 +2196,7 @@ class SettingsModal(CenteredModal):
                     with VerticalScroll(classes="settings-pane"):
                         yield localized(Static("", classes="settings-label"), "CUSTOMIZE")
                         yield DataTable(id="set-customize-kv", classes="settings-kv", show_header=False)
+            yield Static("", id="set-status", classes="modal-hints")
             yield Static(
                 t("Left/Right switch tabs") + "  " + GLYPHS["dot"] + "  " + t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
                 classes="modal-hints",
@@ -2273,20 +2353,30 @@ class SettingsModal(CenteredModal):
             self._populate_keys()
             self._populate_env()
             self._populate_customize()
+            self._mark_saved()
         elif lid == "set-palette-list":
             self._on_update("palette", oid)
             self._populate_appearance()
+            self._mark_saved()
         elif lid == "set-rail-list":
             self._on_update("rail", oid)
             self._populate_appearance()
+            self._mark_saved()
         elif lid == "set-density-list":
             self._on_update("density", oid)
             self._populate_appearance()
+            self._mark_saved()
         elif lid == "set-motion-list":
             self._on_update("motion", oid)
             self._populate_appearance()
+            self._mark_saved()
         elif lid in ("set-model-actions", "set-keys-actions"):
             self.dismiss("replay_onboarding" if oid.startswith("replay_onboarding") else oid)
+
+    def _mark_saved(self):
+        """Tell the person the choice was kept and how to return to the chat."""
+        for node in self.query("#set-status"):
+            node.update(t("Saved. Esc returns to the chat."))
 
     TAB_ORDER = ("tab-appearance", "tab-model", "tab-keys", "tab-env", "tab-customize")
 

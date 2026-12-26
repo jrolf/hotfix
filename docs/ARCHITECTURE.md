@@ -1,6 +1,6 @@
 # Hotfix V4a Design
 
-This document records what V4a changes relative to `tf-coder-v3c` (commit `6d408c2`), why each change exists, and how to switch each one off for an ablation. For the next-generation V5 synthesis built on top of V4a-V4c, see [`HOTFIX_V5_MASTER_PLAN.md`](HOTFIX_V5_MASTER_PLAN.md).
+This document records what V4a changes relative to `tf-coder-v3c` (commit `6d408c2`), why each change exists, and how to switch each one off for an ablation. The current generation rules are in [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md).
 
 ## Problem in One Paragraph
 
@@ -145,4 +145,4 @@ Interactive sessions use the seven-mode catalog in `packages/hotfix-harness/src/
 
 ## Tests
 
-`tests/test_v4a_stage_clock.py`, `tests/test_v4a_call_ceiling.py`, `tests/test_v4a_green_closure.py`, and `tests/test_v4a_verifier_verdict.py` cover the slices; see [`tests/README.md`](../tests/README.md). Run the suite with `.venv/bin/python -m pytest -q tests`.
+`tests/test_v4a_stage_clock.py`, `tests/test_v4a_call_ceiling.py`, `tests/test_v4a_green_closure.py`, and `tests/test_v4a_verifier_verdict.py` cover the slices; see [`packages/hotfix-harness/tests/README.md`](../packages/hotfix-harness/tests/README.md). Run the suite with `python -m unittest discover -s tests -p 'test_*.py'` from `packages/hotfix-harness`. The governing rule for what may enter that suite is [`TESTING.md`](TESTING.md).

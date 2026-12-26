@@ -50,20 +50,26 @@ def _session(cwd, home, config=None):
 class ForgeWriteLeaseTests(unittest.TestCase):
     """`@forge/<version>/` reads, writes only while inactive, and never leaves its build."""
 
-    def setUp(self):
-        self._home = tempfile.TemporaryDirectory()
-        self._cwd = tempfile.TemporaryDirectory()
-        self.home = self._home.name
-        self.cwd = self._cwd.name
+    @classmethod
+    def setUpClass(cls):
+        # One fork is enough for every lease assertion. Copying the harness tree
+        # on every test was the expensive part of this class.
+        cls._home = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls._cwd = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.home = cls._home.name
+        cls.cwd = cls._cwd.name
         # The fork clones whichever harness this process imported, which is the tree under
         # test, so the resulting build is by definition not the active one.
-        fork = fork_harness_version("0.12.9-lease", summary="Lease test", home_dir=self.home)
-        self.assertTrue(fork["ok"], fork)
-        self.build_root = fork["manifest"]["path"]
+        fork = fork_harness_version("0.12.9-lease", summary="Lease test", home_dir=cls.home)
+        if not fork["ok"]:
+            raise AssertionError(fork)
+        cls.build_root = fork["manifest"]["path"]
 
-    def tearDown(self):
-        self._home.cleanup()
-        self._cwd.cleanup()
+    @classmethod
+    def tearDownClass(cls):
+        cls._home.cleanup()
+        cls._cwd.cleanup()
+
 
     def test_read_is_available_and_write_lands_in_the_inactive_build(self):
         target, label = resolve_workspace_path(
@@ -94,17 +100,20 @@ class ForgeWriteLeaseTests(unittest.TestCase):
         versions = versions_root(home_dir=self.home)
         os.makedirs(versions, exist_ok=True)
         running_tree = os.path.dirname(os.path.dirname(harness_package_root()))
-        os.symlink(running_tree, os.path.join(versions, "hotfix-active"))
-
-        with self.assertRaises(ToolError) as raised:
-            resolve_workspace_path(
-                self.cwd,
-                "@forge/active/src/hotfix_harness/__init__.py",
-                allow_forge_write=True,
-                home_dir=self.home,
-            )
-        self.assertIn("running", str(raised.exception))
-        self.assertIn("read-only", str(raised.exception))
+        active_link = os.path.join(versions, "hotfix-active")
+        os.symlink(running_tree, active_link)
+        try:
+            with self.assertRaises(ToolError) as raised:
+                resolve_workspace_path(
+                    self.cwd,
+                    "@forge/active/src/hotfix_harness/__init__.py",
+                    allow_forge_write=True,
+                    home_dir=self.home,
+                )
+            self.assertIn("running", str(raised.exception))
+            self.assertIn("read-only", str(raised.exception))
+        finally:
+            os.unlink(active_link)
 
     def test_version_slug_cannot_escape_the_versions_tree(self):
         for bad in ("../escape", "0.1/../../etc", "..", ".hidden"):
@@ -154,8 +163,11 @@ class ZeroDiffGuardTests(unittest.TestCase):
     """A fork with no changes cannot be tested or activated, and the count is reported."""
 
     def setUp(self):
-        self._home = tempfile.TemporaryDirectory()
-        self._cwd = tempfile.TemporaryDirectory()
+        # These cases mutate or delete the fork, so each one still gets a fresh
+        # tree. Sharing would make the zero-diff and delete assertions depend on
+        # test order.
+        self._home = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self._cwd = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.home = self._home.name
         self.cwd = self._cwd.name
         fork = fork_harness_version("0.12.9-zero", summary="Zero diff", home_dir=self.home)

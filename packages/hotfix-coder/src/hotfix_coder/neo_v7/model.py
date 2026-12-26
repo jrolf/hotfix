@@ -115,6 +115,41 @@ def drop_turns_from(segments, turn_id):
     return kept
 
 
+def engine_turn_index(messages, prompts, turn_id):
+    """Return the engine's 1-based person-message number for screen turn ``turn_id``.
+
+    The two counts differ after a steer. A message sent while the agent is working is
+    drawn inside the running turn, but the engine may store it as a person message of
+    its own, so screen turn 2 can be the engine's message 3. ``SessionEngine.rewind``
+    needs the engine's number, or it cuts the conversation in the wrong place.
+
+    ``messages`` is ``engine.visible_messages()`` and ``prompts`` maps each screen turn
+    to its text. Each turn is matched, in order, to the next person message with the
+    same text. When a turn has no match the screen number is returned unchanged.
+
+    Example::
+
+        messages = [{"role": "user", "content": "one"},
+                    {"role": "user", "content": "a steer"},
+                    {"role": "user", "content": "two"}]
+        engine_turn_index(messages, {1: "one", 2: "two"}, 2)   # 3
+    """
+    target = int(turn_id or 0)
+    sent = []
+    for message in messages or []:
+        if message.get("role") == "user":
+            sent.append(str(message.get("content") or "").strip())
+    position = 0
+    for turn in range(1, target + 1):
+        wanted = str(prompts.get(turn) or "").strip()
+        while position < len(sent) and sent[position] != wanted:
+            position += 1
+        if position >= len(sent):
+            return target
+        position += 1
+    return position
+
+
 def has_turn(segments, turn_id):
     """Return True when the model still holds any segment of ``turn_id``."""
     tid = int(turn_id or 0)

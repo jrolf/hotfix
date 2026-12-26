@@ -1,3 +1,3 @@
 # Hotfix Studio documentation
 
-Product and experience north star: [IDE_VISION_AND_PRODUCT_STRATEGY.md](IDE_VISION_AND_PRODUCT_STRATEGY.md).
+This folder holds the Studio notes that describe the current browser IDE. The longer product strategy writeup is kept outside this repository.
