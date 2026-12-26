@@ -77,6 +77,11 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
         # Production contains an interface error and keeps the session. A
         # headless run does the same only when this flag is set.
         app.contain_ui_errors = True
+        # A playtest never opens a real terminal window and never writes to the real
+        # Downloads folder. Saved chats land in the world's private home.
+        app._open_terminal = lambda argv, cwd: (False, "playtests open no terminal")
+        if home:
+            app._export_folder = lambda: home
         events = []
 
         def collect(event):
@@ -86,7 +91,13 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
 
         engine.add_listener(collect)
         started = time.monotonic()
-        async with app.run_test(size=size) as pilot:
+        # A headless run shows no hover cards or toasts unless the scenario asks.
+        world = scenario.get("world") or {}
+        popups = {
+            "tooltips": bool(world.get("tooltips")),
+            "notifications": bool(world.get("notifications")),
+        }
+        async with app.run_test(size=size, **popups) as pilot:
             await pilot.pause()
             record["opening_screen"] = screen.viewport_text(app)
             _save_step(app, step_dir, 0)
