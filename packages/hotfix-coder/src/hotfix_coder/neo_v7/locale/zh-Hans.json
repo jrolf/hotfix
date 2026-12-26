@@ -426,5 +426,16 @@
   "Copy Chat": "复制对话",
   "Logs": "日志",
   "A timestamped record of events in this session.": "本次会话事件的带时间戳记录。",
-  "Theme, language, model, API keys, and layout.": "主题、语言、模型、API 密钥和布局。"
+  "Theme, language, model, API keys, and layout.": "主题、语言、模型、API 密钥和布局。",
+  "New Chat": "新对话",
+  "Starts a fresh chat here or in a new window.": "在此处或新窗口中开始新对话。",
+  "History": "历史记录",
+  "Opens your past chats so you can pick one up again.": "打开以前的对话，以便继续其中一个。",
+  "In this window": "在此窗口中",
+  "In a new window": "在新窗口中",
+  "Clears the screen and starts a fresh chat.": "清屏并开始新对话。",
+  "Opens another terminal at this size. This chat stays open.": "打开另一个同样大小的终端。当前对话保持打开。",
+  "Stop the current turn first, then start a new chat.": "请先停止当前回合，再开始新对话。",
+  "Opened a new chat in a %(app)s window.": "已在 %(app)s 窗口中打开新对话。",
+  "No terminal opened; the command for a new chat is copied.": "未能打开终端；已复制新对话的命令。"
 }

@@ -426,5 +426,16 @@
   "Copy Chat": "チャットをコピー",
   "Logs": "ログ",
   "A timestamped record of events in this session.": "このセッションの出来事を時刻付きで記録します。",
-  "Theme, language, model, API keys, and layout.": "テーマ、言語、モデル、APIキー、レイアウト。"
+  "Theme, language, model, API keys, and layout.": "テーマ、言語、モデル、APIキー、レイアウト。",
+  "New Chat": "新しいチャット",
+  "Starts a fresh chat here or in a new window.": "このウィンドウか新しいウィンドウでチャットを始めます。",
+  "History": "履歴",
+  "Opens your past chats so you can pick one up again.": "過去のチャットを開いて、続きから再開できます。",
+  "In this window": "このウィンドウで",
+  "In a new window": "新しいウィンドウで",
+  "Clears the screen and starts a fresh chat.": "画面を消去して新しいチャットを始めます。",
+  "Opens another terminal at this size. This chat stays open.": "同じサイズのターミナルをもう1つ開きます。このチャットは開いたままです。",
+  "Stop the current turn first, then start a new chat.": "まず実行中のターンを停止してから、新しいチャットを始めてください。",
+  "Opened a new chat in a %(app)s window.": "%(app)s のウィンドウで新しいチャットを開きました。",
+  "No terminal opened; the command for a new chat is copied.": "ターミナルを開けませんでした。新しいチャットのコマンドをコピーしました。"
 }

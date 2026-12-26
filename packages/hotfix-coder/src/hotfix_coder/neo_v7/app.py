@@ -20,6 +20,7 @@ from textual.widget import Widget
 from textual.widgets import Button, Static
 
 from hotfix_harness.conversation.modes import canonical_mode, get_mode_spec
+from hotfix_harness.conversation.store import new_session_id
 from hotfix_coder.neo_v7.bridge import EngineBridge
 from hotfix_coder.neo_v7.i18n import (
     language_entry,
@@ -146,6 +147,14 @@ def _format_header_time(dt=None):
     """Format the live header clock, for example ``14:05:09``."""
     now = dt or datetime.now()
     return now.strftime("%H:%M:%S")
+
+
+def neo_argv(*options):
+    """Return the command that starts another Neo V7 with this same Python.
+
+    Example: ``neo_argv("--resume", "abc")`` ends with ``neo-v7 --resume abc``.
+    """
+    return [sys.executable, "-m", "hotfix_coder", "neo-v7"] + list(options)
 
 
 def header_fit(room, label, clock):
@@ -640,6 +649,8 @@ class NeoV7App(App):
             yield Static(_format_header_time(), id="neo-header-clock")
             yield NeoInput(id="neo-header-rename", classes="neo-header-rename")
             yield Button(GLYPHS["bolt"], id="neo-shortcuts-btn", classes="neo-hdr-btn")
+            yield Button(GLYPHS["new_chat"], id="neo-new-btn", classes="neo-hdr-btn")
+            yield Button(GLYPHS["history"], id="neo-history-btn", classes="neo-hdr-btn")
             yield Button(GLYPHS["copy"], id="neo-copy-chat-btn", classes="neo-hdr-btn")
             yield Button(GLYPHS["logs"], id="neo-logs-btn", classes="neo-hdr-btn")
             yield Button(GLYPHS["gear"], id="neo-settings-btn", classes="neo-hdr-btn")
@@ -3943,19 +3954,74 @@ class NeoV7App(App):
         except Exception as exc:
             self.notify(t("Fork failed: %(detail)s", detail=exc), severity="error")
             return
-        cwd = str(getattr(self._engine.session, "cwd", "") or os.getcwd())
-        argv = [sys.executable, "-m", "hotfix_coder", "neo-v7", "--resume", result["session_id"]]
+        cwd = self._session_cwd()
+        argv = neo_argv("--resume", result["session_id"])
         ok, detail = self._open_terminal(argv, cwd)
         self._log("fork", "Turn %s -> %s (%s)" % (turn_id, result["session_id"], detail))
         if ok:
             self.notify(t("Forked into a new %(app)s window.", app=detail))
             return
+        self._copy_window_command(argv, cwd, t("Fork saved. No terminal opened; its command is copied."))
+
+    def open_new_chat_menu(self):
+        """Ask where the new chat should open: in this window or in a new one."""
+        items = [
+            {
+                "id": "here",
+                "label": t("In this window"),
+                "hint": t("Clears the screen and starts a fresh chat."),
+                "on_select": lambda item: self.new_chat_here(),
+            },
+            {
+                "id": "window",
+                "label": t("In a new window"),
+                "hint": t("Opens another terminal at this size. This chat stays open."),
+                "on_select": lambda item: self.new_chat_in_window(),
+            },
+        ]
+        self.push_screen(OptionPickerModal(t("New Chat"), items, motion=self._settings["motion"]))
+
+    def new_chat_here(self):
+        """Start a fresh chat in this window, unless a turn is still running.
+
+        A running turn belongs to this chat, so it is left alone and the person is
+        told to stop it first.
+        """
+        if self._state.get("running"):
+            self.notify(t("Stop the current turn first, then start a new chat."), severity="warning")
+            return
+        self._new_session()
+
+    def new_chat_in_window(self):
+        """Open a fresh chat with the running harness in a new terminal window.
+
+        The new window gets its own session id. Without one the command line uses the
+        session named ``default``, and two windows would save over each other.
+        """
+        cwd = self._session_cwd()
+        harness_id = running_harness(self._engine)["id"]
+        argv = neo_argv("--harness", harness_id, "--session", new_session_id())
+        ok, detail = self._open_terminal(argv, cwd)
+        self._log("new-chat", "New window (%s)" % detail)
+        if ok:
+            self.notify(t("Opened a new chat in a %(app)s window.", app=detail))
+            return
+        self._copy_window_command(argv, cwd, t("No terminal opened; the command for a new chat is copied."))
+
+    def _session_cwd(self):
+        """Return the folder this chat works in, which a new window should start in."""
+        session = getattr(self._engine, "session", None)
+        return str(getattr(session, "cwd", "") or self._state.get("cwd") or os.getcwd())
+
+    def _copy_window_command(self, argv, cwd, message):
+        """Copy the shell command for a window that could not be opened, and say so."""
         command = "cd %s && %s" % (shlex.quote(cwd), shlex.join(argv))
-        self.copy_text_with_toast(command, t("Fork saved. No terminal opened; its command is copied."))
+        self.copy_text_with_toast(command, message)
 
     def _open_terminal(self, argv, cwd):
-        """Open ``argv`` in a new terminal window (an override point for tests)."""
-        return open_terminal_window(argv, cwd)
+        """Open ``argv`` in a new terminal window the size of this one (tests override this)."""
+        size = (self.size.width, self.size.height)
+        return open_terminal_window(argv, cwd, size=size)
 
     def copy_turn_reply(self, turn_id):
         """Copy the agent prose for ``turn_id`` from the transcript model."""
@@ -5231,11 +5297,15 @@ class NeoV7App(App):
         """Route header, selection bar, composer, and jump-to-latest clicks."""
         bid = event.button.id or ""
         mot = self._settings["motion"]
-        if bid in ("neo-copy-chat-btn", "neo-logs-btn", "neo-shortcuts-btn", "neo-settings-btn", "neo-primary-btn"):
+        if event.button.has_class("neo-hdr-btn") or bid == "neo-primary-btn":
             flash_press(event.button, mot)
 
         if bid == "neo-rail-btn":
             self.action_toggle_rail()
+        elif bid == "neo-new-btn":
+            self.open_new_chat_menu()
+        elif bid == "neo-history-btn":
+            self.open_resume_modal()
         elif bid == "neo-copy-chat-btn":
             self.copy_full_chat()
         elif bid == "neo-logs-btn":

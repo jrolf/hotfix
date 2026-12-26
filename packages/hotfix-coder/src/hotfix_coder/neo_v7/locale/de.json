@@ -426,5 +426,16 @@
   "Copy Chat": "Chat kopieren",
   "Logs": "Protokolle",
   "A timestamped record of events in this session.": "Ein Protokoll der Ereignisse dieser Sitzung mit Zeitstempeln.",
-  "Theme, language, model, API keys, and layout.": "Design, Sprache, Modell, API-Schlüssel und Layout."
+  "Theme, language, model, API keys, and layout.": "Design, Sprache, Modell, API-Schlüssel und Layout.",
+  "New Chat": "Neuer Chat",
+  "Starts a fresh chat here or in a new window.": "Startet einen neuen Chat hier oder in einem neuen Fenster.",
+  "History": "Verlauf",
+  "Opens your past chats so you can pick one up again.": "Öffnet frühere Chats, damit du einen fortsetzen kannst.",
+  "In this window": "In diesem Fenster",
+  "In a new window": "In einem neuen Fenster",
+  "Clears the screen and starts a fresh chat.": "Leert den Bildschirm und startet einen neuen Chat.",
+  "Opens another terminal at this size. This chat stays open.": "Öffnet ein weiteres Terminal in dieser Größe. Dieser Chat bleibt offen.",
+  "Stop the current turn first, then start a new chat.": "Stoppe zuerst die laufende Runde und starte dann einen neuen Chat.",
+  "Opened a new chat in a %(app)s window.": "Neuer Chat in einem %(app)s-Fenster geöffnet.",
+  "No terminal opened; the command for a new chat is copied.": "Kein Terminal geöffnet. Der Befehl für einen neuen Chat wurde kopiert."
 }
