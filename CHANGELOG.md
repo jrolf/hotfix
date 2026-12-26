@@ -2,7 +2,7 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
-## [Unreleased]
+## [0.16.3] - 2026-12-25
 
 ### Fixed
 
@@ -19,6 +19,9 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 - **Edit a sent message (`hotfix-coder`)**: each message has an Edit button beside Undo. It puts the message back in the composer. Send continues the chat from the edited message, and Cancel or Esc leaves the chat as it was.
 - **Session links on the side panel (`hotfix-coder`)**: the rail now offers New chat and Resume a session.
 - **Playtest probes (`hotfix-coder`)**: `python -m hotfix_coder.playtest probes` runs the scripted Neo V7 regression checks.
+- **`neo-03c` generation (`hotfix-harness`)**: frozen, registered, and selectable like the other Neo generations.
+- **Lean install (`hotfix-lite`)**: a new package and `hotfix generation pack` for serverless artifacts. It is in the repository and is not published to PyPI.
+- **Generations from a source checkout (`hotfix-harness`)**: a registered generation builds from `generations/<id>/` when no release bundle is present.
 
 ### Changed
 

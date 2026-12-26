@@ -3,4 +3,4 @@
 from hotfix_lite.handler import handler
 
 __all__ = ["handler"]
-__version__ = "0.16.2"
+__version__ = "0.16.3"

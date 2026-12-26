@@ -1,6 +1,6 @@
 # Changelog (`hotfix-coder`)
 
-## [Unreleased]
+## [0.16.3] - 2026-12-25
 
 ### Fixed
 
@@ -20,6 +20,7 @@
 ### Changed
 
 - **Settings says a choice was saved (`neo_v7`)**: after a language, theme, rail, density, or motion choice, Settings shows `Saved. Esc returns to the chat.` Closing Settings returns focus to the composer.
+- **Harness switching (`engine_client`, `cli`)**: a harness that cannot reach the current model is refused with one sentence, and the current model carries across a switch.
 
 ## [0.16.2] - 2026-12-24
 
