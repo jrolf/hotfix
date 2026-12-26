@@ -35,7 +35,13 @@ from thoughtflow.llm_chat import ChatError
 from hotfix_harness import native_chat
 from hotfix_harness import onboarding
 from hotfix_harness.config import DEFAULT_CONFIG, STRICT_LOCAL_POLICY, merge_config
-from hotfix_harness.llm_factory import list_catalog_models, load_models_catalog, save_model_connection
+from hotfix_harness.llm_factory import (
+    build_raw_llm,
+    complete_saved_providers,
+    list_catalog_models,
+    load_models_catalog,
+    save_model_connection,
+)
 from hotfix_harness.native_chat import GEMINI_SKIP_SIGNATURE, AnthropicChatLLM, GeminiChatLLM, OpenAIResponsesLLM
 from hotfix_harness.sovereignty.secrets import resolve_secret_with_source, set_secret
 
@@ -564,6 +570,84 @@ class CatalogTests(_IsolatedHome):
         providers = set(row["provider"] for row in strict_rows)
         self.assertNotIn("ollama", providers)
         self.assertIn("anthropic", providers)
+
+    def _home_doc(self):
+        with open(os.path.join(self._home.name, "models.json"), encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def test_complete_saved_providers_fills_a_cerebras_entry(self):
+        """A home entry that only saved a key and models gets the packaged endpoint."""
+        self._write_user_models({
+            "providers": {
+                "cerebras": {
+                    "apiKey": "$CEREBRAS_API_KEY",
+                    "models": [{"id": "qwen-3.8-27b"}],
+                }
+            }
+        })
+        self.assertTrue(complete_saved_providers(home_dir=self._home.name))
+        entry = self._home_doc()["providers"]["cerebras"]
+        self.assertEqual(entry["baseUrl"], "https://api.cerebras.ai/v1")
+        self.assertEqual(entry["api"], "openai-completions")
+        self.assertEqual(entry["apiKey"], "$CEREBRAS_API_KEY")
+        self.assertIn("compat", entry)
+        for field in ("api", "baseUrl", "compat", "name"):
+            self.assertIn(field, entry["catalogFields"])
+        self.assertNotIn("apiKey", entry["catalogFields"])
+
+    def test_complete_saved_providers_keeps_a_hand_set_base_url(self):
+        self._write_user_models({
+            "providers": {
+                "cerebras": {
+                    "baseUrl": "https://cerebras.example/v1",
+                    "models": [{"id": "qwen-3.8-27b"}],
+                }
+            }
+        })
+        complete_saved_providers(home_dir=self._home.name)
+        entry = self._home_doc()["providers"]["cerebras"]
+        self.assertEqual(entry["baseUrl"], "https://cerebras.example/v1")
+        self.assertNotIn("baseUrl", entry.get("catalogFields") or [])
+
+    def test_complete_saved_providers_refreshes_a_listed_field(self):
+        self._write_user_models({
+            "providers": {
+                "cerebras": {
+                    "baseUrl": "https://old.example/v1",
+                    "catalogFields": ["baseUrl"],
+                    "models": [{"id": "qwen-3.8-27b"}],
+                }
+            }
+        })
+        complete_saved_providers(home_dir=self._home.name)
+        entry = self._home_doc()["providers"]["cerebras"]
+        self.assertEqual(entry["baseUrl"], "https://api.cerebras.ai/v1")
+
+    def test_complete_saved_providers_leaves_a_custom_provider_alone(self):
+        custom = {"baseUrl": "https://api.cerebras.ai/v1", "models": [{"id": "qwen-3.8-27b"}]}
+        self._write_user_models({"providers": {"cerebras-ai": custom}})
+        self.assertFalse(complete_saved_providers(home_dir=self._home.name))
+        self.assertEqual(self._home_doc()["providers"]["cerebras-ai"], custom)
+
+    def test_complete_saved_providers_second_call_writes_nothing(self):
+        self._write_user_models({
+            "providers": {"cerebras": {"models": [{"id": "qwen-3.8-27b"}]}}
+        })
+        self.assertTrue(complete_saved_providers(home_dir=self._home.name))
+        before = self._home_doc()
+        self.assertFalse(complete_saved_providers(home_dir=self._home.name))
+        self.assertEqual(self._home_doc(), before)
+
+    def test_build_raw_llm_refuses_an_empty_generic_endpoint(self):
+        spec = {
+            "provider": "cerebras",
+            "model": "qwen-3.8-27b",
+            "base_url": "",
+            "api": "openai-completions",
+            "api_key": "fake",
+        }
+        with self.assertRaisesRegex(ValueError, "no endpoint"):
+            build_raw_llm(spec, {}, 5)
 
 
 class OpenRouterWireDefaultsTests(_IsolatedHome):

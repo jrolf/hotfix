@@ -54,6 +54,7 @@ from hotfix_coder.neo_v7.kit import (
     copy_native_clipboard,
     flash_press,
     open_terminal_window,
+    carried_model,
     running_harness,
 )
 from hotfix_coder.neo_v7.onboarding import (
@@ -4514,11 +4515,9 @@ class NeoV7App(App):
                 return
             resume = session_id if saved else ""
 
-        # The model in use may be newer than any launch flag.
-        current = self._engine_current_model() or {}
-        carry = {}
-        if current.get("provider") and current.get("model"):
-            carry = {"default_provider": current["provider"], "default_model": current["model"]}
+        # The model in use may be newer than any launch flag. Carry the raw
+        # config ids, not the adopted names ``current_model()`` may report.
+        carry = carried_model(engine)
 
         request = {
             "generation_id": generation_id,

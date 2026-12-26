@@ -200,6 +200,38 @@ def _generation_opener(cwd, client_overrides):
     return opener
 
 
+def _launch_flag(args, flag):
+    """Return the value of ``flag`` or ``flag=VALUE`` in ``args``, or ``""``."""
+    for index, arg in enumerate(args):
+        if arg == flag and index + 1 < len(args):
+            return args[index + 1]
+        prefix = flag + "="
+        if arg.startswith(prefix):
+            return arg[len(prefix):]
+    return ""
+
+
+def _launch_route_problem(build, launch_args):
+    """Return a refusal sentence when ``build`` cannot call this launch's model, else ``""``.
+
+    ``--provider`` and ``--model`` on the launch win over the saved defaults,
+    the same way a hosted open does. The check runs before ``os.execv`` so a
+    folder that cannot reach the model never starts.
+    """
+    from hotfix_harness.generations import prepare_generation_route
+
+    cwd = os.path.abspath(_launch_flag(launch_args, "--cwd") or os.getcwd())
+    overrides = {}
+    provider = _launch_flag(launch_args, "--provider")
+    model = _launch_flag(launch_args, "--model")
+    if provider:
+        overrides["default_provider"] = provider
+    if model:
+        overrides["default_model"] = model
+    config = load_config(cwd=cwd, overrides=overrides)
+    return prepare_generation_route(build, config, cwd=cwd)
+
+
 def exec_launch_build(requested, launch_args):
     """Exec a side-by-side harness build when one is requested or pinned.
 
@@ -217,6 +249,13 @@ def exec_launch_build(requested, launch_args):
         return rc
     build = choice["build"]
     if build is None:
+        return None
+    problem = _launch_route_problem(build, launch_args)
+    if problem:
+        if requested:
+            sys.stderr.write("hotfix: %s\n" % problem)
+            return 2
+        sys.stderr.write("hotfix: %s Starting the installed harness.\n" % problem)
         return None
     argv = [build["bin"]] + _without_option(launch_args, "--harness")
     sys.stdout.flush()

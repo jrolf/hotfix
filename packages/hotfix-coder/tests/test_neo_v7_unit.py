@@ -415,6 +415,19 @@ class HarnessSwitchTests(unittest.TestCase):
                 mock.patch.object(app_module, "EngineBridge", Bridge):
             stub._switch_harness(target)
 
+    def test_carried_model_prefers_the_raw_config_ids(self):
+        """A switch must carry the id the session selected, not the adopted display id."""
+        from hotfix_coder.neo_v7.kit import carried_model
+
+        engine = FakeEngine()
+        engine.session.config["default_provider"] = "cerebras-ai"
+        engine.session.config["default_model"] = "qwen-3.8-27b"
+        engine.session.provider = "cerebras"
+        engine.session.model = "qwen-3.8-27b"
+        carried = carried_model(engine)
+        self.assertEqual(carried["default_provider"], "cerebras-ai")
+        self.assertEqual(carried["default_model"], "qwen-3.8-27b")
+
     def test_running_harness_is_the_installed_one_unless_the_engine_says(self):
         from hotfix_coder.neo_v7.kit import format_self_report, running_harness
         from hotfix_harness import HARNESS_GENERATION, HARNESS_ID

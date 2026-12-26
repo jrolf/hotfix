@@ -992,6 +992,25 @@ class SessionEngine:
             if target is None:
                 known = ", ".join(build["id"] for build in builds) or "none found"
                 raise ValueError("Unknown harness build %r. Available: %s." % (name, known))
+        if not target["active"]:
+            # Refuse before the pin moves. A folder that cannot reach the current
+            # model must not become the next launch, and the session stays here.
+            from hotfix_harness.generations import prepare_generation_route
+
+            route_build = dict(target)
+            if not route_build.get("pythonpath") and is_generation_id(wanted):
+                folder = ensure_generation_folder(wanted, home_dir=home_dir)
+                if folder.get("ok"):
+                    route_build = folder["row"]
+            if route_build.get("pythonpath"):
+                problem = prepare_generation_route(
+                    route_build,
+                    self.session.config,
+                    home_dir=home_dir,
+                    cwd=getattr(self.session, "cwd", None),
+                )
+                if problem:
+                    raise ValueError(problem)
         if self.sessions_dir:
             save_harness_pin(wanted, home_dir=home_dir)
         if target["active"]:

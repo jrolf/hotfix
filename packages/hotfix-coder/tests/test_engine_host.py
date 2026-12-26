@@ -4,6 +4,7 @@ No child process and no Textual: the host's ``serve`` loop runs on a thread with
 """
 
 import os
+import tempfile
 import threading
 import unittest
 from unittest import mock
@@ -295,6 +296,23 @@ class OpenEngineTests(unittest.TestCase):
         with mock.patch("hotfix_harness.generations.resolve_launch_build", return_value=choice):
             with self.assertRaisesRegex(ValueError, "not installed"):
                 open_engine("hfx-v8d", "/work")
+
+    def test_a_route_the_target_cannot_use_is_refused_before_the_host_starts(self):
+        choice = {
+            "build": {"id": "hfx-v8d", "pythonpath": "/forge/hotfix-v8d/src"},
+            "id": "hfx-v8d",
+            "error": "",
+        }
+        reason = "HFX-V8D has no endpoint for provider cerebras. Choose another model, then switch harness."
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        with mock.patch.dict(os.environ, {"HOTFIX_HOME": home.name}), \
+                mock.patch("hotfix_harness.generations.resolve_launch_build", return_value=choice), \
+                mock.patch("hotfix_harness.generations.prepare_generation_route", return_value=reason), \
+                mock.patch.object(engine_client, "spawn_host") as spawn:
+            with self.assertRaisesRegex(ValueError, "no endpoint"):
+                open_engine("hfx-v8d", "/work")
+        spawn.assert_not_called()
 
 
 if __name__ == "__main__":

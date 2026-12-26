@@ -30,6 +30,8 @@ hotfix --harness hfx-v7a                 one launch on the frozen V7A folder; th
 
 Inside the TUI, the badge beside the Hotfix Coder name shows the running generation. Clicking it, typing bare `/harness`, or Settings > Model > Switch harness... opens a picker of the same rows. Choosing a row pins it, so it is also what the next launch runs. If it is not the harness running now, the session is saved and resumes in the chosen one at once, in the same window. `/harness hfx-v7b` does the same from the prompt. The classic interface's picker (`Ctrl+O`) and RPC `switch_harness` exec the chosen build instead.
 
+Before that other harness starts, Hotfix fills in the connection details a frozen folder cannot see on its own, then checks that the folder can reach the model you are using. Cerebras, Groq, and a local MLX server keep working after the switch. If the chosen harness cannot use the current model, Hotfix says so and stays on the harness that is already running.
+
 ### How a generation runs
 
 V7C is the installed package. Every other generation runs from its own folder, `~/.hotfix/versions/hotfix-<gen>` (for example `hotfix-v7a`), never as an edit to the installed harness. Harness, coder, studio, and harness tests all come from one frozen generation folder (or from one git commit while a generation is still being built), so the folder is a complete, internally consistent build with its own `bin/hotfix`. Two terminals can run two generations at once.
