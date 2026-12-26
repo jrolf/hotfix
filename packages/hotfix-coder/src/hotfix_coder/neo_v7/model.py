@@ -1,8 +1,8 @@
 """Transcript model for Neo V7: the conversation as a plain list of segment dicts.
 
 Rendering still mounts the same widgets as before. Copy Msg, Undo, Fork, and quoting
-read this list, never the widgets. Live Copy Chat still uses the engine transcript;
-without that transcript, Copy Chat formats this list. A later window can release
+read this list, never the widgets. Copying the chat still uses the engine transcript;
+without that transcript, the copy formats this list. A later window can release
 widgets without losing the conversation.
 
 Each segment is a dict with:
@@ -292,11 +292,11 @@ def prose_text_for_segment(segments, segment_id):
 
 
 def copy_chat_from_model(segments):
-    """Format user and prose segments as the stage walk's Copy Chat text.
+    """Format user and prose segments as the stage walk's chat copy text.
 
     User cards become ``YOU (stamp):`` plus the message. Consecutive prose blocks
     of the same reply become one ``AGENT:`` section, so splitting a reply does not
-    change Copy Chat. Other kinds stay out. Empty prose is skipped.
+    change the chat copy. Other kinds stay out. Empty prose is skipped.
     """
     chunks = []
     prose_parts = []

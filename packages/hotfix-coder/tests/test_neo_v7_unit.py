@@ -255,6 +255,45 @@ class NeoV7UnitTests(unittest.TestCase):
         NeoV7App._refresh_from_engine(app)
         self.assertEqual(app._state["files"], [])
 
+    def test_saved_chat_files_stay_in_the_folder_and_never_overwrite(self):
+        """A chat name cannot climb out of the folder, and a second save gets a number."""
+        import os
+        import tempfile
+        from datetime import datetime
+
+        from hotfix_coder.neo_v7.kit import export_file_path, export_folder, write_export
+
+        when = datetime(2026, 12, 25, 14, 5, 9)
+        with tempfile.TemporaryDirectory() as folder:
+            path = export_file_path(folder, "../../etc/pass wd!", "md", when=when)
+            self.assertEqual(os.path.dirname(path), folder)
+            self.assertEqual(os.path.basename(path), "hotfix-etc-pass-wd-20261225-140509.md")
+            self.assertIn("hotfix-chat-", export_file_path(folder, "", "json", when=when))
+
+            first = write_export(folder, "Cache fix", "md", "one")
+            second = write_export(folder, "Cache fix", "md", "two")
+            self.assertNotEqual(first, second)
+            with open(first, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "one")
+
+            self.assertEqual(export_folder(home=folder), folder)
+            os.mkdir(os.path.join(folder, "Downloads"))
+            self.assertEqual(export_folder(home=folder), os.path.join(folder, "Downloads"))
+
+    def test_the_save_menu_offers_the_full_record_only_when_it_can_be_exported(self):
+        """An older harness without the export still gets Copy and Markdown."""
+        from hotfix_coder.neo_v7.app import NeoV7App
+
+        def offered(engine):
+            shown = []
+            app = SimpleNamespace(_engine=engine, _settings={"motion": "off"}, push_screen=shown.append)
+            NeoV7App.open_save_chat_menu(app)
+            return [item["id"] for item in shown[0]._items]
+
+        self.assertEqual(offered(SimpleNamespace()), ["copy", "markdown"])
+        full = SimpleNamespace(export_metadata_json=lambda **options: "{}")
+        self.assertEqual(offered(full), ["copy", "markdown", "json"])
+
     def test_new_chat_here_leaves_a_running_turn_alone(self):
         """While a turn runs, the person is told to stop it and nothing is cleared."""
         from hotfix_coder.neo_v7.app import NeoV7App

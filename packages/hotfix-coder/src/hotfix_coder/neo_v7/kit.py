@@ -7,6 +7,7 @@ import os
 import random
 import sys
 import time
+from datetime import datetime
 
 from rich.text import Text
 from textual.binding import Binding
@@ -134,6 +135,49 @@ def copy_native_clipboard(text, command=None, run=None, timeout=2.0):
 def _applescript_string(text):
     """Quote ``text`` as an AppleScript string literal."""
     return '"' + str(text).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def export_folder(home=None):
+    """Return where saved chats go: ``~/Downloads``, or the home folder without one."""
+    home = home or os.path.expanduser("~")
+    downloads = os.path.join(home, "Downloads")
+    return downloads if os.path.isdir(downloads) else home
+
+
+def export_file_path(folder, chat_name, extension, when=None):
+    """Return an unused path in ``folder`` for a saved chat.
+
+    The name is built from the chat's name and the time. Only letters, digits,
+    ``-`` and ``_`` survive, so a chat name can never reach outside ``folder``. A
+    number is added rather than replacing a file that is already there.
+
+    Example::
+
+        export_file_path("/tmp", "Fix the cache!", "md")
+        # "/tmp/hotfix-Fix-the-cache-20261225-140509.md"
+    """
+    kept = [char if char.isalnum() or char in "-_" else " " for char in str(chat_name or "")]
+    slug = "-".join("".join(kept).split())[:40].strip("-_") or "chat"
+    stamp = (when or datetime.now()).strftime("%Y%m%d-%H%M%S")
+    stem = "hotfix-%s-%s" % (slug, stamp)
+    path = os.path.join(folder, "%s.%s" % (stem, extension))
+    number = 2
+    while os.path.exists(path):
+        path = os.path.join(folder, "%s-%d.%s" % (stem, number, extension))
+        number += 1
+    return path
+
+
+def write_export(folder, chat_name, extension, text):
+    """Write ``text`` to a new file in ``folder`` and return its full path.
+
+    The file is opened for exclusive creation, so an existing file is never
+    overwritten. Raises ``OSError`` when the folder cannot be written.
+    """
+    path = export_file_path(folder, chat_name, extension)
+    with open(path, "x", encoding="utf-8") as handle:
+        handle.write(text)
+    return path
 
 
 def _osascript(lines):

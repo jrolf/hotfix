@@ -85,7 +85,6 @@
   "Copy Text": "テキストをコピー",
   "Copy full chat": "チャット全体をコピー",
   "Copy text": "テキストをコピー",
-  "Copy the whole conversation": "会話全体をコピー",
   "Could not reach %(provider)s. Check your internet connection, then click Connect again. If it still cannot connect, Hotfix saves the key and checks it later.": "%(provider)s に接続できませんでした。インターネット接続を確認して、もう一度「接続」をクリックしてください。それでも接続できない場合は、Hotfix がキーを保存して後で確認します。",
   "Could not reach OpenRouter. Check your internet connection, then click Connect again. If it still cannot connect, Hotfix saves the key and checks it later.": "OpenRouter に接続できませんでした。インターネット接続を確認して、もう一度「接続」をクリックしてください。それでも接続できない場合は、Hotfix がキーを保存して後で確認します。",
   "Could not start %(harness)s: %(detail)s": "%(harness)s を起動できませんでした: %(detail)s",
@@ -420,7 +419,6 @@
   "Website": "ウェブサイト",
   "Chat Name": "チャット名",
   "Lists every keyboard shortcut.": "すべてのキーボードショートカットを一覧表示します。",
-  "Copy Chat": "チャットをコピー",
   "Logs": "ログ",
   "A timestamped record of events in this session.": "このセッションの出来事を時刻付きで記録します。",
   "Theme, language, model, API keys, and layout.": "テーマ、言語、モデル、APIキー、レイアウト。",
@@ -436,5 +434,15 @@
   "Opened a new chat in a %(app)s window.": "%(app)s のウィンドウで新しいチャットを開きました。",
   "No terminal opened; the command for a new chat is copied.": "ターミナルを開けませんでした。新しいチャットのコマンドをコピーしました。",
   "Shows the files Hotfix edited in this chat, with diffs.": "このチャットで Hotfix が編集したファイルを差分とともに表示します。",
-  "No files edited in this chat yet.": "このチャットで編集されたファイルはまだありません。"
+  "No files edited in this chat yet.": "このチャットで編集されたファイルはまだありません。",
+  "Save Chat": "チャットを保存",
+  "Copies this chat or saves it as a file.": "このチャットをコピーするか、ファイルに保存します。",
+  "Copy to clipboard": "クリップボードにコピー",
+  "The conversation as Markdown.": "会話を Markdown 形式で。",
+  "Save as Markdown": "Markdown として保存",
+  "A readable file of the conversation.": "読みやすい会話ファイル。",
+  "Save full record (JSON)": "完全な記録を保存 (JSON)",
+  "Includes tool output. Check it before sharing.": "ツールの出力を含みます。共有する前に確認してください。",
+  "Saved to %(path)s": "%(path)s に保存しました",
+  "Could not save the chat: %(detail)s": "チャットを保存できませんでした: %(detail)s"
 }

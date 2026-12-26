@@ -11,6 +11,7 @@ import traceback
 
 from rich.cells import cell_len
 from rich.text import Text
+import textual
 from textual import events
 from textual.app import App
 from textual.binding import Binding
@@ -21,6 +22,7 @@ from textual.widgets import Button, Static
 
 from hotfix_harness.conversation.modes import canonical_mode, get_mode_spec
 from hotfix_harness.conversation.store import new_session_id
+from hotfix_coder import __version__ as coder_version
 from hotfix_coder.neo_v7.bridge import EngineBridge
 from hotfix_coder.neo_v7.i18n import (
     language_entry,
@@ -57,6 +59,8 @@ from hotfix_coder.neo_v7.kit import (
     open_terminal_window,
     carried_model,
     running_harness,
+    export_folder,
+    write_export,
 )
 from hotfix_coder.neo_v7.onboarding import (
     OnboardingScreen,
@@ -147,6 +151,11 @@ def _format_header_time(dt=None):
     """Format the live header clock, for example ``14:05:09``."""
     now = dt or datetime.now()
     return now.strftime("%H:%M:%S")
+
+
+def client_versions():
+    """Return the versions only the interface knows, for the saved full record."""
+    return {"coder_version": coder_version, "textual_version": textual.__version__}
 
 
 def neo_argv(*options):
@@ -651,7 +660,7 @@ class NeoV7App(App):
             yield Button(GLYPHS["history"], id="neo-history-btn", classes="neo-hdr-btn")
             # ``idle`` dims Review until this chat has an edited file (``_sync_review_icon``).
             yield Button(GLYPHS["review"], id="neo-review-btn", classes="neo-hdr-btn idle")
-            yield Button(GLYPHS["copy"], id="neo-copy-chat-btn", classes="neo-hdr-btn")
+            yield Button(GLYPHS["save"], id="neo-save-btn", classes="neo-hdr-btn")
             yield Button(GLYPHS["logs"], id="neo-logs-btn", classes="neo-hdr-btn")
             yield Button(GLYPHS["gear"], id="neo-settings-btn", classes="neo-hdr-btn")
         yield HeatLine(id="neo-heatline")
@@ -4063,26 +4072,100 @@ class NeoV7App(App):
         else:
             self.notify(t("Nothing to copy for this turn"))
 
-    def copy_full_chat(self):
-        """Copy the full conversation.
+    def chat_markdown(self):
+        """Return the whole conversation as Markdown, or ``""`` when it is empty.
 
-        A live engine still supplies ``transcript_markdown()``, so Copy Chat stays
-        byte-identical to the previous live path. Without that transcript, the text
-        is built from the model, never from widgets.
+        A live engine supplies ``transcript_markdown()``. Without that transcript,
+        the text is built from the transcript model, never from widgets. Copy and
+        Save as Markdown share this so both give the same text.
         """
         if self._engine is not None and hasattr(self._engine, "transcript_markdown"):
             try:
-                md = str(self._engine.transcript_markdown() or "").strip()
-                if md:
-                    self.copy_text_with_toast(md, t("Full chat copied"))
-                    return
+                text = str(self._engine.transcript_markdown() or "").strip()
+                if text:
+                    return text
             except Exception:
                 pass
-        text = copy_chat_from_model(self._segments)
+        return copy_chat_from_model(self._segments)
+
+    def copy_full_chat(self):
+        """Copy the full conversation (``chat_markdown``)."""
+        text = self.chat_markdown()
         if not text:
             self.notify(t("Chat is empty"))
             return
         self.copy_text_with_toast(text, t("Full chat copied"))
+
+    def open_save_chat_menu(self):
+        """Offer to copy this chat or to save it as a file.
+
+        The full record is offered only when the running harness can export it.
+        """
+        items = [
+            {
+                "id": "copy",
+                "label": t("Copy to clipboard"),
+                "hint": t("The conversation as Markdown."),
+                "on_select": lambda item: self.copy_full_chat(),
+            },
+            {
+                "id": "markdown",
+                "label": t("Save as Markdown"),
+                "hint": t("A readable file of the conversation."),
+                "on_select": lambda item: self.save_chat_markdown(),
+            },
+        ]
+        if hasattr(self._engine, "export_metadata_json"):
+            items.append(
+                {
+                    "id": "json",
+                    "label": t("Save full record (JSON)"),
+                    "hint": t("Includes tool output. Check it before sharing."),
+                    "on_select": lambda item: self.save_chat_record(),
+                }
+            )
+        self.push_screen(OptionPickerModal(t("Save Chat"), items, motion=self._settings["motion"]))
+
+    def save_chat_markdown(self):
+        """Save the conversation as a Markdown file and show its full path."""
+        text = self.chat_markdown()
+        if not text:
+            self.notify(t("Chat is empty"))
+            return
+        try:
+            path = write_export(self._export_folder(), self._state.get("session_name"), "md", text + "\n")
+        except OSError as exc:
+            self.notify(t("Could not save the chat: %(detail)s", detail=exc), severity="error")
+            return
+        self.notify(t("Saved to %(path)s", path=path), timeout=10)
+
+    def save_chat_record(self):
+        """Save everything the engine knows about this chat as JSON, off the UI thread.
+
+        The record can be large, so building and writing it must not freeze typing.
+        """
+        if not self.chat_markdown():
+            self.notify(t("Chat is empty"))
+            return
+        engine = self._engine
+        folder = self._export_folder()
+        name = self._state.get("session_name")
+
+        def _save():
+            try:
+                text = engine.export_metadata_json(client_versions=client_versions())
+                path = write_export(folder, name, "json", text + "\n")
+            except Exception as exc:
+                message = t("Could not save the chat: %(detail)s", detail=exc)
+                self.call_from_thread(self.notify, message, severity="error")
+                return
+            self.call_from_thread(self.notify, t("Saved to %(path)s", path=path), timeout=10)
+
+        self.run_worker(_save, thread=True, group="save-chat")
+
+    def _export_folder(self):
+        """Return the folder saved chats go to (tests and playtests override this)."""
+        return export_folder()
 
     def quote_into_composer(self, text):
         """Insert a markdown blockquote of ``text`` into the composer."""
@@ -5320,8 +5403,8 @@ class NeoV7App(App):
             self.open_resume_modal()
         elif bid == "neo-review-btn":
             self.open_review_modal()
-        elif bid == "neo-copy-chat-btn":
-            self.copy_full_chat()
+        elif bid == "neo-save-btn":
+            self.open_save_chat_menu()
         elif bid == "neo-logs-btn":
             self.open_logs_modal()
         elif bid == "neo-shortcuts-btn":

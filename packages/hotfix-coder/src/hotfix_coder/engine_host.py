@@ -45,6 +45,7 @@ ENGINE_MEMBERS = (
     "visible_messages",
     "log_events",
     "transcript_markdown",
+    "export_metadata_json",
     "handle_slash",
     "set_mode",
     "set_model",

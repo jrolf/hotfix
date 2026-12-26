@@ -85,7 +85,6 @@
   "Copy Text": "Text kopieren",
   "Copy full chat": "Gesamten Chat kopieren",
   "Copy text": "Text kopieren",
-  "Copy the whole conversation": "Die gesamte Unterhaltung kopieren",
   "Could not reach %(provider)s. Check your internet connection, then click Connect again. If it still cannot connect, Hotfix saves the key and checks it later.": "%(provider)s ist nicht erreichbar. Prüfe deine Internetverbindung und klicke dann erneut auf Verbinden. Klappt es immer noch nicht, speichert Hotfix den Schlüssel und prüft ihn später.",
   "Could not reach OpenRouter. Check your internet connection, then click Connect again. If it still cannot connect, Hotfix saves the key and checks it later.": "OpenRouter ist nicht erreichbar. Prüfe deine Internetverbindung und klicke dann erneut auf Verbinden. Klappt es immer noch nicht, speichert Hotfix den Schlüssel und prüft ihn später.",
   "Could not start %(harness)s: %(detail)s": "%(harness)s konnte nicht gestartet werden: %(detail)s",
@@ -420,7 +419,6 @@
   "Website": "Website",
   "Chat Name": "Chatname",
   "Lists every keyboard shortcut.": "Listet alle Tastenkürzel auf.",
-  "Copy Chat": "Chat kopieren",
   "Logs": "Protokolle",
   "A timestamped record of events in this session.": "Ein Protokoll der Ereignisse dieser Sitzung mit Zeitstempeln.",
   "Theme, language, model, API keys, and layout.": "Design, Sprache, Modell, API-Schlüssel und Layout.",
@@ -436,5 +434,15 @@
   "Opened a new chat in a %(app)s window.": "Neuer Chat in einem %(app)s-Fenster geöffnet.",
   "No terminal opened; the command for a new chat is copied.": "Kein Terminal geöffnet. Der Befehl für einen neuen Chat wurde kopiert.",
   "Shows the files Hotfix edited in this chat, with diffs.": "Zeigt die Dateien, die Hotfix in diesem Chat bearbeitet hat, mit Diffs.",
-  "No files edited in this chat yet.": "In diesem Chat wurden noch keine Dateien bearbeitet."
+  "No files edited in this chat yet.": "In diesem Chat wurden noch keine Dateien bearbeitet.",
+  "Save Chat": "Chat speichern",
+  "Copies this chat or saves it as a file.": "Kopiert diesen Chat oder speichert ihn als Datei.",
+  "Copy to clipboard": "In die Zwischenablage kopieren",
+  "The conversation as Markdown.": "Die Unterhaltung als Markdown.",
+  "Save as Markdown": "Als Markdown speichern",
+  "A readable file of the conversation.": "Eine lesbare Datei der Unterhaltung.",
+  "Save full record (JSON)": "Vollständiges Protokoll speichern (JSON)",
+  "Includes tool output. Check it before sharing.": "Enthält Tool-Ausgaben. Vor dem Teilen prüfen.",
+  "Saved to %(path)s": "Gespeichert unter %(path)s",
+  "Could not save the chat: %(detail)s": "Chat konnte nicht gespeichert werden: %(detail)s"
 }

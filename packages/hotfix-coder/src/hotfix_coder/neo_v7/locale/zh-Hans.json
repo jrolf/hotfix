@@ -85,7 +85,6 @@
   "Copy Text": "复制文本",
   "Copy full chat": "复制完整对话",
   "Copy text": "复制文本",
-  "Copy the whole conversation": "复制整个对话",
   "Could not reach %(provider)s. Check your internet connection, then click Connect again. If it still cannot connect, Hotfix saves the key and checks it later.": "无法连接 %(provider)s。请检查网络连接，然后再次点击连接。如果仍然无法连接，Hotfix 会先保存密钥，稍后再验证。",
   "Could not reach OpenRouter. Check your internet connection, then click Connect again. If it still cannot connect, Hotfix saves the key and checks it later.": "无法连接 OpenRouter。请检查网络连接，然后再次点击连接。如果仍然无法连接，Hotfix 会先保存密钥，稍后再验证。",
   "Could not start %(harness)s: %(detail)s": "无法启动 %(harness)s：%(detail)s",
@@ -420,7 +419,6 @@
   "Website": "网站",
   "Chat Name": "对话名称",
   "Lists every keyboard shortcut.": "列出所有键盘快捷键。",
-  "Copy Chat": "复制对话",
   "Logs": "日志",
   "A timestamped record of events in this session.": "本次会话事件的带时间戳记录。",
   "Theme, language, model, API keys, and layout.": "主题、语言、模型、API 密钥和布局。",
@@ -436,5 +434,15 @@
   "Opened a new chat in a %(app)s window.": "已在 %(app)s 窗口中打开新对话。",
   "No terminal opened; the command for a new chat is copied.": "未能打开终端；已复制新对话的命令。",
   "Shows the files Hotfix edited in this chat, with diffs.": "显示 Hotfix 在本次对话中编辑过的文件及其差异。",
-  "No files edited in this chat yet.": "本次对话中尚未编辑任何文件。"
+  "No files edited in this chat yet.": "本次对话中尚未编辑任何文件。",
+  "Save Chat": "保存对话",
+  "Copies this chat or saves it as a file.": "复制本次对话或将其保存为文件。",
+  "Copy to clipboard": "复制到剪贴板",
+  "The conversation as Markdown.": "Markdown 格式的对话。",
+  "Save as Markdown": "保存为 Markdown",
+  "A readable file of the conversation.": "便于阅读的对话文件。",
+  "Save full record (JSON)": "保存完整记录 (JSON)",
+  "Includes tool output. Check it before sharing.": "包含工具输出。分享前请检查。",
+  "Saved to %(path)s": "已保存到 %(path)s",
+  "Could not save the chat: %(detail)s": "无法保存对话：%(detail)s"
 }

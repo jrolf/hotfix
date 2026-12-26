@@ -41,7 +41,7 @@ GLYPHS = {
     "new_chat": "+",
     "history": "\u25f7",
     "review": "\u00b1",
-    "copy": "\u29c9",
+    "save": "\u2913",
     "tree_open": "\u256d",
     "tree_rail": "\u2502",
     "tree_close": "\u2570",
@@ -100,7 +100,7 @@ HEADER_TOOLTIPS = {
     "neo-new-btn": {"name": mark("New Chat"), "keys": "", "text": mark("Starts a fresh chat here or in a new window.")},
     "neo-history-btn": {"name": mark("History"), "keys": "", "text": mark("Opens your past chats so you can pick one up again.")},
     "neo-review-btn": {"name": mark("Review Changes"), "keys": "", "text": mark("Shows the files Hotfix edited in this chat, with diffs.")},
-    "neo-copy-chat-btn": {"name": mark("Copy Chat"), "keys": "Ctrl+Y", "text": mark("Copy the whole conversation")},
+    "neo-save-btn": {"name": mark("Save Chat"), "keys": "", "text": mark("Copies this chat or saves it as a file.")},
     "neo-logs-btn": {"name": mark("Logs"), "keys": "Ctrl+L", "text": mark("A timestamped record of events in this session.")},
     "neo-settings-btn": {"name": mark("Settings"), "keys": "Ctrl+S", "text": mark("Theme, language, model, API keys, and layout.")},
 }
