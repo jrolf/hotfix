@@ -1503,7 +1503,7 @@ def running_harness(engine):
 
     Example::
 
-        running_harness(None)["label"]   # "HFX-V7C"
+        running_harness(engine)["label"]   # "NEO-03A"
     """
     harness = getattr(engine, "harness", None)
     if isinstance(harness, dict):
@@ -1516,15 +1516,15 @@ def running_harness(engine):
 def _harness_summary(engine=None):
     """Return the Settings line for the harness: running generation, plus the pin when it differs.
 
-    Example: ``HFX-V7C`` or ``HFX-V7C (pinned: hfx-v7b)``. The pin is what the
+    Example: ``NEO-03A`` or ``NEO-03A (pinned: neo-03c)``. The pin is what the
     next plain ``hotfix`` launch runs, so the two differ right after a pick that
     only takes effect on restart, or when another window changed the pin.
     """
     try:
-        from hotfix_harness.generations import current_pin
+        from hotfix_harness.generations import effective_pin
 
         running = running_harness(engine)
-        pinned = current_pin()
+        pinned = effective_pin()
     except Exception:
         return "-"
     if pinned == running["id"]:
@@ -1587,7 +1587,7 @@ def customize_inventory_rows(engine):
     Each row is ``(label, value)``. Missing engine data becomes ``-`` rather
     than raising, so Settings still opens on a fixture or a half-started app.
     """
-    from hotfix_harness.generations import current_pin
+    from hotfix_harness.generations import effective_pin
     from hotfix_harness.prompt.assemble import IDENTITY_REFERENCE_DOCS, identity_doc_source
     from hotfix_harness.tools.introspect import build_self_introspection_report
 
@@ -1622,7 +1622,7 @@ def customize_inventory_rows(engine):
 
     rows.append((t("Harness"), _harness_summary(engine)))
     try:
-        pinned = current_pin(home_dir=home_dir) or "-"
+        pinned = effective_pin(home_dir=home_dir) or "-"
     except Exception:
         pinned = "-"
     rows.append((t("Pinned generation"), pinned))

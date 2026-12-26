@@ -740,7 +740,7 @@ class HarnessSwitchTests(unittest.TestCase):
         )
 
         with mock.patch.object(config, "list_tfc_harnesses", return_value=rows), \
-                mock.patch.object(generations, "current_pin", return_value="hfx-v8d"), \
+                mock.patch.object(generations, "effective_pin", return_value="hfx-v8d"), \
                 mock.patch("hotfix_coder.neo_v7.app.TablePickerModal") as modal:
             NeoV7App.open_harness_modal(stub)
 

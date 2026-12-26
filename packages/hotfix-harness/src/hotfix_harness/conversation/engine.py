@@ -119,7 +119,7 @@ HELP_TEXT = "\n".join([
     "  /thinking [level]     show or set thinking effort (none, minimal, low, medium, high, xhigh, max)",
     "  /connections [cmd]    list, show, certify, or remove certified providers and models",
     "  /theme [name|next]    pick or switch the color theme (12 built in)",
-    "  /harness [version]    list or switch the ThoughtFlow Coder build (e.g. /harness v4c); the conversation carries over",
+    "  /harness [version]    list or switch the ThoughtFlow Coder build (e.g. /harness neo-03c); the conversation carries over",
     "  /self                 show the running Hotfix build, source roots, and how to customize it",
     "  /customize            open the read-only Customize map (Neo V7 Settings)",
     "  /keys                 show API credentials and where to set them (Settings, Keys)",

@@ -35,12 +35,12 @@ class LiteHandlerTests(unittest.TestCase):
 
     def test_default_generation_packs_from_the_live_harness(self):
         root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-        source = harness_source(root, "hfx-v7c", "hfx-v7c")
+        source = harness_source(root, "hotfix-host", "hotfix-host")
         self.assertTrue(str(source).endswith(os.path.join("packages", "hotfix-harness", "src", "hotfix_harness")))
 
     def test_frozen_generation_packs_from_its_folder(self):
         root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-        source = harness_source(root, "neo-03a", "hfx-v7c")
+        source = harness_source(root, "neo-03a", "hotfix-host")
         self.assertIn(os.path.join("generations", "neo-03a"), str(source))
 
 

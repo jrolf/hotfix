@@ -10,9 +10,14 @@ from hotfix_harness.session_factory import build_session
 # lowercase form of ``HARNESS_GENERATION`` by convention. Every other surface
 # (Zone 2 identity block, introspect_self, the TUI top bar, ``hotfix --version``)
 # reads these names instead of restating a version string of its own.
+#
+# The installed package is the host library the interface imports, not one of the
+# generations a person picks, so it carries a neutral name. A normal launch runs the
+# registry default and shows that generation's badge. This one appears only when the
+# host itself answers: RPC and team launches, or when the default cannot start.
 __version__ = "0.16.4"
-HARNESS_GENERATION = "HFX-V7C"
-HARNESS_ID = "hfx-v7c"
+HARNESS_GENERATION = "HOTFIX-HOST"
+HARNESS_ID = "hotfix-host"
 __all__ = [
     "__version__",
     "HARNESS_GENERATION",
