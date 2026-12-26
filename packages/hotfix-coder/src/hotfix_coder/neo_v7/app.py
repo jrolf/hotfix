@@ -477,8 +477,6 @@ class NeoV7App(App):
         self._active_diffs = {}
         self._active_tools = {}
         self._turn_diffs = []
-        # True once the running turn reports a changed file (it decides Review changes).
-        self._turn_changed = False
         self._turn_widgets = {}
         self._turn_replies = {}
         self._turn_prompts = {}
@@ -651,6 +649,8 @@ class NeoV7App(App):
             yield Button(GLYPHS["bolt"], id="neo-shortcuts-btn", classes="neo-hdr-btn")
             yield Button(GLYPHS["new_chat"], id="neo-new-btn", classes="neo-hdr-btn")
             yield Button(GLYPHS["history"], id="neo-history-btn", classes="neo-hdr-btn")
+            # ``idle`` dims Review until this chat has an edited file (``_sync_review_icon``).
+            yield Button(GLYPHS["review"], id="neo-review-btn", classes="neo-hdr-btn idle")
             yield Button(GLYPHS["copy"], id="neo-copy-chat-btn", classes="neo-hdr-btn")
             yield Button(GLYPHS["logs"], id="neo-logs-btn", classes="neo-hdr-btn")
             yield Button(GLYPHS["gear"], id="neo-settings-btn", classes="neo-hdr-btn")
@@ -1265,7 +1265,12 @@ class NeoV7App(App):
             thinking = str(current.get("thinking_effective") or cfg.get("default_thinking_level") or self._state.get("thinking") or "medium")
         self._state["thinking"] = thinking
         self._state["cwd"] = str(getattr(sess, "cwd", None) or ".")
-        self._state["session_id"] = str(getattr(sess, "session_id", None) or "")
+        session_id = str(getattr(sess, "session_id", None) or "")
+        # The edited-file list belongs to one chat. A harness switch or a rename keeps
+        # the session id and so keeps the list; New Chat and History start it over.
+        if session_id != self._state.get("session_id"):
+            self._state["files"] = []
+        self._state["session_id"] = session_id
         name = ""
         if hasattr(self._engine, "state"):
             try:
@@ -1495,11 +1500,24 @@ class NeoV7App(App):
                 widget.tooltip = header_tooltip(entry)
 
     def _sync_rail(self):
-        """Refresh the left rail from ``self._state``."""
+        """Refresh the left rail, and the Review icon beside it, from ``self._state``."""
         for rail in self.query(NeoRail):
             rail.refresh_from_state(
                 self._state, self._settings["palette"], self._settings["motion"]
             )
+        self._sync_review_icon()
+
+    def _sync_review_icon(self):
+        """Dim the Review icon until this chat has an edited file to show.
+
+        The top bar lives on the base screen, so it is looked up there even while a
+        pop-up is open.
+        """
+        stack = getattr(self, "_screen_stack", None)
+        if not stack:
+            return
+        for button in stack[0].query("#neo-review-btn"):
+            button.set_class(not self._state["files"], "idle")
 
     def _sync_responsive(self):
         """Mark the screen narrow below 120 columns so the panel can shrink.
@@ -2139,7 +2157,6 @@ class NeoV7App(App):
                 group.finish_group()
             if isinstance(footer, dict):
                 tail = TurnFooter(
-                    show_review=bool(footer.get("changed")),
                     status=footer.get("status") or "Done",
                     duration=int(footer.get("duration") or 0),
                     turn_cost=float(footer.get("turn_cost") or 0.0),
@@ -3155,7 +3172,6 @@ class NeoV7App(App):
             self._active_diffs = {}
             self._active_tools = {}
             self._turn_diffs = []
-            self._turn_changed = False
             self._steer_cards = []
             self._turn_replies[tid] = ""
             self._turn_prompts[tid] = str(ev.get("text") or "")
@@ -3482,7 +3498,6 @@ class NeoV7App(App):
             if pair is not None:
                 pair[0].finish()
         elif kind == "file_changed":
-            self._turn_changed = True
             existing = next((f for f in self._state["files"] if f["path"] == ev["path"]), None)
             if existing is None:
                 hunks = next((d["hunks"] for d in self._turn_diffs if d["path"] == ev["path"]), [])
@@ -3708,9 +3723,7 @@ class NeoV7App(App):
                 if not group._pipe_closed:
                     group.finish_group()
             self._open_group_id = None
-            changed = bool(self._turn_diffs) or self._turn_changed
             footer = TurnFooter(
-                show_review=changed,
                 status=ev["status"],
                 duration=ev["duration"],
                 turn_cost=turn_cost or (self._state["cost_history"][-1] if self._state["cost_history"] else 0.0),
@@ -3730,7 +3743,6 @@ class NeoV7App(App):
                 self._record_segment(
                     "footer",
                     {
-                        "changed": changed,
                         "status": ev.get("status") or "Done",
                         "duration": ev.get("duration"),
                         "turn_cost": turn_cost,
@@ -5306,6 +5318,8 @@ class NeoV7App(App):
             self.open_new_chat_menu()
         elif bid == "neo-history-btn":
             self.open_resume_modal()
+        elif bid == "neo-review-btn":
+            self.open_review_modal()
         elif bid == "neo-copy-chat-btn":
             self.copy_full_chat()
         elif bid == "neo-logs-btn":

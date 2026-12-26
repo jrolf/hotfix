@@ -99,6 +99,11 @@ Screen {
     color: $neo-body;
 }
 
+/* Review has nothing to show yet. It still opens, and says so. */
+.neo-hdr-btn.idle {
+    color: $neo-faint;
+}
+
 .neo-hdr-btn:hover {
     background: $neo-lift;
     color: $neo-paper;
@@ -961,10 +966,6 @@ Screen.narrow .neo-user-msg .neo-inline-btn {
 .neo-footer-trace:hover {
     color: $neo-ice;
     text-style: underline;
-}
-
-.neo-footer-review {
-    margin: 0 0 0 1;
 }
 
 .neo-footer-link {

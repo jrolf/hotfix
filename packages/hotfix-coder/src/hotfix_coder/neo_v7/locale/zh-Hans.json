@@ -215,7 +215,6 @@
   "Navigation": "导航",
   "New chat": "新对话",
   "Next launch: %(id)s": "下次启动：%(id)s",
-  "No edited files in this turn yet.": "本轮尚未编辑任何文件。",
   "No edits yet": "暂无更改",
   "No matching events.": "没有匹配的事件。",
   "No server answered at that address.": "该地址没有服务器响应。",
@@ -280,9 +279,7 @@
   "Resume Session": "恢复会话",
   "Resume a session": "恢复会话",
   "Retry Last": "重试",
-  "Review": "审查",
   "Review Changes": "审查更改",
-  "Review changes": "审查更改",
   "SECRET VALUE (LEAVE BLANK TO KEEP)": "密钥值 (留空则保留)",
   "SGLang server endpoint + model ID": "SGLang 服务端点 + 模型 ID",
   "Save": "保存",
@@ -437,5 +434,7 @@
   "Opens another terminal at this size. This chat stays open.": "打开另一个同样大小的终端。当前对话保持打开。",
   "Stop the current turn first, then start a new chat.": "请先停止当前回合，再开始新对话。",
   "Opened a new chat in a %(app)s window.": "已在 %(app)s 窗口中打开新对话。",
-  "No terminal opened; the command for a new chat is copied.": "未能打开终端；已复制新对话的命令。"
+  "No terminal opened; the command for a new chat is copied.": "未能打开终端；已复制新对话的命令。",
+  "Shows the files Hotfix edited in this chat, with diffs.": "显示 Hotfix 在本次对话中编辑过的文件及其差异。",
+  "No files edited in this chat yet.": "本次对话中尚未编辑任何文件。"
 }

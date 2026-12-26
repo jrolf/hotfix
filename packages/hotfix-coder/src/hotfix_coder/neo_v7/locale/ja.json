@@ -215,7 +215,6 @@
   "Navigation": "ナビゲーション",
   "New chat": "新しいチャット",
   "Next launch: %(id)s": "次回起動: %(id)s",
-  "No edited files in this turn yet.": "このターンで編集されたファイルはありません。",
   "No edits yet": "変更なし",
   "No matching events.": "一致するイベントはありません。",
   "No server answered at that address.": "そのアドレスでサーバーが応答しませんでした。",
@@ -280,9 +279,7 @@
   "Resume Session": "セッションを再開",
   "Resume a session": "セッションを再開",
   "Retry Last": "再試行",
-  "Review": "レビュー",
   "Review Changes": "変更をレビュー",
-  "Review changes": "変更をレビュー",
   "SECRET VALUE (LEAVE BLANK TO KEEP)": "シークレット値 (空欄で維持)",
   "SGLang server endpoint + model ID": "SGLang エンドポイント + モデルID",
   "Save": "保存",
@@ -437,5 +434,7 @@
   "Opens another terminal at this size. This chat stays open.": "同じサイズのターミナルをもう1つ開きます。このチャットは開いたままです。",
   "Stop the current turn first, then start a new chat.": "まず実行中のターンを停止してから、新しいチャットを始めてください。",
   "Opened a new chat in a %(app)s window.": "%(app)s のウィンドウで新しいチャットを開きました。",
-  "No terminal opened; the command for a new chat is copied.": "ターミナルを開けませんでした。新しいチャットのコマンドをコピーしました。"
+  "No terminal opened; the command for a new chat is copied.": "ターミナルを開けませんでした。新しいチャットのコマンドをコピーしました。",
+  "Shows the files Hotfix edited in this chat, with diffs.": "このチャットで Hotfix が編集したファイルを差分とともに表示します。",
+  "No files edited in this chat yet.": "このチャットで編集されたファイルはまだありません。"
 }

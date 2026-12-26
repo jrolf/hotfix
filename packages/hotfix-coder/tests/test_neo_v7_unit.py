@@ -235,6 +235,26 @@ class NeoV7UnitTests(unittest.TestCase):
         self.assertNotEqual(first.session, second.session)
         self.assertEqual(opened[0][1], "/repo")
 
+    def test_the_edited_file_list_is_dropped_only_when_the_chat_changes(self):
+        """A rename or harness switch keeps the list; New Chat and History do not."""
+        from hotfix_coder.neo_v7.app import NeoV7App
+
+        session = SimpleNamespace(session_id="one", config={}, mode="coder")
+        app = SimpleNamespace(
+            _engine=SimpleNamespace(session=session),
+            _state={"session_id": "one", "files": [{"path": "a.py"}]},
+            _apply_current_model=lambda current: None,
+            _engine_current_model=lambda: {},
+            _paint_header_identity=lambda: None,
+        )
+
+        NeoV7App._refresh_from_engine(app)
+        self.assertEqual(len(app._state["files"]), 1)
+
+        session.session_id = "two"
+        NeoV7App._refresh_from_engine(app)
+        self.assertEqual(app._state["files"], [])
+
     def test_new_chat_here_leaves_a_running_turn_alone(self):
         """While a turn runs, the person is told to stop it and nothing is cleared."""
         from hotfix_coder.neo_v7.app import NeoV7App

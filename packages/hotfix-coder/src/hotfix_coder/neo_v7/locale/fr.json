@@ -215,7 +215,6 @@
   "Navigation": "Navigation",
   "New chat": "Nouveau chat",
   "Next launch: %(id)s": "Prochain lancement : %(id)s",
-  "No edited files in this turn yet.": "Aucun fichier modifié dans ce tour.",
   "No edits yet": "Aucune modification",
   "No matching events.": "Aucun événement correspondant.",
   "No server answered at that address.": "Aucun serveur n'a répondu à cette adresse.",
@@ -280,9 +279,7 @@
   "Resume Session": "Reprendre la session",
   "Resume a session": "Reprendre une session",
   "Retry Last": "Réessayer",
-  "Review": "Examiner",
   "Review Changes": "Voir les modifications",
-  "Review changes": "Voir les modifications",
   "SECRET VALUE (LEAVE BLANK TO KEEP)": "VALEUR SECRÈTE (VIDE POUR GARDER)",
   "SGLang server endpoint + model ID": "Point de terminaison SGLang + ID du modèle",
   "Save": "Enregistrer",
@@ -437,5 +434,7 @@
   "Opens another terminal at this size. This chat stays open.": "Ouvre un autre terminal de cette taille. Ce chat reste ouvert.",
   "Stop the current turn first, then start a new chat.": "Arrêtez d'abord le tour en cours, puis démarrez un nouveau chat.",
   "Opened a new chat in a %(app)s window.": "Nouveau chat ouvert dans une fenêtre %(app)s.",
-  "No terminal opened; the command for a new chat is copied.": "Aucun terminal ouvert ; la commande pour un nouveau chat a été copiée."
+  "No terminal opened; the command for a new chat is copied.": "Aucun terminal ouvert ; la commande pour un nouveau chat a été copiée.",
+  "Shows the files Hotfix edited in this chat, with diffs.": "Affiche les fichiers modifiés par Hotfix dans ce chat, avec les diffs.",
+  "No files edited in this chat yet.": "Aucun fichier modifié dans ce chat pour l'instant."
 }
