@@ -12,6 +12,7 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 ### Changed
 
+- **Catchphrase (`hotfix-coder`)**: the splash and welcome tagline is now `Move fast and fix things`.
 - **Review Changes is a top bar icon (`hotfix-coder`)**: it is dim until this chat has an edited file. The turn footer link and the side panel Review button are gone. The file list starts over with New Chat or History, and a resumed chat lists only edits made after it was resumed.
 - **Copy Chat is now part of Save Chat (`hotfix-coder`)**: Ctrl+Y still copies the conversation at once. The header clock is hidden, not clipped, when the whole time does not fit.
 - **One-row scrolling (`hotfix-coder`)**: the smallest wheel move is one row in Neo V7, the classic interface, and the workbench.

@@ -11,7 +11,7 @@ A bold, animated ember-gradient block wordmark (`HOTFIX` + `CODER`), a crisp one
           ██████  ██  ██    ██    █████     ██      ██
           ██  ██  ██████    ██    ██      ██████  ██  ██
                     C  O  D  E  R
-                  Patch fast. Ship clean.
+                  Move fast and fix things
 
     Coder ━ Thinker ━ Planner ━ Inventor ━ Explorer ━ Executor ━ Breaker
 
@@ -26,7 +26,7 @@ The wordmark sits inside an animated pipe diagram showing the Strategist feeding
 
 ```text
     ┏━━ Strategist ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-    ┃   HOTFIX CODER   Patch fast. Ship clean.                     ┃
+    ┃   HOTFIX CODER   Move fast and fix things                    ┃
     ┣━━ Scout ━━ Researcher ━━ Architect ━━ Executor ━━ Verifier ━┫
     ┃   [ New chat ]   [ Resume a session ]   [ Connect a model ]  ┃
     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
@@ -39,7 +39,7 @@ Ultra-spare wordmark and tagline only, with the three buttons underneath and no 
 ```text
           ██  ██  ██████  ██████  ██████  ██████  ██  ██
                     C  O  D  E  R
-                  Patch fast. Ship clean.
+                  Move fast and fix things
 
         [ New chat ]   [ Resume a session ]   [ Connect a model ]
 ```
