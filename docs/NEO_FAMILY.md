@@ -60,4 +60,4 @@ python3 scripts/freeze_generation.py neo-01b --from-packages <staging> \
 ## Known limits of NEO-01A
 
 - No web tools, no team mode, no RPC server, no chron scheduler. Clients that reach for them get a one-line refusal.
-- Scripted Coder playtests construct the V8F Strategist and do not run on NEO; live playtests do.
+- Scripted Coder playtests mount Neo V7 with a scripted agent on the installed harness. Live playtests open the named generation the same way `hotfix --harness` does.

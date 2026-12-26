@@ -97,7 +97,7 @@ def build_facts(record):
     for action in record.get("actions") or []:
         if action.get("dead_end"):
             kind = action.get("action") or "action"
-            target = action.get("target") or action.get("key") or action.get("text") or ""
+            target = action.get("match") or action.get("target") or action.get("key") or action.get("text") or ""
             add("This action left the screen unchanged: %s %s." % (kind, target))
         impression = str(action.get("impression") or "").strip()
         if impression:
@@ -120,8 +120,54 @@ def build_facts(record):
         add("The composer holds an unsent draft: %s." % _clip_fact(held))
 
     surface = str(record.get("surface") or "")
-    if surface in ("composer", "question", "modal"):
+    if surface in ("composer", "question", "modal", "onboarding"):
         add("The screen at the end was the %s." % surface)
+
+    waits = [row for row in (record.get("actions") or []) if row.get("action") == "wait"]
+    if waits:
+        waited = 0.0
+        for row in waits:
+            waited += float(row.get("settle_s") or 0)
+        add("The person waited with the screen as it was for %s." % _seconds(waited))
+    # A wait is watching, and the send that started the turn is not a later act.
+    ticks = []
+    for row in record.get("actions") or []:
+        if row.get("settle") != "tick":
+            continue
+        if row.get("action") in ("wait", "note", "stop", "send", "say"):
+            continue
+        ticks.append(row)
+    if ticks:
+        add("The person acted while a turn was still running, %s times." % len(ticks))
+    if record.get("reply_streaming"):
+        add("The reply was still being written when the session ended.")
+    interview = record.get("interview") or {}
+    labels = (
+        ("got_it", "Did you get what you came for"),
+        ("hesitated", "Where did you hesitate"),
+        ("expected", "What did you expect instead"),
+        ("better", "What would have been a better way"),
+    )
+    for key, label in labels:
+        answer = str(interview.get(key) or "").strip()
+        if answer:
+            add("Interview, %s: \"%s\"" % (label, _clip_fact(answer)))
+    if int(record.get("ui_errors") or 0) > 0:
+        add("The interface contained %s errors and kept the session open." % int(record.get("ui_errors")))
+    modes = []
+    for action in record.get("actions") or []:
+        mode = str((action.get("engine") or {}).get("mode") or "")
+        if mode and mode not in modes:
+            modes.append(mode)
+    if len(modes) > 1:
+        add("The session mode changed: %s." % ", ".join(modes))
+    harnesses = []
+    for action in record.get("actions") or []:
+        harness = str((action.get("engine") or {}).get("harness") or "")
+        if harness and harness not in harnesses:
+            harnesses.append(harness)
+    if len(harnesses) > 1:
+        add("The running harness changed: %s." % ", ".join(harnesses))
 
     if record.get("recovery"):
         add("A recovery card was on screen.")
@@ -178,7 +224,15 @@ def write_record(record, facts, record_dir):
         "probes": list(record.get("probes") or []),
         "stop_reason": record.get("stop_reason") or "",
         "git_sha": record.get("git_sha") or "",
+        "generation_id": record.get("generation_id") or "",
+        "source_hash": record.get("source_hash") or "",
         "image_id": record.get("image_id") or "",
+        "surface": record.get("surface") or "",
+        "ui_errors": int(record.get("ui_errors") or 0),
+        "engine": record.get("engine") or {},
+        "size": record.get("size") or [],
+        "interview": record.get("interview") or {},
+        "reply_streaming": bool(record.get("reply_streaming")),
     }
     _write_text(
         os.path.join(record_dir, "manifest.json"),

@@ -67,7 +67,12 @@ class NeoRail(VerticalScroll):
     """Compact left-hand control rail with zero dead vertical gaps and clean diagnostics."""
 
     def compose(self):
-        """Compose the six tight ``height: auto`` rail sections."""
+        """Compose the tight ``height: auto`` rail sections."""
+        with Vertical(classes="rail-section"):
+            yield localized(Static("", classes="rail-heading"), "SESSION")
+            yield _RailLink("", "_new_session", id="rail-new-link")
+            yield _RailLink("", "open_resume_modal", id="rail-resume-link")
+
         with Vertical(classes="rail-section"):
             yield localized(Static("", classes="rail-heading"), "MODEL")
             yield _RailLink("", "open_model_modal", id="rail-model-link")
@@ -108,6 +113,8 @@ class NeoRail(VerticalScroll):
     def refresh_from_state(self, state, palette_name="crimson", motion="full"):
         """Update every rail widget from the shared demo state dict."""
         pal = get_palette(palette_name)
+        self.query_one("#rail-new-link", _RailLink).update(t("New chat"))
+        self.query_one("#rail-resume-link", _RailLink).update(t("Resume a session"))
         self.query_one("#rail-model-link", _RailLink).update(
             model_chip_label(state) + "  " + GLYPHS["caret"]
         )

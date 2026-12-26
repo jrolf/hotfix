@@ -359,9 +359,10 @@ def _assemble(record, buckets, prior_lines):
     """Join the header, the narrative, and the six sections."""
     lines = ["# %s" % (record.get("scenario_id") or "session"), ""]
     build = record.get("git_sha") or "unknown"
-    variant = record.get("harness_variant") or ""
+    variant = record.get("generation_id") or record.get("harness_variant") or ""
     if variant:
         build = "%s (%s)" % (build, variant)
+    source_hash = record.get("source_hash") or ""
     lines.append(
         "Build `%s`. Image `%s`. Agent `%s`. Person `%s`. Tags: %s."
         % (
@@ -371,6 +372,11 @@ def _assemble(record, buckets, prior_lines):
             record.get("persona_model") or "unset",
             ", ".join(record.get("tags") or []) or "(none)",
         )
+    )
+    if source_hash:
+        lines.append("Generation source `%s`." % source_hash)
+    lines.append(
+        "The person and the agent used the same model family, so a blind spot they share can hide from both."
     )
     lines.append("")
     brief = record.get("brief") or "do something in the app"

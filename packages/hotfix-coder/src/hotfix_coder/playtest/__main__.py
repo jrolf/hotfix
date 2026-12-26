@@ -7,6 +7,9 @@ Examples:
     python -m hotfix_coder.playtest generate 5 --minutes 10 --run
     python -m hotfix_coder.playtest generate 5 --minutes 10 --scripted --run
     python -m hotfix_coder.playtest image
+    python -m hotfix_coder.playtest check
+    python -m hotfix_coder.playtest tour
+    python -m hotfix_coder.playtest compare BATCH --harness hfx-v7c --harness neo-03
 
 ``run`` and ``batch`` print the debrief paths. ``generate`` writes a new
 batch under ``playtests/generated/`` and prints that batch path. With
@@ -22,6 +25,61 @@ import sys
 from hotfix_coder.playtest.generate import generate_batch
 from hotfix_coder.playtest.session import run_batch, run_scenario
 from hotfix_coder.playtest.world import PlaytestError, build_image
+
+
+def _detach(argv):
+    """Start this same command without ``--detach`` and return at once.
+
+    The child keeps running. The caller follows ``batch.log``. The child's
+    output is discarded here so a closed terminal does not stop the run.
+    """
+    import subprocess
+
+    source = list(sys.argv[1:] if argv is None else argv)
+    cleaned = [item for item in source if item != "--detach"]
+    subprocess.Popen(
+        [sys.executable, "-m", "hotfix_coder.playtest"] + cleaned,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    print("detached")
+    return 0
+
+
+def _stamp_harness(batch_path, harness_id):
+    """Write a copy of the batch whose default harness is ``harness_id``."""
+    import json
+    import os
+    import tempfile
+
+    with open(batch_path, "r", encoding="utf-8") as handle:
+        document = json.load(handle)
+    defaults = dict(document.get("defaults") or {})
+    defaults["harness"] = {"id": harness_id}
+    document["defaults"] = defaults
+    folder = tempfile.mkdtemp(prefix="playtest-harness-")
+    path = os.path.join(folder, "batch.json")
+    # Scenario paths in the original batch are relative to its directory.
+    # Rewrite them as absolute paths so the copy still finds the files.
+    rewritten = []
+    base = os.path.dirname(os.path.abspath(batch_path))
+    for item in document.get("scenarios") or []:
+        rewritten.append(item if os.path.isabs(item) else os.path.join(base, item))
+    document["scenarios"] = rewritten
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, indent=2)
+        handle.write("\n")
+    return path
+
+
+def _require_check():
+    """Run the instrument check and refuse a live batch when it fails."""
+    from hotfix_coder.playtest.check import run_check
+
+    failures = run_check()
+    if failures:
+        raise PlaytestError("The instrument check failed: %s" % failures[0])
 
 
 def main(argv=None):
@@ -79,15 +137,78 @@ def main(argv=None):
     gen_parser.add_argument("--vault", default="", help="Directory for debriefs when --run is set.")
 
     sub.add_parser("image", help="Build the hotfix-playtest container image.")
+    sub.add_parser("check", help="Prove the instrument on the Neo V7 screen. No model and no Docker.")
+    probes_parser = sub.add_parser("probes", help="Run the scripted Neo V7 regression probes.")
+    probes_parser.add_argument("--cache", default="")
+    probes_parser.add_argument("--vault", default="")
+
+    tour_parser = sub.add_parser("tour", help="Walk the Neo V7 surface at three sizes with a scripted person.")
+    tour_parser.add_argument("--harness", default="", help="Generation id. Empty means the installed generation.")
+    tour_parser.add_argument("--cache", default="")
+    tour_parser.add_argument("--vault", default="")
+
+    compare_parser = sub.add_parser("compare", help="Run one batch once per harness id.")
+    compare_parser.add_argument("batch", help="Path to a batch JSON file.")
+    compare_parser.add_argument("--harness", action="append", default=[], help="Generation id. Repeat for each cell.")
+    compare_parser.add_argument("--cache", default="")
+    compare_parser.add_argument("--vault", default="")
+
+    gen_parser.add_argument("--harness", default="", help="Generation id for this run.")
+    batch_parser.add_argument("--harness", default="", help="Generation id for this run.")
+    for extra in (gen_parser, batch_parser, tour_parser):
+        extra.add_argument(
+            "--detach",
+            action="store_true",
+            help="Start the run in the background and follow batch.log.",
+        )
 
     args = parser.parse_args(argv)
     if not args.command:
         parser.print_help()
         return 2
+    if getattr(args, "detach", False):
+        return _detach(argv)
     try:
         if args.command == "image":
             tag = build_image()
             print(tag)
+            return 0
+        if args.command == "check":
+            from hotfix_coder.playtest.check import run_check
+
+            failures = run_check()
+            if failures:
+                for line in failures:
+                    sys.stderr.write("%s\n" % line)
+                return 1
+            print("check passed")
+            return 0
+        if args.command == "probes":
+            from hotfix_coder.playtest.probes import run_probes
+
+            path = run_probes(cache_dir=args.cache or "", vault_dir=args.vault or "")
+            print(path)
+            return 0
+        if args.command == "tour":
+            from hotfix_coder.playtest.tour import run_tour
+
+            path = run_tour(
+                cache_dir=args.cache or "",
+                vault_dir=args.vault or "",
+                harness_id=args.harness or "",
+            )
+            print(path)
+            return 0
+        if args.command == "compare":
+            from hotfix_coder.playtest.compare import run_compare
+
+            path = run_compare(
+                args.batch,
+                harness_ids=args.harness or [],
+                cache_dir=args.cache or None,
+                vault_dir=args.vault or None,
+            )
+            print(path)
             return 0
         if args.command == "generate":
             mode = "scripted" if args.scripted else "live"
@@ -97,10 +218,13 @@ def main(argv=None):
                 seed=args.seed,
                 mode=mode,
                 dest=args.out,
+                harness_id=args.harness or "",
             )
             print(batch_path)
             if not args.run:
                 return 0
+            if mode == "live":
+                _require_check()
             paths = run_batch(
                 batch_path,
                 cache_dir=args.cache or None,
@@ -121,8 +245,12 @@ def main(argv=None):
             )
             print(path)
             return 0
+        _require_check()
+        batch_path = args.batch
+        if getattr(args, "harness", ""):
+            batch_path = _stamp_harness(batch_path, args.harness)
         paths = run_batch(
-            args.batch,
+            batch_path,
             cache_dir=args.cache or None,
             vault_dir=args.vault or None,
         )

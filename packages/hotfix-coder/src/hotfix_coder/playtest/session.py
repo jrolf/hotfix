@@ -105,6 +105,14 @@ def run_scenario(
     # Docker is started, so the lookup can still see the real secrets file.
     inserted_key = _lend_openrouter_key(scenario)
     world = None
+    keyless = bool((scenario.get("world") or {}).get("no_key"))
+    hidden_key = ""
+    if keyless:
+        # The persona still needs the key. The product must not see it, or a
+        # "no key" session is not a no-key session.
+        hidden_key = os.environ.pop("OPENROUTER_API_KEY", "") or ""
+        if hidden_key:
+            os.environ["HOTFIX_PLAYTEST_PERSONA_KEY"] = hidden_key
     try:
         if kind == "docker" and not inside and not inside_container():
             write_resolved_scenario(scenario, record)
@@ -114,7 +122,13 @@ def run_scenario(
                 vault,
                 batch,
                 deadline_s=session_deadline_s(scenario),
+                generation_id=_generation_of(scenario),
+                no_key=keyless,
             )
+            if keyless:
+                if hidden_key:
+                    os.environ["OPENROUTER_API_KEY"] = hidden_key
+                return _debrief_on_host(scenario, record, debrief_path, vault, writer_fn)
             if not os.path.isfile(debrief_path):
                 raise PlaytestError("The container finished without a debrief at %s." % debrief_path)
             return debrief_path
@@ -124,25 +138,47 @@ def run_scenario(
         policy = make_policy(scenario, complete_fn=complete_fn)
         engine = build_engine(scenario, world)
         digest = _oracle_digest(scenario, world["workspace"])
-        session_record = drive(
-            engine,
-            policy,
-            scenario,
-            workspace=world["workspace"],
-            home=world["home"],
-            workspace_digest=digest,
-        )
+        try:
+            session_record = drive(
+                engine,
+                policy,
+                scenario,
+                workspace=world["workspace"],
+                home=world["home"],
+                workspace_digest=digest,
+                record_dir=record,
+            )
+        finally:
+            closer = getattr(engine, "close", None)
+            if callable(closer):
+                closer()
         session_record["git_sha"] = world["git_sha"]
-        session_record["harness_variant"] = world.get("harness_variant") or ""
+        session_record["harness_variant"] = world.get("harness_variant") or _generation_of(scenario)
+        session_record["generation_id"] = world.get("generation_id") or _generation_of(scenario)
+        session_record["source_hash"] = world.get("source_hash") or ""
         session_record["image_id"] = world["image_id"]
         session_record["probes"] = run_probes(world, scenario.get("probes") or [])
         facts = build_facts(session_record)
         write_record(session_record, facts, record)
+        from hotfix_coder.playtest.findings import append_findings, findings_from_facts
+
+        append_findings(
+            os.path.join(vault, "debriefs", batch, "findings.jsonl"),
+            findings_from_facts(scenario_id, facts, session_record),
+        )
         prior = recent_debrief_lines(vault, scenario.get("tags") or [])
+        if keyless and inside_container():
+            # The host writes the debrief, where the writer key is allowed to exist.
+            return record
+        if hidden_key and not os.environ.get("OPENROUTER_API_KEY"):
+            os.environ["OPENROUTER_API_KEY"] = hidden_key
         writer = writer_fn or _writer_from_pin(scenario.get("writer") or {})
         return write_debrief(session_record, facts, debrief_path, prior_lines=prior, writer_fn=writer)
     finally:
         destroy_world(world)
+        os.environ.pop("HOTFIX_PLAYTEST_PERSONA_KEY", None)
+        if hidden_key:
+            os.environ["OPENROUTER_API_KEY"] = hidden_key
         if inserted_key:
             os.environ.pop("OPENROUTER_API_KEY", None)
 
@@ -209,7 +245,60 @@ def run_batch(batch_path, cache_dir=None, vault_dir=None, complete_fn=None, writ
         across = os.path.join(vault, "debriefs", batch_id, "across.md")
         os.makedirs(os.path.dirname(across), exist_ok=True)
         write_across(batch_id, scenario_ids, debrief_paths, across, failures=failures)
+        _finish_batch(cache, vault, batch_id, scenario_ids)
     return debrief_paths
+
+
+def _debrief_on_host(scenario, record, debrief_path, vault, writer_fn):
+    """Write the debrief on the host after a keyless container finished.
+
+    The container wrote the record and the fact sheet. The writer key stays
+    on the host, so the product inside the container never saw it.
+    """
+    facts_path = os.path.join(record, "facts.md")
+    if not os.path.isfile(facts_path):
+        raise PlaytestError("The keyless container finished without a fact sheet.")
+    with open(facts_path, "r", encoding="utf-8") as handle:
+        markdown = handle.read()
+    statements = []
+    for line in markdown.splitlines():
+        if line.startswith("F") and ". " in line:
+            ident, text = line.split(". ", 1)
+            statements.append({"id": ident, "text": text})
+    facts = {"statements": statements, "markdown": markdown}
+    session_record = {
+        "scenario_id": scenario.get("id") or "",
+        "tags": list(scenario.get("tags") or []),
+        "brief": scenario.get("brief") or "",
+        "stop_reason": "",
+        "transcript": [],
+        "notes": [],
+    }
+    transcript = os.path.join(record, "transcript.md")
+    if os.path.isfile(transcript):
+        with open(transcript, "r", encoding="utf-8") as handle:
+            session_record["transcript_text"] = handle.read()
+    prior = recent_debrief_lines(vault, scenario.get("tags") or [])
+    writer = writer_fn or _writer_from_pin(scenario.get("writer") or {})
+    return write_debrief(session_record, facts, debrief_path, prior_lines=prior, writer_fn=writer)
+
+
+def _finish_batch(cache, vault, batch_id, scenario_ids):
+    """Write coverage and the morning note after the last session.
+
+    The records are re-read from the cache so a Docker session, whose
+    record was written inside the container, is included.
+    """
+    from hotfix_coder.playtest.coverage import write_coverage
+    from hotfix_coder.playtest.findings import write_insights
+    from hotfix_coder.playtest.tour import _load_record
+
+    batch_dir = os.path.join(vault, "debriefs", batch_id)
+    records = []
+    for scenario_id in scenario_ids:
+        records.append(_load_record(os.path.join(cache, batch_id, scenario_id)))
+    write_coverage(batch_dir, records, vault)
+    write_insights(batch_dir)
 
 
 def _record_failure(vault, batch_id, scenario_id, started, exc, failures):
@@ -307,6 +396,16 @@ def _public_error(exc):
     return cleaned or "unknown error"
 
 
+def _persona_needs_key(scenario):
+    """Return True when the person or the writer calls OpenRouter."""
+    person = (scenario or {}).get("person") or {}
+    model = person.get("model") or {}
+    if model.get("api_key_env") in ("OPENROUTER_API_KEY", "HOTFIX_PLAYTEST_PERSONA_KEY"):
+        return True
+    writer = (scenario or {}).get("writer") or {}
+    return writer.get("api_key_env") == "OPENROUTER_API_KEY"
+
+
 def _uses_openrouter(scenario):
     """Return True when the agent or the persona will call OpenRouter.
 
@@ -339,9 +438,16 @@ def _lend_openrouter_key(scenario):
     the keychain. The scenario file is never given the key. A missing key is
     a ``PlaytestError`` that names the model and not the secret.
     """
+    if (scenario.get("world") or {}).get("no_key") and not _persona_needs_key(scenario):
+        return False
     if not _uses_openrouter(scenario):
         return False
     if os.environ.get("OPENROUTER_API_KEY"):
+        return False
+    # A keyless container receives the persona key under the playtest name,
+    # because the product must not see OPENROUTER_API_KEY. The real secrets
+    # file is not mounted, so this name is the only place the key can be.
+    if (scenario.get("world") or {}).get("no_key") and os.environ.get("HOTFIX_PLAYTEST_PERSONA_KEY"):
         return False
     from hotfix_harness.sovereignty.secrets import resolve_secret_with_source
 
@@ -378,15 +484,31 @@ def apply_defaults(scenario, defaults):
         writer.setdefault(key, value)
     if writer:
         merged["writer"] = writer
+    harness = dict(merged.get("harness") or {})
+    for key, value in (defaults.get("harness") or {}).items():
+        harness.setdefault(key, value)
+    if harness:
+        merged["harness"] = harness
     return merged
 
 
-def build_engine(scenario, world):
-    """Build the ``SessionEngine`` for this world.
+def _generation_of(scenario):
+    """Return the generation id this scenario runs, defaulting to the installed one."""
+    from hotfix_coder.playtest.world import installed_generation
 
-    A scripted agent never touches the network. A live agent is the same
-    ``build_session`` path the CLI uses, with ``set_model(..., persist=False)``
-    so the world home's settings file is not rewritten by the playtest.
+    named = str(((scenario or {}).get("harness") or {}).get("id") or "").strip()
+    if named:
+        return named
+    return installed_generation()
+
+
+def build_engine(scenario, world):
+    """Build the engine for this world.
+
+    A scripted agent never touches the network, and it runs on the installed
+    harness with a fake model. A live agent opens the named generation the
+    same way ``hotfix --harness`` does, then sets the model without writing
+    the world home's settings file.
     """
     agent = scenario.get("agent") or {}
     if agent.get("mode") == "scripted":
@@ -424,25 +546,22 @@ def build_engine(scenario, world):
         sessions_dir = os.path.join(world["home"], "sessions")
         return SessionEngine(session, sessions_dir=sessions_dir)
 
-    from hotfix_harness.config import load_config
-    from hotfix_harness.conversation import INTERACTIVE_CONFIG, SessionEngine
-    from hotfix_harness.session_factory import build_session
+    from hotfix_coder.engine_client import open_engine
+    from hotfix_coder.skills.capabilities import client_session_settings
+    from hotfix_harness.conversation import INTERACTIVE_CONFIG
 
     overrides = dict(INTERACTIVE_CONFIG)
     if agent.get("provider"):
         overrides["default_provider"] = agent["provider"]
     if agent.get("model"):
         overrides["default_model"] = agent["model"]
-    from hotfix_coder.skills.capabilities import client_session_settings
-
     overrides.update(client_session_settings())
-    config = load_config(cwd=world["workspace"], overrides=overrides)
-    session = build_session(
-        cwd=world["workspace"],
-        config=config,
+    engine = open_engine(
+        _generation_of(scenario),
+        world["workspace"],
+        overrides=overrides,
         session_id="playtest",
     )
-    engine = SessionEngine(session, sessions_dir=os.path.join(world["home"], "sessions"))
     if agent.get("provider") and agent.get("model"):
         engine.set_model(agent["provider"], agent["model"], persist=False)
     return engine

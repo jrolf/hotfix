@@ -34,16 +34,17 @@ from hotfix_coder.playtest.policies import (
     _persona_user,
 )
 from hotfix_coder.playtest.session import apply_defaults, run_batch, write_resolved_scenario
+from hotfix_coder.playtest.screen import find_text, parse_cell, size_of
+from hotfix_coder.playtest.coverage import inventory
 from hotfix_coder.playtest.world import (
-    DEFAULT_HARNESS,
     PlaytestError,
     destroy_world,
     container_name,
     docker_run_argv,
     docker_status,
-    export_harness_variant,
     image_id,
     image_present,
+    installed_generation,
     playtests_dir,
     prepare_world,
     session_deadline_s,
@@ -168,14 +169,13 @@ class WorldTests(unittest.TestCase):
         self.assertIn("--name", argv)
         self.assertIn(container_name("batch-1", scenario), argv)
         self.assertEqual(session_deadline_s({"person": {"max_seconds": 720}}), 900)
-        self.assertIn("PYTHONPATH=/playtest/harness-src:/opt/hotfix-src/packages/hotfix-coder/src", argv)
-        self.assertIn("HOTFIX_PLAYTEST_HARNESS=%s" % DEFAULT_HARNESS, argv)
-        self.assertTrue(any(part.endswith(":/playtest/harness-src:ro") for part in argv))
-        exported = export_harness_variant(DEFAULT_HARNESS)
-        init_path = os.path.join(exported, "hotfix_harness", "__init__.py")
-        with open(init_path, "r", encoding="utf-8") as handle:
-            init_text = handle.read()
-        self.assertIn('__version__ = "0.8.0"', init_text)
+        self.assertIn(
+            "PYTHONPATH=/opt/hotfix-src/packages/hotfix-harness/src:/opt/hotfix-src/packages/hotfix-coder/src",
+            argv,
+        )
+        self.assertIn("HOTFIX_PLAYTEST_HARNESS=%s" % installed_generation(), argv)
+        self.assertNotIn("harness-src", joined)
+        self.assertNotIn("v5c", joined)
 
     def test_the_resolved_scenario_keeps_the_writer_and_drops_the_key(self):
         """The file the container runs has the writer pin. A planted key is not in it."""
@@ -745,6 +745,25 @@ class BatchSurvivalTests(unittest.TestCase):
         self.assertIn("failed before a debrief", across)
 
 
+class ScreenTests(unittest.TestCase):
+    def test_find_text_returns_the_cell_of_the_painted_words(self):
+        """A click names words. The cell is the first match on one line."""
+        viewport = "hello\n  Briefly   In detail\n"
+        self.assertEqual(find_text(viewport, "briefly"), (2, 1))
+        self.assertIsNone(find_text(viewport, "missing"))
+        self.assertEqual(parse_cell("12,4"), (12, 4))
+        self.assertIsNone(parse_cell("Briefly"))
+        self.assertEqual(size_of({"world": {"size": "narrow"}}), (80, 24))
+        self.assertEqual(size_of({}), (130, 46))
+
+    def test_inventory_includes_a_mode_and_a_binding(self):
+        """The coverage map is read from the product registries."""
+        ids = [item["id"] for item in inventory()]
+        self.assertIn("mode:coder", ids)
+        self.assertTrue(any(item.startswith("key:") for item in ids))
+        self.assertIn("surface:first-run", ids)
+
+
 class AcrossTests(unittest.TestCase):
     def test_across_names_every_scenario(self):
         """Two sessions are named. The note does not score them."""
@@ -808,16 +827,16 @@ class GenerateTests(unittest.TestCase):
         self.assertIn("boundary", tags)
         dest = tempfile.mkdtemp(prefix="playtest-gen-long-")
         try:
-            batch_path = generate_batch(count=12, minutes=4, seed=11, mode="live", dest=dest)
+            batch_path = generate_batch(count=16, minutes=4, seed=11, mode="live", dest=dest)
             with open(batch_path, "r", encoding="utf-8") as handle:
                 document = json.load(handle)
         finally:
             shutil.rmtree(dest, ignore_errors=True)
         ids = [name[:-5] for name in document["scenarios"]]
-        self.assertEqual(len(ids), 12)
-        self.assertEqual(len(set(ids)), 12)
+        self.assertEqual(len(ids), 16)
+        self.assertEqual(len(set(ids)), 16)
         slugs = [item.rsplit("-", 1)[0] for item in ids]
-        self.assertLess(len(set(slugs)), 12)
+        self.assertLess(len(set(slugs)), 16)
         self.assertEqual(document["seed"], 11)
         self.assertEqual(document["minutes"], 4)
         self.assertEqual(

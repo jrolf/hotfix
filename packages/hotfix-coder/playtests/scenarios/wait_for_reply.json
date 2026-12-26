@@ -1,0 +1,31 @@
+{
+  "id": "wait_for_reply",
+  "tags": ["instrument"],
+  "brief": "Send a sentence and wait until the delayed reply is on screen",
+  "turn_timeout_s": 20,
+  "world": {
+    "kind": "host",
+    "fixture": "calc"
+  },
+  "agent": {
+    "mode": "scripted",
+    "delay_s": 1.2,
+    "replies": [
+      {
+        "match": "Are you there?",
+        "steps": [
+          {"text": "Ready when you are."}
+        ]
+      }
+    ]
+  },
+  "person": {
+    "policy": "script",
+    "steps": [
+      {"action": "say", "text": "Are you there?", "why": "Ask, then wait for the reply.", "during": true},
+      {"action": "wait", "why": "Sit until the reply changes the screen."},
+      {"action": "stop", "reason": "goal_met", "why": "The reply arrived."}
+    ]
+  },
+  "probes": []
+}

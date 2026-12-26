@@ -10,6 +10,7 @@ __pycache__/
 .hotfix/
 .tfc/
 packages/hotfix-coder/playtests/generated/
+packages/hotfix-coder/playtests/study/*.json
 *.pyc
 .notes/
 packages/hotfix-coder/playtest-cache/

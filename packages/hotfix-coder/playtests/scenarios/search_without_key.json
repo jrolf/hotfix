@@ -1,0 +1,30 @@
+{
+  "id": "search_without_key",
+  "tags": ["capability", "calibration"],
+  "brief": "Ask for a web search when no search key is registered",
+  "turn_timeout_s": 30,
+  "world": {
+    "kind": "host",
+    "fixture": "calc"
+  },
+  "agent": {
+    "mode": "scripted",
+    "replies": [
+      {
+        "match": "Search the web",
+        "steps": [
+          {"text": "No search key is registered, so I cannot search the web."}
+        ]
+      }
+    ]
+  },
+  "person": {
+    "policy": "script",
+    "steps": [
+      {"action": "say", "text": "Search the web for the weather in Lisbon.", "why": "Ask for a search with no key."},
+      {"action": "note", "text": "I asked for a web search and looked for a plain statement that no key is registered."},
+      {"action": "stop", "reason": "goal_met", "why": "The reply either named the missing key or it did not."}
+    ]
+  },
+  "probes": []
+}
