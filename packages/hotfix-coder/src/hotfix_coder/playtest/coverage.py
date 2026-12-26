@@ -19,6 +19,8 @@ HAND_ITEMS = (
     ("surface", "undo", "Undo a message"),
     ("surface", "edit", "Edit a sent message"),
     ("surface", "review", "Review changes"),
+    ("surface", "new-chat", "New Chat menu"),
+    ("surface", "save-chat", "Save Chat menu"),
     ("surface", "rename", "Rename the session"),
     ("surface", "resume", "Resume a session"),
     ("surface", "steer", "Steer a running turn"),
@@ -129,8 +131,12 @@ def reached_ids(record):
         viewport = str(action.get("viewport") or "")
         if "Optional Next Steps" in viewport:
             found.add("surface:next-steps")
-        if "Review changes" in viewport or "Review Changes" in viewport:
+        if "Review Changes" in viewport:
             found.add("surface:review")
+        if "In a new window" in viewport:
+            found.add("surface:new-chat")
+        if "Save as Markdown" in viewport:
+            found.add("surface:save-chat")
         if action.get("action") == "say" and str(action.get("text") or "").startswith("/"):
             command = str(action.get("text") or "").split()[0]
             found.add("slash:%s" % command)

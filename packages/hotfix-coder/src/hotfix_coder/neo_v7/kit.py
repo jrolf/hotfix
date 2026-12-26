@@ -7,6 +7,7 @@ import os
 import random
 import sys
 import time
+from datetime import datetime
 
 from rich.text import Text
 from textual.binding import Binding
@@ -136,7 +137,58 @@ def _applescript_string(text):
     return '"' + str(text).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def terminal_window_commands(argv, cwd, environ=None, platform=None, which=None):
+def export_folder(home=None):
+    """Return where saved chats go: ``~/Downloads``, or the home folder without one."""
+    home = home or os.path.expanduser("~")
+    downloads = os.path.join(home, "Downloads")
+    return downloads if os.path.isdir(downloads) else home
+
+
+def export_file_path(folder, chat_name, extension, when=None):
+    """Return an unused path in ``folder`` for a saved chat.
+
+    The name is built from the chat's name and the time. Only letters, digits,
+    ``-`` and ``_`` survive, so a chat name can never reach outside ``folder``. A
+    number is added rather than replacing a file that is already there.
+
+    Example::
+
+        export_file_path("/tmp", "Fix the cache!", "md")
+        # "/tmp/hotfix-Fix-the-cache-20261225-140509.md"
+    """
+    kept = [char if char.isalnum() or char in "-_" else " " for char in str(chat_name or "")]
+    slug = "-".join("".join(kept).split())[:40].strip("-_") or "chat"
+    stamp = (when or datetime.now()).strftime("%Y%m%d-%H%M%S")
+    stem = "hotfix-%s-%s" % (slug, stamp)
+    path = os.path.join(folder, "%s.%s" % (stem, extension))
+    number = 2
+    while os.path.exists(path):
+        path = os.path.join(folder, "%s-%d.%s" % (stem, number, extension))
+        number += 1
+    return path
+
+
+def write_export(folder, chat_name, extension, text):
+    """Write ``text`` to a new file in ``folder`` and return its full path.
+
+    The file is opened for exclusive creation, so an existing file is never
+    overwritten. Raises ``OSError`` when the folder cannot be written.
+    """
+    path = export_file_path(folder, chat_name, extension)
+    with open(path, "x", encoding="utf-8") as handle:
+        handle.write(text)
+    return path
+
+
+def _osascript(lines):
+    """Return the ``osascript`` command that runs ``lines`` as one AppleScript."""
+    command = ["osascript"]
+    for line in lines:
+        command += ["-e", line]
+    return command
+
+
+def terminal_window_commands(argv, cwd, environ=None, platform=None, which=None, size=None):
     """Return ``[(label, launcher_argv), ...]`` that open ``argv`` in a new terminal window.
 
     Candidates are ordered best first and only include launchers whose program is on
@@ -149,6 +201,10 @@ def terminal_window_commands(argv, cwd, environ=None, platform=None, which=None)
       Konsole, kitty, WezTerm, then xterm.
     - Windows: Windows Terminal (``wt``), then a new ``cmd`` console.
 
+    ``size`` is ``(columns, rows)`` for the new window. It is set for Terminal.app,
+    iTerm2, WezTerm, kitty, Windows Terminal, GNOME Terminal, Konsole, and xterm; the
+    others open at their own default size.
+
     Example: ``terminal_window_commands(["hotfix"], "/repo", platform="darwin",
     environ={}, which=lambda name: name)[0][0] == "Terminal"``.
     """
@@ -160,31 +216,53 @@ def terminal_window_commands(argv, cwd, environ=None, platform=None, which=None)
     platform = platform or sys.platform
     which = which or shutil.which
     shell_line = "cd %s && %s" % (shlex.quote(cwd), shlex.join([str(part) for part in argv]))
+    columns, rows = size or (0, 0)
+    sized = columns > 0 and rows > 0
+    geometry = "%dx%d" % (columns, rows)
+    # WezTerm and kitty take the size before the program they run.
+    wezterm = ["wezterm"]
+    kitty = ["kitty"]
+    if sized:
+        wezterm += ["--config", "initial_cols=%d" % columns, "--config", "initial_rows=%d" % rows]
+        kitty += [
+            "-o", "remember_window_size=no",
+            "-o", "initial_window_width=%dc" % columns,
+            "-o", "initial_window_height=%dc" % rows,
+        ]
+    wezterm += ["start", "--cwd", cwd, "--"] + list(argv)
+    kitty += ["--directory", cwd] + list(argv)
     candidates = []
     if platform == "darwin":
         program = str(environ.get("TERM_PROGRAM") or "")
         if program == "iTerm.app":
-            script = (
-                'tell application "iTerm2" to create window with default profile command '
-                + _applescript_string("/bin/sh -lc " + shlex.quote(shell_line))
+            create = "create window with default profile command " + _applescript_string(
+                "/bin/sh -lc " + shlex.quote(shell_line)
             )
-            candidates.append(("iTerm2", ["osascript", "-e", script]))
+            script_lines = ['tell application "iTerm2" to ' + create]
+            if sized:
+                script_lines = [
+                    'tell application "iTerm2"',
+                    "set newWindow to (%s)" % create,
+                    "tell current session of newWindow",
+                    "set columns to %d" % columns,
+                    "set rows to %d" % rows,
+                    "end tell",
+                    "end tell",
+                ]
+            candidates.append(("iTerm2", _osascript(script_lines)))
         elif program == "WezTerm":
-            candidates.append(("WezTerm", ["wezterm", "start", "--cwd", cwd, "--"] + list(argv)))
+            candidates.append(("WezTerm", wezterm))
         elif program == "kitty" or environ.get("KITTY_WINDOW_ID"):
-            candidates.append(("kitty", ["kitty", "--directory", cwd] + list(argv)))
-        script_lines = [
-            'tell application "Terminal"',
-            "do script " + _applescript_string(shell_line),
-            "activate",
-            "end tell",
-        ]
-        terminal_app = ["osascript"]
-        for line in script_lines:
-            terminal_app += ["-e", line]
-        candidates.append(("Terminal", terminal_app))
+            candidates.append(("kitty", kitty))
+        script_lines = ['tell application "Terminal"', "set newTab to do script " + _applescript_string(shell_line)]
+        if sized:
+            script_lines.append("set number of columns of newTab to %d" % columns)
+            script_lines.append("set number of rows of newTab to %d" % rows)
+        script_lines += ["activate", "end tell"]
+        candidates.append(("Terminal", _osascript(script_lines)))
     elif platform.startswith("win"):
-        candidates.append(("Windows Terminal", ["wt", "-d", cwd] + list(argv)))
+        window_size = ["--size", "%d,%d" % (columns, rows)] if sized else []
+        candidates.append(("Windows Terminal", ["wt"] + window_size + ["-d", cwd] + list(argv)))
         command_line = subprocess.list2cmdline([str(part) for part in argv])
         candidates.append(("Command Prompt", ["cmd", "/c", "start", "", "cmd", "/k", command_line]))
     else:
@@ -193,22 +271,25 @@ def terminal_window_commands(argv, cwd, environ=None, platform=None, which=None)
         if preferred:
             candidates.append((preferred, [preferred, "-e"] + shell))
         candidates.append(("x-terminal-emulator", ["x-terminal-emulator", "-e"] + shell))
-        candidates.append(("GNOME Terminal", ["gnome-terminal", "--"] + shell))
-        candidates.append(("Konsole", ["konsole", "-e"] + shell))
-        candidates.append(("kitty", ["kitty", "--directory", cwd] + list(argv)))
-        candidates.append(("WezTerm", ["wezterm", "start", "--cwd", cwd, "--"] + list(argv)))
-        candidates.append(("xterm", ["xterm", "-e"] + shell))
+        gnome = ["--geometry=" + geometry] if sized else []
+        konsole = ["-p", "TerminalColumns=%d" % columns, "-p", "TerminalRows=%d" % rows] if sized else []
+        xterm = ["-geometry", geometry] if sized else []
+        candidates.append(("GNOME Terminal", ["gnome-terminal"] + gnome + ["--"] + shell))
+        candidates.append(("Konsole", ["konsole"] + konsole + ["-e"] + shell))
+        candidates.append(("kitty", kitty))
+        candidates.append(("WezTerm", wezterm))
+        candidates.append(("xterm", ["xterm"] + xterm + ["-e"] + shell))
     return [(label, command) for label, command in candidates if which(command[0])]
 
 
-def open_terminal_window(argv, cwd, environ=None, platform=None, which=None, run=None):
+def open_terminal_window(argv, cwd, environ=None, platform=None, which=None, run=None, size=None):
     """Open ``argv`` (run in ``cwd``) in a new terminal window; return ``(ok, detail)``.
 
     Tries each launcher from ``terminal_window_commands`` until one starts. ``detail``
     names the terminal on success, or explains why nothing opened, so the caller can
     fall back (Neo copies the command to the clipboard). Never raises. ``run`` starts
     a launcher and exists for tests; by default it is a detached ``subprocess.Popen``
-    so closing Neo never closes the new window.
+    so closing Neo never closes the new window. ``size`` is ``(columns, rows)``.
     """
     import subprocess
 
@@ -223,7 +304,7 @@ def open_terminal_window(argv, cwd, environ=None, platform=None, which=None, run
         )
 
     run = run or _spawn
-    commands = terminal_window_commands(argv, cwd, environ=environ, platform=platform, which=which)
+    commands = terminal_window_commands(argv, cwd, environ=environ, platform=platform, which=which, size=size)
     if not commands:
         return False, "No terminal launcher was found on PATH."
     failures = []

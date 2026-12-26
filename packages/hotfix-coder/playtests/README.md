@@ -20,7 +20,7 @@ python -m hotfix_coder.playtest compare playtests/batches/span.json --harness hf
 python -m hotfix_coder.playtest image
 ```
 
-The driver mounts Neo V7, the interface a plain `hotfix` opens. `check` proves that instrument on the host with a scripted agent. `tour` walks the screen at 80x24, 130x46, and 200x60. `probes` runs the scripted Neo V7 regression checks and writes `probe-findings.md`. `question_card` is a host scenario with a scripted agent, so it runs without a model server and without Docker. The other three scenarios in `batches/span.json` run inside the `hotfix-playtest` image. A live run rebuilds that image when it was built from an older tree. One container at a time. `--harness` names a generation id. The default is the installed generation. The image is not pulled from a registry.
+The driver mounts Neo V7, the interface a plain `hotfix` opens. `check` proves that instrument on the host with a scripted agent. `tour` walks the screen at 80x24, 130x46, and 200x60. `probes` runs the scripted Neo V7 regression checks and writes `probe-findings.md`. No session opens a real terminal window, and saved chats go to the world's private home instead of Downloads. A scenario sets `world.tooltips` or `world.notifications` to see hover cards or toasts. `question_card` is a host scenario with a scripted agent, so it runs without a model server and without Docker. The other three scenarios in `batches/span.json` run inside the `hotfix-playtest` image. A live run rebuilds that image when it was built from an older tree. One container at a time. `--harness` names a generation id. The default is the installed generation. The image is not pulled from a registry.
 
 ## Generate a batch
 

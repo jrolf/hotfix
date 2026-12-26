@@ -73,11 +73,11 @@ Streaming is append-only: `NeoMarkdown.feed` queues chunks into Textual's in-pla
 
 **Theme keys.** Ctrl+T, and Cmd+T in terminals that forward it, cycle to the next theme with no dialog: the header clock shows `Theme: <name>` for 1.5 s. The choice is saved as `neo_palette` in `~/.hotfix/settings.json` (through `save_user_settings`, passed in by `launch_neo_v7`) and restored at startup. Every theme change (Settings, onboarding, the keys) goes through `_set_palette`. In first-run setup and in Settings, highlighting or clicking through themes only previews: Enter in setup selects and moves to Start chatting, Enter or a click in Settings saves, and Esc puts back the theme the screen opened with. Theme names are one word. The Thinking picker moved to Ctrl+R and still opens from the Think chip. Terminal.app keeps Cmd+T for its own new tab, so use Ctrl+T there.
 
-**Session name.** Clicking the date in the header opens an inline field. Enter saves a name of up to 60 characters, Esc cancels, and an empty name returns to the date. A long name shortens with `...` down to 8 characters before the clock drops its seconds. The resume list has a Name column, and its filter matches name, title, and id. `/rename` and `hotfix --resume` accept a name, an id, or a unique prefix.
+**Session name.** Clicking the date in the header opens an inline field. Enter saves a name of up to 60 characters, Esc cancels, and an empty name returns to the date. A long name shortens with `...` down to 8 characters to make room for the clock, and the clock is hidden when the whole time still does not fit. The resume list has a Name column, and its filter matches name, title, and id. `/rename` and `hotfix --resume` accept a name, an id, or a unique prefix.
 
-**Transcript model (`model.py`).** Each mounted transcript event is also a segment dict (`id`, `turn`, `kind`, `data`, `expanded`, `height`, `width`). The screen still draws the same widgets. Copy Msg, Undo, Fork, and Ctrl+G quoting read the model. Live Copy Chat still copies `engine.transcript_markdown()`. Without that transcript, Copy Chat formats the model's user and prose segments.
+**Transcript model (`model.py`).** Each mounted transcript event is also a segment dict (`id`, `turn`, `kind`, `data`, `expanded`, `height`, `width`). The screen still draws the same widgets. Copy Msg, Undo, Fork, and Ctrl+G quoting read the model. Copying the chat still uses `engine.transcript_markdown()`. Without that transcript, the copy formats the model's user and prose segments.
 
-**Block segments.** While a reply streams it stays one Markdown document, so the etch can append in place. When the reply finishes, and when a thought is expanded, the text is split at Markdown block boundaries into one widget per block. Thoughts stay Markdown. Copy Chat joins those blocks back into one agent reply.
+**Block segments.** While a reply streams it stays one Markdown document, so the etch can append in place. When the reply finishes, and when a thought is expanded, the text is split at Markdown block boundaries into one widget per block. Thoughts stay Markdown. Copying the chat joins those blocks back into one agent reply.
 
 **Transcript window (`window.py`, `app.sync_transcript_window`).** A long conversation keeps only a band of built turns around the reader. The stage holds two `BandSpacer` widgets, one above the band and one below, each exactly as tall as the released turns it stands in for, so the scrollbar still covers the whole chat and the scroll position never jumps. A turn is the unit: `_turn_widgets[turn_id]`, which WP-14 already split into small block widgets. Release means `display = False`, so widgets, fold state, selection, and etch state all survive and a restore cannot replay the etch.
 
@@ -121,7 +121,7 @@ Release has two tiers. Near the reader it only sets `display = False`, so a rest
 
 **Mode chip.** The composer mode chip is a solid block in `MODE_COLORS`, with a dark bold label. `app._sync_chips` sets exactly one `-mode-<id>` class, and `neo.tcss` paints the chip from `$neo-mode-<id>`. Coder is the default mode, so its color is a quiet steel blue in every theme.
 
-**Top-bar tooltips.** `HEADER_TOOLTIPS` names a one-line hover explanation for each top-bar control. `app._sync_tooltips` applies them in the active language on mount and on every settings change.
+**Top-bar tooltips.** `HEADER_TOOLTIPS` gives each top-bar control a name, a shortcut (empty when it has none), and one line of description. `app._sync_tooltips` builds each hover card with `header_tooltip` in the active language on mount and on every settings change.
 
 ### Diff lines and error containment
 
@@ -141,7 +141,14 @@ The welcome card is the transcript's crown (`TranscriptScroll.mount_crown`). Whe
 
 ## Top bar, turn footer, and setup cards
 
-The four top-bar buttons (Shortcuts, Copy Chat, View Logs, Settings) are icons; `HEADER_TOOLTIPS` names each one on hover. The turn footer offers `Review changes` only when that turn changed a file (`TurnFooter(show_review=...)`, recorded as `changed` in the footer segment). The Cloud and Local cards in setup are as tall as their content: `_match_route_card_heights` gives both copy blocks the taller one's rows instead of stretching the cards.
+The top bar ends in seven icons: Shortcuts, New Chat, History, Review Changes, Save Chat, Logs, and Settings. Each is three cells (the Button's own line padding and no margin), and `HEADER_TOOLTIPS` names them on hover. `header_fit` shows the clock whole or not at all; the empty clock stays in the row as the spacer that holds the icons to the right.
+
+- **New Chat** (`open_new_chat_menu`) starts in this window (`new_chat_here`, refused while a turn runs) or in a new one (`new_chat_in_window`). The new window runs `neo-v7 --harness <running id> --session <new id>` in the same folder; without its own id it would share the session named `default`. `terminal_window_commands(size=...)` asks Terminal.app, iTerm2, WezTerm, kitty, Windows Terminal, GNOME Terminal, Konsole, and xterm for this window's columns and rows. When nothing opens, the command is copied.
+- **History** opens the same dialog as Resume a session.
+- **Review Changes** is dim until `_state["files"]` has an entry (`_sync_review_icon`). The list belongs to one session id, so New Chat and History start it over while a rename or harness switch keeps it. A resumed chat lists only edits made after it was resumed. A file edited twice keeps the hunks of its first edit.
+- **Save Chat** (`open_save_chat_menu`) copies (`copy_full_chat`, also Ctrl+Y), saves Markdown with the same text, or saves `engine.export_metadata_json` as JSON on a worker thread. The JSON row is offered only when the harness has the export. `write_export` puts files in Downloads, or the home folder without one, and never overwrites.
+
+The Cloud and Local cards in setup are as tall as their content: `_match_route_card_heights` gives both copy blocks the taller one's rows instead of stretching the cards.
 
 ## Key prompt
 
