@@ -337,7 +337,7 @@ def spawn_host(pythonpath, log_path):
         )
 
 
-def open_engine(generation_id, cwd, overrides=None, resume="", session_id="default"):
+def open_engine(generation_id, cwd, overrides=None, resume="", session_id="default", sessions_dir=""):
     """Return a ready engine for ``generation_id`` in ``cwd``.
 
     Args:
@@ -347,6 +347,7 @@ def open_engine(generation_id, cwd, overrides=None, resume="", session_id="defau
         overrides: launch settings without ``INTERACTIVE_CONFIG``.
         resume: a session id to continue, ``"latest"``, or ``""`` for a new one.
         session_id: the id of a new session.
+        sessions_dir: where sessions are saved, or ``""`` for the person's chat History.
 
     Returns:
         An in-process ``SessionEngine`` for the installed generation, otherwise a
@@ -364,6 +365,7 @@ def open_engine(generation_id, cwd, overrides=None, resume="", session_id="defau
         "overrides": dict(overrides or {}),
         "resume": resume or "",
         "session_id": session_id,
+        "sessions_dir": sessions_dir or "",
     }
 
     choice = resolve_launch_build(requested=generation_id)

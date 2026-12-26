@@ -148,7 +148,8 @@ def build_engine(request):
         session_id=request.get("session_id") or "default",
         cancel_event=threading.Event(),
     )
-    engine = SessionEngine(session, sessions_dir=default_sessions_dir())
+    # A routine's run keeps its session in its own folder, out of chat History.
+    engine = SessionEngine(session, sessions_dir=request.get("sessions_dir") or default_sessions_dir())
     # Resuming goes through the session; the interface's mode button through the engine.
     accept_current_mode_names(session)
     accept_current_mode_names(engine)

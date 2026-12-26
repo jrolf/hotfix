@@ -296,6 +296,10 @@ def exec_launch_build(requested, launch_args):
     from hotfix_coder.skills.capabilities import client_skill_dirs
 
     os.environ["HOTFIX_SKILL_DIRS"] = os.pathsep.join(client_skill_dirs())
+    # Its agent can call ``hotfix routines``, but has no window to show an approval card.
+    from hotfix_coder.routines.launcher import prepare_agent_shell
+
+    prepare_agent_shell("headless")
     sys.stdout.flush()
     sys.stderr.flush()
     os.execv(argv[0], argv)
@@ -445,6 +449,11 @@ def main(argv=None):
 
     if raw_args and raw_args[0] in ("uninstall", "nuke"):
         return _dispatch_removal(raw_args[0], raw_args[1:])
+
+    if raw_args and raw_args[0] in ("routines", "routine"):
+        from hotfix_coder.routines.cli import main as routines_main
+
+        return routines_main(raw_args[1:])
 
     if raw_args and raw_args[0] in MANAGEMENT_SUBCOMMANDS:
         cfg = load_config(cwd=cwd)
