@@ -294,15 +294,16 @@ class OlderModeNameTests(unittest.TestCase):
 
 
 class OpenEngineTests(unittest.TestCase):
-    def test_the_installed_generation_is_built_in_process(self):
-        sentinel = object()
-        with mock.patch.object(engine_client, "build_engine", return_value=(sentinel, {})) as build, \
+    def test_the_unlisted_installed_host_is_not_opened_as_a_harness(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        with mock.patch.dict(os.environ, {"HOTFIX_HOME": home.name}), \
+                mock.patch.object(engine_client, "build_engine") as build, \
                 mock.patch.object(engine_client, "spawn_host") as spawn:
-            engine = open_engine(HARNESS_ID, "/work", overrides={"bare": True}, resume="abc")
+            with self.assertRaisesRegex(ValueError, "neo-03a"):
+                open_engine(HARNESS_ID, "/work", overrides={"bare": True}, resume="abc")
 
-        self.assertIs(sentinel, engine)
-        self.assertEqual({"bare": True}, build.call_args[0][0]["overrides"])
-        self.assertEqual("abc", build.call_args[0][0]["resume"])
+        build.assert_not_called()
         spawn.assert_not_called()
 
     def test_a_target_that_cannot_run_raises_its_reason(self):

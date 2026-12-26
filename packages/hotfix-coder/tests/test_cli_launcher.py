@@ -98,6 +98,19 @@ class LaunchBuildRedirectTests(unittest.TestCase):
         self.assertIsNone(rc)
         execv.assert_not_called()
 
+    def test_modes_a_pinned_generation_refuses_stay_on_the_installed_host(self):
+        from hotfix_harness import generations
+
+        choice = {"build": {"id": "hotfix-neo-03a", "bin": "/forge/hotfix"}, "id": "neo-03a", "error": ""}
+        for args in (["--mode", "rpc"], ["--mode=rpc"], ["--team", "lean-32k"]):
+            with self.subTest(args=args), self._route_ok(), \
+                    mock.patch.object(generations, "resolve_launch_build", return_value=choice), \
+                    mock.patch.object(cli.os, "execv") as execv:
+                self.assertIsNone(cli.exec_launch_build("", args))
+                execv.assert_not_called()
+                cli.exec_launch_build("neo-03a", args)
+                execv.assert_called_once()
+
     def test_generation_is_a_management_subcommand(self):
         self.assertIn("generation", cli.MANAGEMENT_SUBCOMMANDS)
 

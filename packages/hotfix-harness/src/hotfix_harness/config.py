@@ -156,10 +156,10 @@ DEFAULT_CONFIG = {
     # Full-screen interface color theme id (see hotfix_harness/conversation/themes.py); switched live with /theme.
     "theme": "slate-paper",
     # Which Hotfix build the global ``hotfix`` launcher starts. A new install
-    # runs the built-in ``hfx-v7c`` harness. ``latest``, ``default``, ``hotfix``,
-    # and ``hfx`` resolve to that default. Any other generation id launches from
-    # its frozen folder. Switched live with /harness.
-    "default_harness": "hfx-v7c",
+    # runs ``neo-03a``. ``latest``, ``default``, ``hotfix``, and ``hfx`` resolve
+    # to that default. Any other shipped generation id launches from its frozen
+    # folder. Switched live with /harness.
+    "default_harness": "neo-03a",
     "role_models": {},
     "role_reasoning_effort": {
         "strategist": "low",

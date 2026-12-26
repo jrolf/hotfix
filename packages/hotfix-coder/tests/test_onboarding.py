@@ -757,7 +757,10 @@ class FullStackOnboardingTests(unittest.TestCase):
         stdout_buf = io.StringIO()
         with mock.patch("hotfix_harness.onboarding.resolve_secret_with_source", return_value=("", "")):
             with mock.patch.object(sys, "stderr", stderr_buf), mock.patch.object(sys, "stdout", stdout_buf):
-                rc = cli.main(["--cwd", self._repo.name, "-p", "hi there"])
+                # A real launch execs the default generation folder. This check
+                # stays on the installed host so the test process is not replaced.
+                with mock.patch.object(cli, "exec_launch_build", return_value=None):
+                    rc = cli.main(["--cwd", self._repo.name, "-p", "hi there"])
         self.assertEqual(rc, 1)
         self.assertEqual(stdout_buf.getvalue(), "")
         err_text = stderr_buf.getvalue()

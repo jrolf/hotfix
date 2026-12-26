@@ -969,15 +969,12 @@ class SessionEngine:
             known = [row["id"] for row in list_generations(home_dir=home_dir)]
             if wanted not in known:
                 raise ValueError("Unknown harness generation %r. Available: %s." % (name, ", ".join(known)))
-            if wanted == HARNESS_ID:
+            from hotfix_harness.generations import installed_is_selectable
+
+            if wanted == HARNESS_ID and installed_is_selectable():
                 target = {"id": wanted, "bin": "", "pythonpath": "", "active": True}
             elif home_launcher():
                 target = {"id": wanted, "bin": home_launcher(), "pythonpath": "", "active": False}
-            elif wanted == default_generation_id():
-                # A generation checkout run directly (not from a folder) is
-                # itself the install, so there is no separate default to exec;
-                # the pin moves and the installed Hotfix honors it next launch.
-                target = {"id": wanted, "bin": "", "pythonpath": "", "active": True}
             else:
                 folder = ensure_generation_folder(wanted, home_dir=home_dir)
                 if not folder.get("ok"):

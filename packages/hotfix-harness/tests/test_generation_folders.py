@@ -143,12 +143,12 @@ class GenerationIdTests(unittest.TestCase):
 
     def test_generation_ids_are_absolute(self):
         self.assertEqual(normalize_harness_id("HFX-V7B"), "hfx-v7b")
-        self.assertEqual(normalize_harness_id("hfx-v7c"), "hfx-v7c")
+        self.assertEqual(normalize_harness_id("neo-03a"), "neo-03a")
         self.assertEqual(normalize_harness_id(HARNESS_ID.upper()), HARNESS_ID)
 
     def test_a_registered_generation_folder_id_names_the_generation(self):
-        # ``hotfix-v7b`` is what 0.14.x wrote into settings.json for V7B.
-        self.assertEqual(normalize_harness_id("hotfix-v7b"), "hfx-v7b")
+        # ``hotfix-neo-03a`` is the folder id of the default generation.
+        self.assertEqual(normalize_harness_id("hotfix-neo-03a"), "neo-03a")
 
     def test_default_aliases_name_the_default_generation(self):
         for name in ("", "latest", "LATEST", "default", "hotfix", "hfx"):
@@ -161,11 +161,14 @@ class GenerationIdTests(unittest.TestCase):
     def test_a_registered_non_hfx_id_is_a_generation(self):
         # NEO-01A is registered under its own id. Older pin code treated that
         # spelling as a legacy tfc- build, which is why this case exists.
-        self.assertTrue(is_generation_id("NEO-01A"))
-        self.assertEqual(normalize_generation_id("NEO-01A"), "neo-01a")
+        self.assertTrue(is_generation_id("NEO-01C"))
+        self.assertEqual(normalize_generation_id("NEO-01C"), "neo-01c")
+        self.assertEqual(normalize_harness_id("neo-01c"), "neo-01c")
+        self.assertEqual(normalize_harness_id("hotfix-neo-01c"), "neo-01c")
+        self.assertEqual(generation_folder_id("neo-01c"), "hotfix-neo-01c")
+        # A retired id is still a generation id, so a pin can be recognized.
+        self.assertTrue(is_generation_id("neo-01a"))
         self.assertEqual(normalize_harness_id("neo-01a"), "neo-01a")
-        self.assertEqual(normalize_harness_id("hotfix-neo-01a"), "neo-01a")
-        self.assertEqual(generation_folder_id("neo-01a"), "hotfix-neo-01a")
         self.assertEqual(generation_folder_id("hfx-v7b"), "hotfix-v7b")
         self.assertFalse(is_generation_id("hotfix-0.6.1-exp"))
 
@@ -184,29 +187,30 @@ class PinTests(unittest.TestCase):
         self.assertEqual(current_pin(home_dir=self.home), default_generation_id())
 
     def test_save_writes_the_canonical_id_and_listings_mark_it(self):
-        written = save_harness_pin("HFX-V7B", home_dir=self.home)
+        written = save_harness_pin("NEO-01C", home_dir=self.home)
 
-        self.assertEqual(written, "hfx-v7b")
+        self.assertEqual(written, "neo-01c")
         with open(os.path.join(self.home, "settings.json"), "r", encoding="utf-8") as handle:
-            self.assertEqual(json.load(handle)["default_harness"], "hfx-v7b")
+            self.assertEqual(json.load(handle)["default_harness"], "neo-01c")
         pinned = [row["id"] for row in list_generations(home_dir=self.home) if row["pinned"]]
-        self.assertEqual(pinned, ["hfx-v7b"])
+        self.assertEqual(pinned, ["neo-01c"])
 
     def test_a_neo_pin_round_trips_as_the_generation_id(self):
-        written = save_harness_pin("NEO-01A", home_dir=self.home)
+        written = save_harness_pin("NEO-01F", home_dir=self.home)
 
-        self.assertEqual(written, "neo-01a")
-        self.assertEqual(current_pin(home_dir=self.home), "neo-01a")
+        self.assertEqual(written, "neo-01f")
+        self.assertEqual(current_pin(home_dir=self.home), "neo-01f")
         pinned = [row["id"] for row in list_generations(home_dir=self.home) if row["pinned"]]
-        self.assertEqual(pinned, ["neo-01a"])
+        self.assertEqual(pinned, ["neo-01f"])
 
     def test_listing_leads_with_the_default_and_covers_the_registry(self):
         rows = list_generations(home_dir=self.home)
         self.assertEqual(rows[0]["id"], default_generation_id())
-        installed = [row for row in rows if row["id"] == HARNESS_ID]
-        self.assertEqual(installed[0]["source"], "installed")
+        self.assertEqual(default_generation_id(), "neo-03a")
+        self.assertFalse(any(row["id"] == HARNESS_ID for row in rows))
         registered = [row["id"] for row in generations.load_registry()["generations"]]
         self.assertEqual(sorted(row["id"] for row in rows), sorted(registered))
+        self.assertEqual(sorted(registered), ["neo-01c", "neo-01f", "neo-03a", "neo-03c", "neo-03d"])
 
 
 class BundleTests(unittest.TestCase):
@@ -395,12 +399,16 @@ class ResolveLaunchBuildTests(unittest.TestCase):
 
         choice = resolve_launch_build("default", home_dir=self.home, running_root=self.builtin_root)
 
-        self.assertEqual(choice, {"build": None, "id": default_generation_id(), "error": ""})
-        self.assertEqual(default_generation_id(), HARNESS_ID)
+        self.assertEqual(choice["id"], default_generation_id())
+        self.assertEqual(choice["error"], "")
+        self.assertIsNotNone(choice["build"])
+        self.assertEqual(choice["build"]["id"], "hotfix-neo-03a")
 
-    def test_the_installed_generation_stays_on_this_tree(self):
+    def test_the_unlisted_installed_host_is_not_a_launch_target(self):
         choice = resolve_launch_build(HARNESS_ID, home_dir=self.home, running_root=self.builtin_root)
-        self.assertEqual(choice, {"build": None, "id": HARNESS_ID, "error": ""})
+        self.assertIsNone(choice["build"])
+        self.assertIn("neo-03a", choice["error"])
+        self.assertIn(HARNESS_ID, choice["error"])
 
     def test_missing_pinned_build_reports_instead_of_running(self):
         self._pin("hotfix-gone")
@@ -414,7 +422,7 @@ class ResolveLaunchBuildTests(unittest.TestCase):
 
         choice = resolve_launch_build("", home_dir=self.home, running_root=self.forged_pkg)
 
-        self.assertEqual(choice, {"build": None, "id": "", "error": ""})
+        self.assertEqual(choice, {"build": None, "id": "", "error": "", "notice": ""})
 
     def test_explicit_flag_inside_a_forged_folder_is_an_error(self):
         _mark_verified(self.home, "hotfix-v7z")
@@ -433,15 +441,42 @@ class ResolveLaunchBuildTests(unittest.TestCase):
         self.assertIn(rows["neo-03a"]["source"], ("checkout", "folder", "bundled"))
 
     def test_a_verified_neo_folder_is_the_launch_target(self):
-        _plant_verified_folder(self.home, "hotfix-neo-01a", "NEO-01A", "neo-01a")
-        self._pin("neo-01a")
+        _plant_verified_folder(self.home, "hotfix-neo-01c", "NEO-01C", "neo-01c")
+        self._pin("neo-01c")
 
-        by_flag = resolve_launch_build("neo-01a", home_dir=self.home, running_root=self.builtin_root)
+        by_flag = resolve_launch_build("neo-01c", home_dir=self.home, running_root=self.builtin_root)
         by_pin = resolve_launch_build("", home_dir=self.home, running_root=self.builtin_root)
 
-        self.assertEqual(by_flag["id"], "neo-01a")
-        self.assertEqual(by_flag["build"]["id"], "hotfix-neo-01a")
-        self.assertEqual(by_pin["build"]["id"], "hotfix-neo-01a")
+        self.assertEqual(by_flag["id"], "neo-01c")
+        self.assertEqual(by_flag["build"]["id"], "hotfix-neo-01c")
+        self.assertEqual(by_pin["build"]["id"], "hotfix-neo-01c")
+
+    def test_a_retired_pin_falls_back_to_the_default(self):
+        self._pin("neo-01a")
+
+        choice = resolve_launch_build("", home_dir=self.home, running_root=self.builtin_root)
+
+        self.assertEqual(choice["id"], "neo-03a")
+        self.assertIn("neo-01a", choice["notice"])
+        self.assertEqual(choice["error"], "")
+
+    def test_an_explicit_retired_harness_is_an_error(self):
+        choice = resolve_launch_build("hfx-v7b", home_dir=self.home, running_root=self.builtin_root)
+
+        self.assertIsNone(choice["build"])
+        self.assertIn("hfx-v7b", choice["error"])
+        self.assertIn("neo-03a", choice["error"])
+
+    def test_a_release_leftover_for_a_retired_id_is_not_listed_or_launched(self):
+        _plant_verified_folder(self.home, "hotfix-v7b", "HFX-V7B", "hfx-v7b")
+        self._pin("hfx-v7b")
+
+        rows = [row["id"] for row in list_generations(home_dir=self.home)]
+        choice = resolve_launch_build("", home_dir=self.home, running_root=self.builtin_root)
+
+        self.assertNotIn("hfx-v7b", rows)
+        self.assertEqual(choice["id"], "neo-03a")
+        self.assertIn("hfx-v7b", choice["notice"])
 
 
 if __name__ == "__main__":
