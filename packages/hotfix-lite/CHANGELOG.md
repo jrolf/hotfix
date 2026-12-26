@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.4
+
+- Version moves with the workspace and requires `hotfix-harness>=0.16.4`.
+
 ## 0.16.3
 
 - Version moves with the workspace and requires `hotfix-harness>=0.16.3`.
