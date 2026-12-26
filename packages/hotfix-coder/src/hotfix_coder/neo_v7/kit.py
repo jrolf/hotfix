@@ -1292,6 +1292,41 @@ class OptionPickerModal(CenteredModal):
             self.dismiss(None)
 
 
+def carried_model(engine):
+    """Return the provider and model ids a harness switch should carry.
+
+    The session config holds the id the person selected. ``current_model()``
+    may rewrite a saved custom host onto a first-class catalog id, and a frozen
+    harness then looks up a different entry and a different key. Carry the raw
+    ids. Fall back to ``current_model()`` only when the config names neither.
+
+    Returns ``{"default_provider", "default_model"}``, or ``{}`` when nothing
+    is known.
+
+    Example::
+
+        carried_model(engine)["default_provider"]   # "cerebras-ai"
+    """
+    config = getattr(getattr(engine, "session", None), "config", None) or {}
+    provider = str(config.get("default_provider") or "").strip()
+    model = str(config.get("default_model") or "").strip()
+    if provider and model:
+        return {"default_provider": provider, "default_model": model}
+
+    current = {}
+    getter = getattr(engine, "current_model", None)
+    if callable(getter):
+        try:
+            current = getter() or {}
+        except Exception:
+            current = {}
+    provider = str(current.get("provider") or "").strip()
+    model = str(current.get("model") or "").strip()
+    if provider and model:
+        return {"default_provider": provider, "default_model": model}
+    return {}
+
+
 def running_harness(engine):
     """Return ``{"id", "label", "version"}`` of the harness answering in ``engine``.
 

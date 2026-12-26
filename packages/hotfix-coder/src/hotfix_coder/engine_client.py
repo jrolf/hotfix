@@ -356,8 +356,8 @@ def open_engine(generation_id, cwd, overrides=None, resume="", session_id="defau
         ValueError: the target cannot run here or could not start.
     """
     from hotfix_harness import HARNESS_ID
-    from hotfix_harness.config import hotfix_home
-    from hotfix_harness.generations import is_generation_id, resolve_launch_build
+    from hotfix_harness.config import hotfix_home, load_config
+    from hotfix_harness.generations import is_generation_id, prepare_generation_route, resolve_launch_build
 
     request = {
         "cwd": cwd,
@@ -376,6 +376,13 @@ def open_engine(generation_id, cwd, overrides=None, resume="", session_id="defau
     build = choice["build"]
     if build is None:
         raise ValueError("%s cannot be run inside this interface." % generation_id)
+
+    # Complete the shared catalog and refuse a route this folder cannot reach
+    # before the child starts. A refusal leaves the current harness in place.
+    config = load_config(cwd=cwd, overrides=request["overrides"])
+    problem = prepare_generation_route(build, config, cwd=cwd)
+    if problem:
+        raise ValueError(problem)
 
     log_path = os.path.join(hotfix_home(), "logs", "engine-host-%s.log" % wanted)
     process = spawn_host(build["pythonpath"], log_path)
