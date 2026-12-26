@@ -18,9 +18,9 @@ Hotfix uses three different versioning axes. Collapsing any two of them is how t
 | Harness generation | The complete agent design a person or an eval is running | `hfx-v7a`, `HFX-V7A` | `HARNESS_ID` / `HARNESS_GENERATION` in `hotfix_harness/__init__.py` | Only when that generation's own tree changes |
 | Git ref | A commit, tag, or short-lived branch used while work is in flight | `develop`, `feat/hfx-v8b` | Git | Continuously, until the work lands |
 
-A package version can ship several generations at once. V7C is the installed default, and the other 7-series and 8-series generations ship beside it as pinnable frozen folders. A generation can keep the package version it was preserved with after `develop` has moved on. A git branch can contain unfinished work for a generation that does not yet have a frozen folder. None of those facts makes the branch the generation.
+A package version can ship several generations at once. NEO-03A is the default, and the other four shipped NEO generations run from pinnable frozen folders. The installed package remains the host library the interface imports. A generation can keep the package version it was preserved with after `develop` has moved on. A git branch can contain unfinished work for a generation that does not yet have a frozen folder. None of those facts makes the branch the generation.
 
-The pin in Hotfix Coder stores a generation id, such as `hfx-v7b`. It does not store a branch name, a worktree path, or a package version. That is the user-facing proof that generations are identities, not git locations.
+The pin in Hotfix Coder stores a generation id, such as `neo-01c`. It does not store a branch name, a worktree path, or a package version. That is the user-facing proof that generations are identities, not git locations.
 
 ## 2. Why a preserved generation is a folder
 
@@ -45,7 +45,7 @@ There are three folders in this design. They look similar and they do different 
 
 `generations/<id>/` on `develop` is the preserved generation. It holds the complete `packages/` tree that generation ran, plus `GENERATION.json`.
 
-Current preserved folders on `develop` are the generations from HFX-V7A onward: `hfx-v7a` through `hfx-v7h`, `hfx-v8a` through `hfx-v8f`, and the registered NEO members. Generations from before HFX-V7A are kept outside this repository. The registry names `hfx-v7c` as the installed default and lists every registered generation as pinnable. A generation can be preserved and scored without being shipped in the picker of every install. Shipping is a registry decision. Preservation is a folder.
+Current preserved folders on `develop` are the five shipped generations: `neo-01c`, `neo-01f`, `neo-03a`, `neo-03c`, and `neo-03d`. Every earlier frozen folder is kept outside this repository. The registry names `neo-03a` as the default and lists those five generations as pinnable. A generation can be preserved and scored without being shipped in the picker of every install. Shipping is a registry decision. Preservation is a folder.
 
 Rules for a frozen folder:
 
@@ -57,7 +57,7 @@ Rules for a frozen folder:
 
 ### 3.2 The runnable side-by-side folder
 
-`~/.hotfix/versions/hotfix-<gen>` is the folder a launch actually executes. V7C is the installed package and needs no such folder. Every other generation runs from its own folder, with its own `bin/hotfix`, harness, coder, studio, and tests.
+`~/.hotfix/versions/hotfix-<gen>` is the folder a launch actually executes. Every shipped generation runs from its own folder, with its own `bin/hotfix`, harness, coder, studio, and tests. The installed package is the host library. It runs in process only when the registry lists its id, or as the last resort when the default folder cannot start.
 
 That folder is filled from one of two sources:
 
@@ -95,15 +95,15 @@ HARNESS_ID = "hfx-v7b"
 
 Ids are absolute. `hfx-v7b` means V7B whichever tree is asking. That is what lets a session running inside the V7B folder switch back to V7A. The forge and the bundle unpacker both refuse a tree whose `HARNESS_ID` is not the requested id, so a folder named for one generation cannot quietly run another.
 
-Exactly one generation is pinned. `default_harness` in `~/.hotfix/settings.json` holds that id. A plain `hotfix` launch runs the pin. Older spellings of the default (`latest`, `hotfix`, `default`, empty) read as `hfx-v7c`. The installed package is the tree whose `HARNESS_ID` is `hfx-v7c`, so that pin runs this install. Every other registered id runs from its frozen folder. An id is a generation when it starts with `hfx-` or is a registry row (`generations.is_generation_id`), which is how `neo-01a` pins and launches like any other. `generations.save_harness_pin` is the only writer, so the CLI, both TUIs, `/harness`, Settings, and RPC store the same spelling.
+Exactly one generation is pinned. `default_harness` in `~/.hotfix/settings.json` holds that id. A plain `hotfix` launch runs the pin. Older spellings of the default (`latest`, `hotfix`, `default`, empty) read as `neo-03a`. Every registered id runs from its frozen folder. A pin that names a generation this release no longer ships falls back to the default. An id is a generation when it starts with `hfx-` or is a registry row (`generations.is_generation_id`), which is how `neo-01a` pins and launches like any other. `generations.save_harness_pin` is the only writer, so the CLI, both TUIs, `/harness`, Settings, and RPC store the same spelling.
 
 A person changes the running harness in Hotfix Coder without touching git:
 
 ```text
 hotfix generation list                   every generation and local build; * is the pin, > is running now
-hotfix generation use hfx-v7b            pin V7B, so a plain hotfix runs it from now on
-hotfix generation use default            pin the default (V7C) again
-hotfix --harness hfx-v7a                 one launch on the frozen V7A folder; the pin is unchanged
+hotfix generation use neo-01c            pin NEO-01C, so a plain hotfix runs it from now on
+hotfix generation use default            pin the default (NEO-03A) again
+hotfix --harness neo-01f                 one launch on the frozen NEO-01F folder; the pin is unchanged
 ```
 
 Inside the TUI, bare `/harness` or Settings > Model > Switch harness... opens the same rows. The badge beside the Hotfix Coder name shows the running generation and opens the same rows. Choosing a row pins it. If that row is not the harness running now, the session is saved and resumes in the chosen generation. In Neo V7 that happens in the open window: the new harness starts while the old one stays in use, the pin moves only after it has started, and a harness that cannot start leaves everything as it was. `/harness hfx-v7b` does the same from the prompt. The classic interface picker and RPC `switch_harness` use `engine.switch_harness`, which saves the session and execs the chosen build.
@@ -115,7 +115,7 @@ Before a folder starts, the installed Hotfix completes the shared catalog and ch
 Launch resolution is deliberately strict:
 
 - The installed Hotfix decides what runs. A process already inside a generation folder never re-execs into another folder and never hosts one. Switching from inside one returns through that folder's `bin/hotfix-home` to the installed Hotfix, which then launches the new pin.
-- An explicit `--harness` that cannot run is an error. A stale pin prints a warning and starts the installed V7C harness, so a pin cannot lock anyone out.
+- An explicit `--harness` that cannot run is an error. A stale pin prints a notice and starts the default. If that default cannot start, the installed host runs, so a pin cannot lock anyone out.
 - Only a verified build runs. A release bundle was hash-verified and packed by the release gate. A forged folder must pass `hotfix generation test`. Live-package unit tests follow [`TESTING.md`](TESTING.md). A frozen folder keeps the tests it shipped with. The release gate does not re-run those historical suites. The live `hotfix generation test` hang ceiling is 12 minutes.
 - The headless `hotfix-harness` entry point always runs the installed harness. Eval runners pick a build explicitly through the forge.
 
@@ -150,7 +150,7 @@ Then set HARNESS_ID to the new id and move the registry default to it. The previ
 
 A registry row is a promise that the current interface can run that generation. The engine contract is the set of `SessionEngine` members in `engine_host.ENGINE_MEMBERS`, plus `session_factory.build_session`. `tests/test_frozen_generations.py` refuses a registered folder that lacks the required core of that contract, and `scripts/check_hosted_generations.py` opens every registered generation for real. A new member the interface needs from a harness is guarded with `hasattr` so older folders keep working; frozen folders are never edited to add it.
 
-Later generations do not land on `develop` as edits to the shared built-in harness while they are still experimental. They live beside the installed generation so they can be evaluated against it on equal terms. The built-in harness stays the registry default until a generation earns the pin. The installed default is `hfx-v7c`.
+Later generations do not land on `develop` as edits to the shared built-in harness while they are still experimental. They live beside the installed host so they can be evaluated against it on equal terms. The registry default is `neo-03a`.
 
 ## 7. Invariants an agent must keep
 
@@ -162,7 +162,7 @@ Later generations do not land on `develop` as edits to the shared built-in harne
 6. Never give a generation its own long-lived git branch, worktree policy, or merge rule.
 7. Never change Hotfix Coder's harness by checking out git. Change the pin, the `--harness` flag, or the `/harness` picker.
 8. Keep package version, generation id, and git ref as separate names in docs, commands, telemetry, and eval records.
-9. Keep the built-in harness on the registry default, currently `hfx-v7c`. A generation becomes that default only after it beats the installed generation on `SAGE-50-V1`.
+9. Keep the registry default on the generation a fresh install runs, currently `neo-03a`. A generation becomes that default only after it beats the current default on `SAGE-50-V1`. The installed package may stay an unlisted host until a later change rebases it.
 10. If an older document, comment, or script still says a generation lives on branch `v7b` or `v7c`, that text is stale. Follow this document, then correct the stale text.
 11. Call a preserved generation a frozen folder. Write it with `scripts/freeze_generation.py`. Never give that folder a second name. Live names, docs, comments, and commands use frozen-folder language only, in every spelling. If an older document, comment, or script still uses a retired copy-name, that text is stale. Follow this document, then correct the stale text. Frozen folders keep the bytes they shipped with and are never edited in place to rewrite old wording.
 12. Keep live-package unit tests inside the doctrine in [`TESTING.md`](TESTING.md). A generation self-check may run that generation's own battery. It does not authorize Textual pilots, scripted RPC conversations, or other expensive checks in the live default gate.

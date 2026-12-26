@@ -45,7 +45,7 @@ Constitutional frozen paths stay frozen even inside a forge. A Homebrew install 
 
 ## Speed 3: switch, named generation
 
-Shipped generations such as `hfx-v7b` are folders, not git branches. Switch with `/harness`, `hotfix generation use`, or `hotfix --harness`. The conversation can carry over. This does not rewrite the current tree.
+Shipped generations such as `neo-01c` are folders, not git branches. Switch with `/harness`, `hotfix generation use`, or `hotfix --harness`. The conversation can carry over. This does not rewrite the current tree.
 
 ## What not to do
 

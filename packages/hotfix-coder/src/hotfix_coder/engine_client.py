@@ -370,7 +370,9 @@ def open_engine(generation_id, cwd, overrides=None, resume="", session_id="defau
     if choice["error"]:
         raise ValueError(choice["error"])
     wanted = choice["id"]
-    if wanted == HARNESS_ID:
+    from hotfix_harness.generations import installed_is_selectable
+
+    if wanted == HARNESS_ID and installed_is_selectable():
         engine, _identity = build_engine(request)
     else:
         build = choice["build"]

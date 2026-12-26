@@ -19,6 +19,8 @@ import tempfile
 import unittest
 
 from hotfix_coder import __version__ as coder_version
+from unittest import mock
+
 from hotfix_coder import cli
 from hotfix_harness import HARNESS_GENERATION, HARNESS_ID, __version__ as harness_version
 
@@ -67,7 +69,10 @@ class VersionBannerTests(unittest.TestCase):
     def test_version_flag_prints_the_banner(self):
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
-            self.assertEqual(cli.main(["--version"]), 0)
+            # Stay on the installed host. A real launch execs the default folder
+            # before this flag prints, and that would replace the test process.
+            with mock.patch.object(cli, "exec_launch_build", return_value=None):
+                self.assertEqual(cli.main(["--version"]), 0)
         printed = buffer.getvalue()
         self.assertIn(HARNESS_GENERATION, printed)
         self.assertIn(harness_version, printed)
@@ -157,8 +162,8 @@ class HarnessPickerTests(unittest.TestCase):
 
         labels = asyncio.run(scenario())
         joined = " ".join(labels)
-        self.assertIn(HARNESS_GENERATION, joined)
-        self.assertIn("- active", joined)
+        self.assertIn("NEO-03A", joined)
+        self.assertNotIn(HARNESS_GENERATION, joined)
 
 
 if __name__ == "__main__":

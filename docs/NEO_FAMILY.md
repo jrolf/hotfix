@@ -1,8 +1,8 @@
 # The NEO harness family
 
-NEO is a family of Hotfix harness generations built from a small kernel instead of from the accumulated V5 to V8 machinery. Each member is a frozen folder under [`generations/`](../generations/README.md) with an id of the form `neo-<number><letter>` (`neo-01a`, then `neo-01b`, and so on). The first member, `neo-01a` (label `NEO-01A`, version `0.1.0`), is frozen at hash `23910959` after a certified `SAGE-50-V1` Qwen 4 cell. Later members add one mechanism at a time and measure what each one buys. The members now frozen and registered are `neo-01a` through `neo-01f`, `neo-02` through `neo-02d`, and `neo-03`, `neo-03a`, `neo-03b`, `neo-03c`, `neo-03d`. Do not edit a NEO frozen folder in place.
+NEO is a family of Hotfix harness generations built from a small kernel instead of from the accumulated V5 to V8 machinery. Each member is a frozen folder under [`generations/`](../generations/README.md) with an id of the form `neo-<number><letter>` (`neo-01a`, then `neo-01b`, and so on). The members this repository ships are `neo-01c`, `neo-01f`, `neo-03a`, `neo-03c`, and `neo-03d`. `neo-03a` is the default. Earlier members stay frozen in the private lab repository. Do not edit a NEO frozen folder in place.
 
-NEO generations follow every rule in [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md). They are frozen folders, never branches. They are built beside the shared harness, never as edits to it. They are scored on `SAGE-50-V1` against same-window controls, and none replaces the default until it beats V7A by the North Star score.
+NEO generations follow every rule in [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md). They are frozen folders, never branches. They are built beside the shared harness, never as edits to it. They are scored on `SAGE-50-V1` against same-window controls, and none replaces the default until it beats the current default by the North Star score.
 
 ## The kernel equation
 
@@ -22,7 +22,7 @@ The only branch between product and benchmark is the policy dict. `EVAL_POLICY` 
 
 A NEO folder has two parts:
 
-- **The kernel**, `packages/hotfix-harness/src/hotfix_harness/neo/`, written new and kept inside a line budget. A boundary test proves it imports nothing else from `hotfix_harness`. Its own [`README.md`](../generations/neo-01a/packages/hotfix-harness/src/hotfix_harness/neo/README.md) explains each module.
+- **The kernel**, `packages/hotfix-harness/src/hotfix_harness/neo/`, written new and kept inside a line budget. A boundary test proves it imports nothing else from `hotfix_harness`. Its own [`README.md`](../generations/neo-01c/packages/hotfix-harness/src/hotfix_harness/neo/README.md) explains each module.
 - **The compatibility shell** around it: config, the model catalog and LLM factory, onboarding, credentials, the conversation engine, and the Hotfix Coder TUI, adopted from frozen folder `hfx-v8f` so Hotfix Coder and SAGE drive the kernel unchanged. `ADOPTED.md` in the harness package lists every adopted file, its source, and every seam edit (each at most 10 lines).
 
 The signature events of a healthy NEO trial are `hotfix_neo_route` (turn start) and `hotfix_neo_close` (turn end, with the turn's metrics).

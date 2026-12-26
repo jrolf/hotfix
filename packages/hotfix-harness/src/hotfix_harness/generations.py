@@ -1,9 +1,10 @@
 """Harness generations: which ones exist, which one is pinned, and where each one runs.
 
-A generation (``hfx-v7a``, ``hfx-v7c``, ``hfx-v8d``) is a complete Hotfix tree.
-Exactly one is the default (``data/generations.json`` names it), and that one is
-the installed package, named by this tree's ``HARNESS_ID``. Every other
-generation runs from its own folder,
+A generation (``neo-03a``, ``neo-01c``) is a complete Hotfix tree.
+Exactly one is the default (``data/generations.json`` names it). The installed
+package, named by this tree's ``HARNESS_ID``, is a selectable generation only
+when the registry lists that id. Every registered generation that is not the
+installed package runs from its own folder,
 ``<HOTFIX_HOME>/versions/hotfix-<gen>``, which is filled from one of two sources:
 
 - a release bundle shipped inside the ``hotfix-coder`` wheel
@@ -79,8 +80,37 @@ def load_registry():
 
 
 def default_generation_id():
-    """Return the id of the generation a new install runs (``hfx-v7c``)."""
+    """Return the id of the generation a new install runs (``neo-03a``)."""
     return load_registry()["default"]
+
+
+def installed_is_selectable():
+    """Return True when the installed package is one of the registered generations.
+
+    The installed tree is the host library the interface imports. It is a
+    harness a person can pin or launch only while the registry lists its
+    ``HARNESS_ID``. An unlisted host stays available as the last resort when
+    the default folder cannot start.
+    """
+    return generation_entry(HARNESS_ID) is not None
+
+
+def shipped_generation_ids():
+    """Return the registered generation ids, in registry order."""
+    return [row["id"] for row in load_registry()["generations"]]
+
+
+def retired_generation_error(name):
+    """Return the refusal for a generation this release no longer ships."""
+    return "%s is not one of the harnesses this release ships. Available: %s." % (
+        name,
+        ", ".join(shipped_generation_ids()),
+    )
+
+
+def _developer_forge(manifest):
+    """Return True when ``manifest`` is a folder a developer forged from git."""
+    return bool(manifest.get("git_ref")) and not manifest.get("release") and not manifest.get("generation_folder")
 
 
 def generation_entry(generation_id):
@@ -111,7 +141,7 @@ def is_generation_id(name):
     text = str(name or "").strip().lower()
     if not text:
         return False
-    if text.startswith("hfx-"):
+    if text.startswith("hfx-") or text.startswith("neo-"):
         return True
     return generation_entry(text) is not None
 
@@ -137,7 +167,7 @@ def normalize_generation_id(name):
         >>> normalize_generation_id("HFX-V7B")
         'hfx-v7b'
         >>> normalize_generation_id("latest")       # and "", "default", "hotfix"
-        'hfx-v7c'
+        'neo-03a'
         >>> normalize_generation_id("hotfix-v7b")   # the folder id of a registered generation
         'hfx-v7b'
         >>> normalize_generation_id("NEO-01A")
@@ -162,6 +192,10 @@ def normalize_generation_id(name):
         if generation_entry(hfx_candidate) is not None:
             return hfx_candidate
         if generation_entry(suffix) is not None:
+            return suffix
+        # A retired id still names the generation it used to ship, so a pin or
+        # a flag can be recognized and then refused or redirected.
+        if suffix.startswith("neo-"):
             return suffix
     return ""
 
@@ -406,22 +440,28 @@ def list_generations(home_dir=None):
     registered = {row["id"] for row in entries}
     for row in forged.values():
         declared = str(row.get("generation") or "").lower()
-        if declared.startswith("hfx-") and declared not in registered and row["id"] == generation_folder_id(declared):
-            entries.append({
-                "id": declared,
-                "label": row.get("generation") or declared.upper(),
-                "status": "local",
-                "branch": "",
-                "summary": row.get("summary") or "",
-            })
-            registered.add(declared)
+        if not declared.startswith("hfx-") or declared in registered or row["id"] != generation_folder_id(declared):
+            continue
+        # A leftover folder unpacked from an older release is not a local build.
+        # Only a folder a developer forged from git stays choosable.
+        _row, manifest = _forged_row(row["id"], home_dir=home_dir)
+        if not _developer_forge(manifest):
+            continue
+        entries.append({
+            "id": declared,
+            "label": row.get("generation") or declared.upper(),
+            "status": "local",
+            "branch": "",
+            "summary": row.get("summary") or "",
+        })
+        registered.add(declared)
 
     rows = []
     for entry in entries:
         gen_id = entry["id"]
-        # The installed package is this tree's identity, and that identity is the
-        # product default. Any other generation runs from its folder.
-        is_installed = gen_id == HARNESS_ID
+        # The installed package is selectable only while the registry lists it.
+        # Any other generation runs from its folder.
+        is_installed = gen_id == HARNESS_ID and installed_is_selectable()
         folder = forged.get(generation_folder_id(gen_id))
         if is_installed:
             source = "installed"
@@ -499,34 +539,49 @@ def resolve_launch_build(requested="", home_dir=None, running_root=None):
             error = "This is the side-by-side build %s; run --harness from the installed hotfix." % (
                 running_manifest.get("id") or "",
             )
-        return {"build": None, "id": "", "error": error}
+        return {"build": None, "id": "", "error": error, "notice": ""}
 
     wanted = normalize_harness_id(requested) if requested else current_pin(home_dir=home_dir)
-    if wanted == HARNESS_ID:
-        return {"build": None, "id": wanted, "error": ""}
+    notice = ""
+    if wanted == HARNESS_ID and installed_is_selectable():
+        return {"build": None, "id": wanted, "error": "", "notice": ""}
+
+    if is_generation_id(wanted) and generation_entry(wanted) is None:
+        folder_id = generation_folder_id(wanted)
+        forged, manifest = _forged_row(folder_id, home_dir=home_dir)
+        local_ok = forged is not None and _developer_forge(manifest)
+        if not local_ok:
+            if requested:
+                return {"build": None, "id": wanted, "error": retired_generation_error(wanted), "notice": ""}
+            notice = "%s is no longer shipped. Starting %s." % (wanted, default_generation_id())
+            wanted = default_generation_id()
+
+    if wanted == HARNESS_ID and installed_is_selectable():
+        return {"build": None, "id": wanted, "error": "", "notice": notice}
 
     if is_generation_id(wanted):
         folder = ensure_generation_folder(wanted, home_dir=home_dir)
         if not folder.get("ok"):
-            return {"build": None, "id": wanted, "error": folder.get("error") or ""}
+            return {"build": None, "id": wanted, "error": folder.get("error") or "", "notice": notice}
         row = folder["row"]
     elif wanted.startswith("hotfix-"):
         row, _manifest = _forged_row(wanted, home_dir=home_dir)
         if row is None:
-            return {"build": None, "id": wanted, "error": "Harness build %r is not installed." % wanted}
+            return {"build": None, "id": wanted, "error": "Harness build %r is not installed." % wanted, "notice": notice}
         if not row.get("verified"):
             return {
                 "build": None,
                 "id": wanted,
                 "error": "Harness build %r has not passed its test yet (hotfix generation test)." % wanted,
+                "notice": notice,
             }
     else:
         # Legacy ``tfc-`` builds are reached through ``/harness`` only.
-        return {"build": None, "id": wanted, "error": ""}
+        return {"build": None, "id": wanted, "error": "", "notice": notice}
 
     if not os.access(row.get("bin") or "", os.X_OK):
-        return {"build": None, "id": wanted, "error": "Harness build %r has no runnable launcher." % wanted}
-    return {"build": row, "id": wanted, "error": ""}
+        return {"build": None, "id": wanted, "error": "Harness build %r has no runnable launcher." % wanted, "notice": notice}
+    return {"build": row, "id": wanted, "error": "", "notice": notice}
 
 
 def _read_providers(path):

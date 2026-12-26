@@ -1,119 +1,11 @@
 {
-  "default": "hfx-v7c",
+  "default": "neo-03a",
   "generations": [
-    {
-      "id": "hfx-v7a",
-      "label": "HFX-V7A",
-      "status": "certified",
-      "summary": "Certified 0.13.0 build behind the historical hfx-v7a cells; forged from a dirty tree on top of parent 28c8cdd, so no single commit describes it"
-    },
-    {
-      "id": "hfx-v7b",
-      "label": "HFX-V7B",
-      "status": "experimental",
-      "summary": "Branch v7b tip after merging develop"
-    },
-    {
-      "id": "hfx-v7c",
-      "label": "HFX-V7C",
-      "status": "default",
-      "summary": "The installed harness a new Hotfix Coder launch runs."
-    },
-    {
-      "id": "hfx-v7d",
-      "label": "HFX-V7D",
-      "status": "experimental",
-      "summary": "Branch v7d tip after merging develop"
-    },
-    {
-      "id": "hfx-v7e",
-      "label": "HFX-V7E",
-      "status": "experimental",
-      "summary": "Branch v7e tip: Lean Warm Spine with route signature events"
-    },
-    {
-      "id": "hfx-v7f",
-      "label": "HFX-V7F",
-      "status": "experimental",
-      "summary": "Branch v7f tip: Executable Acceptance Close, contract file name fix and fallback events"
-    },
-    {
-      "id": "hfx-v7g",
-      "label": "HFX-V7G",
-      "status": "experimental",
-      "summary": "Branch v7g tip: Craft Finish with signature events"
-    },
-    {
-      "id": "hfx-v7h",
-      "label": "HFX-V7H",
-      "status": "experimental",
-      "summary": "Branch v7h tip: Bounded Execution Physics with signature events"
-    },
-    {
-      "id": "hfx-v8a",
-      "label": "HFX-V8A",
-      "status": "experimental",
-      "summary": "Branch v8a tip: Lane A close on the warm builder, advisory Lane B lease, call-site sweep, artifact floor"
-    },
-    {
-      "id": "hfx-v8b",
-      "label": "HFX-V8B",
-      "status": "experimental",
-      "summary": "V8A + V8C YOLO layer, three-way merge over hfx-v7c"
-    },
-    {
-      "id": "hfx-v8c",
-      "label": "HFX-V8C",
-      "status": "experimental",
-      "summary": "Standalone folder copy of hfx-v7c with full YOLO liberation"
-    },
-    {
-      "id": "hfx-v8d",
-      "label": "HFX-V8D",
-      "status": "experimental",
-      "summary": "V8D universal warm direct spine with friction-triggered escalation, built beside frozen hfx-v8b"
-    },
-    {
-      "id": "hfx-v8e",
-      "label": "HFX-V8E",
-      "status": "experimental",
-      "summary": "V8E V8D with budget-aware clocks and evidence-based latches, built beside frozen hfx-v8d"
-    },
-    {
-      "id": "hfx-v8f",
-      "label": "HFX-V8F",
-      "status": "experimental",
-      "summary": "V8F V8E with translated shell inspection, a workspace primer, and a non-blocking scout, built beside frozen hfx-v8e"
-    },
-    {
-      "id": "neo-01a",
-      "label": "NEO-01A",
-      "status": "certified",
-      "summary": "NEO-01A, the first NEO family member. Certified on SAGE-50-V1 Qwen 4 at hash 23910959."
-    },
-    {
-      "id": "neo-01b",
-      "label": "NEO-01B",
-      "status": "experimental",
-      "summary": "NEO-01B forceful writable white-room clones, depth 2, harness-started parallel wave."
-    },
     {
       "id": "neo-01c",
       "label": "NEO-01C",
       "status": "experimental",
       "summary": "NEO-01C forceful writable warm-spine clones; same clone doctrine as NEO-01B plus parent-context fork."
-    },
-    {
-      "id": "neo-01d",
-      "label": "NEO-01D",
-      "status": "experimental",
-      "summary": "NEO-01D land the write: named-file commit, empty-done refusal, keep last diff on token budget."
-    },
-    {
-      "id": "neo-01e",
-      "label": "NEO-01E",
-      "status": "experimental",
-      "summary": "NEO-01E contract restatement; keys/values only when TASK.md talks about keys; third refused write is allowed if the model never restates."
     },
     {
       "id": "neo-01f",
@@ -122,64 +14,22 @@
       "summary": "NEO-01F Terminal-Bench graded-tree sync through tb_exec and visible check before done."
     },
     {
-      "id": "neo-02",
-      "label": "NEO-02",
-      "status": "experimental",
-      "summary": "NEO-02 promoted base: neo-01c warm-spine clones plus ported 01D land-write and 01F graded-tree delivery."
-    },
-    {
-      "id": "neo-02a",
-      "label": "NEO-02A",
-      "status": "experimental",
-      "summary": "NEO-02A skills loader and operating manuals on the neo-02 base."
-    },
-    {
-      "id": "neo-02b",
-      "label": "NEO-02B",
-      "status": "experimental",
-      "summary": "NEO-02B named file-set close on the neo-02 base."
-    },
-    {
-      "id": "neo-02c",
-      "label": "NEO-02C",
-      "status": "experimental",
-      "summary": "NEO-02C clone receipt merge on the neo-02 base."
-    },
-    {
-      "id": "neo-02d",
-      "label": "NEO-02D",
-      "status": "experimental",
-      "summary": "NEO-02D locked definition of done on the neo-02 base."
-    },
-    {
-      "id": "neo-03",
-      "label": "NEO-03",
-      "status": "experimental",
-      "summary": "NEO-02 plus three surface repairs: patternless search lists files, an invalid regex is matched as plain text, and a stray file no longer satisfies the single-file change rule."
-    },
-    {
       "id": "neo-03a",
       "label": "NEO-03A",
-      "status": "experimental",
+      "status": "default",
       "summary": "NEO-03 plus the convergence clock: write deadline, idle stop, and cap stop on the owner's budget share."
-    },
-    {
-      "id": "neo-03b",
-      "label": "NEO-03B",
-      "status": "experimental",
-      "summary": "NEO-03 plus room facts: verified workspace facts in the prefix."
-    },
-    {
-      "id": "neo-03d",
-      "label": "NEO-03D",
-      "status": "experimental",
-      "summary": "NEO-03 plus a shadow proof recorder that reruns a failing reproduction at close and has no authority."
     },
     {
       "id": "neo-03c",
       "label": "NEO-03C",
       "status": "experimental",
       "summary": "NEO-03 plus a cold reader that reviews the task and diff at the first finish and reopens once."
+    },
+    {
+      "id": "neo-03d",
+      "label": "NEO-03D",
+      "status": "experimental",
+      "summary": "NEO-03 plus a shadow proof recorder that reruns a failing reproduction at close and has no authority."
     }
   ]
 }

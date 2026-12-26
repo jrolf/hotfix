@@ -136,6 +136,8 @@ def _launch_choice(requested):
     from hotfix_harness.generations import resolve_launch_build
 
     choice = resolve_launch_build(requested or "")
+    if choice.get("notice"):
+        sys.stderr.write("hotfix: %s\n" % choice["notice"])
     if not choice["error"]:
         return choice, None
     if requested:
@@ -300,7 +302,7 @@ def build_arg_parser():
     parser.add_argument(
         "--harness",
         default="",
-        help="Run one launch on a side-by-side harness generation (hfx-v7b) without changing the pin.",
+        help="Run one launch on a side-by-side harness generation (neo-01c) without changing the pin.",
     )
     return parser
 

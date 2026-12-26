@@ -2,6 +2,12 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- **Five shipped harnesses (`hotfix-coder`)**: a fresh install runs `neo-03a`, and the picker offers `neo-01c`, `neo-01f`, `neo-03a`, `neo-03c`, and `neo-03d`. Older generations stay in git history and in the private lab repository. A pin that names a retired generation falls back to the default.
+
 ## [0.16.4] - 2026-12-26
 
 ### Added
