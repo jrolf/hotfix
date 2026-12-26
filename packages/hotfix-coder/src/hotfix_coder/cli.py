@@ -46,17 +46,23 @@ ENGINE_BOUND_NEO = {
 }
 
 
-def _version_line():
+def _version_line(choice=None):
     """Return the one-line version banner: generation badge plus both package versions.
 
-    The badge comes from the harness so the terminal, the TUI top bar, and the
-    agent all quote the same name. Both package numbers follow, because a bug
-    report needs to name the interface and the engine separately.
+    ``choice`` is this launch's ``_launch_choice`` result, so the badge names the
+    generation that would run. The package numbers are always the installed ones:
+    a generation folder keeps the numbers it was preserved with, and those would
+    not tell a person which Hotfix release they have.
     """
     from hotfix_harness import HARNESS_GENERATION
+    from hotfix_harness.generations import generation_entry
 
+    label = HARNESS_GENERATION
+    if choice and choice.get("build") is not None:
+        entry = generation_entry(choice["id"]) or {}
+        label = entry.get("label") or str(choice["id"]).upper()
     return "Hotfix %s (hotfix-harness %s, hotfix-coder %s)" % (
-        HARNESS_GENERATION,
+        label,
         _harness_version(),
         __version__,
     )
@@ -136,6 +142,8 @@ def _launch_choice(requested):
     from hotfix_harness.generations import resolve_launch_build
 
     choice = resolve_launch_build(requested or "")
+    if choice.get("notice"):
+        sys.stderr.write("hotfix: %s\n" % choice["notice"])
     if not choice["error"]:
         return choice, None
     if requested:
@@ -232,6 +240,24 @@ def _launch_route_problem(build, launch_args):
     return prepare_generation_route(build, config, cwd=cwd)
 
 
+def _host_mode(generation_id, launch_args):
+    """Return the launch mode ``generation_id`` leaves to the installed host, or ``""``.
+
+    A registry row lists in ``host_modes`` the modes its frozen tree refuses
+    (``rpc``, ``team``). The installed package still serves them.
+    """
+    from hotfix_harness.generations import generation_entry
+
+    # The real parser is used so abbreviations and ``--flag=value`` read the same.
+    args, _unknown = build_arg_parser().parse_known_args(launch_args)
+    host_modes = (generation_entry(generation_id) or {}).get("host_modes") or []
+    if args.team and "team" in host_modes:
+        return "team"
+    if args.mode == "rpc" and "rpc" in host_modes:
+        return "rpc"
+    return ""
+
+
 def exec_launch_build(requested, launch_args):
     """Exec a side-by-side harness build when one is requested or pinned.
 
@@ -249,6 +275,14 @@ def exec_launch_build(requested, launch_args):
         return rc
     build = choice["build"]
     if build is None:
+        return None
+    # Only the pin yields here. An explicit ``--harness`` runs exactly what was
+    # asked for, so the generation's own refusal is the answer.
+    host_mode = "" if requested else _host_mode(choice["id"], launch_args)
+    if host_mode:
+        sys.stderr.write(
+            "hotfix: %s does not support %s mode. Starting the installed harness.\n" % (choice["id"], host_mode)
+        )
         return None
     problem = _launch_route_problem(build, launch_args)
     if problem:
@@ -300,7 +334,7 @@ def build_arg_parser():
     parser.add_argument(
         "--harness",
         default="",
-        help="Run one launch on a side-by-side harness generation (hfx-v7b) without changing the pin.",
+        help="Run one launch on a side-by-side harness generation (neo-01c) without changing the pin.",
     )
     return parser
 
@@ -418,10 +452,17 @@ def main(argv=None):
     args = parser.parse_args(raw_args)
 
     # Session launches only: setup, doctor, update, and management commands above
-    # always run in the built-in install, so `hotfix generation use hfx-v7c` can
-    # undo a pin even when the pinned build is broken. ``--version`` comes after
-    # this on purpose, so it names the generation that would actually run.
+    # always run in the built-in install, so `hotfix generation use default` can
+    # undo a pin even when the pinned build is broken. ``--version`` resolves the
+    # launch without starting it, so it names the generation that would run.
     # Neo V7 does not exec: it hosts the chosen generation under this interface.
+    if args.version:
+        choice, rc = _launch_choice(args.harness)
+        if rc is not None:
+            return rc
+        print(_version_line(choice))
+        return 0
+
     hosted = _is_hosted_launch(args, neo_package)
     hosted_id = ""
     if hosted:
@@ -432,10 +473,6 @@ def main(argv=None):
         rc = exec_launch_build(args.harness, launch_args)
     if rc is not None:
         return rc
-
-    if args.version:
-        print(_version_line())
-        return 0
 
     cwd = os.path.abspath(args.cwd)
     # What this launch adds on top of the profile. Kept apart from

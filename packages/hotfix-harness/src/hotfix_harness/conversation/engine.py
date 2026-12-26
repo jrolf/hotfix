@@ -119,7 +119,7 @@ HELP_TEXT = "\n".join([
     "  /thinking [level]     show or set thinking effort (none, minimal, low, medium, high, xhigh, max)",
     "  /connections [cmd]    list, show, certify, or remove certified providers and models",
     "  /theme [name|next]    pick or switch the color theme (12 built in)",
-    "  /harness [version]    list or switch the ThoughtFlow Coder build (e.g. /harness v4c); the conversation carries over",
+    "  /harness [version]    list or switch the ThoughtFlow Coder build (e.g. /harness neo-03c); the conversation carries over",
     "  /self                 show the running Hotfix build, source roots, and how to customize it",
     "  /customize            open the read-only Customize map (Neo V7 Settings)",
     "  /keys                 show API credentials and where to set them (Settings, Keys)",
@@ -969,15 +969,12 @@ class SessionEngine:
             known = [row["id"] for row in list_generations(home_dir=home_dir)]
             if wanted not in known:
                 raise ValueError("Unknown harness generation %r. Available: %s." % (name, ", ".join(known)))
-            if wanted == HARNESS_ID:
+            from hotfix_harness.generations import installed_is_selectable
+
+            if wanted == HARNESS_ID and installed_is_selectable():
                 target = {"id": wanted, "bin": "", "pythonpath": "", "active": True}
             elif home_launcher():
                 target = {"id": wanted, "bin": home_launcher(), "pythonpath": "", "active": False}
-            elif wanted == default_generation_id():
-                # A generation checkout run directly (not from a folder) is
-                # itself the install, so there is no separate default to exec;
-                # the pin moves and the installed Hotfix honors it next launch.
-                target = {"id": wanted, "bin": "", "pythonpath": "", "active": True}
             else:
                 folder = ensure_generation_folder(wanted, home_dir=home_dir)
                 if not folder.get("ok"):

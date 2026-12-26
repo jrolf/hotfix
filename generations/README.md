@@ -42,15 +42,7 @@ python3 scripts/freeze_generation.py hfx-v8d --from-packages /path/to/staging --
 
 The eval resolver in `sage-bench` builds a runnable side-by-side folder from here with `forge_from_generation_folder(generations/<id>)`. The same call works by hand from a Python shell to run an old generation. A release packs every registered generation that is not the installed package from these same folders.
 
-`hfx-v8b` is the frozen V8A-plus-YOLO generation. Its design, merge rules, and eval hypothesis versus V8A are in [`docs/HOTFIX_V8B_MASTER_PLAN.md`](../docs/HOTFIX_V8B_MASTER_PLAN.md).
-
-`hfx-v8d` is the frozen V8D generation: a universal warm direct spine with friction-triggered escalation, built beside `hfx-v8b`. Signature event `hotfix_v8d_adaptive_spine`.
-
-`hfx-v8e` is V8D with budget-aware clocks and evidence-based latches, built beside `hfx-v8d`. Signature events are `hotfix_v8e_route` and `hotfix_v8e_adaptive_spine`. See [`docs/HOTFIX_V8E_MASTER_PLAN.md`](../docs/HOTFIX_V8E_MASTER_PLAN.md).
-
-`hfx-v8f` is V8E with translated shell inspection, a workspace primer, and a non-blocking scout, built beside `hfx-v8e`. Signature events are `hotfix_v8f_route` and `hotfix_v8f_adaptive_spine`.
-
-`neo-01a` is the first frozen folder of the NEO family: a new elemental kernel (one agent loop, a job table, a notice queue, and a status render) inside a compatibility shell adopted from the V8 line. Its signature events are `hotfix_neo_route` and `hotfix_neo_close`. The certified Qwen 4 cell is hash `23910959`. Later registered members are `neo-01b` through `neo-01f`, `neo-02` through `neo-02d`, and `neo-03`, `neo-03a`, `neo-03b`, `neo-03c`, `neo-03d`. The family, its rules, and how to add the next member are in [`docs/NEO_FAMILY.md`](../docs/NEO_FAMILY.md). Do not edit a NEO folder in place.
+This repository ships five frozen folders: `neo-01c`, `neo-01f`, `neo-03a`, `neo-03c`, and `neo-03d`. `neo-03a` is the default. Earlier generations are kept outside this repository. The family, its rules, and how to add the next member are in [`docs/NEO_FAMILY.md`](../docs/NEO_FAMILY.md). Do not edit a NEO folder in place.
 
 ## ThoughtFlow Coder generations
 

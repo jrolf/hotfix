@@ -156,10 +156,10 @@ DEFAULT_CONFIG = {
     # Full-screen interface color theme id (see hotfix_harness/conversation/themes.py); switched live with /theme.
     "theme": "slate-paper",
     # Which Hotfix build the global ``hotfix`` launcher starts. A new install
-    # runs the built-in ``hfx-v7c`` harness. ``latest``, ``default``, ``hotfix``,
-    # and ``hfx`` resolve to that default. Any other generation id launches from
-    # its frozen folder. Switched live with /harness.
-    "default_harness": "hfx-v7c",
+    # runs ``neo-03a``. ``latest``, ``default``, ``hotfix``, and ``hfx`` resolve
+    # to that default. Any other shipped generation id launches from its frozen
+    # folder. Switched live with /harness.
+    "default_harness": "neo-03a",
     "role_models": {},
     "role_reasoning_effort": {
         "strategist": "low",
@@ -505,7 +505,7 @@ def normalize_harness_id(name):
         >>> normalize_harness_id("HFX-V7B")
         'hfx-v7b'
         >>> normalize_harness_id("latest")
-        'hfx-v7c'
+        'neo-03a'
         >>> normalize_harness_id("hotfix-0.6.1-exp")
         'hotfix-0.6.1-exp'
         >>> normalize_harness_id("V4c")
@@ -525,8 +525,37 @@ def normalize_harness_id(name):
     return "tfc-" + text
 
 
+def is_offered_harness(row):
+    """Return True when a harness listing should offer ``row`` to a person.
+
+    Offered: the generations this release ships, a NEO generation a developer forged
+    here, and local experiments. Not offered: builds from before the NEO family
+    (``hfx-`` and ``tfc-``) and folders an earlier release unpacked for a generation
+    that has since been retired. Those stay on disk and are simply not listed.
+
+    Example::
+
+        >>> is_offered_harness({"id": "neo-03a", "generation": "NEO-03A", "status": "default"})
+        True
+        >>> is_offered_harness({"id": "hotfix-v7b", "generation": "HFX-V7B"})
+        False
+    """
+    build_id = str(row.get("id") or "").lower()
+    generation = str(row.get("generation") or "").lower()
+    if build_id.startswith(("hfx-", "tfc-")) or generation.startswith("hfx-"):
+        return False
+    # ``status`` is set only on generation rows. A NEO folder without one is a leftover.
+    if generation.startswith("neo-") and not row.get("status"):
+        return False
+    return True
+
+
 def list_tfc_harnesses(projects_dir=None, active_root=None, home_dir=None):
-    """List every harness a session can switch to: generations, forged experiments, and legacy builds."""
+    """List every harness a session offers: generations, then forged experiments.
+
+    ``is_offered_harness`` decides what is left out. An explicit ``projects_dir``
+    returns the raw legacy builds found there.
+    """
     projects = projects_dir or os.path.join(workspace_root(), "projects")
     active = os.path.realpath(active_root or project_root())
     rows = []
@@ -567,7 +596,7 @@ def list_tfc_harnesses(projects_dir=None, active_root=None, home_dir=None):
         return discovered
 
     # Generations first (the default leads), then locally forged experiments
-    # that are not a generation's folder, then legacy builds. A generation's
+    # that are not a generation's folder. A generation's
     # folder is reached through its generation row, so it is not listed twice.
     from hotfix_harness.ext.version_forge import list_forged_versions
     from hotfix_harness.generations import generation_folder_id, list_generations
@@ -577,7 +606,7 @@ def list_tfc_harnesses(projects_dir=None, active_root=None, home_dir=None):
     for forged in list_forged_versions(home_dir=home_dir, active_root=active_root):
         if forged["id"] not in taken:
             merged.append(forged)
-    return merged + discovered
+    return [row for row in merged if is_offered_harness(row)]
 
 
 def is_local_host(hostname):

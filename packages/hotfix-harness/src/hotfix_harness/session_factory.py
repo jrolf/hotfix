@@ -390,7 +390,7 @@ _GENERATION_USAGE = (
     "  forge   build a generation from a git ref into its folder (default ref: the branch named after it)\n"
     "  test    run a folder's self-check and unit tests; a forged build must pass before it can run\n"
     "  pack    write a Lambda layer zip and a wheel for one generation into ./dist-lite\n"
-    "One launch without changing the pin: hotfix --harness <hfx-id>\n"
+    "One launch without changing the pin: hotfix --harness <id>\n"
 )
 
 

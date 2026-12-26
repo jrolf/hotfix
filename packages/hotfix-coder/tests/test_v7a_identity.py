@@ -19,6 +19,8 @@ import tempfile
 import unittest
 
 from hotfix_coder import __version__ as coder_version
+from unittest import mock
+
 from hotfix_coder import cli
 from hotfix_harness import HARNESS_GENERATION, HARNESS_ID, __version__ as harness_version
 
@@ -67,9 +69,12 @@ class VersionBannerTests(unittest.TestCase):
     def test_version_flag_prints_the_banner(self):
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
-            self.assertEqual(cli.main(["--version"]), 0)
+            # The launch is resolved but never started, so nothing is unpacked here.
+            choice = {"build": {"id": "hotfix-neo-03a"}, "id": "neo-03a", "error": ""}
+            with mock.patch.object(cli, "_launch_choice", return_value=(choice, None)):
+                self.assertEqual(cli.main(["--version"]), 0)
         printed = buffer.getvalue()
-        self.assertIn(HARNESS_GENERATION, printed)
+        self.assertTrue(printed.startswith("Hotfix NEO-03A "), printed)
         self.assertIn(harness_version, printed)
 
     def test_top_bar_badge_is_the_generation(self):
@@ -157,8 +162,8 @@ class HarnessPickerTests(unittest.TestCase):
 
         labels = asyncio.run(scenario())
         joined = " ".join(labels)
-        self.assertIn(HARNESS_GENERATION, joined)
-        self.assertIn("- active", joined)
+        self.assertIn("NEO-03A", joined)
+        self.assertNotIn(HARNESS_GENERATION, joined)
 
 
 if __name__ == "__main__":

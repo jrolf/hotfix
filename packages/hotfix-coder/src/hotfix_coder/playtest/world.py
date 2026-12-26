@@ -38,10 +38,10 @@ IMAGE_TREE_LABEL = "hotfix.playtest.tree"
 
 
 def installed_generation():
-    """Return the generation id a plain launch runs, which is the installed harness."""
-    from hotfix_harness import HARNESS_ID
+    """Return the generation id a plain launch runs, which is the registry default."""
+    from hotfix_harness.generations import default_generation_id
 
-    return HARNESS_ID
+    return default_generation_id()
 
 
 def generation_source_hash(generation_id):

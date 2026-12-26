@@ -2,6 +2,17 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [0.16.5] - 2026-12-26
+
+### Changed
+
+- **Five shipped harnesses (`hotfix-coder`)**: a fresh install runs `neo-03a`, and the picker offers `neo-01c`, `neo-01f`, `neo-03a`, `neo-03c`, and `neo-03d`. Older generations stay in git history and in the private lab repository. A pin that names a retired generation falls back to the default. `--mode rpc` and `--team` run on the installed harness, because the NEO harnesses do not support them.
+- **Only shipped harnesses are named (`hotfix-coder`, `hotfix-harness`)**: pickers, `/harness`, Settings, and launch notices list the five NEO harnesses. Builds from before the NEO family that an earlier release left on disk are no longer offered. The installed host library is now called `HOTFIX-HOST`, which appears only when it answers in place of a NEO harness.
+
+### Fixed
+
+- **`hotfix --version` (`hotfix-coder`)**: it names the harness that would run and the installed package versions, instead of the older numbers a harness folder was preserved with.
+
 ## [0.16.4] - 2026-12-26
 
 ### Added

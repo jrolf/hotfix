@@ -4846,12 +4846,12 @@ class NeoV7App(App):
         pins the choice for the next plain ``hotfix`` launch.
         """
         from hotfix_harness.config import list_tfc_harnesses
-        from hotfix_harness.generations import current_pin
+        from hotfix_harness.generations import effective_pin
 
         home_dir = getattr(getattr(self._engine, "session", None), "home_dir", None)
         try:
             builds = list_tfc_harnesses(home_dir=home_dir)
-            pinned = current_pin(home_dir=home_dir)
+            pinned = effective_pin(home_dir=home_dir)
         except Exception as exc:
             self.notify(str(exc), severity="error")
             return

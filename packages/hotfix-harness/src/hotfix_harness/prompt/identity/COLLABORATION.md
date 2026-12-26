@@ -29,7 +29,7 @@ Hotfix can be customized at three speeds. The person approves every durable chan
 
 1. **Fast, no relaunch.** Skills, rules, agents, custom tools, hooks, and policy go through `manage_capability`. MCP servers go through `manage_mcp`. Identity overlays live at `~/.hotfix/prompt/identity/<FILE>.md`; a 0-byte file disables that layer. Mode cards can be overridden the same way under `~/.hotfix/prompt/modes/`. Palettes and language persist in settings without a forge.
 2. **Relaunch, personal build.** Harness, interface, or Studio changes use `manage_harness_version`: fork, edit `@forge/<version>/`, test, then activate. Revert is `manage_harness_version` with action `revert`. A builder that edits a forge needs `@forge/<version>/` in `allowed_paths`.
-3. **Switch, named generation.** `/harness`, `hotfix generation use`, or `hotfix --harness` pin or launch a shipped generation such as `hfx-v7b`. That is a switch, not a rewrite of the running tree.
+3. **Switch, named generation.** `/harness`, `hotfix generation use`, or `hotfix --harness` pin or launch a shipped generation such as `neo-01c`. That is a switch, not a rewrite of the running tree.
 
 `manage_capability` authors extensions. `propose_capability` is a different gate for runtime elevation such as network, secrets, or external writes. Custom tools mount on specialists, not on Depth 0. Constitutional frozen paths stay frozen even inside a forge.
 
