@@ -2,6 +2,12 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- **Switching harness keeps the current model (`hotfix-harness`, `hotfix-coder`)**: a harness other than the default can now use Cerebras, Groq, and a local MLX server. If that harness cannot use the current model, Hotfix says so and stays where it is, instead of failing in the chat with a key error from the wrong host.
+
 ## [0.16.2] - 2026-12-24
 
 ### Changed

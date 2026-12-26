@@ -110,6 +110,8 @@ Inside the TUI, bare `/harness` or Settings > Model > Switch harness... opens th
 
 A switch carries the saved conversation, the model, the mode, and the thinking level. The transcript is redrawn from the saved messages, so tool rows and diff cards from earlier turns are not redrawn, and a pasted key that was never saved stays with the harness that received it. A tree older than the current mode names takes the older name for the same intent (`coder` is `agent`, `planner` is `plan`); a mode with no older name becomes the read-only `ask`.
 
+Before a folder starts, the installed Hotfix completes the shared catalog and checks the route. `complete_saved_providers` copies the packaged endpoint, protocol, key slot, name, and compat into `~/.hotfix/models.json` for providers the person already saved, because a frozen folder reads that file and not the installed catalog. `prepare_generation_route` then asks whether that folder can reach the current provider. A harness that cannot is refused with the reason, and the current harness stays in use. The switch carries the raw provider and model ids from the session config, not a rewritten display id.
+
 Launch resolution is deliberately strict:
 
 - The installed Hotfix decides what runs. A process already inside a generation folder never re-execs into another folder and never hosts one. Switching from inside one returns through that folder's `bin/hotfix-home` to the installed Hotfix, which then launches the new pin.
@@ -183,7 +185,8 @@ The coherent future state is one development line, many preserved folders, one p
 ## 9. Where the machinery lives
 
 - Registry: [`packages/hotfix-harness/src/hotfix_harness/data/generations.json`](../packages/hotfix-harness/src/hotfix_harness/data/generations.json)
-- Pin, listing, launch, and bundle unpack: [`packages/hotfix-harness/src/hotfix_harness/generations.py`](../packages/hotfix-harness/src/hotfix_harness/generations.py)
+- Pin, listing, launch, bundle unpack, and the route check before a folder starts: [`packages/hotfix-harness/src/hotfix_harness/generations.py`](../packages/hotfix-harness/src/hotfix_harness/generations.py) (`prepare_generation_route`)
+- Completing the shared catalog a frozen folder reads: [`packages/hotfix-harness/src/hotfix_harness/llm_factory.py`](../packages/hotfix-harness/src/hotfix_harness/llm_factory.py) (`complete_saved_providers`)
 - Frozen-folder read and forge: [`packages/hotfix-harness/src/hotfix_harness/ext/version_forge.py`](../packages/hotfix-harness/src/hotfix_harness/ext/version_forge.py)
 - Hosting another generation under the installed interface: [`packages/hotfix-coder/src/hotfix_coder/engine_host.py`](../packages/hotfix-coder/src/hotfix_coder/engine_host.py) (child process) and [`engine_client.py`](../packages/hotfix-coder/src/hotfix_coder/engine_client.py) (`open_engine`, `RemoteEngine`)
 - Open every registered generation: [`scripts/check_hosted_generations.py`](../scripts/check_hosted_generations.py)
