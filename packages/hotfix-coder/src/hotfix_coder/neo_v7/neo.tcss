@@ -547,6 +547,12 @@ Screen.narrow #neo-rail {
     color: $neo-muted;
 }
 
+/* User-card Undo, Edit, and Copy are icon-only, sized like the top-bar icons. */
+.neo-user-msg .neo-icon-btn {
+    min-width: 3;
+    padding: 0 1;
+}
+
 /* Edit, Undo, and Copy Msg share one row; long languages need the padding back. */
 Screen.narrow .neo-user-msg .neo-inline-btn {
     padding: 0;
@@ -707,6 +713,31 @@ Screen.narrow .neo-user-msg .neo-inline-btn {
 .neo-thinking-pulse {
     height: 1;
     width: auto;
+}
+
+.neo-work-group {
+    height: auto;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+}
+
+.neo-work-head {
+    height: 1;
+    width: 100%;
+}
+
+.neo-work-head:hover {
+    background: $neo-lift;
+}
+
+.neo-work-body {
+    height: auto;
+    width: 100%;
+}
+
+.neo-work-body.collapsed {
+    display: none;
 }
 
 .neo-thought-block {

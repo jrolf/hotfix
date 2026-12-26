@@ -2274,6 +2274,11 @@ class InterfaceApp(App):
 
     def __init__(self, engine, enforce_readiness=None):
         super().__init__()
+        # Same permanent one-row wheel rule as Neo V7. Textual's default is two.
+        from hotfix_coder.neo_v7.kit import WHEEL_LINES, apply_one_row_scroll
+
+        self.scroll_sensitivity_y = WHEEL_LINES
+        apply_one_row_scroll(self)
         self.engine = engine
         self._thread_id = None
         self._tick_timer = None
@@ -2351,6 +2356,14 @@ class InterfaceApp(App):
         return variables
 
     # ------------------------------------------------------------------ layout
+
+    async def on_event(self, event):
+        """Drop a duplicate wheel notch before any scrollable widget sees it."""
+        from hotfix_coder.neo_v7.kit import accept_wheel_event
+
+        if not accept_wheel_event(self, event):
+            return
+        await super().on_event(event)
 
     def compose(self):
         # Single minimalist row: HotfixCoder.com on the left, model/cost in the middle,

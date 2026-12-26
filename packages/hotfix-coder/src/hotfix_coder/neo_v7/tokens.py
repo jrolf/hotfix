@@ -39,6 +39,9 @@ GLYPHS = {
     "gear": "\u2699",
     "logs": "\u2630",
     "copy": "\u29c9",
+    # User-card actions: reverse circular arrow, pencil, and the same copy squares.
+    "undo": "\u21ba",
+    "edit": "\u270e",
     "tree_open": "\u256d",
     "tree_rail": "\u2502",
     "tree_close": "\u2570",

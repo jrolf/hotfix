@@ -364,3 +364,107 @@ def quote_from_model(segments, selected):
     if flat_needle and flat_needle in flat_hay:
         return needle
     return ""
+
+
+def is_work_member(segment):
+    """Return True when ``segment`` belongs in a hop-0 thought/tool work stretch.
+
+    Lane thoughts (hop > 0) stay inside their lane. Tools at hop 0 are members.
+    A ``work`` header segment is not itself a member row.
+    """
+    kind = str((segment or {}).get("kind") or "")
+    data = (segment or {}).get("data") or {}
+    if kind == "tool":
+        return True
+    if kind == "thought" and int(data.get("hop") or 0) == 0:
+        return True
+    return False
+
+
+def work_row_from_segment(segment):
+    """Return the summary row dict for one work-member segment."""
+    data = (segment or {}).get("data") or {}
+    kind = str((segment or {}).get("kind") or "tool")
+    error = ""
+    if kind == "tool" and data.get("ok") is False:
+        error = str(data.get("summary") or data.get("detail") or "failed")
+    return {"kind": "thought" if kind == "thought" else "tool", "error": error}
+
+
+def work_group_summary(rows):
+    """Return the one-line header for a run of hop-0 thoughts and tools.
+
+    ``rows`` is a list of dicts with ``kind`` (``thought`` or ``tool``) and
+    optionally ``error``. The line names the counts, then the error count, then
+    the first error so a collapsed group does not hide a failure.
+
+    Example::
+
+        work_group_summary([
+            {"kind": "thought"},
+            {"kind": "tool"},
+            {"kind": "tool", "error": "exit 1"},
+        ])
+        # '2 tool calls, 1 thought, 1 error exit 1'
+    """
+    tools = 0
+    thoughts = 0
+    errors = []
+    for row in rows or []:
+        kind = str((row or {}).get("kind") or "tool")
+        if kind == "thought":
+            thoughts += 1
+        else:
+            tools += 1
+        error = str((row or {}).get("error") or "").strip()
+        if error:
+            errors.append(error)
+    parts = []
+    if tools:
+        noun = "tool call" if tools == 1 else "tool calls"
+        parts.append("%d %s" % (tools, noun))
+    if thoughts:
+        noun = "thought" if thoughts == 1 else "thoughts"
+        parts.append("%d %s" % (thoughts, noun))
+    if errors:
+        noun = "error" if len(errors) == 1 else "errors"
+        parts.append("%d %s" % (len(errors), noun))
+    line = ", ".join(parts) if parts else "Work"
+    if errors:
+        line = "%s %s" % (line, errors[0])
+    return line
+
+
+def should_collapse_work(row_count):
+    """Return True when a work stretch is long enough to fold to one summary row.
+
+    A single thought or tool is already one line, so it stays as itself.
+    Two or more rows collapse after the agent sends user-facing text.
+    """
+    return int(row_count or 0) >= 2
+
+
+def work_runs_from_segments(segments, turn_id):
+    """Return consecutive hop-0 thought/tool runs for ``turn_id``.
+
+    Each run is a list of member segments. A ``work`` header is skipped; any
+    other kind closes the open run. Used by rebuild and by unit tests.
+    """
+    runs = []
+    current = []
+    tid = int(turn_id or 0)
+    for segment in segments or []:
+        if int(segment.get("turn") or 0) != tid:
+            continue
+        kind = str(segment.get("kind") or "")
+        if kind == "work":
+            continue
+        if is_work_member(segment):
+            current.append(segment)
+            continue
+        if current:
+            runs.append(current)
+            current = []
+    if current:
+        runs.append(current)
+    return runs

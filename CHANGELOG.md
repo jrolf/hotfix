@@ -2,6 +2,14 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- **One-row scrolling (`hotfix-coder`)**: the smallest wheel move is one row in Neo V7, the classic interface, and the workbench.
+- **User-card actions (`hotfix-coder`)**: Undo, Edit, and Copy Msg on a sent message are icons with hover names.
+- **Work stretches (`hotfix-coder`)**: hop-0 thoughts and tools fold to one summary line after the agent replies, and stay expandable.
+
 ## [0.16.3] - 2026-12-25
 
 ### Fixed

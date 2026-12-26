@@ -50,6 +50,8 @@ from hotfix_coder.neo_v7.kit import (
     StopLink,
     TurnLiveRow,
     WHEEL_LINES,
+    accept_wheel_event,
+    apply_one_row_scroll,
     ambient_awake,
     copy_native_clipboard,
     flash_press,
@@ -79,6 +81,8 @@ from hotfix_coder.neo_v7.model import (
     set_segment_expanded,
     turns_at_or_after,
     user_text_for_segment,
+    is_work_member,
+    work_row_from_segment,
 )
 from hotfix_coder.neo_v7.selection import InputRecorder, NeoScreen
 from hotfix_coder.neo_v7.script import SCENARIOS, ScriptReplayer
@@ -120,7 +124,9 @@ from hotfix_coder.neo_v7.transcript import (
     ThoughtBlock,
     ToolRow,
     TurnFooter,
+    WorkGroup,
     split_trailing_next_steps,
+    sync_user_message_tooltips,
     TurnPipe,
     UserMessage,
     local_hhmmss_cc,
@@ -396,6 +402,10 @@ class NeoV7App(App):
         self._ui_backlog = []
         self._replaying = False
         self._active_thought = None
+        # Open hop-0 thought/tool stretch. Closed when a non-work widget mounts,
+        # and collapsed when the agent produces user-facing text.
+        self._active_work = None
+        self._active_work_id = None
         self._lane_thoughts = {}
         self._thought_queues = {}
         self._thinking_pulse = None
@@ -424,10 +434,11 @@ class NeoV7App(App):
         self._header_clock = None
         self._header_rename = None
         self._rail = None
-        # Textual scrolls ``scroll_sensitivity_y`` rows per wheel event (default 2);
-        # terminals that send two events per notch were jumping 4 rows, which reads as
-        # flashing. One row per event keeps the text trackable (see ``WHEEL_LINES``).
+        # Permanent rule: the smallest wheel move is one row, on every scrollable
+        # surface. Textual's default is two. The notch gate drops the twin event
+        # some terminals emit for one physical click of the wheel.
         self.scroll_sensitivity_y = WHEEL_LINES
+        apply_one_row_scroll(self)
         self._last_stream_ts = 0.0
         self._active_lanes = {}
         self._active_groups = {}
@@ -906,6 +917,7 @@ class NeoV7App(App):
         if self.is_mounted:
             for screen in list(self.screen_stack):
                 relabel(screen)
+                sync_user_message_tooltips(screen)
             self._apply_settings()
             self._refresh_from_engine()
             self._sync_chips()
@@ -1112,7 +1124,13 @@ class NeoV7App(App):
             self._anim_timer.pause()
 
     async def on_event(self, event):
-        """Record mouse input for diagnosis; end a selection when no button is held."""
+        """Record mouse input for diagnosis; end a selection when no button is held.
+
+        A duplicate wheel notch is dropped here so every scrollable surface keeps
+        the one-row minimum.
+        """
+        if not accept_wheel_event(self, event):
+            return
         if isinstance(event, (events.Key, events.Paste, events.MouseDown)):
             self._note_input(typed=True)
         elif isinstance(event, events.MouseEvent):
@@ -1281,6 +1299,8 @@ class NeoV7App(App):
                 frame.restyle(pal_name)
         for tb in self.query(ThoughtBlock):
             tb.restyle(pal_name)
+        for group in self.query(WorkGroup):
+            group.restyle(pal_name)
         for pulse in self.query(ThinkingPulse):
             pulse.configure(pal_name, motion)
         for link in self.query(StopLink):
@@ -1914,6 +1934,12 @@ class NeoV7App(App):
         # Split replies are several prose segments that share one ``run``, so only the
         # first of them builds a block. This remembers the run just built.
         prose_run_built = None
+        open_work = None
+        finished = False
+        for segment in self._segments:
+            if int(segment.get("turn") or 0) == tid and segment.get("kind") in ("prose", "footer"):
+                finished = True
+                break
 
         def ensure_pipe():
             """Return this turn's pipe, creating it on first use."""
@@ -1923,11 +1949,42 @@ class NeoV7App(App):
                 widgets.append(pipe)
             return pipe
 
+        def close_work():
+            """End the open rebuilt stretch and fold it when the turn already replied."""
+            nonlocal open_work
+            if open_work is None:
+                return
+            # Rebuild happens before mount, so fold by flag rather than auto_collapse,
+            # which would try to talk to the app.
+            if finished and not open_work._user_set:
+                open_work._expanded = False
+            open_work = None
+
+        def ensure_work(segment=None):
+            """Return the rebuilt work stretch, creating it on first use."""
+            nonlocal open_work
+            if open_work is None:
+                expanded = True
+                user_set = False
+                if segment is not None:
+                    expanded = bool(segment.get("expanded"))
+                    user_set = bool((segment.get("data") or {}).get("user_set"))
+                elif finished:
+                    expanded = False
+                open_work = WorkGroup(palette_name=pal, turn_id=tid, expanded=expanded)
+                if segment is not None:
+                    open_work.segment_id = segment["id"]
+                    open_work.set_expanded(expanded, user_set=user_set)
+                ensure_pipe().mount_block(open_work)
+            return open_work
+
         for segment in self._segments:
             if int(segment.get("turn") or 0) != tid:
                 continue
             kind = segment.get("kind")
             data = segment.get("data") or {}
+            if kind != "work" and not is_work_member(segment):
+                close_work()
             if kind == "user":
                 user = UserMessage(
                     data.get("text") or "",
@@ -1937,6 +1994,9 @@ class NeoV7App(App):
                 )
                 user.segment_id = segment["id"]
                 widgets.append(user)
+            elif kind == "work":
+                close_work()
+                ensure_work(segment)
             elif kind == "thought":
                 block = ThoughtBlock(
                     role=data.get("role") or "strategist",
@@ -1949,6 +2009,8 @@ class NeoV7App(App):
                 host = lanes.get(data.get("agent_id"))
                 if host is not None:
                     host.mount_child(block)
+                elif int(data.get("hop") or 0) == 0:
+                    ensure_work().add_row(block, work_row_from_segment(segment))
                 else:
                     ensure_pipe().mount_block(block)
                 if segment.get("expanded"):
@@ -1963,6 +2025,7 @@ class NeoV7App(App):
                 body = ProseBlock(turn_id=tid)
                 body.segment_id = segment["id"]
                 body.restore_finished(run)
+                close_work()
                 ensure_pipe().mount_block(body)
                 prose_run_built = run
             elif kind == "tool":
@@ -1977,7 +2040,7 @@ class NeoV7App(App):
                 row.finish(data.get("summary") or "", ok=bool(data.get("ok", True)))
                 if data.get("spill"):
                     row.attach_spill(data.get("spill"))
-                ensure_pipe().mount_block(row)
+                ensure_work().add_row(row, work_row_from_segment(segment))
             elif kind == "group":
                 group = DelegationGroup(data.get("id"), label=data.get("label") or "", palette_name=pal, turn_id=tid)
                 group.segment_id = segment["id"]
@@ -2076,6 +2139,7 @@ class NeoV7App(App):
             elif kind == "next_steps":
                 chips = data.get("steps") or []
                 chips_id = segment["id"]
+        close_work()
         if pipe is not None:
             for lane in lanes.values():
                 if not lane.closed and (lane.summary or footer is not None):
@@ -2520,6 +2584,9 @@ class NeoV7App(App):
     def note_segment_expanded(self, segment_id, expanded):
         """Record a fold or expand so a later rebuild can restore it."""
         set_segment_expanded(self._segments, segment_id, expanded)
+        segment = segment_by_id(self._segments, segment_id)
+        if segment is not None and segment.get("kind") == "work":
+            segment["data"]["user_set"] = True
         if expanded:
             self.split_finished_thought(segment_id)
 
@@ -2567,12 +2634,62 @@ class NeoV7App(App):
         return self._active_turn_pipe
 
     def _mount_to_turn(self, widget, turn_id=None):
-        """Mount ``widget`` inside the active ``TurnPipe`` so the outer pipe spans the turn."""
+        """Mount ``widget`` inside the active ``TurnPipe`` so the outer pipe spans the turn.
+
+        Anything that is not a ``WorkGroup`` ends the open thought/tool stretch, so a
+        later thought or tool starts a new group.
+        """
         tid = turn_id or self._active_turn_id
+        if not isinstance(widget, WorkGroup):
+            self._close_work_group()
         pipe = self._ensure_turn_pipe(turn_id=tid)
         pipe.mount_block(widget)
         self.call_after_refresh(self._scroll_bottom)
         return widget
+
+    def _ensure_work_group(self, turn_id):
+        """Return the open hop-0 work stretch, creating it on the first thought or tool."""
+        if self._active_work is not None:
+            return self._active_work
+        pal = self._settings["palette"]
+        group = WorkGroup(palette_name=pal, turn_id=turn_id, expanded=True)
+        recorded = self._record_segment("work", {"user_set": False}, turn=turn_id, expanded=True)
+        self._active_work = group
+        self._active_work_id = recorded["id"]
+        self._bind_segment(group, recorded)
+        self._mount_to_turn(group, turn_id=turn_id)
+        return group
+
+    def _mount_work_row(self, widget, row, turn_id):
+        """Mount a hop-0 thought or tool inside the open work stretch."""
+        group = self._ensure_work_group(turn_id)
+        group.add_row(widget, row)
+        self.call_after_refresh(self._scroll_bottom)
+        return widget
+
+    def _close_work_group(self):
+        """Forget the open stretch so the next thought or tool starts a new group."""
+        self._active_work = None
+        self._active_work_id = None
+
+    def _collapse_turn_work(self, turn_id=None):
+        """Fold every finished work stretch on this turn after user-facing text.
+
+        A stretch the person already toggled keeps that choice. Follow stays at
+        the tail; a reader who scrolled up is left where they are.
+        """
+        tid = turn_id or self._active_turn_id
+        pipe = self._active_turn_pipe
+        if pipe is None or pipe.turn_id != tid:
+            return
+        groups = list(pipe.query(WorkGroup))
+        for group in groups:
+            group.auto_collapse()
+            recorded = segment_by_id(self._segments, getattr(group, "segment_id", ""))
+            if recorded is not None and not group._user_set:
+                recorded["expanded"] = bool(group._expanded)
+        self._close_work_group()
+        self._scroll_bottom()
 
     # The composer placeholder says what Enter does right now. During a run Enter steers
     # the agent and Esc stops it (the Send button keeps meaning Send; Stop lives in the
@@ -2662,6 +2779,7 @@ class NeoV7App(App):
         self._active_turn_pipe = None
         self._active_prose = None
         self._active_thought = None
+        self._close_work_group()
         self._lane_thoughts = {}
         self._turn_counter = 0
         self._turn_widgets = {}
@@ -3017,6 +3135,7 @@ class NeoV7App(App):
         self._active_turn_pipe = None
         self._active_prose = None
         self._active_thought = None
+        self._close_work_group()
         self._active_lanes = {}
         self._active_groups = {}
         self._open_group_id = None
@@ -3102,6 +3221,7 @@ class NeoV7App(App):
             self._active_prose = None
             self._prose_queue = None
             self._active_thought = None
+            self._close_work_group()
             self._lane_thoughts = {}
             self._thought_queues = {}
             self._clear_live_row()
@@ -3157,7 +3277,11 @@ class NeoV7App(App):
                         )
                         self._active_thought_id = thought["id"]
                         self._bind_segment(self._active_thought, thought)
-                        self._mount_to_turn(self._active_thought, turn_id=tid)
+                        self._mount_work_row(
+                            self._active_thought,
+                            work_row_from_segment(thought),
+                            tid,
+                        )
                         self._thought_queues[("hop0", 0)] = RevealQueue(self._active_thought.append_delta, app=self)
                     q = self._thought_queues.get(("hop0", 0))
                     if q is not None:
@@ -3241,7 +3365,7 @@ class NeoV7App(App):
             self._tool_segment_ids[ev["id"]] = recorded["id"]
             self._bind_segment(row, recorded)
             self._active_tools[ev["id"]] = row
-            self._mount_to_turn(row, turn_id=tid)
+            self._mount_work_row(row, work_row_from_segment(recorded), tid)
         elif kind == "tool_end":
             row = self._active_tools.pop(ev.get("id"), None)
             if row is not None:
@@ -3250,6 +3374,8 @@ class NeoV7App(App):
             if recorded is not None:
                 recorded["data"]["summary"] = str(ev.get("summary") or "")
                 recorded["data"]["ok"] = True
+            if self._active_work is not None:
+                self._active_work.update_last_tool(ev.get("summary") or "", ok=True)
         elif kind == "tool_error":
             row = ToolRow(
                 ev.get("name") or "tool",
@@ -3270,9 +3396,11 @@ class NeoV7App(App):
                 turn=tid,
             )
             self._bind_segment(row, recorded)
-            self._mount_to_turn(row, turn_id=tid)
+            self._mount_work_row(row, work_row_from_segment(recorded), tid)
             for open_row in list(self._active_tools.values())[-1:]:
                 open_row.finish(ev.get("error") or "failed", ok=False)
+            if self._active_work is not None:
+                self._active_work.update_last_tool(ev.get("error") or "failed", ok=False)
         elif kind == "parallel_open":
             group = DelegationGroup(ev["group"], label=ev.get("label") or "", palette_name=pal, turn_id=tid)
             recorded = self._record_segment("group", {"id": ev["group"], "label": ev.get("label") or ""}, turn=tid)
@@ -3369,6 +3497,8 @@ class NeoV7App(App):
             self._last_stream_ts = time.monotonic()
             self._hide_thinking_pulse()
             self._active_thought = None
+            if self._active_work is not None:
+                self._collapse_turn_work(tid)
             chunk = ev.get("delta") or ev.get("text") or ""
             if self._active_prose is None:
                 self._active_prose = ProseBlock(turn_id=tid)
@@ -3588,6 +3718,8 @@ class NeoV7App(App):
                 card.mark_received()
         elif kind == "steer_delta":
             self._last_stream_ts = time.monotonic()
+            if self._active_work is not None:
+                self._collapse_turn_work(tid)
             card = self._steer_reply_card()
             chunk = str(ev.get("delta") or "")
             if card is not None and chunk:
@@ -3634,6 +3766,7 @@ class NeoV7App(App):
             self._thought_queues = {}
             self._clear_live_row()
             self._active_thought = None
+            self._collapse_turn_work(tid)
             self._split_open_thoughts()
             self._lift_written_next_steps(ev, tid)
             if self._active_prose is not None:
