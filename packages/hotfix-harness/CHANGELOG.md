@@ -1,5 +1,16 @@
 # Changelog (`hotfix-harness`)
 
+## [0.16.3] - 2026-12-25
+
+### Fixed
+
+- **Switching harness keeps the current model (`generations.py`, `llm_factory.py`)**: `complete_saved_providers` fills an older generation's catalog so Cerebras, Groq, and a local MLX server work there, and `prepare_generation_route` refuses a switch that cannot reach the current model before the harness starts.
+
+### Added
+
+- **`neo-03c` in the registry**: runs from its frozen folder.
+- **Source checkout builds (`generations.py`)**: a registered generation builds from `generations/<id>/` when no release bundle is present.
+
 ## [0.16.2] - 2026-12-24
 
 ### Changed
