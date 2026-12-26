@@ -529,6 +529,144 @@ def resolve_launch_build(requested="", home_dir=None, running_root=None):
     return {"build": row, "id": wanted, "error": ""}
 
 
+def _read_providers(path):
+    """Return the ``providers`` object from a models.json file, or ``None`` when unreadable."""
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    providers = doc.get("providers")
+    if not isinstance(providers, dict):
+        return None
+    return providers
+
+
+def _layer_provider_entry(base, overlay, merge_provider_entry):
+    """Layer ``overlay`` onto ``base`` with the live catalog merge."""
+    if not isinstance(overlay, dict):
+        return dict(base or {})
+    if not isinstance(base, dict) or not base:
+        return dict(overlay)
+    return merge_provider_entry(base, overlay)
+
+
+def _plain_secret(slot, home_dir, cwd):
+    """Return ``slot`` from secrets.json, the environment, or ``<cwd>/.env``.
+
+    This is the chain a frozen harness can follow on its own. It does not call
+    the installed key helper, which older folders do not have.
+    """
+    from hotfix_harness.llm_factory import _read_dotenv, _read_secrets_file
+
+    clean = str(slot or "").lstrip("$").strip()
+    if not clean:
+        return ""
+    home = home_dir or hotfix_home()
+    secrets = _read_secrets_file(home)
+    if secrets.get(clean):
+        return str(secrets[clean])
+    if os.environ.get(clean):
+        return str(os.environ[clean])
+    dotenv_path = os.path.join(cwd or os.getcwd(), ".env")
+    dotenv_vals = _read_dotenv(dotenv_path)
+    if dotenv_vals.get(clean):
+        return str(dotenv_vals[clean])
+    return ""
+
+
+def prepare_generation_route(build, config, home_dir=None, cwd=None):
+    """Return ``""`` when ``build`` can call the configured model, else one sentence.
+
+    The installed Hotfix completes the shared catalog first, then asks whether
+    the target folder can reach the provider named in ``config``. A folder that
+    cannot is refused before it starts, so a key is never sent to a default host.
+
+    ``build`` is a ``resolve_launch_build`` row. ``None`` means the installed
+    harness, which needs no check. A missing target catalog does not block the
+    launch: the folder may still resolve the route itself.
+
+    The provider id is the raw ``default_provider``. Adoption onto a first-class
+    id is not applied here, because the frozen tree looks up the id it was given.
+
+    Example::
+
+        >>> prepare_generation_route(None, {"default_provider": "openrouter"})
+        ''
+    """
+    if not build:
+        return ""
+
+    from hotfix_harness.config import is_local_provider, project_hotfix_dir
+    from hotfix_harness.llm_factory import (
+        complete_saved_providers,
+        merge_provider_entry,
+        provider_api,
+        resolve_secret,
+    )
+
+    complete_saved_providers(home_dir)
+
+    pythonpath = str(build.get("pythonpath") or "")
+    catalog_path = os.path.join(pythonpath, "hotfix_harness", "data", "models.json")
+    target_catalog = _read_providers(catalog_path)
+    if target_catalog is None:
+        return ""
+
+    config = config if isinstance(config, dict) else {}
+    provider_id = str(config.get("default_provider") or "openrouter").strip() or "openrouter"
+    label = str(build.get("label") or build.get("generation") or build.get("id") or "This harness")
+    if label == str(build.get("id") or ""):
+        label = label.upper()
+
+    home = home_dir or hotfix_home()
+    home_catalog = _read_providers(os.path.join(home, "models.json")) or {}
+    project_catalog = {}
+    if cwd:
+        project_catalog = _read_providers(os.path.join(project_hotfix_dir(cwd), "models.json")) or {}
+
+    target_entry = target_catalog.get(provider_id)
+    entry = dict(target_entry) if isinstance(target_entry, dict) else {}
+    entry = _layer_provider_entry(entry, home_catalog.get(provider_id), merge_provider_entry)
+    entry = _layer_provider_entry(entry, project_catalog.get(provider_id), merge_provider_entry)
+
+    base_url = str(entry.get("baseUrl") or entry.get("base_url") or "").strip()
+    known_to_target = provider_id in target_catalog
+    if not known_to_target and not base_url:
+        return "%s has no endpoint for provider %s. Choose another model, then switch harness." % (
+            label,
+            provider_id,
+        )
+
+    supported = set(["openai-completions"])
+    for packaged_entry in target_catalog.values():
+        if isinstance(packaged_entry, dict):
+            supported.add(provider_api(packaged_entry))
+    api = provider_api(entry)
+    provider_name = str(entry.get("name") or provider_id)
+    if api not in supported:
+        return (
+            "%s predates %s connections. Choose an OpenRouter or OpenAI-compatible model, then switch harness."
+            % (label, provider_name)
+        )
+
+    key_ref = str(entry.get("apiKey") or "").strip()
+    if key_ref.startswith("$"):
+        slot = key_ref.lstrip("$").strip()
+        local = is_local_provider(provider_id, base_url)
+        live_key = resolve_secret(key_ref, home_dir=home)
+        # A missing cloud key is the same problem on every harness. The usual
+        # readiness check reports it after the switch. Refusing here would block
+        # a switch that the installed harness itself would still allow.
+        if local and live_key and not _plain_secret(slot, home, cwd):
+            return "%s cannot read the %s key helper. Run: hotfix secrets set %s" % (label, slot, slot)
+
+    return ""
+
 
 def format_harness_listing(rows, hint="Switch with: /harness <id>", home_dir=None):
     """Return the plain-text harness table that ``/harness`` and ``hotfix generation list`` print.

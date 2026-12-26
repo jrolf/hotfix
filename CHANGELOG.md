@@ -12,6 +12,7 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 - **Skipping setup with no model (`hotfix-coder`)**: Skip shows one Connect Model prompt, hides Retry Last when it cannot work, and does not post a failed certification.
 - **Undo after steering (`hotfix-coder`)**: when a message was sent mid-run, Undo on a later message removed the steer and its reply as well. It now removes only that message and what follows it.
 - **Untested models in the picker (`hotfix-coder`)**: an uncertified row is marked `(not tested)` in the name cell, and the price columns stay in view.
+- **Switching harness keeps the current model (`hotfix-harness`, `hotfix-coder`)**: a harness other than the default can now use Cerebras, Groq, and a local MLX server. If that harness cannot use the current model, Hotfix says so and stays where it is, instead of failing in the chat with a key error from the wrong host.
 
 ### Added
 

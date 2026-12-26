@@ -69,9 +69,15 @@ class LaunchBuildRedirectTests(unittest.TestCase):
         choice = {"build": build, "id": "hfx-v7b", "error": error}
         return mock.patch.object(generations, "resolve_launch_build", return_value=choice)
 
+    def _route_ok(self):
+        """Keep the redirect tests from completing the developer's real catalog."""
+        from hotfix_harness import generations
+
+        return mock.patch.object(generations, "prepare_generation_route", return_value="")
+
     def test_target_build_receives_the_original_args_without_the_flag(self):
         build = {"id": "hotfix-v7b", "bin": "/forge/hotfix-v7b/bin/hotfix"}
-        with self._resolve(build=build), mock.patch.object(cli.os, "execv") as execv:
+        with self._resolve(build=build), self._route_ok(), mock.patch.object(cli.os, "execv") as execv:
             cli.exec_launch_build("hfx-v7b", ["neo-v7", "--harness", "hfx-v7b", "--repl", "--harness=x"])
         execv.assert_called_once_with(
             "/forge/hotfix-v7b/bin/hotfix",
