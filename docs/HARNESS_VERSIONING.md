@@ -116,6 +116,7 @@ Launch resolution is deliberately strict:
 
 - The installed Hotfix decides what runs. A process already inside a generation folder never re-execs into another folder and never hosts one. Switching from inside one returns through that folder's `bin/hotfix-home` to the installed Hotfix, which then launches the new pin.
 - An explicit `--harness` that cannot run is an error. A stale pin prints a notice and starts the default. If that default cannot start, the installed host runs, so a pin cannot lock anyone out.
+- A registry row lists in `host_modes` the launch modes its frozen tree refuses. The five NEO folders list `rpc` and `team`. When the pin decides the launch, those modes run on the installed host with a notice. An explicit `--harness` is never redirected.
 - Only a verified build runs. A release bundle was hash-verified and packed by the release gate. A forged folder must pass `hotfix generation test`. Live-package unit tests follow [`TESTING.md`](TESTING.md). A frozen folder keeps the tests it shipped with. The release gate does not re-run those historical suites. The live `hotfix generation test` hang ceiling is 12 minutes.
 - The headless `hotfix-harness` entry point always runs the installed harness. Eval runners pick a build explicitly through the forge.
 

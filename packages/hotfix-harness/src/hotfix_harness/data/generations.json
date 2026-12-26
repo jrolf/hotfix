@@ -5,31 +5,51 @@
       "id": "neo-01c",
       "label": "NEO-01C",
       "status": "experimental",
-      "summary": "NEO-01C forceful writable warm-spine clones; same clone doctrine as NEO-01B plus parent-context fork."
+      "summary": "NEO-01C forceful writable warm-spine clones; same clone doctrine as NEO-01B plus parent-context fork.",
+      "host_modes": [
+        "rpc",
+        "team"
+      ]
     },
     {
       "id": "neo-01f",
       "label": "NEO-01F",
       "status": "experimental",
-      "summary": "NEO-01F Terminal-Bench graded-tree sync through tb_exec and visible check before done."
+      "summary": "NEO-01F Terminal-Bench graded-tree sync through tb_exec and visible check before done.",
+      "host_modes": [
+        "rpc",
+        "team"
+      ]
     },
     {
       "id": "neo-03a",
       "label": "NEO-03A",
       "status": "default",
-      "summary": "NEO-03 plus the convergence clock: write deadline, idle stop, and cap stop on the owner's budget share."
+      "summary": "NEO-03 plus the convergence clock: write deadline, idle stop, and cap stop on the owner's budget share.",
+      "host_modes": [
+        "rpc",
+        "team"
+      ]
     },
     {
       "id": "neo-03c",
       "label": "NEO-03C",
       "status": "experimental",
-      "summary": "NEO-03 plus a cold reader that reviews the task and diff at the first finish and reopens once."
+      "summary": "NEO-03 plus a cold reader that reviews the task and diff at the first finish and reopens once.",
+      "host_modes": [
+        "rpc",
+        "team"
+      ]
     },
     {
       "id": "neo-03d",
       "label": "NEO-03D",
       "status": "experimental",
-      "summary": "NEO-03 plus a shadow proof recorder that reruns a failing reproduction at close and has no authority."
+      "summary": "NEO-03 plus a shadow proof recorder that reruns a failing reproduction at close and has no authority.",
+      "host_modes": [
+        "rpc",
+        "team"
+      ]
     }
   ]
 }

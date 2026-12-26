@@ -124,10 +124,10 @@ def generation_entry(generation_id):
 def is_generation_id(name):
     """Return True when ``name`` names a harness generation rather than a local or legacy build.
 
-    An ``hfx-`` id is a generation even before it is registered, so a developer can
-    forge and pin a new 7-series or 8-series tree. Any other spelling is a generation
-    only when the registry lists that exact id, which is how ``neo-01a`` is recognized
-    without treating every unknown word as one.
+    An ``hfx-`` or ``neo-`` id is a generation even when it is not registered. That
+    lets a developer forge a new tree, and lets a retired pin such as ``neo-01a`` be
+    recognized and redirected. Any other spelling is a generation only when the
+    registry lists that exact id.
 
     Example::
 

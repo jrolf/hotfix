@@ -234,6 +234,24 @@ def _launch_route_problem(build, launch_args):
     return prepare_generation_route(build, config, cwd=cwd)
 
 
+def _host_mode(generation_id, launch_args):
+    """Return the launch mode ``generation_id`` leaves to the installed host, or ``""``.
+
+    A registry row lists in ``host_modes`` the modes its frozen tree refuses
+    (``rpc``, ``team``). The installed package still serves them.
+    """
+    from hotfix_harness.generations import generation_entry
+
+    # The real parser is used so abbreviations and ``--flag=value`` read the same.
+    args, _unknown = build_arg_parser().parse_known_args(launch_args)
+    host_modes = (generation_entry(generation_id) or {}).get("host_modes") or []
+    if args.team and "team" in host_modes:
+        return "team"
+    if args.mode == "rpc" and "rpc" in host_modes:
+        return "rpc"
+    return ""
+
+
 def exec_launch_build(requested, launch_args):
     """Exec a side-by-side harness build when one is requested or pinned.
 
@@ -251,6 +269,14 @@ def exec_launch_build(requested, launch_args):
         return rc
     build = choice["build"]
     if build is None:
+        return None
+    # Only the pin yields here. An explicit ``--harness`` runs exactly what was
+    # asked for, so the generation's own refusal is the answer.
+    host_mode = "" if requested else _host_mode(choice["id"], launch_args)
+    if host_mode:
+        sys.stderr.write(
+            "hotfix: %s does not support %s mode. Starting the installed harness.\n" % (choice["id"], host_mode)
+        )
         return None
     problem = _launch_route_problem(build, launch_args)
     if problem:
