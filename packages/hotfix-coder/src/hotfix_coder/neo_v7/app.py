@@ -853,6 +853,9 @@ class NeoV7App(App):
             content = str(msg.get("content") or "")
             if role == "user":
                 tid += 1
+                from hotfix_coder.environment_notice import strip_environment_notice
+
+                content = strip_environment_notice(content)
                 self._turn_prompts[tid] = content
                 user = UserMessage(content, turn_id=tid, allow_undo=True)
                 self._bind_segment(user, self._record_segment("user", {"text": content, "stamp": user._stamp}, turn=tid))
@@ -4216,7 +4219,9 @@ class NeoV7App(App):
             try:
                 text = str(self._engine.transcript_markdown() or "").strip()
                 if text:
-                    return text
+                    from hotfix_coder.environment_notice import strip_environment_notices_from_transcript
+
+                    return strip_environment_notices_from_transcript(text)
             except Exception:
                 pass
         return copy_chat_from_model(self._segments)

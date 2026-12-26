@@ -86,8 +86,13 @@ def launch_tui(engine):
             log = self.query_one("#chat_log", RichLog)
             state = engine.state()
             log.write("[dim]session %s | mode %s | /help for commands[/dim]" % (state["sessionId"], state["mode"]))
+            from hotfix_coder.environment_notice import strip_environment_notice
+
             for msg in engine.visible_messages():
-                self._write_message(msg["role"], msg["content"])
+                content = msg["content"]
+                if msg["role"] == "user":
+                    content = strip_environment_notice(content)
+                self._write_message(msg["role"], content)
 
         def _placeholder(self):
             return "Message the Strategist [%s mode] (/help, Esc aborts)" % self.wb_state["mode"]
@@ -194,8 +199,13 @@ def launch_tui(engine):
                     log.write("[dim]%s[/dim]" % slash["output"])
                 if text.startswith("/resume") or text.startswith("/new"):
                     log.clear()
+                    from hotfix_coder.environment_notice import strip_environment_notice
+
                     for msg in engine.visible_messages():
-                        self._write_message(msg["role"], msg["content"])
+                        content = msg["content"]
+                        if msg["role"] == "user":
+                            content = strip_environment_notice(content)
+                        self._write_message(msg["role"], content)
                 return
 
             question = self.wb_state.get("question")

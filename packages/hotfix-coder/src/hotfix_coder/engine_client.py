@@ -2,7 +2,7 @@
 
 ``open_engine`` is the one way the interface gets an engine for a named harness. The installed generation is an ordinary in-process ``SessionEngine``. Every other one is a ``RemoteEngine``: the same members, served by ``engine_host.py`` in a child process that imports only that generation's folder. Two packages both named ``hotfix_harness`` cannot share a process, which is why the boundary is a process.
 
-``RemoteEngine`` offers only the members the hosted generation has, so the interface's existing ``hasattr`` guards keep working for older trees.
+``RemoteEngine`` offers only the members the hosted generation has, so the interface's existing ``hasattr`` guards keep working for older trees. ``open_engine`` wraps ``submit`` so the agent receives a hidden environment notice; the child host cannot import this package.
 
 Threads: a reader thread takes lines off the pipe and wakes the caller waiting for each reply. A separate dispatcher thread calls event listeners. They must not be the same thread: the interface's listener blocks until its UI thread is free, and the UI thread may itself be blocked waiting for a reply that only the reader can deliver.
 
@@ -372,27 +372,32 @@ def open_engine(generation_id, cwd, overrides=None, resume="", session_id="defau
     wanted = choice["id"]
     if wanted == HARNESS_ID:
         engine, _identity = build_engine(request)
-        return engine
-    build = choice["build"]
-    if build is None:
-        raise ValueError("%s cannot be run inside this interface." % generation_id)
+    else:
+        build = choice["build"]
+        if build is None:
+            raise ValueError("%s cannot be run inside this interface." % generation_id)
 
-    # Complete the shared catalog and refuse a route this folder cannot reach
-    # before the child starts. A refusal leaves the current harness in place.
-    config = load_config(cwd=cwd, overrides=request["overrides"])
-    problem = prepare_generation_route(build, config, cwd=cwd)
-    if problem:
-        raise ValueError(problem)
+        # Complete the shared catalog and refuse a route this folder cannot reach
+        # before the child starts. A refusal leaves the current harness in place.
+        config = load_config(cwd=cwd, overrides=request["overrides"])
+        problem = prepare_generation_route(build, config, cwd=cwd)
+        if problem:
+            raise ValueError(problem)
 
-    log_path = os.path.join(hotfix_home(), "logs", "engine-host-%s.log" % wanted)
-    process = spawn_host(build["pythonpath"], log_path)
-    engine = RemoteEngine(
-        wanted,
-        process.stdout,
-        process.stdin,
-        request,
-        process=process,
-        expected_harness_id=wanted if is_generation_id(wanted) else "",
-    )
-    engine.harness["path"] = build["pythonpath"]
-    return engine
+        log_path = os.path.join(hotfix_home(), "logs", "engine-host-%s.log" % wanted)
+        process = spawn_host(build["pythonpath"], log_path)
+        engine = RemoteEngine(
+            wanted,
+            process.stdout,
+            process.stdin,
+            request,
+            process=process,
+            expected_harness_id=wanted if is_generation_id(wanted) else "",
+        )
+        engine.harness["path"] = build["pythonpath"]
+
+    # The child host cannot import hotfix_coder, so the notice is attached here,
+    # before submit reaches the in-process or hosted harness.
+    from hotfix_coder.environment_notice import wrap_engine_submit
+
+    return wrap_engine_submit(engine)

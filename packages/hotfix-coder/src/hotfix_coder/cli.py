@@ -528,6 +528,9 @@ def main(argv=None):
         hermetic_team=hermetic_team,
     )
     engine = SessionEngine(session, sessions_dir=default_sessions_dir())
+    from hotfix_coder.environment_notice import wrap_engine_submit
+
+    wrap_engine_submit(engine)
     if emitter is not None:
         engine.add_listener(emitter)
     if args.resume:

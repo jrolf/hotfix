@@ -2488,7 +2488,9 @@ class InterfaceApp(App):
             # The person's message event is the turn's opening stamp: it is what the log
             # records first for this turn, so the time under their message comes from it.
             self._turn["user_stamp"] = str(event.get("local_time") or "")
-            self._begin_turn(str(event.get("text") or ""))
+            from hotfix_coder.environment_notice import strip_environment_notice
+
+            self._begin_turn(strip_environment_notice(str(event.get("text") or "")))
         elif etype == "tool_execution_start":
             self._on_tool_start(event, hop)
         elif etype == "tool_execution_end":
@@ -3088,12 +3090,15 @@ class InterfaceApp(App):
         turn_index = 0
         for message in messages:
             if message["role"] == "user":
-                self._last_failed_prompt = str(message["content"] or "")
+                from hotfix_coder.environment_notice import strip_environment_notice
+
+                visible = strip_environment_notice(str(message["content"] or ""))
+                self._last_failed_prompt = visible
                 if len(stream.children) > 0:
                     stream.mount(Rule(line_style="solid", classes="divider"))
                 turn_index += 1
                 stamp = stamps.get(turn_index, {})
-                stream.mount(UserMessage(message["content"], timestamp=stamp.get("user_time") or ""))
+                stream.mount(UserMessage(visible, timestamp=stamp.get("user_time") or ""))
             else:
                 turn_widget = AgentTurn()
                 stream.mount(turn_widget)
@@ -4030,7 +4035,9 @@ class InterfaceApp(App):
 
     def action_copy_chat(self):
         """Copy the whole conversation as Markdown."""
-        self.copy_text(self.engine.transcript_markdown(), "conversation")
+        from hotfix_coder.environment_notice import strip_environment_notices_from_transcript
+
+        self.copy_text(strip_environment_notices_from_transcript(self.engine.transcript_markdown()), "conversation")
 
     def action_export_metadata(self):
         """Copy the full metadata bundle: versions, config, memory, and the stamped log."""
