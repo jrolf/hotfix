@@ -546,7 +546,7 @@ def _check_wordmark(record_dir, size):
     for row in _actions(record_dir):
         if row.get("action") == "scroll":
             scrolled = str(row.get("viewport") or "")
-    if "HOTFIX" not in scrolled and "Hotfix" not in scrolled and "Patch fast" not in scrolled:
+    if "HOTFIX" not in scrolled and "Hotfix" not in scrolled and "Move fast" not in scrolled:
         return False, "After scrolling up, the wordmark was not on screen."
     return True, "The wordmark was on the opening screen and after scrolling up."
 

@@ -585,7 +585,7 @@ class WelcomeForge(Vertical):
     def compose(self):
         """Compose block wordmark, tagline, colored mode pipe row, buttons, and status."""
         yield Static("", id="neo-welcome-wordmark")
-        yield Static("Patch fast. Ship clean.", id="neo-welcome-tagline")
+        yield Static("Move fast and fix things", id="neo-welcome-tagline")
         # Rows of mode chips are packed to the available width in ``_layout_modes``.
         yield Vertical(id="neo-welcome-modes")
         yield Vertical(id="neo-welcome-actions")
