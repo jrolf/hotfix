@@ -12,7 +12,7 @@ A generation is a complete Hotfix harness. `develop` is the development line. Sh
 
 - `neo-03a` - **NEO-03A**, the default. A plain launch runs this frozen folder.
 - `neo-01c`, `neo-01f`, `neo-03c`, and `neo-03d` - the other shipped generations, each a frozen folder. They pin and switch like the default.
-- The installed package still declares `hfx-v7c`. That tree is the host library the interface imports. It is not a picker choice. Retired generations live in the private lab repository.
+- The installed package declares `hotfix-host`. That tree is the host library the interface imports. It is not a picker choice. Retired generations live in the private lab repository.
 
 Later generations never land on `develop` as edits to the shared harness. They ship beside the installed tree so they can be evaluated against it on equal terms. A generation becomes the default only after it beats the current default on `SAGE-50-V1` by the North Star score.
 
