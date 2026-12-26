@@ -171,10 +171,12 @@ class EngineBridge:
             self._seen_runs.clear()
             self._turn_files.clear()
             self._turn_started = time.monotonic()
+            from hotfix_coder.environment_notice import strip_environment_notice
+
             self._emit_ui(
                 {
                     "type": "user_message",
-                    "text": str(event.get("text") or ""),
+                    "text": strip_environment_notice(str(event.get("text") or "")),
                     "stamp": str(event.get("local_time") or ""),
                 }
             )

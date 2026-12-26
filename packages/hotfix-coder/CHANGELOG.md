@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Hidden environment notice (`neo_v7`, classic, workbench)**: Coder attaches the live harness, model, and thinking level to the agent's first turn, and again when those change. The person still sees only what they typed.
 - **Named top bar with New Chat, History, Review, and Save (`neo_v7`)**: hovering an icon shows its name, its shortcut, and what it does. The order is Shortcuts, New Chat, History, Review Changes, Save Chat, Logs, Settings, spaced so seven icons take about the room four used to.
 - **New Chat (`neo_v7`)**: start in this window, or in a new window of the same size where the terminal allows it. The new window runs the same harness with its own session id.
 - **Save Chat (`neo_v7`)**: copy the conversation, save it as Markdown, or save the full record as JSON, into Downloads (or the home folder) without overwriting anything. The full record includes tool output.
