@@ -387,6 +387,7 @@ def _switch_stub(engine, open_engine):
     stub._engine = engine
     stub._open_engine = open_engine
     stub._switching_harness = ""
+    stub._resending = False
     stub._bridge = None
     stub._state = {"running": False, "mode": "coder"}
     stub._settings = {"language": "en"}
@@ -606,6 +607,145 @@ class HarnessSwitchTests(unittest.TestCase):
         # However the picker closes, the next keystroke belongs to the composer.
         shown[0](None)
         stub._focus_composer.assert_called_once_with()
+
+
+class _EditComposer:
+    """The composer members an edit uses, with no screen."""
+
+    def __init__(self, text=""):
+        self.text = text
+        self.document = SimpleNamespace(end=(0, 0))
+
+    def load_text(self, text):
+        self.text = text
+
+    def clear(self):
+        self.text = ""
+
+    def record_sent(self, text):
+        pass
+
+    def move_cursor(self, location):
+        pass
+
+    def focus(self):
+        pass
+
+
+def _edit_stub(engine, draft=""):
+    """Return the slice of ``NeoV7App`` that edits a sent message, with nothing painted.
+
+    The edit methods are the real ones. ``journal`` records what reaches the
+    conversation, and ``undo_ok`` decides whether the rewind is accepted.
+    """
+    from hotfix_coder.neo_v7.app import NeoV7App
+
+    class EditStub:
+        begin_edit = NeoV7App.begin_edit
+        cancel_edit = NeoV7App.cancel_edit
+        _end_edit = NeoV7App._end_edit
+        _send_from_composer = NeoV7App._send_from_composer
+        _resend_edited = NeoV7App._resend_edited
+        _cannot_send = NeoV7App._cannot_send
+
+        def query_one(self, selector, _kind=None):
+            return self.composer if selector == "#neo-composer" else mock.Mock()
+
+        def notify(self, message, **_kwargs):
+            pass
+
+        def _focus_composer(self):
+            pass
+
+        def _submit_prompt(self, text, edit_tid=0):
+            if edit_tid:
+                self._resend_edited(edit_tid, text)
+            else:
+                self.journal.append(("send", text))
+
+        def _apply_undo(self, tid, resend=False):
+            self.journal.append(("rewind", tid))
+            return self.undo_ok
+
+        def _send_to_engine(self, text):
+            self.journal.append(("send", text))
+
+        def stop_run(self):
+            self.journal.append(("stop",))
+
+        def _when_engine_idle(self, callback, attempts=50, on_timeout=None):
+            self.waiting = (callback, on_timeout)
+
+    stub = EditStub()
+    stub._engine = engine
+    stub._replayer = SimpleNamespace(running=False)
+    stub._switching_harness = ""
+    stub._resending = False
+    stub._editing_tid = 0
+    stub._edit_draft = ""
+    stub._turn_counter = 3
+    stub._turn_prompts = {1: "one", 2: "two", 3: "three"}
+    stub.composer = _EditComposer(draft)
+    stub.journal = []
+    stub.undo_ok = True
+    return stub
+
+
+class EditMessageTests(unittest.TestCase):
+    """Edit puts a sent message back in the composer and rewinds only on Send."""
+
+    def test_cancel_leaves_the_conversation_alone_and_returns_the_draft(self):
+        stub = _edit_stub(FakeEngine(), draft="half a thought")
+        stub.begin_edit(2)
+        self.assertEqual("two", stub.composer.text)
+        # Moving to another message must not mistake the first one for the draft.
+        stub.begin_edit(1)
+        self.assertEqual("one", stub.composer.text)
+        stub.cancel_edit()
+        self.assertEqual("half a thought", stub.composer.text)
+        self.assertEqual([], stub.journal)
+
+    def test_send_rewinds_to_the_message_then_sends_the_new_text(self):
+        stub = _edit_stub(FakeEngine(), draft="half a thought")
+        stub.begin_edit(2)
+        stub._send_from_composer("two, changed")
+        stub.waiting[0]()
+        self.assertEqual([("rewind", 2), ("send", "two, changed")], stub.journal)
+        self.assertEqual("half a thought", stub.composer.text)
+        stub._send_from_composer("next")
+        self.assertEqual(("send", "next"), stub.journal[-1])
+
+    def test_a_running_turn_is_stopped_and_nothing_else_sends_meanwhile(self):
+        engine = FakeEngine()
+        engine._running = True
+        stub = _edit_stub(engine)
+        stub.begin_edit(3)
+        stub._send_from_composer("three, changed")
+        stub._send_from_composer("too soon")
+        self.assertEqual([("stop",)], stub.journal)
+        stub.waiting[0]()
+        self.assertEqual([("stop",), ("rewind", 3), ("send", "three, changed")], stub.journal)
+
+    def test_a_refused_rewind_or_a_timeout_reopens_the_edit(self):
+        for outcome in ("refused", "timeout"):
+            stub = _edit_stub(FakeEngine())
+            stub.undo_ok = False
+            stub.begin_edit(2)
+            stub._send_from_composer("two, changed")
+            stub.waiting[0 if outcome == "refused" else 1]()
+            self.assertEqual("two, changed", stub.composer.text, outcome)
+            self.assertEqual(2, stub._editing_tid, outcome)
+            self.assertFalse(stub._resending, outcome)
+            self.assertNotIn(("send", "two, changed"), stub.journal, outcome)
+
+    def test_engine_turn_index_skips_a_steer_the_screen_did_not_count(self):
+        from hotfix_coder.neo_v7.model import engine_turn_index
+
+        messages = [{"role": "user", "content": text} for text in ("one", "a steer", "two", "two")]
+        prompts = {1: "one", 2: "two", 3: "two"}
+        self.assertEqual([1, 3, 4], [engine_turn_index(messages, prompts, tid) for tid in (1, 2, 3)])
+        # With nothing to match against, the screen's own number is used.
+        self.assertEqual(2, engine_turn_index([], prompts, 2))
 
 
 class RouteCardLayoutTests(unittest.TestCase):

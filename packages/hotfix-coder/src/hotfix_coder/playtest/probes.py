@@ -98,6 +98,10 @@ def _probes():
         {"id": "language-cycle", "sizes": ("default",), "scenario": _language(), "check": _check_language},
         {"id": "theme-cycle", "sizes": ("default",), "scenario": _theme_cycle(), "check": _check_theme_cycle},
         {"id": "undo", "sizes": ("default",), "scenario": _undo(), "check": _check_undo},
+        {"id": "edit-cancel", "sizes": SIZES, "scenario": _edit_cancel(), "check": _check_edit_cancel},
+        {"id": "edit-send", "sizes": SIZES, "scenario": _edit_send(), "check": _check_edit_send},
+        {"id": "edit-while-running", "sizes": ("default",), "scenario": _edit_running(), "check": _check_edit_running},
+        {"id": "edit-after-steer", "sizes": ("default",), "scenario": _edit_after_steer(), "check": _check_edit_after_steer},
         {"id": "stop", "sizes": ("default",), "scenario": _stop(), "check": _check_stop},
         {"id": "rename", "sizes": ("default",), "scenario": _rename(), "check": _check_rename},
         {"id": "first-run-splash", "sizes": SIZES, "scenario": _first_run(), "check": _check_first_run},
@@ -257,6 +261,70 @@ def _undo():
         {"action": "click", "match": "Undo"},
         {"action": "stop", "reason": "goal_met"},
     ])
+
+
+def _edit_agent(delay_s=0):
+    """A scripted agent with one distinct reply per message the edit probes send."""
+    replies = []
+    for word in ("alpha", "bravo", "charlie", "delta"):
+        replies.append({"match": word, "steps": [{"text": "Reply to %s." % word}]})
+    return {"mode": "scripted", "delay_s": delay_s, "replies": replies}
+
+
+def _edit_cancel():
+    """Leave a draft, edit the last message, then cancel."""
+    return _script([
+        {"action": "say", "text": "alpha"},
+        {"action": "say", "text": "bravo"},
+        {"action": "type", "text": "my draft"},
+        {"action": "scroll", "direction": "up"},
+        {"action": "click", "match": "Edit"},
+        {"action": "click", "match": "Cancel"},
+        {"action": "stop", "reason": "goal_met"},
+    ], agent=_edit_agent())
+
+
+def _edit_send():
+    """Send two messages, then edit the first one and send it."""
+    return _script([
+        {"action": "say", "text": "alpha"},
+        {"action": "say", "text": "bravo"},
+        {"action": "scroll", "direction": "up"},
+        {"action": "scroll", "direction": "up"},
+        {"action": "click", "match": "Edit"},
+        {"action": "say", "text": "charlie"},
+        {"action": "stop", "reason": "goal_met"},
+    ], agent=_edit_agent())
+
+
+def _edit_running():
+    """Edit a message while its reply is still being written."""
+    return _script([
+        {"action": "say", "text": "alpha", "during": True},
+        {"action": "click", "match": "Edit", "during": True},
+        {"action": "say", "text": "charlie"},
+        {"action": "stop", "reason": "goal_met"},
+    ], agent=_edit_agent(delay_s=3))
+
+
+def _edit_after_steer():
+    """Steer the first turn, then edit the second message.
+
+    A click lands on the first match. The steered reply is long, so the first
+    message is off screen and the only Edit in view is the second message's.
+    """
+    agent = _edit_agent(delay_s=3)
+    agent["replies"][0]["steps"].insert(0, {"tool": "ls", "arguments": {"path": "."}})
+    long_reply = "Reply to delta.\n\n" + "\n".join("- item %d" % number for number in range(40))
+    agent["replies"][3]["steps"] = [{"text": long_reply}]
+    return _script([
+        {"action": "say", "text": "alpha", "during": True},
+        {"action": "say", "text": "delta"},
+        {"action": "say", "text": "bravo"},
+        {"action": "click", "match": "Edit"},
+        {"action": "say", "text": "charlie"},
+        {"action": "stop", "reason": "goal_met"},
+    ], agent=agent)
 
 
 def _stop():
@@ -543,6 +611,71 @@ def _check_undo(record_dir, size):
     if "**Person.** hello" in text:
         return False, "Undo left the message in the transcript."
     return True, "Undo removed the message."
+
+
+def _transcript(record_dir):
+    """Read the engine's own transcript."""
+    path = os.path.join(record_dir, "transcript.md")
+    if not os.path.isfile(path):
+        return ""
+    with open(path, "r", encoding="utf-8") as handle:
+        return handle.read()
+
+
+def _check_edit_cancel(record_dir, size):
+    """Cancel should bring the draft back and leave both exchanges in place."""
+    del size
+    rows = _actions(record_dir)
+    clicks = [row for row in rows if row.get("action") == "click"]
+    if len(clicks) != 2:
+        return False, "Edit or Cancel was not on screen to click."
+    if clicks[0].get("composer_after") not in ("alpha", "bravo"):
+        return False, "Edit put %r in the composer." % clicks[0].get("composer_after")
+    if clicks[1].get("composer_after") != "my draft":
+        return False, "Cancel left %r in the composer." % clicks[1].get("composer_after")
+    if "Cancel" in _screen(record_dir):
+        return False, "The Cancel button stayed after the edit was closed."
+    text = _transcript(record_dir)
+    if "Reply to alpha." not in text or "Reply to bravo." not in text:
+        return False, "Cancel changed the conversation."
+    return True, "Cancel restored the draft and left the conversation as it was."
+
+
+def _edit_result(record_dir, gone, kept):
+    """Say whether the edited message replaced ``gone`` and left ``kept`` in both views."""
+    text = _transcript(record_dir)
+    shown = ""
+    path = os.path.join(record_dir, "scrollback.txt")
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as handle:
+            shown = handle.read()
+    for word in gone:
+        if word in text or word in shown:
+            return False, "%s was still in the conversation after the edit." % word
+    for word in kept:
+        if word not in text or word not in shown:
+            return False, "%s was missing after the edit." % word
+    if "Cancel" in _screen(record_dir):
+        return False, "The Cancel button stayed after the edit was sent."
+    return True, "The edited message replaced the old one and everything after it."
+
+
+def _check_edit_send(record_dir, size):
+    """Sending an edit of the first message should leave only the new exchange."""
+    del size
+    return _edit_result(record_dir, ("alpha", "bravo"), ("charlie", "Reply to charlie."))
+
+
+def _check_edit_running(record_dir, size):
+    """An edit during a reply should stop that reply and answer the new text."""
+    del size
+    return _edit_result(record_dir, ("alpha", "Stopped"), ("charlie", "Reply to charlie."))
+
+
+def _check_edit_after_steer(record_dir, size):
+    """The steered exchange before the edited message should survive the edit."""
+    del size
+    return _edit_result(record_dir, ("bravo",), ("alpha", "delta", "Reply to delta.", "charlie", "Reply to charlie."))
 
 
 def _check_stop(record_dir, size):

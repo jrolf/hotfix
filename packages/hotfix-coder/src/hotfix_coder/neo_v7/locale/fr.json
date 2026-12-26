@@ -104,6 +104,7 @@
   "Delivered when %(roles)s report back": "Transmis au retour de %(roles)s",
   "Discuss and understand.": "Discuter et comprendre.",
   "ENV VAR NAME": "VARIABLE D'ENVIRONNEMENT",
+  "Edit": "Modifier",
   "Edit / clear stored credential...": "Modifier / effacer l'identifiant...",
   "Edit Stored Credential": "Modifier l'identifiant",
   "Engine source": "Source du moteur",

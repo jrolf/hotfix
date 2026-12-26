@@ -104,6 +104,7 @@
   "Delivered when %(roles)s report back": "Se entrega al volver %(roles)s",
   "Discuss and understand.": "Conversar y comprender.",
   "ENV VAR NAME": "VARIABLE DE ENTORNO",
+  "Edit": "Editar",
   "Edit / clear stored credential...": "Editar / borrar credencial guardada...",
   "Edit Stored Credential": "Editar credencial guardada",
   "Engine source": "Fuente del motor",

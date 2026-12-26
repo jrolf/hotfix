@@ -104,6 +104,7 @@
   "Delivered when %(roles)s report back": "Zugestellt nach Rückmeldung von %(roles)s",
   "Discuss and understand.": "Besprechen und verstehen.",
   "ENV VAR NAME": "UMGEBUNGSVARIABLE",
+  "Edit": "Bearbeiten",
   "Edit / clear stored credential...": "Zugangsdaten bearbeiten / löschen...",
   "Edit Stored Credential": "Gespeicherte Zugangsdaten bearbeiten",
   "Engine source": "Engine-Quelle",

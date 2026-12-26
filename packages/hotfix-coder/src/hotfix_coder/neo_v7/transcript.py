@@ -38,11 +38,13 @@ def local_hhmmss_cc():
 
 
 class UserMessage(Vertical):
-    """Rounded brass user message card: one ``YOU  hh:mm:ss`` header row, Undo, Copy Msg, body.
+    """Rounded brass user message card: one ``YOU  hh:mm:ss`` header row, Edit, Undo, Copy Msg, body.
 
     The header row is the only place the speaker and time appear (no border title or
     subtitle), so the card never says "YOU" twice. Undo asks the app to remove this
-    message and everything after it (``app.undo_from``).
+    message and everything after it (``app.undo_from``). Edit puts the message back in
+    the composer (``app.begin_edit``) and changes nothing until it is sent. Both appear
+    only on messages the engine can rewind to (``allow_undo``).
 
     The rounded border is drawn here (``render_line``) rather than by CSS, because a
     CSS border is one color. Each perimeter cell is numbered clockwise from the top-left
@@ -85,6 +87,7 @@ class UserMessage(Vertical):
             yield Static(self._stamp, classes="neo-time")
             with Horizontal(classes="neo-inline-actions"):
                 if self._allow_undo:
+                    yield Button(t("Edit"), classes="neo-inline-btn neo-edit-msg")
                     yield Button(t("Undo"), classes="neo-inline-btn neo-undo-msg")
                 yield Button(t("Copy Msg"), classes="neo-inline-btn neo-copy-msg")
         yield Static(self._text, classes="neo-user-body")
@@ -134,12 +137,17 @@ class UserMessage(Vertical):
         return Strip(Segment.simplify(segments), width)
 
     def on_button_pressed(self, event):
-        """Handle Copy Msg and Undo buttons."""
+        """Handle Copy Msg, Edit, and Undo buttons."""
         if event.button.has_class("neo-copy-msg"):
             event.stop()
             copy = getattr(self.app, "copy_user_message", None)
             if callable(copy):
                 copy(getattr(self, "segment_id", ""))
+        elif event.button.has_class("neo-edit-msg"):
+            event.stop()
+            edit = getattr(self.app, "begin_edit", None)
+            if callable(edit):
+                edit(self.turn_id)
         elif event.button.has_class("neo-undo-msg"):
             event.stop()
             undo = getattr(self.app, "undo_from", None)

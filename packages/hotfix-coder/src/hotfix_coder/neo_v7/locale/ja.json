@@ -104,6 +104,7 @@
   "Delivered when %(roles)s report back": "%(roles)s の報告後に送信",
   "Discuss and understand.": "話し合って理解する。",
   "ENV VAR NAME": "環境変数名",
+  "Edit": "編集",
   "Edit / clear stored credential...": "認証情報を編集 / 削除...",
   "Edit Stored Credential": "保存済みの認証情報を編集",
   "Engine source": "エンジンのソース",

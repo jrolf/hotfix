@@ -104,6 +104,7 @@
   "Delivered when %(roles)s report back": "%(roles)s 返回后送达",
   "Discuss and understand.": "讨论并理解。",
   "ENV VAR NAME": "环境变量名",
+  "Edit": "编辑",
   "Edit / clear stored credential...": "编辑 / 清除已保存的凭据...",
   "Edit Stored Credential": "编辑已保存的凭据",
   "Engine source": "引擎源码",

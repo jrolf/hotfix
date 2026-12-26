@@ -17,6 +17,7 @@ HAND_ITEMS = (
     ("surface", "first-run", "First-run setup"),
     ("surface", "fork", "Fork a turn into a new window"),
     ("surface", "undo", "Undo a message"),
+    ("surface", "edit", "Edit a sent message"),
     ("surface", "review", "Review changes"),
     ("surface", "rename", "Rename the session"),
     ("surface", "resume", "Resume a session"),
