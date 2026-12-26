@@ -42,6 +42,10 @@ GLYPHS = {
     # User-card actions: reverse circular arrow, pencil, and the same copy squares.
     "undo": "\u21ba",
     "edit": "\u270e",
+    "new_chat": "+",
+    "history": "\u25f7",
+    "review": "\u00b1",
+    "save": "\u2913",
     "tree_open": "\u256d",
     "tree_rail": "\u2502",
     "tree_close": "\u2570",
@@ -87,17 +91,22 @@ MODE_PROMISE_SOURCES = {
     "breaker": mark("I will challenge your thinking in pursuit of a stronger result."),
 }
 
-# One-line hover explanations for the top bar, keyed by widget id. ``mark`` puts each
-# string in the translation catalogs; app._sync_tooltips applies them in the active language.
+# Hover cards for the top bar, keyed by widget id: the control's name, its shortcut
+# (empty when it has none), and one line saying what it does. ``mark`` puts the words
+# in the translation catalogs; app._sync_tooltips applies them in the active language.
+# Key names are not translated.
 HEADER_TOOLTIPS = {
-    "neo-rail-btn": mark("Show or hide the side panel"),
-    "neo-brand": mark("Open hotfixcoder.com in your browser"),
-    "neo-harness-btn": mark("Switch harness"),
-    "neo-header-name": mark("Rename this chat"),
-    "neo-shortcuts-btn": mark("See every keyboard shortcut"),
-    "neo-copy-chat-btn": mark("Copy the whole conversation"),
-    "neo-logs-btn": mark("See what Hotfix has been doing"),
-    "neo-settings-btn": mark("Change theme, model, keys, and language"),
+    "neo-rail-btn": {"name": mark("Side Panel"), "keys": "Ctrl+B", "text": mark("Show or hide the side panel")},
+    "neo-brand": {"name": mark("Website"), "keys": "", "text": mark("Open hotfixcoder.com in your browser")},
+    "neo-harness-btn": {"name": mark("Harness"), "keys": "", "text": mark("Switch harness")},
+    "neo-header-name": {"name": mark("Chat Name"), "keys": "", "text": mark("Rename this chat")},
+    "neo-shortcuts-btn": {"name": mark("Shortcuts"), "keys": "Ctrl+K", "text": mark("Lists every keyboard shortcut.")},
+    "neo-new-btn": {"name": mark("New Chat"), "keys": "", "text": mark("Starts a fresh chat here or in a new window.")},
+    "neo-history-btn": {"name": mark("History"), "keys": "", "text": mark("Opens your past chats so you can pick one up again.")},
+    "neo-review-btn": {"name": mark("Review Changes"), "keys": "", "text": mark("Shows the files Hotfix edited in this chat, with diffs.")},
+    "neo-save-btn": {"name": mark("Save Chat"), "keys": "", "text": mark("Copies this chat or saves it as a file.")},
+    "neo-logs-btn": {"name": mark("Logs"), "keys": "Ctrl+L", "text": mark("A timestamped record of events in this session.")},
+    "neo-settings-btn": {"name": mark("Settings"), "keys": "Ctrl+S", "text": mark("Theme, language, model, API keys, and layout.")},
 }
 
 MODES = [

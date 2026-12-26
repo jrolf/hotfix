@@ -10,6 +10,7 @@ and languages, and the two leads from the earlier pilot: the first click
 on a mode row, and the mode picker at 80 columns.
 """
 
+import glob
 import json
 import os
 
@@ -89,7 +90,12 @@ def _probes():
         {"id": "model-choice", "sizes": ("default",), "scenario": _model_choice(), "check": _check_model_choice},
         {"id": "wordmark-top", "sizes": SIZES, "scenario": _hello(), "check": _check_wordmark},
         {"id": "next-steps", "sizes": SIZES, "scenario": _next_steps(), "check": _check_next_steps},
-        {"id": "review-changes", "sizes": ("default",), "scenario": _review(), "check": _check_review},
+        {"id": "topbar-icons", "sizes": SIZES, "scenario": _topbar(), "check": _check_topbar},
+        {"id": "icon-tooltips", "sizes": SIZES, "scenario": _icon_tooltip(), "check": _check_icon_tooltip},
+        {"id": "new-chat-menu", "sizes": SIZES, "scenario": _new_chat_menu(), "check": _check_new_chat_menu},
+        {"id": "history-icon", "sizes": SIZES, "scenario": _history_icon(), "check": _check_history_icon},
+        {"id": "review-icon", "sizes": SIZES, "scenario": _review_icon(), "check": _check_review_icon},
+        {"id": "save-chat-menu", "sizes": SIZES, "scenario": _save_chat_menu(), "check": _check_save_chat_menu},
         {"id": "key-card-composer", "sizes": ("default",), "scenario": _key_card(), "check": _check_key_card},
         {"id": "dialogs", "sizes": SIZES, "scenario": _dialogs(), "check": _check_dialogs},
         {"id": "mode-click", "sizes": SIZES, "scenario": _mode_click(), "check": _check_mode_click},
@@ -178,9 +184,80 @@ def _next_steps():
     ], agent=agent)
 
 
-def _review():
-    """A turn that changes no file should not offer Review changes."""
-    return _hello()
+def _topbar():
+    """Open the chat and look at the top bar."""
+    return _script([{"action": "stop", "reason": "goal_met"}])
+
+
+def _icon_tooltip():
+    """Rest the pointer on the History icon."""
+    return _script([
+        {"action": "hover", "match": "\u25f7"},
+        {"action": "stop", "reason": "goal_met"},
+    ], world={"fixture": "calc", "tooltips": True})
+
+
+def _new_chat_menu():
+    """Open the New Chat menu and ask for another window (playtests open none)."""
+    return _script([
+        {"action": "click", "match": "+"},
+        {"action": "click", "match": "In a new window"},
+        {"action": "stop", "reason": "goal_met"},
+    ], world={"fixture": "calc", "notifications": True})
+
+
+def _history_icon():
+    """Click the History icon."""
+    return _script([
+        {"action": "click", "match": "\u25f7"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _review_icon():
+    """Click Review before any edit, then have the agent write a file and click again."""
+    # Only a specialist may write, so the reply hands the note to a builder.
+    contract = {
+        "task_id": "B1",
+        "role": "builder",
+        "objective": "BUILD-NOTE: create notes.txt containing the line one.",
+        "allowed_paths": ["notes.txt"],
+    }
+    agent = {
+        "mode": "scripted",
+        "replies": [{
+            "match": "BUILD-NOTE",
+            "steps": [
+                {"tool": "write", "arguments": {"path": "notes.txt", "content": "one\n"}},
+                {"text": "Wrote notes.txt."},
+            ],
+        }, {
+            "match": "write a note",
+            "steps": [
+                {"tool": "delegate_task", "arguments": {"assignments": [contract]}},
+                {"text": "Done."},
+            ],
+        }],
+    }
+    return _script([
+        {"action": "click", "match": "\u00b1"},
+        {"action": "press", "key": "escape"},
+        {"action": "say", "text": "write a note"},
+        {"action": "click", "match": "\u00b1"},
+        {"action": "stop", "reason": "goal_met"},
+    ], agent=agent)
+
+
+def _save_chat_menu():
+    """Send a message, then save the chat from the menu as Markdown and as JSON."""
+    return _script([
+        {"action": "say", "text": "hello"},
+        {"action": "click", "match": "\u2913"},
+        {"action": "click", "match": "Save as Markdown"},
+        {"action": "click", "match": "\u2913"},
+        {"action": "click", "match": "Save full record"},
+        {"action": "stop", "reason": "goal_met"},
+    ], world={"fixture": "calc", "notifications": True})
 
 
 def _key_card():
@@ -494,12 +571,82 @@ def _check_next_steps(record_dir, size):
     return True, "Next steps appeared, a click sent the row, and the rows closed."
 
 
-def _check_review(record_dir, size):
-    """A reply that changed no file should not show Review changes."""
+def _seen(record_dir):
+    """Return every screen the session showed, the last one included, as one string.
+
+    The per-step captures are read too, because an action row keeps only the start of a
+    large screen.
+    """
+    screens = [str(row.get("viewport") or "") for row in _actions(record_dir)]
+    screens.append(_screen(record_dir))
+    for path in sorted(glob.glob(os.path.join(record_dir, "steps", "*.txt"))):
+        with open(path, "r", encoding="utf-8") as handle:
+            screens.append(handle.read())
+    return "\n".join(screens)
+
+
+def _check_topbar(record_dir, size):
+    """All seven icons should be on the first row, in order, ending at the right edge."""
     del size
-    if "Review changes" in _screen(record_dir) or "Review Changes" in _screen(record_dir):
-        return False, "Review changes appeared after a turn that changed no file."
-    return True, "Review changes stayed hidden when no file changed."
+    top = (_screen(record_dir).splitlines() or [""])[0]
+    icons = ("\u21af", "+", "\u25f7", "\u00b1", "\u2913", "\u2630", "\u2699")
+    places = [top.find(icon) for icon in icons]
+    if -1 in places or places != sorted(places):
+        return False, "The top row did not show the seven icons in order: %r" % top
+    return True, "The seven icons were on the top row in order."
+
+
+def _check_icon_tooltip(record_dir, size):
+    """Hovering History should show its name and what it does."""
+    del size
+    seen = _seen(record_dir)
+    if "History" not in seen or "past chats" not in seen:
+        return False, "The History hover card did not appear."
+    return True, "The History hover card named and described the icon."
+
+
+def _check_new_chat_menu(record_dir, size):
+    """The menu should offer both places, and a window that cannot open copies its command."""
+    del size
+    seen = _seen(record_dir)
+    if "In this window" not in seen or "In a new window" not in seen:
+        return False, "The New Chat menu did not offer both places."
+    if "No terminal opened" not in seen:
+        return False, "Asking for a new window did not report the copied command."
+    return True, "Both choices showed, and the unopened window copied its command."
+
+
+def _check_history_icon(record_dir, size):
+    """The History icon should open the past-chats dialog."""
+    del size
+    clicks = [row for row in _actions(record_dir) if row.get("action") == "click"]
+    if not clicks or clicks[0].get("settle") != "modal":
+        return False, "Clicking the History icon did not open a dialog."
+    return True, "The History icon opened the past-chats dialog."
+
+
+def _check_review_icon(record_dir, size):
+    """Review should explain an empty chat, list an edited file, and leave the footer alone."""
+    del size
+    seen = _seen(record_dir)
+    if "No files edited" not in seen:
+        return False, "Review did not say that no file had been edited."
+    if "notes.txt" not in _screen(record_dir):
+        return False, "Review did not list the file the agent wrote."
+    if "Review changes" in seen:
+        return False, "A Review changes link was still on screen."
+    return True, "Review explained the empty chat, then listed the written file."
+
+
+def _check_save_chat_menu(record_dir, size):
+    """Both saves should report the file they wrote."""
+    del size
+    seen = _seen(record_dir)
+    if ".md" not in seen:
+        return False, "Save as Markdown did not report a file."
+    if ".json" not in seen:
+        return False, "Save full record did not report a file."
+    return True, "Markdown and JSON were saved and their paths shown."
 
 
 def _check_key_card(record_dir, size):

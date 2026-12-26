@@ -2307,7 +2307,7 @@ class ReviewModal(CenteredModal):
         """Render the currently selected file's hunks."""
         target = self.query_one("#rev-diff-text", Static)
         if not self._diffs:
-            target.update(t("No edited files in this turn yet."))
+            target.update(t("No files edited in this chat yet."))
             return
         item = self._diffs[self._active_idx]
         header = Content.styled(item["path"] + "\n\n", "bold $neo-paper")

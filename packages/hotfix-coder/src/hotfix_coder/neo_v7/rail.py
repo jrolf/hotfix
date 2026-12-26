@@ -107,7 +107,6 @@ class NeoRail(VerticalScroll):
             yield localized(Static("", classes="rail-heading"), "CHANGES")
             yield Vertical(id="rail-files-list", classes="rail-list")
             with Horizontal(classes="rail-action-row"):
-                yield localized(Button("", id="rail-review-btn", classes="rail-mini-btn"), "Review")
                 yield localized(Button("", id="rail-undo-btn", classes="rail-mini-btn"), "Undo")
 
     def refresh_from_state(self, state, palette_name="crimson", motion="full"):
@@ -198,11 +197,8 @@ class NeoRail(VerticalScroll):
         self.query_one("#rail-team-list", Static).update(text)
 
     def on_button_pressed(self, event):
-        """Route Review and Undo button clicks."""
+        """Route the Undo button click."""
         bid = event.button.id or ""
-        if bid == "rail-review-btn":
-            event.stop()
-            self.app.open_review_modal()
-        elif bid == "rail-undo-btn":
+        if bid == "rail-undo-btn":
             event.stop()
             self.app.undo_last_turn()

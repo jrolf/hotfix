@@ -3,6 +3,7 @@
 No child process and no Textual: the host's ``serve`` loop runs on a thread with a fake engine, and a real ``RemoteEngine`` talks to it. What is pinned here is the boundary itself: calls, errors, missing members, events, the session view, identity, shutdown, and the threading rule that keeps an event from blocking a reply.
 """
 
+import json
 import os
 import tempfile
 import threading
@@ -152,6 +153,19 @@ class HostedEngineTests(unittest.TestCase):
             client.submit("")
         with self.assertRaisesRegex(RuntimeError, "broken"):
             client.state()
+
+    def test_the_full_record_export_crosses_to_a_hosted_harness(self):
+        """Save full record (JSON) must work when the harness runs in a child process."""
+
+        class ExportingEngine(FakeEngine):
+            def export_metadata_json(self, indent=2, client_versions=None):
+                return json.dumps({"client": client_versions})
+
+        client, _host, _hang_up = self.connect(ExportingEngine())
+
+        text = client.export_metadata_json(client_versions={"coder_version": "1"})
+
+        self.assertEqual(json.loads(text), {"client": {"coder_version": "1"}})
 
     def test_a_member_the_hosted_engine_lacks_is_absent_here_too(self):
         client, _host, _hang_up = self.connect(FakeEngine())
