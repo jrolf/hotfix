@@ -84,17 +84,19 @@ MODE_PROMISE_SOURCES = {
     "breaker": mark("I will challenge your thinking in pursuit of a stronger result."),
 }
 
-# One-line hover explanations for the top bar, keyed by widget id. ``mark`` puts each
-# string in the translation catalogs; app._sync_tooltips applies them in the active language.
+# Hover cards for the top bar, keyed by widget id: the control's name, its shortcut
+# (empty when it has none), and one line saying what it does. ``mark`` puts the words
+# in the translation catalogs; app._sync_tooltips applies them in the active language.
+# Key names are not translated.
 HEADER_TOOLTIPS = {
-    "neo-rail-btn": mark("Show or hide the side panel"),
-    "neo-brand": mark("Open hotfixcoder.com in your browser"),
-    "neo-harness-btn": mark("Switch harness"),
-    "neo-header-name": mark("Rename this chat"),
-    "neo-shortcuts-btn": mark("See every keyboard shortcut"),
-    "neo-copy-chat-btn": mark("Copy the whole conversation"),
-    "neo-logs-btn": mark("See what Hotfix has been doing"),
-    "neo-settings-btn": mark("Change theme, model, keys, and language"),
+    "neo-rail-btn": {"name": mark("Side Panel"), "keys": "Ctrl+B", "text": mark("Show or hide the side panel")},
+    "neo-brand": {"name": mark("Website"), "keys": "", "text": mark("Open hotfixcoder.com in your browser")},
+    "neo-harness-btn": {"name": mark("Harness"), "keys": "", "text": mark("Switch harness")},
+    "neo-header-name": {"name": mark("Chat Name"), "keys": "", "text": mark("Rename this chat")},
+    "neo-shortcuts-btn": {"name": mark("Shortcuts"), "keys": "Ctrl+K", "text": mark("Lists every keyboard shortcut.")},
+    "neo-copy-chat-btn": {"name": mark("Copy Chat"), "keys": "Ctrl+Y", "text": mark("Copy the whole conversation")},
+    "neo-logs-btn": {"name": mark("Logs"), "keys": "Ctrl+L", "text": mark("A timestamped record of events in this session.")},
+    "neo-settings-btn": {"name": mark("Settings"), "keys": "Ctrl+S", "text": mark("Theme, language, model, API keys, and layout.")},
 }
 
 MODES = [

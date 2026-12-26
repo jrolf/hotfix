@@ -252,6 +252,27 @@ class NeoV7UiRulesTests(unittest.TestCase):
         for widget_id in HEADER_TOOLTIPS:
             self.assertIn('id="%s"' % widget_id, source)
 
+    def test_every_top_bar_hover_card_names_and_describes_its_control(self):
+        """A card without a name or a description leaves an icon unexplained."""
+        from hotfix_coder.neo_v7.app import header_tooltip
+        from hotfix_coder.neo_v7.tokens import HEADER_TOOLTIPS
+
+        for widget_id, entry in HEADER_TOOLTIPS.items():
+            self.assertTrue(entry["name"], widget_id)
+            self.assertTrue(entry["text"], widget_id)
+            lines = header_tooltip(entry).plain.split("\n")
+            self.assertEqual(len(lines), 2, widget_id)
+            self.assertTrue(lines[0].startswith(entry["name"]), widget_id)
+            self.assertTrue(lines[0].endswith(entry["keys"]), widget_id)
+
+    def test_header_clock_is_shown_whole_or_not_at_all(self):
+        """The name shortens first; a clock that still does not fit is hidden."""
+        from hotfix_coder.neo_v7.app import header_fit
+
+        self.assertEqual(header_fit(40, "Fri Dec 25", "14:05:09"), ("Fri Dec 25", "14:05:09"))
+        self.assertEqual(header_fit(20, "A very long chat name", "14:05:09"), ("A very lo...", "14:05:09"))
+        self.assertEqual(header_fit(14, "Fri Dec 25", "14:05:09"), ("Fri Dec 25", ""))
+
     def test_fade_in_ends_fully_visible_and_refreshes_text_every_step(self):
         """The fade helper lands on opacity 1.0 and refreshes text backgrounds each step."""
         from hotfix_coder.neo_v7.kit import fade_in

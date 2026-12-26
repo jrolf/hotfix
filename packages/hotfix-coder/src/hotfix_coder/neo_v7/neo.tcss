@@ -85,13 +85,15 @@ Screen {
     color: $neo-muted;
 }
 
-/* Icon only; each button's tooltip names it. */
+/* Icon only; each button's tooltip names it. The one cell each side of the glyph is the
+   Button's own line padding, so no margin or padding is added: seven icons take about
+   the room four used to. */
 .neo-hdr-btn {
     width: auto;
     min-width: 3;
     height: 1;
-    margin: 0 0 0 1;
-    padding: 0 1;
+    margin: 0;
+    padding: 0;
     border: none;
     background: $neo-raised;
     color: $neo-body;

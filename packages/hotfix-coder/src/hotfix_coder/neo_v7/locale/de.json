@@ -52,7 +52,6 @@
   "Certify again": "Erneut zertifizieren",
   "Certifying %(model)s and its thinking levels...": "%(model)s und seine Denkstufen werden zertifiziert...",
   "Challenge and strengthen.": "Hinterfragen und stärken.",
-  "Change theme, model, keys, and language": "Design, Modell, Schlüssel und Sprache ändern",
   "Chat is empty": "Der Chat ist leer",
   "Check & Continue": "Prüfen & weiter",
   "Checking the server...": "Server wird geprüft...",
@@ -289,8 +288,6 @@
   "Save": "Speichern",
   "Saved output is no longer on disk.": "Gespeicherte Ausgabe liegt nicht mehr auf der Festplatte.",
   "Saved. Esc returns to the chat.": "Gespeichert. Esc kehrt zum Chat zurück.",
-  "See every keyboard shortcut": "Alle Tastenkürzel anzeigen",
-  "See what Hotfix has been doing": "Ansehen, was Hotfix gemacht hat",
   "Select Harness": "Harness auswählen",
   "Select Mode": "Modus wählen",
   "Select Model": "Modell wählen",
@@ -421,5 +418,13 @@
   "running at %(address)s": "läuft unter %(address)s",
   "running, no model loaded": "läuft, kein Modell geladen",
   "shipped": "mitgeliefert",
-  "skills, MCP, identity overlays, palettes. No relaunch.": "Skills, MCP, Identitaets-Overlays, Paletten. Kein Neustart."
+  "skills, MCP, identity overlays, palettes. No relaunch.": "Skills, MCP, Identitaets-Overlays, Paletten. Kein Neustart.",
+  "Side Panel": "Seitenleiste",
+  "Website": "Website",
+  "Chat Name": "Chatname",
+  "Lists every keyboard shortcut.": "Listet alle Tastenkürzel auf.",
+  "Copy Chat": "Chat kopieren",
+  "Logs": "Protokolle",
+  "A timestamped record of events in this session.": "Ein Protokoll der Ereignisse dieser Sitzung mit Zeitstempeln.",
+  "Theme, language, model, API keys, and layout.": "Design, Sprache, Modell, API-Schlüssel und Layout."
 }

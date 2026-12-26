@@ -52,7 +52,6 @@
   "Certify again": "再次认证",
   "Certifying %(model)s and its thinking levels...": "正在认证 %(model)s 及其思考级别...",
   "Challenge and strengthen.": "质疑并强化。",
-  "Change theme, model, keys, and language": "更改主题、模型、密钥和语言",
   "Chat is empty": "对话为空",
   "Check & Continue": "检查并继续",
   "Checking the server...": "正在检查服务器...",
@@ -289,8 +288,6 @@
   "Save": "保存",
   "Saved output is no longer on disk.": "保存的输出已不在磁盘上。",
   "Saved. Esc returns to the chat.": "已保存。Esc 返回聊天。",
-  "See every keyboard shortcut": "查看所有键盘快捷键",
-  "See what Hotfix has been doing": "查看 Hotfix 的运行记录",
   "Select Harness": "选择框架",
   "Select Mode": "选择模式",
   "Select Model": "选择模型",
@@ -421,5 +418,13 @@
   "running at %(address)s": "运行于 %(address)s",
   "running, no model loaded": "运行中，未加载模型",
   "shipped": "内置",
-  "skills, MCP, identity overlays, palettes. No relaunch.": "技能、MCP、身份覆盖、配色。无需重启。"
+  "skills, MCP, identity overlays, palettes. No relaunch.": "技能、MCP、身份覆盖、配色。无需重启。",
+  "Side Panel": "侧边栏",
+  "Website": "网站",
+  "Chat Name": "对话名称",
+  "Lists every keyboard shortcut.": "列出所有键盘快捷键。",
+  "Copy Chat": "复制对话",
+  "Logs": "日志",
+  "A timestamped record of events in this session.": "本次会话事件的带时间戳记录。",
+  "Theme, language, model, API keys, and layout.": "主题、语言、模型、API 密钥和布局。"
 }

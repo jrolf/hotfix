@@ -142,12 +142,44 @@ def _format_header_date(dt=None):
     return text.replace(" Sep ", " Sept ")
 
 
-def _format_header_time(dt=None, seconds=True):
-    """Format the live header clock, with seconds unless width forced them off."""
+def _format_header_time(dt=None):
+    """Format the live header clock, for example ``14:05:09``."""
     now = dt or datetime.now()
-    if seconds:
-        return now.strftime("%H:%M:%S")
-    return now.strftime("%H:%M")
+    return now.strftime("%H:%M:%S")
+
+
+def header_fit(room, label, clock):
+    """Return ``(name, clock)`` as they fit in ``room`` cells between the badge and icons.
+
+    The clock is shown whole or not at all, so a clipped time never appears. A long
+    name gives way to it first, shortening with ``...`` down to 8 characters.
+
+    Example::
+
+        header_fit(14, "Fri Dec 25", "14:05:09")   # ("Fri Dec 25", "")
+    """
+    # The shortest the name can get: itself, or 8 characters plus the three dots.
+    shortest = min(cell_len(label), 11)
+    if shortest + cell_len(clock) > room:
+        clock = ""
+    shown = label
+    longest = room - cell_len(clock)
+    if len(label) > 11 and cell_len(label) > longest:
+        shown = label[: max(8, longest - 3)] + "..."
+    return shown, clock
+
+
+def header_tooltip(entry):
+    """Return the hover card for one ``HEADER_TOOLTIPS`` entry in the active language.
+
+    The name is bold with its shortcut beside it; the description sits below, dimmed.
+    """
+    card = Text()
+    card.append(t(entry["name"]), style="bold")
+    if entry["keys"]:
+        card.append("  " + entry["keys"], style="dim")
+    card.append("\n" + t(entry["text"]), style="dim")
+    return card
 
 
 def _model_row_id(provider, model):
@@ -963,10 +995,10 @@ class NeoV7App(App):
         return _format_header_date()
 
     def _paint_header_identity(self):
-        """Draw the name or date, then the clock, shrinking the name before the clock.
+        """Draw the name or date, then the clock if the whole time fits (``header_fit``).
 
-        The name shortens with ``...`` down to 8 characters. Only then does the clock
-        drop its seconds. The four header buttons are icons and never change.
+        The clock widget stays in the row when empty, as the spacer that keeps the
+        icons against the right edge.
         """
         if not self.is_running or self._header_renaming():
             return
@@ -976,20 +1008,19 @@ class NeoV7App(App):
             return
         label = self._header_label()
         width = int(self.size.width or 80)
-        # Leave room for the rail button, brand, clock, and the four header buttons,
-        # plus the harness badge (its label, one cell of padding each side, a margin).
-        badge = len(running_harness(self._engine)["label"]) + 3
-        reserved = 62 + badge
-        room = max(8, width - reserved)
-        shown = label
-        seconds = True
-        if len(shown) > room:
-            keep = max(8, room - 3)
-            shown = shown[:keep] + "..."
-        if len(shown) + 10 > width - 52 - badge:
-            seconds = False
+        # Everything else on the row, in cells. A Textual button adds one cell of
+        # line padding on each side, on top of the padding neo.tcss gives it.
+        # Edge padding 4, rail button and margin 6, brand 16, the harness badge
+        # (label, two cells each side, a margin), and the name's own 6.
+        badge = len(running_harness(self._engine)["label"]) + 5
+        fixed = 4 + 6 + 16 + badge + 6
+        # The icons have only that line padding.
+        base = self._screen_stack[0]
+        for icon in base.query(".neo-hdr-btn"):
+            fixed += cell_len(str(icon.label)) + 2
+        shown, shown_clock = header_fit(width - fixed, label, _format_header_time())
         button.label = shown
-        clock.update(_format_header_time(seconds=seconds))
+        clock.update(shown_clock)
 
     def _begin_header_rename(self):
         """Swap the header label for an inline field."""
@@ -1439,7 +1470,7 @@ class NeoV7App(App):
         self._paint_credit()
 
     def _sync_tooltips(self):
-        """Give each top-bar control its hover explanation in the active language.
+        """Give each top-bar control its hover card in the active language.
 
         The top bar lives on the base screen, so it is looked up there. ``self.query``
         would search whatever pop-up is open and miss it.
@@ -1448,9 +1479,9 @@ class NeoV7App(App):
         if not stack:
             return
         base = stack[0]
-        for widget_id, source in HEADER_TOOLTIPS.items():
+        for widget_id, entry in HEADER_TOOLTIPS.items():
             for widget in base.query("#" + widget_id):
-                widget.tooltip = t(source)
+                widget.tooltip = header_tooltip(entry)
 
     def _sync_rail(self):
         """Refresh the left rail from ``self._state``."""

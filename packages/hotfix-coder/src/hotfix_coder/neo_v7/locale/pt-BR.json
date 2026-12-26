@@ -52,7 +52,6 @@
   "Certify again": "Certificar de novo",
   "Certifying %(model)s and its thinking levels...": "Certificando %(model)s e seus níveis de pensamento...",
   "Challenge and strengthen.": "Questionar e fortalecer.",
-  "Change theme, model, keys, and language": "Alterar tema, modelo, chaves e idioma",
   "Chat is empty": "O chat está vazio",
   "Check & Continue": "Verificar e continuar",
   "Checking the server...": "Verificando o servidor...",
@@ -289,8 +288,6 @@
   "Save": "Salvar",
   "Saved output is no longer on disk.": "A saída salva não está mais no disco.",
   "Saved. Esc returns to the chat.": "Salvo. Esc volta ao chat.",
-  "See every keyboard shortcut": "Ver todos os atalhos de teclado",
-  "See what Hotfix has been doing": "Ver o que o Hotfix tem feito",
   "Select Harness": "Selecionar harness",
   "Select Mode": "Selecionar modo",
   "Select Model": "Selecionar modelo",
@@ -421,5 +418,13 @@
   "running at %(address)s": "em execução em %(address)s",
   "running, no model loaded": "em execução, sem modelo carregado",
   "shipped": "incluso",
-  "skills, MCP, identity overlays, palettes. No relaunch.": "skills, MCP, camadas de identidade, paletas. Sem reinício."
+  "skills, MCP, identity overlays, palettes. No relaunch.": "skills, MCP, camadas de identidade, paletas. Sem reinício.",
+  "Side Panel": "Painel lateral",
+  "Website": "Site",
+  "Chat Name": "Nome do chat",
+  "Lists every keyboard shortcut.": "Lista todos os atalhos de teclado.",
+  "Copy Chat": "Copiar chat",
+  "Logs": "Registros",
+  "A timestamped record of events in this session.": "Um registro com horário dos eventos desta sessão.",
+  "Theme, language, model, API keys, and layout.": "Tema, idioma, modelo, chaves de API e layout."
 }

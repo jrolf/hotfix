@@ -52,7 +52,6 @@
   "Certify again": "再認定",
   "Certifying %(model)s and its thinking levels...": "%(model)s と思考レベルを認定しています...",
   "Challenge and strengthen.": "問い直して強化する。",
-  "Change theme, model, keys, and language": "テーマ、モデル、キー、言語を変更",
   "Chat is empty": "チャットは空です",
   "Check & Continue": "確認して続行",
   "Checking the server...": "サーバーを確認しています...",
@@ -289,8 +288,6 @@
   "Save": "保存",
   "Saved output is no longer on disk.": "保存した出力はディスク上にありません。",
   "Saved. Esc returns to the chat.": "保存しました。Esc でチャットに戻ります。",
-  "See every keyboard shortcut": "すべてのキーボードショートカットを表示",
-  "See what Hotfix has been doing": "Hotfix の動作履歴を表示",
   "Select Harness": "ハーネスを選択",
   "Select Mode": "モードを選択",
   "Select Model": "モデルを選択",
@@ -421,5 +418,13 @@
   "running at %(address)s": "%(address)s で稼働中",
   "running, no model loaded": "起動中、モデル未読み込み",
   "shipped": "同梱",
-  "skills, MCP, identity overlays, palettes. No relaunch.": "スキル、MCP、アイデンティティ上書き、パレット。再起動なし。"
+  "skills, MCP, identity overlays, palettes. No relaunch.": "スキル、MCP、アイデンティティ上書き、パレット。再起動なし。",
+  "Side Panel": "サイドパネル",
+  "Website": "ウェブサイト",
+  "Chat Name": "チャット名",
+  "Lists every keyboard shortcut.": "すべてのキーボードショートカットを一覧表示します。",
+  "Copy Chat": "チャットをコピー",
+  "Logs": "ログ",
+  "A timestamped record of events in this session.": "このセッションの出来事を時刻付きで記録します。",
+  "Theme, language, model, API keys, and layout.": "テーマ、言語、モデル、APIキー、レイアウト。"
 }
