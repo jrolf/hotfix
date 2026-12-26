@@ -816,9 +816,94 @@ class BandSpacer(Static):
 
 
 # Rows moved per mouse-wheel or trackpad scroll event (Textual's
-# ``App.scroll_sensitivity_y``, default 2). One row per event halves the jump per notch;
-# fast flicks still travel far because terminals send more events the faster you scroll.
+# ``App.scroll_sensitivity_y``, default 2). This is a permanent UI rule: the smallest
+# user-driven line scroll in the Hotfix Coder TUI is one row. PageUp, PageDown, Home,
+# End, and scrollbar-track clicks may still move a page or jump. Fast flicks still
+# travel because terminals send more events the faster the wheel turns.
 WHEEL_LINES = 1.0
+
+# Some terminals emit two wheel events for one physical notch. Those twins arrive
+# within a few milliseconds of each other. Dropping the twin keeps one notch at one
+# row. A later event, even 40 ms later, is a new notch and still moves one row.
+WHEEL_NOTCH_WINDOW_S = 0.03
+
+
+class WheelGate:
+    """Drop the duplicate half of a double-reported wheel notch.
+
+    ``accept(direction, now)`` returns True when the event should move the view
+    by ``WHEEL_LINES``, and False when it is the twin of the event just accepted
+    in the same direction. Direction changes always pass, so a reverse flick is
+    never swallowed.
+
+    Example::
+
+        gate = WheelGate()
+        gate.accept("up", 1.00)   # True
+        gate.accept("up", 1.01)   # False, same notch
+        gate.accept("up", 1.20)   # True, later notch
+    """
+
+    def __init__(self, window_s=WHEEL_NOTCH_WINDOW_S):
+        """Start with no previous wheel event."""
+        self.window_s = float(window_s)
+        self._last_dir = None
+        self._last_ts = None
+        self._armed = False
+
+    def accept(self, direction, now):
+        """Return True when this wheel event should scroll, False when it is a twin."""
+        direction = str(direction or "")
+        now = float(now)
+        twin = (
+            self._armed
+            and self._last_dir == direction
+            and self._last_ts is not None
+            and (now - self._last_ts) <= self.window_s
+        )
+        self._last_dir = direction
+        self._last_ts = now
+        if twin:
+            # The twin is consumed. The next event, even in the same direction, is new.
+            self._armed = False
+            return False
+        self._armed = True
+        return True
+
+
+def apply_one_row_scroll(app):
+    """Give ``app`` the permanent one-row wheel step and a fresh notch gate.
+
+    Call this from every Hotfix Coder TUI ``__init__``. Textual's default is two
+    rows per event, which a double-reporting terminal turns into a four-row jump.
+    """
+    app.scroll_sensitivity_y = WHEEL_LINES
+    app._wheel_gate = WheelGate()
+
+
+def accept_wheel_event(app, event):
+    """Return False when ``event`` is a duplicate wheel notch that should be ignored.
+
+    Non-wheel events always return True. The first event of a notch returns True
+    and is forwarded as usual. The twin returns False so the caller can drop it
+    before any scrollable widget sees it.
+    """
+    name = type(event).__name__
+    if name == "MouseScrollUp":
+        direction = "up"
+    elif name == "MouseScrollDown":
+        direction = "down"
+    else:
+        return True
+    if getattr(event, "is_forwarded", False):
+        return True
+    gate = getattr(app, "_wheel_gate", None)
+    if gate is None:
+        return True
+    stamp = getattr(event, "time", None)
+    if stamp is None:
+        stamp = time.monotonic()
+    return gate.accept(direction, stamp)
 
 
 class TranscriptScroll(VerticalScroll):
@@ -834,9 +919,10 @@ class TranscriptScroll(VerticalScroll):
     - A downward user scroll that brings any of the empty tail-pad lines into view
       turns it back on.
 
-    Wheel steps are one row per event (``WHEEL_LINES``, applied by the app through
-    ``scroll_sensitivity_y``) and never animated, so the text moves in small, immediate
-    steps instead of 4-row jumps.
+    Wheel steps are one row per accepted event (``WHEEL_LINES``, applied by the app
+    through ``scroll_sensitivity_y``) and never animated. The app drops the twin
+    event some terminals emit for one notch, so the smallest wheel move stays one
+    row.
 
     The tail pad is a real ``TailSpacer`` widget kept as the last child, not bottom
     padding: Textual draws a scroll container's padding as a fixed blank band that

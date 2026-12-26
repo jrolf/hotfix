@@ -38,6 +38,10 @@ GLYPHS = {
     "panel": "\u25e7",
     "gear": "\u2699",
     "logs": "\u2630",
+    "copy": "\u29c9",
+    # User-card actions: reverse circular arrow, pencil, and the same copy squares.
+    "undo": "\u21ba",
+    "edit": "\u270e",
     "new_chat": "+",
     "history": "\u25f7",
     "review": "\u00b1",

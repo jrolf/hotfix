@@ -18,7 +18,11 @@ from textual.widgets.option_list import Option
 from hotfix_coder.neo_v7.i18n import localized, mark, t
 from hotfix_coder.neo_v7.kit import NeoInput
 from hotfix_coder.neo_v7.markdown import NeoMarkdown
-from hotfix_coder.neo_v7.model import split_markdown_blocks
+from hotfix_coder.neo_v7.model import (
+    should_collapse_work,
+    split_markdown_blocks,
+    work_group_summary,
+)
 from hotfix_coder.neo_v7.syntax import code_content, diff_content
 from hotfix_coder.neo_v7.tokens import (
     GLYPHS,
@@ -37,11 +41,50 @@ def local_hhmmss_cc():
     return "%s.%02d" % (now.strftime("%H:%M:%S"), now.microsecond // 10000)
 
 
+def user_message_action_buttons(allow_undo):
+    """Return the user-card action buttons in Undo, Edit, Copy order.
+
+    Each button is icon-only. The English action name lives on the tooltip so
+    hover still names Undo, Edit, and Copy Msg, and a language change can
+    refresh those names. Edit and Undo appear only when ``allow_undo`` is true.
+
+    Example::
+
+        buttons = user_message_action_buttons(True)
+        [button.tooltip for button in buttons]  # Undo, Edit, Copy Msg
+    """
+    buttons = []
+    if allow_undo:
+        undo = Button(GLYPHS["undo"], classes="neo-inline-btn neo-icon-btn neo-undo-msg")
+        undo.tooltip = t("Undo")
+        undo.i18n_tooltip = "Undo"
+        buttons.append(undo)
+        edit = Button(GLYPHS["edit"], classes="neo-inline-btn neo-icon-btn neo-edit-msg")
+        edit.tooltip = t("Edit")
+        edit.i18n_tooltip = "Edit"
+        buttons.append(edit)
+    copy = Button(GLYPHS["copy"], classes="neo-inline-btn neo-icon-btn neo-copy-msg")
+    copy.tooltip = t("Copy Msg")
+    copy.i18n_tooltip = "Copy Msg"
+    buttons.append(copy)
+    return buttons
+
+
+def sync_user_message_tooltips(root):
+    """Refresh Undo, Edit, and Copy Msg hover names under ``root`` after a language change."""
+    for widget in root.query(".neo-icon-btn"):
+        source = getattr(widget, "i18n_tooltip", None)
+        if source:
+            widget.tooltip = t(source)
+
+
 class UserMessage(Vertical):
-    """Rounded brass user message card: one ``YOU  hh:mm:ss`` header row, Edit, Undo, Copy Msg, body.
+    """Rounded brass user message card: one ``YOU  hh:mm:ss`` header row, action icons, body.
 
     The header row is the only place the speaker and time appear (no border title or
-    subtitle), so the card never says "YOU" twice. Undo asks the app to remove this
+    subtitle), so the card never says "YOU" twice. The top-right actions are icons:
+    a reverse circular arrow for Undo, a pencil for Edit, and the same two-squares
+    copy glyph as the header. Hover names each icon. Undo asks the app to remove this
     message and everything after it (``app.undo_from``). Edit puts the message back in
     the composer (``app.begin_edit``) and changes nothing until it is sent. Both appear
     only on messages the engine can rewind to (``allow_undo``).
@@ -81,15 +124,13 @@ class UserMessage(Vertical):
         return self._text
 
     def compose(self):
-        """Compose the single header row (YOU, time, actions) and the body."""
+        """Compose the single header row (YOU, time, action icons) and the body."""
         with Horizontal(classes="neo-msg-head"):
             yield Static(t("YOU"), classes="neo-who-user")
             yield Static(self._stamp, classes="neo-time")
             with Horizontal(classes="neo-inline-actions"):
-                if self._allow_undo:
-                    yield Button(t("Edit"), classes="neo-inline-btn neo-edit-msg")
-                    yield Button(t("Undo"), classes="neo-inline-btn neo-undo-msg")
-                yield Button(t("Copy Msg"), classes="neo-inline-btn neo-copy-msg")
+                for button in user_message_action_buttons(self._allow_undo):
+                    yield button
         yield Static(self._text, classes="neo-user-body")
 
     def border_color_at(self, x, y):
@@ -1502,6 +1543,135 @@ class LaneSpillStep(Vertical):
             return
         self.mount(SpillPreview(self._spill.get("path") or ""))
         self._open = True
+
+
+class _WorkHead(Static):
+    """Clickable summary row of a ``WorkGroup``."""
+
+    def on_click(self, event):
+        """Toggle the owning work group."""
+        event.stop()
+        toggle = getattr(self.parent, "toggle", None)
+        if callable(toggle):
+            toggle()
+
+
+class WorkGroup(Vertical):
+    """One live stretch of hop-0 thoughts and tools inside a strategist turn.
+
+    While the stretch is running, every child row stays visible so each command
+    can be watched. After the agent sends user-facing text, a stretch of two or
+    more rows folds to one summary line. Clicking that line expands the rows
+    again; each thought stays independently expandable. A singleton stretch
+    never grows a header, because the one row is already the smallest view.
+    """
+
+    def __init__(self, palette_name="crimson", turn_id=0, expanded=True, **kwargs):
+        """Start expanded so a live stretch shows every command as it happens."""
+        super().__init__(classes="neo-work-group", **kwargs)
+        self._palette_name = palette_name
+        self.turn_id = turn_id
+        self._expanded = bool(expanded)
+        self._user_set = False
+        self._rows = []
+        self._pending = []
+        self._mounted = False
+
+    def compose(self):
+        """Compose the summary header and the body that holds the live rows."""
+        yield _WorkHead("", classes="neo-work-head neo-quiet")
+        yield Vertical(classes="neo-work-body")
+
+    def on_mount(self):
+        """Attach any rows that arrived before the group was mounted."""
+        self._mounted = True
+        body = self.query_one(".neo-work-body", Vertical)
+        for widget in self._pending:
+            body.mount(widget)
+        self._pending = []
+        self._sync()
+
+    def add_row(self, widget, row):
+        """Mount ``widget`` as the next live row and remember ``row`` for the summary.
+
+        ``row`` is a dict with ``kind`` (``thought`` or ``tool``) and optional
+        ``error``. The group stays expanded while the stretch is live.
+        """
+        self._rows.append(dict(row or {}))
+        if self._mounted:
+            self.query_one(".neo-work-body", Vertical).mount(widget)
+        else:
+            self._pending.append(widget)
+        self._sync()
+        return widget
+
+    def update_last_tool(self, summary="", ok=True):
+        """Refresh the last tool row's error state after the tool reports back."""
+        for row in reversed(self._rows):
+            if row.get("kind") == "tool":
+                row["error"] = "" if ok else str(summary or "failed")
+                break
+        self._sync()
+
+    def row_count(self):
+        """Return how many thought and tool rows this stretch holds."""
+        return len(self._rows)
+
+    def toggle(self):
+        """Expand or collapse because the person clicked the summary."""
+        if not should_collapse_work(self.row_count()):
+            return
+        self._user_set = True
+        self._expanded = not self._expanded
+        note = getattr(self.app, "note_segment_expanded", None)
+        if callable(note):
+            note(getattr(self, "segment_id", ""), self._expanded)
+        self._sync()
+
+    def auto_collapse(self):
+        """Fold a finished stretch unless the person already chose a fold state."""
+        if self._user_set:
+            self._sync()
+            return
+        if should_collapse_work(self.row_count()):
+            self._expanded = False
+        self._sync()
+
+    def set_expanded(self, expanded, user_set=False):
+        """Restore fold state from the transcript model."""
+        self._expanded = bool(expanded)
+        self._user_set = bool(user_set)
+        self._sync()
+
+    def restyle(self, palette_name):
+        """Repaint the summary for ``palette_name``."""
+        self._palette_name = palette_name
+        self._sync()
+
+    def _sync(self):
+        """Show or hide the header and body for the current row count and fold."""
+        if not self._mounted:
+            return
+        foldable = should_collapse_work(self.row_count())
+        head = self.query_one(".neo-work-head", _WorkHead)
+        body = self.query_one(".neo-work-body", Vertical)
+        head.display = foldable
+        if not foldable:
+            body.display = True
+            body.remove_class("collapsed")
+            return
+        pal = get_palette(self._palette_name)
+        glyph = GLYPHS["caret"] if self._expanded else GLYPHS["chevron"]
+        line = Text(no_wrap=True, overflow="ellipsis")
+        line.append(glyph + " ", style=pal["muted"])
+        line.append(work_group_summary(self._rows), style=pal["muted"])
+        head.update(line)
+        if self._expanded:
+            body.display = True
+            body.remove_class("collapsed")
+        else:
+            body.display = False
+            body.add_class("collapsed")
 
 
 class ToolRow(Static):

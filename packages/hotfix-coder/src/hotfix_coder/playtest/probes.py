@@ -335,7 +335,7 @@ def _undo():
     """Send a message, then click Undo."""
     return _script([
         {"action": "say", "text": "hello"},
-        {"action": "click", "match": "Undo"},
+        {"action": "click", "match": "\u21ba"},
         {"action": "stop", "reason": "goal_met"},
     ])
 
@@ -355,7 +355,7 @@ def _edit_cancel():
         {"action": "say", "text": "bravo"},
         {"action": "type", "text": "my draft"},
         {"action": "scroll", "direction": "up"},
-        {"action": "click", "match": "Edit"},
+        {"action": "click", "match": "\u270e"},
         {"action": "click", "match": "Cancel"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=_edit_agent())
@@ -368,7 +368,7 @@ def _edit_send():
         {"action": "say", "text": "bravo"},
         {"action": "scroll", "direction": "up"},
         {"action": "scroll", "direction": "up"},
-        {"action": "click", "match": "Edit"},
+        {"action": "click", "match": "\u270e"},
         {"action": "say", "text": "charlie"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=_edit_agent())
@@ -378,7 +378,7 @@ def _edit_running():
     """Edit a message while its reply is still being written."""
     return _script([
         {"action": "say", "text": "alpha", "during": True},
-        {"action": "click", "match": "Edit", "during": True},
+        {"action": "click", "match": "\u270e", "during": True},
         {"action": "say", "text": "charlie"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=_edit_agent(delay_s=3))
@@ -398,7 +398,7 @@ def _edit_after_steer():
         {"action": "say", "text": "alpha", "during": True},
         {"action": "say", "text": "delta"},
         {"action": "say", "text": "bravo"},
-        {"action": "click", "match": "Edit"},
+        {"action": "click", "match": "\u270e"},
         {"action": "say", "text": "charlie"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=agent)

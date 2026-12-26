@@ -12,6 +12,9 @@
 
 - **Review Changes is a top bar icon (`neo_v7`)**: it is dim until this chat has an edited file. The turn footer link and the side panel Review button are gone. The file list starts over with New Chat or History, and a resumed chat lists only edits made after it was resumed.
 - **Copy Chat is now part of Save Chat (`neo_v7`)**: Ctrl+Y still copies the conversation at once. The header clock is hidden, not clipped, when the whole time does not fit.
+- **One-row scrolling (`neo_v7`, classic, workbench)**: the smallest wheel move is one row on every Hotfix Coder TUI surface. A duplicate wheel event from one physical notch is dropped so a notch no longer jumps two rows.
+- **User-card actions (`neo_v7`)**: Undo, Edit, and Copy Msg on a sent message are icons in the top-right of the card, with hover names.
+- **Work stretches (`neo_v7`)**: hop-0 thoughts and tools stay visible while a turn runs, then fold to one summary line after the agent replies. The stretch stays expandable.
 
 ## [0.16.3] - 2026-12-25
 

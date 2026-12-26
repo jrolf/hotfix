@@ -334,3 +334,85 @@ class NeoV7UiRulesTests(unittest.TestCase):
                 self.assertEqual(skipped, [True])
         finally:
             home.cleanup()
+
+    def test_wheel_step_is_one_row_everywhere(self):
+        """The smallest wheel move stays one row on Neo V7, classic, and the workbench."""
+        from hotfix_coder.neo_v7.app import NeoV7App
+        from hotfix_coder.neo_v7.kit import WHEEL_LINES
+
+        self.assertEqual(WHEEL_LINES, 1.0)
+        neo_src = inspect.getsource(NeoV7App.__init__)
+        self.assertIn("self.scroll_sensitivity_y = WHEEL_LINES", neo_src)
+        classic_path = os.path.join(
+            os.path.dirname(__file__), "..", "src", "hotfix_coder", "interface.py"
+        )
+        workbench_path = os.path.join(
+            os.path.dirname(__file__), "..", "src", "hotfix_coder", "workbench.py"
+        )
+        with open(classic_path, encoding="utf-8") as handle:
+            classic = handle.read()
+        with open(workbench_path, encoding="utf-8") as handle:
+            workbench = handle.read()
+        self.assertIn("self.scroll_sensitivity_y = WHEEL_LINES", classic)
+        self.assertIn("self.scroll_sensitivity_y = WHEEL_LINES", workbench)
+
+    def test_wheel_gate_drops_a_twin_notch_and_keeps_a_later_event(self):
+        """A same-direction twin inside the notch window is dropped; a later event is kept."""
+        from hotfix_coder.neo_v7.kit import WheelGate
+
+        gate = WheelGate(window_s=0.03)
+        self.assertTrue(gate.accept("up", 1.00))
+        self.assertFalse(gate.accept("up", 1.01))
+        self.assertTrue(gate.accept("up", 1.20))
+        self.assertTrue(gate.accept("down", 1.21))
+
+    def test_user_card_actions_are_icons_in_undo_edit_copy_order(self):
+        """User-card actions are the undo, edit, and copy glyphs, not the old words."""
+        from hotfix_coder.neo_v7.tokens import GLYPHS
+        from hotfix_coder.neo_v7.transcript import UserMessage, user_message_action_buttons
+
+        source = inspect.getsource(UserMessage.compose)
+        self.assertNotIn('t("Undo")', source)
+        self.assertNotIn('t("Edit")', source)
+        self.assertNotIn('t("Copy Msg")', source)
+        self.assertEqual(GLYPHS["undo"], "\u21ba")
+        self.assertEqual(GLYPHS["edit"], "\u270e")
+        self.assertEqual(GLYPHS["copy"], "\u29c9")
+        buttons = user_message_action_buttons(True)
+        labels = [str(button.label) for button in buttons]
+        self.assertEqual(labels, [GLYPHS["undo"], GLYPHS["edit"], GLYPHS["copy"]])
+        self.assertEqual([button.tooltip for button in buttons], ["Undo", "Edit", "Copy Msg"])
+        copy_only = user_message_action_buttons(False)
+        self.assertEqual([str(button.label) for button in copy_only], [GLYPHS["copy"]])
+
+    def test_work_stretch_helpers_group_summarize_and_collapse(self):
+        """Hop-0 thoughts and tools form runs, summarize cleanly, and collapse at two rows."""
+        from hotfix_coder.neo_v7.model import (
+            is_work_member,
+            should_collapse_work,
+            work_group_summary,
+            work_runs_from_segments,
+        )
+
+        thought = {"turn": 1, "kind": "thought", "data": {"hop": 0}}
+        lane_thought = {"turn": 1, "kind": "thought", "data": {"hop": 1}}
+        tool = {"turn": 1, "kind": "tool", "data": {"ok": True}}
+        failed = {"turn": 1, "kind": "tool", "data": {"ok": False, "summary": "exit 1"}}
+        prose = {"turn": 1, "kind": "prose", "data": {"text": "Done."}}
+        self.assertTrue(is_work_member(thought))
+        self.assertTrue(is_work_member(tool))
+        self.assertFalse(is_work_member(lane_thought))
+        self.assertFalse(is_work_member(prose))
+        self.assertFalse(should_collapse_work(1))
+        self.assertTrue(should_collapse_work(2))
+        summary = work_group_summary(
+            [{"kind": "thought"}, {"kind": "tool"}, {"kind": "tool", "error": "exit 1"}]
+        )
+        self.assertEqual(summary, "2 tool calls, 1 thought, 1 error exit 1")
+        runs = work_runs_from_segments(
+            [thought, tool, failed, prose, thought, tool],
+            1,
+        )
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(len(runs[0]), 3)
+        self.assertEqual(len(runs[1]), 2)
