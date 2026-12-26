@@ -1,5 +1,13 @@
 # Changelog (`hotfix-harness`)
 
+## [0.16.5] - 2026-12-26
+
+### Changed
+
+- **Registry (`data/generations.json`)**: ships five NEO generations with `neo-03a` as the default.
+- **Host identity (`__init__.py`)**: the installed package declares `HOTFIX-HOST` / `hotfix-host`. It is not a generation.
+- **Harness listings (`config.is_offered_harness`, `generations.effective_pin`)**: retired builds and pins are not listed. An unpacked generation folder lists this release's harnesses. Frozen folders are unchanged.
+
 ## [0.16.4] - 2026-12-26
 
 ### Changed

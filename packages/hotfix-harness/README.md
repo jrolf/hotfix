@@ -1,12 +1,12 @@
 # hotfix-harness
 
-Pure-Python multi-agent coding harness built on ThoughtFlow (`0.16.4` / Hotfix `HFX-V7C`). This package has **no** Textual, Rich, or `hotfix-coder` dependency: embed it in your own app, drive it over RPC, or use the `hotfix-harness` headless CLI.
+Pure-Python multi-agent coding harness built on ThoughtFlow (`0.16.5`). This package has **no** Textual, Rich, or `hotfix-coder` dependency: embed it in your own app, drive it over RPC, or use the `hotfix-harness` headless CLI.
 
 V5c adds frozen Version Forge builds, shape-based lanes A/B/C/T with structured Scout maps and narrowed builder leases, shell recon rewrite + turn economy controls, JSON-guaranteed Completion Critic, failure-typed repair with rollback, and a child process-group memory watchdog.
 
 V5d keeps that spine and adds Cursor-style seams: rich stage handoffs, a verification evidence ladder (including `verifier_blocked`), `verify_recipe` inheritance, an acceptance author that is on outside eval and A/B-gated under SAGE, and a session handoff ledger for longer-horizon continuity. It does not add default roles, depth, or parallel builders.
 
-V7a is V5e plus one identity source. The generation badge (`HFX-V7A`), the slug (`hfx-v7a`), and the package version are declared once in `hotfix_harness/__init__.py`, and the Zone 2 identity block, `introspect_self`, the TUI top bar, `/self`, and `hotfix --version` all read them. The identity block names exactly one active build with its git state and marks every other build on disk inactive. V6a and its decision spine are removed rather than disabled.
+V7a is V5e plus one identity source. The badge (`HOTFIX-HOST`), the slug (`hotfix-host`), and the package version are declared once in `hotfix_harness/__init__.py`, and the Zone 2 identity block, `introspect_self`, the TUI top bar, `/self`, and `hotfix --version` all read them. The identity block names exactly one active build with its git state and marks every other build on disk inactive. V6a and its decision spine are removed rather than disabled.
 
 V7a S1 then makes MCP and single lookups work directly. The interactive Strategist mounts `read_slice`, `web_search`, `web_fetch`, and `mcp_call` at Depth 0 next to its bounded `repo_outline`, so a one-call question never needs a specialist spawn; the eval profile's tool list is untouched. HTTP MCP servers connect through `StreamableHTTPMCPClient`, a stdlib client that advertises `application/json, text/event-stream`, performs the initialize handshake, echoes `Mcp-Session-Id`, parses both event-stream and plain JSON replies, and turns `401`/`403` into browser-sign-in guidance. `manage_mcp` add verifies the handshake before writing, refuses a duplicate target, and leaves `mcp.json` byte-identical when the handshake fails. Cursor configs import with their `${env:VAR}` and `${userHome}` macros handled and their literal header credentials scrubbed.
 

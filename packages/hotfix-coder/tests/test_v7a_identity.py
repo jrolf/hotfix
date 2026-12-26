@@ -69,12 +69,12 @@ class VersionBannerTests(unittest.TestCase):
     def test_version_flag_prints_the_banner(self):
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
-            # Stay on the installed host. A real launch execs the default folder
-            # before this flag prints, and that would replace the test process.
-            with mock.patch.object(cli, "exec_launch_build", return_value=None):
+            # The launch is resolved but never started, so nothing is unpacked here.
+            choice = {"build": {"id": "hotfix-neo-03a"}, "id": "neo-03a", "error": ""}
+            with mock.patch.object(cli, "_launch_choice", return_value=(choice, None)):
                 self.assertEqual(cli.main(["--version"]), 0)
         printed = buffer.getvalue()
-        self.assertIn(HARNESS_GENERATION, printed)
+        self.assertTrue(printed.startswith("Hotfix NEO-03A "), printed)
         self.assertIn(harness_version, printed)
 
     def test_top_bar_badge_is_the_generation(self):

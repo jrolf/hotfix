@@ -217,6 +217,23 @@ def current_pin(home_dir=None):
     return normalize_harness_id((data or {}).get("default_harness") or "")
 
 
+def effective_pin(home_dir=None):
+    """Return the pin the next plain launch honors.
+
+    A pin left by an earlier release can name a generation that no longer ships.
+    ``resolve_launch_build`` starts the default then, so every listing marks the
+    default as pinned instead of naming a harness nobody can choose. A folder a
+    developer forged from git keeps its pin.
+    """
+    pinned = current_pin(home_dir=home_dir)
+    if not is_generation_id(pinned) or generation_entry(pinned) is not None:
+        return pinned
+    row, manifest = _forged_row(generation_folder_id(pinned), home_dir=home_dir)
+    if row is not None and _developer_forge(manifest):
+        return pinned
+    return default_generation_id()
+
+
 def save_harness_pin(target, home_dir=None):
     """Persist what the next plain ``hotfix`` launch runs; return the canonical id written.
 
@@ -373,7 +390,94 @@ def materialize_checkout_generation(generation_id, home_dir=None):
     return result
 
 
+# The old example in the ``/harness`` help line of the shipped generations.
+_HELP_EXAMPLE = ("e.g. /harness v4c", "e.g. /harness neo-03c")
+
+
+# Appended to the unpacked copy's ``config.py``. A frozen tree lists every build
+# under ``<HOTFIX_HOME>/versions``; this applies ``config.is_offered_harness`` to it.
+_LISTING_MARK = "# --- release listing filter ---"
+_LISTING_FILTER = _LISTING_MARK + """
+# Added when Hotfix unpacked this copy. The frozen folder does not contain it.
+_every_harness = list_tfc_harnesses
+
+
+def list_tfc_harnesses(projects_dir=None, active_root=None, home_dir=None):
+    \"\"\"List the harnesses this release offers.\"\"\"
+    rows = _every_harness(projects_dir=projects_dir, active_root=active_root, home_dir=home_dir)
+    return rows if projects_dir is not None else [row for row in rows if is_offered_harness(row)]
+"""
+
+
+def _listing_filter():
+    """Return the filter text, carrying this release's own ``is_offered_harness`` source."""
+    import inspect
+
+    from hotfix_harness.config import is_offered_harness
+
+    return "\n\n" + inspect.getsource(is_offered_harness) + "\n\n" + _LISTING_FILTER
+
+
+def _refresh_release_listing(row):
+    """Make the runnable folder ``row`` list the harnesses this release ships.
+
+    A frozen generation carries the registry of the day it was preserved, so its
+    REPL and classic interface would offer harnesses that no longer ship. Only the
+    unpacked copy under ``<HOTFIX_HOME>/versions`` is changed: its registry becomes
+    this release's, its listing drops retired builds, and the ``/harness`` help example
+    names a shipped harness. No agent behavior changes, and the hash-verified frozen
+    folder is never written.
+
+    Files that already match are left alone, so repeated launches write nothing.
+    A folder that cannot be written keeps working with its old listing.
+    """
+    package = os.path.join(str((row or {}).get("pythonpath") or ""), "hotfix_harness")
+    registry_path = os.path.join(package, "data", "generations.json")
+    engine_path = os.path.join(package, "conversation", "engine.py")
+    config_path = os.path.join(package, "config.py")
+    try:
+        with open(os.path.join(packaged_data_dir(), "generations.json"), "r", encoding="utf-8") as handle:
+            registry_text = handle.read()
+        with open(engine_path, "r", encoding="utf-8") as handle:
+            engine_text = handle.read()
+        with open(config_path, "r", encoding="utf-8") as handle:
+            config_text = handle.read()
+        if _LISTING_MARK not in config_text:
+            config_text += _listing_filter()
+        wanted = {
+            config_path: config_text,
+            registry_path: registry_text,
+            engine_path: engine_text.replace(*_HELP_EXAMPLE),
+        }
+        for path, text in wanted.items():
+            with open(path, "r", encoding="utf-8") as handle:
+                if handle.read() == text:
+                    continue
+            # Replace in one step so a second window never reads half a file.
+            partial = "%s.%d.tmp" % (path, os.getpid())
+            with open(partial, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            os.replace(partial, path)
+    except OSError:
+        return
+
+
 def ensure_generation_folder(generation_id, home_dir=None):
+    """Return a runnable folder of ``generation_id``, listing this release's harnesses.
+
+    ``_find_generation_folder`` picks or builds the folder. A folder a developer
+    forged from git is returned exactly as it was built.
+    """
+    result = _find_generation_folder(generation_id, home_dir=home_dir)
+    if result.get("ok") and generation_entry(generation_id) is not None:
+        row = result.get("row") or {}
+        _row, manifest = _forged_row(row.get("id"), home_dir=home_dir)
+        if not _developer_forge(manifest):
+            _refresh_release_listing(row)
+    return result
+
+
+def _find_generation_folder(generation_id, home_dir=None):
     """Return ``{"ok": True, "row": forged_row}`` for a runnable folder of ``generation_id``.
 
     Rules, in order:
@@ -430,17 +534,17 @@ def list_generations(home_dir=None):
     ``summary``, ``branch``, ``running``, ``pinned``, ``available``, ``on_disk``,
     ``source`` (``installed``, ``bundled``, ``folder``, ``checkout``, or ``missing``), ``version``,
     and ``path``. Registered generations come from the registry; a forged folder
-    whose tree declares an unregistered ``hfx-`` id is added as ``local``.
+    whose tree declares an unregistered ``neo-`` id is added as ``local``.
     """
     registry = load_registry()
-    pinned = current_pin(home_dir=home_dir)
+    pinned = effective_pin(home_dir=home_dir)
     forged = {row["id"]: row for row in list_forged_versions(home_dir=home_dir)}
 
     entries = list(registry["generations"])
     registered = {row["id"] for row in entries}
     for row in forged.values():
         declared = str(row.get("generation") or "").lower()
-        if not declared.startswith("hfx-") or declared in registered or row["id"] != generation_folder_id(declared):
+        if not declared.startswith("neo-") or declared in registered or row["id"] != generation_folder_id(declared):
             continue
         # A leftover folder unpacked from an older release is not a local build.
         # Only a folder a developer forged from git stays choosable.
@@ -546,14 +650,15 @@ def resolve_launch_build(requested="", home_dir=None, running_root=None):
     if wanted == HARNESS_ID and installed_is_selectable():
         return {"build": None, "id": wanted, "error": "", "notice": ""}
 
-    if is_generation_id(wanted) and generation_entry(wanted) is None:
+    # The host library's own name is refused like any harness that does not ship.
+    if (is_generation_id(wanted) or wanted == HARNESS_ID) and generation_entry(wanted) is None:
         folder_id = generation_folder_id(wanted)
         forged, manifest = _forged_row(folder_id, home_dir=home_dir)
         local_ok = forged is not None and _developer_forge(manifest)
         if not local_ok:
             if requested:
                 return {"build": None, "id": wanted, "error": retired_generation_error(wanted), "notice": ""}
-            notice = "%s is no longer shipped. Starting %s." % (wanted, default_generation_id())
+            notice = "Your pinned harness is no longer shipped. Starting %s." % default_generation_id()
             wanted = default_generation_id()
 
     if wanted == HARNESS_ID and installed_is_selectable():
@@ -732,11 +837,11 @@ def format_harness_listing(rows, hint="Switch with: /harness <id>", home_dir=Non
     pin changes from outside this session. Example::
 
         Harnesses (* pinned for the next launch, > running now):
-          *> hfx-v7c           HFX-V7C   default       0.16.0  installed
-             hfx-v7b           HFX-V7B   experimental  0.15.0  bundled
+          *> neo-03a           NEO-03A   default       0.1.0   folder
+             neo-03c           NEO-03C   experimental          bundled
         Switch with: /harness <id>
     """
-    pinned = current_pin(home_dir=home_dir)
+    pinned = effective_pin(home_dir=home_dir)
     lines = ["Harnesses (* pinned for the next launch, > running now):"]
     for row in rows:
         marker = ("*" if row["id"] == pinned else " ") + (">" if row.get("active") else " ")

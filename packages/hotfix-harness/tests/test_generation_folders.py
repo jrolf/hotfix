@@ -457,7 +457,7 @@ class ResolveLaunchBuildTests(unittest.TestCase):
         choice = resolve_launch_build("", home_dir=self.home, running_root=self.builtin_root)
 
         self.assertEqual(choice["id"], "neo-03a")
-        self.assertIn("neo-01a", choice["notice"])
+        self.assertIn("no longer shipped. Starting neo-03a", choice["notice"])
         self.assertEqual(choice["error"], "")
 
     def test_an_explicit_retired_harness_is_an_error(self):
@@ -474,9 +474,50 @@ class ResolveLaunchBuildTests(unittest.TestCase):
         rows = [row["id"] for row in list_generations(home_dir=self.home)]
         choice = resolve_launch_build("", home_dir=self.home, running_root=self.builtin_root)
 
+        listing = generations.format_harness_listing(
+            list_generations(home_dir=self.home), home_dir=self.home,
+        )
+
         self.assertNotIn("hfx-v7b", rows)
         self.assertEqual(choice["id"], "neo-03a")
-        self.assertIn("hfx-v7b", choice["notice"])
+        self.assertNotIn("hfx", choice["notice"])
+        self.assertNotIn("hfx", listing.lower())
+        self.assertEqual(generations.effective_pin(home_dir=self.home), "neo-03a")
+
+    def test_an_unpacked_folder_lists_what_this_release_ships(self):
+        """The runnable copy drops its old registry; a second call writes nothing."""
+        package = os.path.join(self._tmp.name, "copy", "hotfix_harness")
+        os.makedirs(os.path.join(package, "data"))
+        os.makedirs(os.path.join(package, "conversation"))
+        registry = os.path.join(package, "data", "generations.json")
+        engine = os.path.join(package, "conversation", "engine.py")
+        with open(registry, "w", encoding="utf-8") as handle:
+            json.dump({"default": "hfx-v7a", "generations": [{"id": "hfx-v7a"}]}, handle)
+        with open(engine, "w", encoding="utf-8") as handle:
+            handle.write('HELP = "(e.g. /harness v4c)"\n')
+        config = os.path.join(package, "config.py")
+        with open(config, "w", encoding="utf-8") as handle:
+            handle.write(
+                "def list_tfc_harnesses(projects_dir=None, active_root=None, home_dir=None):\n"
+                "    return [{'id': 'neo-03a', 'generation': 'NEO-03A', 'status': 'default'},\n"
+                "            {'id': 'hotfix-v7b', 'generation': 'HFX-V7B'},\n"
+                "            {'id': 'hotfix-neo-01a', 'generation': 'NEO-01A'}, {'id': 'tfc-v4b'}]\n"
+            )
+        row = {"pythonpath": os.path.dirname(package)}
+
+        generations._refresh_release_listing(row)
+        first = [os.stat(path).st_mtime_ns for path in (registry, engine, config)]
+        generations._refresh_release_listing(row)
+
+        with open(registry, "r", encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle), generations.load_registry())
+        with open(engine, "r", encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), 'HELP = "(e.g. /harness neo-03c)"\n')
+        namespace = {}
+        with open(config, "r", encoding="utf-8") as handle:
+            exec(handle.read(), namespace)
+        self.assertEqual([item["id"] for item in namespace["list_tfc_harnesses"]()], ["neo-03a"])
+        self.assertEqual(first, [os.stat(path).st_mtime_ns for path in (registry, engine, config)])
 
 
 if __name__ == "__main__":

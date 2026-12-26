@@ -1,5 +1,15 @@
 # Changelog (`hotfix-coder`)
 
+## [0.16.5] - 2026-12-26
+
+### Changed
+
+- **`neo-03a` is the default harness**: the picker offers `neo-01c`, `neo-01f`, `neo-03a`, `neo-03c`, and `neo-03d`, and no build from before the NEO family. A retired pin starts the default.
+
+### Fixed
+
+- **`hotfix --version`**: names the harness that would run and the installed package versions.
+
 ## [0.16.4] - 2026-12-26
 
 ### Added

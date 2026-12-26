@@ -19,8 +19,8 @@ class TestV7aPinnedDefaults(unittest.TestCase):
 
     def test_identity_is_v7c(self):
         """The built-in generation reports itself as V7C."""
-        self.assertEqual(HARNESS_GENERATION, "HFX-V7C")
-        self.assertEqual(HARNESS_ID, "hfx-v7c")
+        self.assertEqual(HARNESS_GENERATION, "HOTFIX-HOST")
+        self.assertEqual(HARNESS_ID, "hotfix-host")
 
     def test_role_output_ceilings_match_v7a(self):
         """Builder and debugger stay at 10240 tokens and the verifier at 4096 (V7B raised them)."""

@@ -82,7 +82,7 @@ def format_environment_notice(engine):
     Example::
 
         >>> class Engine:
-        ...     harness = {"id": "hfx-v7c", "label": "HFX-V7C", "version": "0.16.3"}
+        ...     harness = {"id": "neo-03a", "label": "NEO-03A", "version": "0.1.0"}
         ...     session = type("S", (), {"config": {"default_provider": "openrouter", "default_model": "m", "default_thinking_level": "low"}})()
         >>> format_environment_notice(Engine()).startswith("[Hotfix environment]")
         True

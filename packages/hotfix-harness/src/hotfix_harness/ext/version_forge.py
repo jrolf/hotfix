@@ -935,7 +935,7 @@ def forge_generation(generation_id, ref, repo_dir=None, home_dir=None, overwrite
     """
     gen = str(generation_id or "").strip().lower()
     if not _GENERATION_ID_RE.match(gen):
-        return {"ok": False, "error": "Generation ids look like hfx-v7b; got %r." % generation_id}
+        return {"ok": False, "error": "Generation ids look like neo-03a; got %r." % generation_id}
     slug = gen[len("hfx-"):]
 
     repo = repo_dir or _git_output(["rev-parse", "--show-toplevel"], harness_package_root())

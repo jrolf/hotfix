@@ -46,17 +46,23 @@ ENGINE_BOUND_NEO = {
 }
 
 
-def _version_line():
+def _version_line(choice=None):
     """Return the one-line version banner: generation badge plus both package versions.
 
-    The badge comes from the harness so the terminal, the TUI top bar, and the
-    agent all quote the same name. Both package numbers follow, because a bug
-    report needs to name the interface and the engine separately.
+    ``choice`` is this launch's ``_launch_choice`` result, so the badge names the
+    generation that would run. The package numbers are always the installed ones:
+    a generation folder keeps the numbers it was preserved with, and those would
+    not tell a person which Hotfix release they have.
     """
     from hotfix_harness import HARNESS_GENERATION
+    from hotfix_harness.generations import generation_entry
 
+    label = HARNESS_GENERATION
+    if choice and choice.get("build") is not None:
+        entry = generation_entry(choice["id"]) or {}
+        label = entry.get("label") or str(choice["id"]).upper()
     return "Hotfix %s (hotfix-harness %s, hotfix-coder %s)" % (
-        HARNESS_GENERATION,
+        label,
         _harness_version(),
         __version__,
     )
@@ -446,10 +452,17 @@ def main(argv=None):
     args = parser.parse_args(raw_args)
 
     # Session launches only: setup, doctor, update, and management commands above
-    # always run in the built-in install, so `hotfix generation use hfx-v7c` can
-    # undo a pin even when the pinned build is broken. ``--version`` comes after
-    # this on purpose, so it names the generation that would actually run.
+    # always run in the built-in install, so `hotfix generation use default` can
+    # undo a pin even when the pinned build is broken. ``--version`` resolves the
+    # launch without starting it, so it names the generation that would run.
     # Neo V7 does not exec: it hosts the chosen generation under this interface.
+    if args.version:
+        choice, rc = _launch_choice(args.harness)
+        if rc is not None:
+            return rc
+        print(_version_line(choice))
+        return 0
+
     hosted = _is_hosted_launch(args, neo_package)
     hosted_id = ""
     if hosted:
@@ -460,10 +473,6 @@ def main(argv=None):
         rc = exec_launch_build(args.harness, launch_args)
     if rc is not None:
         return rc
-
-    if args.version:
-        print(_version_line())
-        return 0
 
     cwd = os.path.abspath(args.cwd)
     # What this launch adds on top of the profile. Kept apart from
