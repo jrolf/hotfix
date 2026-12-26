@@ -1,5 +1,11 @@
 # Changelog (`hotfix-studio`)
 
+## [0.16.4] - 2026-12-26
+
+### Changed
+
+- Version moves with `hotfix-harness` and `hotfix-coder`. No Studio behavior changed.
+
 ## [0.16.3] - 2026-12-25
 
 ### Changed
