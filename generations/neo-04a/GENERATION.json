@@ -1,0 +1,22 @@
+{
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-04a",
+  "id": "neo-04a",
+  "label": "NEO-04A",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close",
+    "hotfix_neo_clock"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "neo-03a plus the skill loader. A working folder under active change: re-stamped, not frozen, never scored.",
+    "ref": ""
+  },
+  "source_hash": "0067476a09e23f0eab34d22c271d8143e3ff394c0c807db222bfe7dbcb414ea1",
+  "version": "0.1.0",
+  "working": true
+}

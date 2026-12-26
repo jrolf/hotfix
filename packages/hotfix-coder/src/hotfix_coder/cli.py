@@ -292,6 +292,10 @@ def exec_launch_build(requested, launch_args):
         sys.stderr.write("hotfix: %s Starting the installed harness.\n" % problem)
         return None
     argv = [build["bin"]] + _without_option(launch_args, "--harness")
+    # The folder runs its own Coder tree, so this install's skills travel by environment.
+    from hotfix_coder.skills.capabilities import client_skill_dirs
+
+    os.environ["HOTFIX_SKILL_DIRS"] = os.pathsep.join(client_skill_dirs())
     sys.stdout.flush()
     sys.stderr.flush()
     os.execv(argv[0], argv)
