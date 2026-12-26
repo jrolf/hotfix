@@ -11,6 +11,7 @@ import traceback
 
 from rich.cells import cell_len
 from rich.text import Text
+import textual
 from textual import events
 from textual.app import App
 from textual.binding import Binding
@@ -20,6 +21,8 @@ from textual.widget import Widget
 from textual.widgets import Button, Static
 
 from hotfix_harness.conversation.modes import canonical_mode, get_mode_spec
+from hotfix_harness.conversation.store import new_session_id
+from hotfix_coder import __version__ as coder_version
 from hotfix_coder.neo_v7.bridge import EngineBridge
 from hotfix_coder.neo_v7.i18n import (
     language_entry,
@@ -50,12 +53,16 @@ from hotfix_coder.neo_v7.kit import (
     StopLink,
     TurnLiveRow,
     WHEEL_LINES,
+    accept_wheel_event,
+    apply_one_row_scroll,
     ambient_awake,
     copy_native_clipboard,
     flash_press,
     open_terminal_window,
     carried_model,
     running_harness,
+    export_folder,
+    write_export,
 )
 from hotfix_coder.neo_v7.onboarding import (
     OnboardingScreen,
@@ -79,6 +86,8 @@ from hotfix_coder.neo_v7.model import (
     set_segment_expanded,
     turns_at_or_after,
     user_text_for_segment,
+    is_work_member,
+    work_row_from_segment,
 )
 from hotfix_coder.neo_v7.selection import InputRecorder, NeoScreen
 from hotfix_coder.neo_v7.script import SCENARIOS, ScriptReplayer
@@ -120,7 +129,9 @@ from hotfix_coder.neo_v7.transcript import (
     ThoughtBlock,
     ToolRow,
     TurnFooter,
+    WorkGroup,
     split_trailing_next_steps,
+    sync_user_message_tooltips,
     TurnPipe,
     UserMessage,
     local_hhmmss_cc,
@@ -142,12 +153,57 @@ def _format_header_date(dt=None):
     return text.replace(" Sep ", " Sept ")
 
 
-def _format_header_time(dt=None, seconds=True):
-    """Format the live header clock, with seconds unless width forced them off."""
+def _format_header_time(dt=None):
+    """Format the live header clock, for example ``14:05:09``."""
     now = dt or datetime.now()
-    if seconds:
-        return now.strftime("%H:%M:%S")
-    return now.strftime("%H:%M")
+    return now.strftime("%H:%M:%S")
+
+
+def client_versions():
+    """Return the versions only the interface knows, for the saved full record."""
+    return {"coder_version": coder_version, "textual_version": textual.__version__}
+
+
+def neo_argv(*options):
+    """Return the command that starts another Neo V7 with this same Python.
+
+    Example: ``neo_argv("--resume", "abc")`` ends with ``neo-v7 --resume abc``.
+    """
+    return [sys.executable, "-m", "hotfix_coder", "neo-v7"] + list(options)
+
+
+def header_fit(room, label, clock):
+    """Return ``(name, clock)`` as they fit in ``room`` cells between the badge and icons.
+
+    The clock is shown whole or not at all, so a clipped time never appears. A long
+    name gives way to it first, shortening with ``...`` down to 8 characters.
+
+    Example::
+
+        header_fit(14, "Fri Dec 25", "14:05:09")   # ("Fri Dec 25", "")
+    """
+    # The shortest the name can get: itself, or 8 characters plus the three dots.
+    shortest = min(cell_len(label), 11)
+    if shortest + cell_len(clock) > room:
+        clock = ""
+    shown = label
+    longest = room - cell_len(clock)
+    if len(label) > 11 and cell_len(label) > longest:
+        shown = label[: max(8, longest - 3)] + "..."
+    return shown, clock
+
+
+def header_tooltip(entry):
+    """Return the hover card for one ``HEADER_TOOLTIPS`` entry in the active language.
+
+    The name is bold with its shortcut beside it; the description sits below, dimmed.
+    """
+    card = Text()
+    card.append(t(entry["name"]), style="bold")
+    if entry["keys"]:
+        card.append("  " + entry["keys"], style="dim")
+    card.append("\n" + t(entry["text"]), style="dim")
+    return card
 
 
 def _model_row_id(provider, model):
@@ -396,6 +452,10 @@ class NeoV7App(App):
         self._ui_backlog = []
         self._replaying = False
         self._active_thought = None
+        # Open hop-0 thought/tool stretch. Closed when a non-work widget mounts,
+        # and collapsed when the agent produces user-facing text.
+        self._active_work = None
+        self._active_work_id = None
         self._lane_thoughts = {}
         self._thought_queues = {}
         self._thinking_pulse = None
@@ -424,10 +484,11 @@ class NeoV7App(App):
         self._header_clock = None
         self._header_rename = None
         self._rail = None
-        # Textual scrolls ``scroll_sensitivity_y`` rows per wheel event (default 2);
-        # terminals that send two events per notch were jumping 4 rows, which reads as
-        # flashing. One row per event keeps the text trackable (see ``WHEEL_LINES``).
+        # Permanent rule: the smallest wheel move is one row, on every scrollable
+        # surface. Textual's default is two. The notch gate drops the twin event
+        # some terminals emit for one physical click of the wheel.
         self.scroll_sensitivity_y = WHEEL_LINES
+        apply_one_row_scroll(self)
         self._last_stream_ts = 0.0
         self._active_lanes = {}
         self._active_groups = {}
@@ -436,8 +497,6 @@ class NeoV7App(App):
         self._active_diffs = {}
         self._active_tools = {}
         self._turn_diffs = []
-        # True once the running turn reports a changed file (it decides Review changes).
-        self._turn_changed = False
         self._turn_widgets = {}
         self._turn_replies = {}
         self._turn_prompts = {}
@@ -608,7 +667,11 @@ class NeoV7App(App):
             yield Static(_format_header_time(), id="neo-header-clock")
             yield NeoInput(id="neo-header-rename", classes="neo-header-rename")
             yield Button(GLYPHS["bolt"], id="neo-shortcuts-btn", classes="neo-hdr-btn")
-            yield Button(GLYPHS["copy"], id="neo-copy-chat-btn", classes="neo-hdr-btn")
+            yield Button(GLYPHS["new_chat"], id="neo-new-btn", classes="neo-hdr-btn")
+            yield Button(GLYPHS["history"], id="neo-history-btn", classes="neo-hdr-btn")
+            # ``idle`` dims Review until this chat has an edited file (``_sync_review_icon``).
+            yield Button(GLYPHS["review"], id="neo-review-btn", classes="neo-hdr-btn idle")
+            yield Button(GLYPHS["save"], id="neo-save-btn", classes="neo-hdr-btn")
             yield Button(GLYPHS["logs"], id="neo-logs-btn", classes="neo-hdr-btn")
             yield Button(GLYPHS["gear"], id="neo-settings-btn", classes="neo-hdr-btn")
         yield HeatLine(id="neo-heatline")
@@ -790,6 +853,9 @@ class NeoV7App(App):
             content = str(msg.get("content") or "")
             if role == "user":
                 tid += 1
+                from hotfix_coder.environment_notice import strip_environment_notice
+
+                content = strip_environment_notice(content)
                 self._turn_prompts[tid] = content
                 user = UserMessage(content, turn_id=tid, allow_undo=True)
                 self._bind_segment(user, self._record_segment("user", {"text": content, "stamp": user._stamp}, turn=tid))
@@ -906,6 +972,7 @@ class NeoV7App(App):
         if self.is_mounted:
             for screen in list(self.screen_stack):
                 relabel(screen)
+                sync_user_message_tooltips(screen)
             self._apply_settings()
             self._refresh_from_engine()
             self._sync_chips()
@@ -963,10 +1030,10 @@ class NeoV7App(App):
         return _format_header_date()
 
     def _paint_header_identity(self):
-        """Draw the name or date, then the clock, shrinking the name before the clock.
+        """Draw the name or date, then the clock if the whole time fits (``header_fit``).
 
-        The name shortens with ``...`` down to 8 characters. Only then does the clock
-        drop its seconds. The four header buttons are icons and never change.
+        The clock widget stays in the row when empty, as the spacer that keeps the
+        icons against the right edge.
         """
         if not self.is_running or self._header_renaming():
             return
@@ -976,20 +1043,19 @@ class NeoV7App(App):
             return
         label = self._header_label()
         width = int(self.size.width or 80)
-        # Leave room for the rail button, brand, clock, and the four header buttons,
-        # plus the harness badge (its label, one cell of padding each side, a margin).
-        badge = len(running_harness(self._engine)["label"]) + 3
-        reserved = 62 + badge
-        room = max(8, width - reserved)
-        shown = label
-        seconds = True
-        if len(shown) > room:
-            keep = max(8, room - 3)
-            shown = shown[:keep] + "..."
-        if len(shown) + 10 > width - 52 - badge:
-            seconds = False
+        # Everything else on the row, in cells. A Textual button adds one cell of
+        # line padding on each side, on top of the padding neo.tcss gives it.
+        # Edge padding 4, rail button and margin 6, brand 16, the harness badge
+        # (label, two cells each side, a margin), and the name's own 6.
+        badge = len(running_harness(self._engine)["label"]) + 5
+        fixed = 4 + 6 + 16 + badge + 6
+        # The icons have only that line padding.
+        base = self._screen_stack[0]
+        for icon in base.query(".neo-hdr-btn"):
+            fixed += cell_len(str(icon.label)) + 2
+        shown, shown_clock = header_fit(width - fixed, label, _format_header_time())
         button.label = shown
-        clock.update(_format_header_time(seconds=seconds))
+        clock.update(shown_clock)
 
     def _begin_header_rename(self):
         """Swap the header label for an inline field."""
@@ -1112,7 +1178,13 @@ class NeoV7App(App):
             self._anim_timer.pause()
 
     async def on_event(self, event):
-        """Record mouse input for diagnosis; end a selection when no button is held."""
+        """Record mouse input for diagnosis; end a selection when no button is held.
+
+        A duplicate wheel notch is dropped here so every scrollable surface keeps
+        the one-row minimum.
+        """
+        if not accept_wheel_event(self, event):
+            return
         if isinstance(event, (events.Key, events.Paste, events.MouseDown)):
             self._note_input(typed=True)
         elif isinstance(event, events.MouseEvent):
@@ -1223,7 +1295,12 @@ class NeoV7App(App):
             thinking = str(current.get("thinking_effective") or cfg.get("default_thinking_level") or self._state.get("thinking") or "medium")
         self._state["thinking"] = thinking
         self._state["cwd"] = str(getattr(sess, "cwd", None) or ".")
-        self._state["session_id"] = str(getattr(sess, "session_id", None) or "")
+        session_id = str(getattr(sess, "session_id", None) or "")
+        # The edited-file list belongs to one chat. A harness switch or a rename keeps
+        # the session id and so keeps the list; New Chat and History start it over.
+        if session_id != self._state.get("session_id"):
+            self._state["files"] = []
+        self._state["session_id"] = session_id
         name = ""
         if hasattr(self._engine, "state"):
             try:
@@ -1281,6 +1358,8 @@ class NeoV7App(App):
                 frame.restyle(pal_name)
         for tb in self.query(ThoughtBlock):
             tb.restyle(pal_name)
+        for group in self.query(WorkGroup):
+            group.restyle(pal_name)
         for pulse in self.query(ThinkingPulse):
             pulse.configure(pal_name, motion)
         for link in self.query(StopLink):
@@ -1439,7 +1518,7 @@ class NeoV7App(App):
         self._paint_credit()
 
     def _sync_tooltips(self):
-        """Give each top-bar control its hover explanation in the active language.
+        """Give each top-bar control its hover card in the active language.
 
         The top bar lives on the base screen, so it is looked up there. ``self.query``
         would search whatever pop-up is open and miss it.
@@ -1448,16 +1527,29 @@ class NeoV7App(App):
         if not stack:
             return
         base = stack[0]
-        for widget_id, source in HEADER_TOOLTIPS.items():
+        for widget_id, entry in HEADER_TOOLTIPS.items():
             for widget in base.query("#" + widget_id):
-                widget.tooltip = t(source)
+                widget.tooltip = header_tooltip(entry)
 
     def _sync_rail(self):
-        """Refresh the left rail from ``self._state``."""
+        """Refresh the left rail, and the Review icon beside it, from ``self._state``."""
         for rail in self.query(NeoRail):
             rail.refresh_from_state(
                 self._state, self._settings["palette"], self._settings["motion"]
             )
+        self._sync_review_icon()
+
+    def _sync_review_icon(self):
+        """Dim the Review icon until this chat has an edited file to show.
+
+        The top bar lives on the base screen, so it is looked up there even while a
+        pop-up is open.
+        """
+        stack = getattr(self, "_screen_stack", None)
+        if not stack:
+            return
+        for button in stack[0].query("#neo-review-btn"):
+            button.set_class(not self._state["files"], "idle")
 
     def _sync_responsive(self):
         """Mark the screen narrow below 120 columns so the panel can shrink.
@@ -1914,6 +2006,12 @@ class NeoV7App(App):
         # Split replies are several prose segments that share one ``run``, so only the
         # first of them builds a block. This remembers the run just built.
         prose_run_built = None
+        open_work = None
+        finished = False
+        for segment in self._segments:
+            if int(segment.get("turn") or 0) == tid and segment.get("kind") in ("prose", "footer"):
+                finished = True
+                break
 
         def ensure_pipe():
             """Return this turn's pipe, creating it on first use."""
@@ -1923,11 +2021,42 @@ class NeoV7App(App):
                 widgets.append(pipe)
             return pipe
 
+        def close_work():
+            """End the open rebuilt stretch and fold it when the turn already replied."""
+            nonlocal open_work
+            if open_work is None:
+                return
+            # Rebuild happens before mount, so fold by flag rather than auto_collapse,
+            # which would try to talk to the app.
+            if finished and not open_work._user_set:
+                open_work._expanded = False
+            open_work = None
+
+        def ensure_work(segment=None):
+            """Return the rebuilt work stretch, creating it on first use."""
+            nonlocal open_work
+            if open_work is None:
+                expanded = True
+                user_set = False
+                if segment is not None:
+                    expanded = bool(segment.get("expanded"))
+                    user_set = bool((segment.get("data") or {}).get("user_set"))
+                elif finished:
+                    expanded = False
+                open_work = WorkGroup(palette_name=pal, turn_id=tid, expanded=expanded)
+                if segment is not None:
+                    open_work.segment_id = segment["id"]
+                    open_work.set_expanded(expanded, user_set=user_set)
+                ensure_pipe().mount_block(open_work)
+            return open_work
+
         for segment in self._segments:
             if int(segment.get("turn") or 0) != tid:
                 continue
             kind = segment.get("kind")
             data = segment.get("data") or {}
+            if kind != "work" and not is_work_member(segment):
+                close_work()
             if kind == "user":
                 user = UserMessage(
                     data.get("text") or "",
@@ -1937,6 +2066,9 @@ class NeoV7App(App):
                 )
                 user.segment_id = segment["id"]
                 widgets.append(user)
+            elif kind == "work":
+                close_work()
+                ensure_work(segment)
             elif kind == "thought":
                 block = ThoughtBlock(
                     role=data.get("role") or "strategist",
@@ -1949,6 +2081,8 @@ class NeoV7App(App):
                 host = lanes.get(data.get("agent_id"))
                 if host is not None:
                     host.mount_child(block)
+                elif int(data.get("hop") or 0) == 0:
+                    ensure_work().add_row(block, work_row_from_segment(segment))
                 else:
                     ensure_pipe().mount_block(block)
                 if segment.get("expanded"):
@@ -1963,6 +2097,7 @@ class NeoV7App(App):
                 body = ProseBlock(turn_id=tid)
                 body.segment_id = segment["id"]
                 body.restore_finished(run)
+                close_work()
                 ensure_pipe().mount_block(body)
                 prose_run_built = run
             elif kind == "tool":
@@ -1977,7 +2112,7 @@ class NeoV7App(App):
                 row.finish(data.get("summary") or "", ok=bool(data.get("ok", True)))
                 if data.get("spill"):
                     row.attach_spill(data.get("spill"))
-                ensure_pipe().mount_block(row)
+                ensure_work().add_row(row, work_row_from_segment(segment))
             elif kind == "group":
                 group = DelegationGroup(data.get("id"), label=data.get("label") or "", palette_name=pal, turn_id=tid)
                 group.segment_id = segment["id"]
@@ -2076,6 +2211,7 @@ class NeoV7App(App):
             elif kind == "next_steps":
                 chips = data.get("steps") or []
                 chips_id = segment["id"]
+        close_work()
         if pipe is not None:
             for lane in lanes.values():
                 if not lane.closed and (lane.summary or footer is not None):
@@ -2097,7 +2233,6 @@ class NeoV7App(App):
                 group.finish_group()
             if isinstance(footer, dict):
                 tail = TurnFooter(
-                    show_review=bool(footer.get("changed")),
                     status=footer.get("status") or "Done",
                     duration=int(footer.get("duration") or 0),
                     turn_cost=float(footer.get("turn_cost") or 0.0),
@@ -2520,6 +2655,9 @@ class NeoV7App(App):
     def note_segment_expanded(self, segment_id, expanded):
         """Record a fold or expand so a later rebuild can restore it."""
         set_segment_expanded(self._segments, segment_id, expanded)
+        segment = segment_by_id(self._segments, segment_id)
+        if segment is not None and segment.get("kind") == "work":
+            segment["data"]["user_set"] = True
         if expanded:
             self.split_finished_thought(segment_id)
 
@@ -2567,12 +2705,62 @@ class NeoV7App(App):
         return self._active_turn_pipe
 
     def _mount_to_turn(self, widget, turn_id=None):
-        """Mount ``widget`` inside the active ``TurnPipe`` so the outer pipe spans the turn."""
+        """Mount ``widget`` inside the active ``TurnPipe`` so the outer pipe spans the turn.
+
+        Anything that is not a ``WorkGroup`` ends the open thought/tool stretch, so a
+        later thought or tool starts a new group.
+        """
         tid = turn_id or self._active_turn_id
+        if not isinstance(widget, WorkGroup):
+            self._close_work_group()
         pipe = self._ensure_turn_pipe(turn_id=tid)
         pipe.mount_block(widget)
         self.call_after_refresh(self._scroll_bottom)
         return widget
+
+    def _ensure_work_group(self, turn_id):
+        """Return the open hop-0 work stretch, creating it on the first thought or tool."""
+        if self._active_work is not None:
+            return self._active_work
+        pal = self._settings["palette"]
+        group = WorkGroup(palette_name=pal, turn_id=turn_id, expanded=True)
+        recorded = self._record_segment("work", {"user_set": False}, turn=turn_id, expanded=True)
+        self._active_work = group
+        self._active_work_id = recorded["id"]
+        self._bind_segment(group, recorded)
+        self._mount_to_turn(group, turn_id=turn_id)
+        return group
+
+    def _mount_work_row(self, widget, row, turn_id):
+        """Mount a hop-0 thought or tool inside the open work stretch."""
+        group = self._ensure_work_group(turn_id)
+        group.add_row(widget, row)
+        self.call_after_refresh(self._scroll_bottom)
+        return widget
+
+    def _close_work_group(self):
+        """Forget the open stretch so the next thought or tool starts a new group."""
+        self._active_work = None
+        self._active_work_id = None
+
+    def _collapse_turn_work(self, turn_id=None):
+        """Fold every finished work stretch on this turn after user-facing text.
+
+        A stretch the person already toggled keeps that choice. Follow stays at
+        the tail; a reader who scrolled up is left where they are.
+        """
+        tid = turn_id or self._active_turn_id
+        pipe = self._active_turn_pipe
+        if pipe is None or pipe.turn_id != tid:
+            return
+        groups = list(pipe.query(WorkGroup))
+        for group in groups:
+            group.auto_collapse()
+            recorded = segment_by_id(self._segments, getattr(group, "segment_id", ""))
+            if recorded is not None and not group._user_set:
+                recorded["expanded"] = bool(group._expanded)
+        self._close_work_group()
+        self._scroll_bottom()
 
     # The composer placeholder says what Enter does right now. During a run Enter steers
     # the agent and Esc stops it (the Send button keeps meaning Send; Stop lives in the
@@ -2662,6 +2850,7 @@ class NeoV7App(App):
         self._active_turn_pipe = None
         self._active_prose = None
         self._active_thought = None
+        self._close_work_group()
         self._lane_thoughts = {}
         self._turn_counter = 0
         self._turn_widgets = {}
@@ -3017,6 +3206,7 @@ class NeoV7App(App):
         self._active_turn_pipe = None
         self._active_prose = None
         self._active_thought = None
+        self._close_work_group()
         self._active_lanes = {}
         self._active_groups = {}
         self._open_group_id = None
@@ -3102,6 +3292,7 @@ class NeoV7App(App):
             self._active_prose = None
             self._prose_queue = None
             self._active_thought = None
+            self._close_work_group()
             self._lane_thoughts = {}
             self._thought_queues = {}
             self._clear_live_row()
@@ -3113,7 +3304,6 @@ class NeoV7App(App):
             self._active_diffs = {}
             self._active_tools = {}
             self._turn_diffs = []
-            self._turn_changed = False
             self._steer_cards = []
             self._turn_replies[tid] = ""
             self._turn_prompts[tid] = str(ev.get("text") or "")
@@ -3157,7 +3347,11 @@ class NeoV7App(App):
                         )
                         self._active_thought_id = thought["id"]
                         self._bind_segment(self._active_thought, thought)
-                        self._mount_to_turn(self._active_thought, turn_id=tid)
+                        self._mount_work_row(
+                            self._active_thought,
+                            work_row_from_segment(thought),
+                            tid,
+                        )
                         self._thought_queues[("hop0", 0)] = RevealQueue(self._active_thought.append_delta, app=self)
                     q = self._thought_queues.get(("hop0", 0))
                     if q is not None:
@@ -3241,7 +3435,7 @@ class NeoV7App(App):
             self._tool_segment_ids[ev["id"]] = recorded["id"]
             self._bind_segment(row, recorded)
             self._active_tools[ev["id"]] = row
-            self._mount_to_turn(row, turn_id=tid)
+            self._mount_work_row(row, work_row_from_segment(recorded), tid)
         elif kind == "tool_end":
             row = self._active_tools.pop(ev.get("id"), None)
             if row is not None:
@@ -3250,6 +3444,8 @@ class NeoV7App(App):
             if recorded is not None:
                 recorded["data"]["summary"] = str(ev.get("summary") or "")
                 recorded["data"]["ok"] = True
+            if self._active_work is not None:
+                self._active_work.update_last_tool(ev.get("summary") or "", ok=True)
         elif kind == "tool_error":
             row = ToolRow(
                 ev.get("name") or "tool",
@@ -3270,9 +3466,11 @@ class NeoV7App(App):
                 turn=tid,
             )
             self._bind_segment(row, recorded)
-            self._mount_to_turn(row, turn_id=tid)
+            self._mount_work_row(row, work_row_from_segment(recorded), tid)
             for open_row in list(self._active_tools.values())[-1:]:
                 open_row.finish(ev.get("error") or "failed", ok=False)
+            if self._active_work is not None:
+                self._active_work.update_last_tool(ev.get("error") or "failed", ok=False)
         elif kind == "parallel_open":
             group = DelegationGroup(ev["group"], label=ev.get("label") or "", palette_name=pal, turn_id=tid)
             recorded = self._record_segment("group", {"id": ev["group"], "label": ev.get("label") or ""}, turn=tid)
@@ -3369,6 +3567,8 @@ class NeoV7App(App):
             self._last_stream_ts = time.monotonic()
             self._hide_thinking_pulse()
             self._active_thought = None
+            if self._active_work is not None:
+                self._collapse_turn_work(tid)
             chunk = ev.get("delta") or ev.get("text") or ""
             if self._active_prose is None:
                 self._active_prose = ProseBlock(turn_id=tid)
@@ -3440,7 +3640,6 @@ class NeoV7App(App):
             if pair is not None:
                 pair[0].finish()
         elif kind == "file_changed":
-            self._turn_changed = True
             existing = next((f for f in self._state["files"] if f["path"] == ev["path"]), None)
             if existing is None:
                 hunks = next((d["hunks"] for d in self._turn_diffs if d["path"] == ev["path"]), [])
@@ -3588,6 +3787,8 @@ class NeoV7App(App):
                 card.mark_received()
         elif kind == "steer_delta":
             self._last_stream_ts = time.monotonic()
+            if self._active_work is not None:
+                self._collapse_turn_work(tid)
             card = self._steer_reply_card()
             chunk = str(ev.get("delta") or "")
             if card is not None and chunk:
@@ -3634,6 +3835,7 @@ class NeoV7App(App):
             self._thought_queues = {}
             self._clear_live_row()
             self._active_thought = None
+            self._collapse_turn_work(tid)
             self._split_open_thoughts()
             self._lift_written_next_steps(ev, tid)
             if self._active_prose is not None:
@@ -3666,9 +3868,7 @@ class NeoV7App(App):
                 if not group._pipe_closed:
                     group.finish_group()
             self._open_group_id = None
-            changed = bool(self._turn_diffs) or self._turn_changed
             footer = TurnFooter(
-                show_review=changed,
                 status=ev["status"],
                 duration=ev["duration"],
                 turn_cost=turn_cost or (self._state["cost_history"][-1] if self._state["cost_history"] else 0.0),
@@ -3688,7 +3888,6 @@ class NeoV7App(App):
                 self._record_segment(
                     "footer",
                     {
-                        "changed": changed,
                         "status": ev.get("status") or "Done",
                         "duration": ev.get("duration"),
                         "turn_cost": turn_cost,
@@ -3912,19 +4111,74 @@ class NeoV7App(App):
         except Exception as exc:
             self.notify(t("Fork failed: %(detail)s", detail=exc), severity="error")
             return
-        cwd = str(getattr(self._engine.session, "cwd", "") or os.getcwd())
-        argv = [sys.executable, "-m", "hotfix_coder", "neo-v7", "--resume", result["session_id"]]
+        cwd = self._session_cwd()
+        argv = neo_argv("--resume", result["session_id"])
         ok, detail = self._open_terminal(argv, cwd)
         self._log("fork", "Turn %s -> %s (%s)" % (turn_id, result["session_id"], detail))
         if ok:
             self.notify(t("Forked into a new %(app)s window.", app=detail))
             return
+        self._copy_window_command(argv, cwd, t("Fork saved. No terminal opened; its command is copied."))
+
+    def open_new_chat_menu(self):
+        """Ask where the new chat should open: in this window or in a new one."""
+        items = [
+            {
+                "id": "here",
+                "label": t("In this window"),
+                "hint": t("Clears the screen and starts a fresh chat."),
+                "on_select": lambda item: self.new_chat_here(),
+            },
+            {
+                "id": "window",
+                "label": t("In a new window"),
+                "hint": t("Opens another terminal at this size. This chat stays open."),
+                "on_select": lambda item: self.new_chat_in_window(),
+            },
+        ]
+        self.push_screen(OptionPickerModal(t("New Chat"), items, motion=self._settings["motion"]))
+
+    def new_chat_here(self):
+        """Start a fresh chat in this window, unless a turn is still running.
+
+        A running turn belongs to this chat, so it is left alone and the person is
+        told to stop it first.
+        """
+        if self._state.get("running"):
+            self.notify(t("Stop the current turn first, then start a new chat."), severity="warning")
+            return
+        self._new_session()
+
+    def new_chat_in_window(self):
+        """Open a fresh chat with the running harness in a new terminal window.
+
+        The new window gets its own session id. Without one the command line uses the
+        session named ``default``, and two windows would save over each other.
+        """
+        cwd = self._session_cwd()
+        harness_id = running_harness(self._engine)["id"]
+        argv = neo_argv("--harness", harness_id, "--session", new_session_id())
+        ok, detail = self._open_terminal(argv, cwd)
+        self._log("new-chat", "New window (%s)" % detail)
+        if ok:
+            self.notify(t("Opened a new chat in a %(app)s window.", app=detail))
+            return
+        self._copy_window_command(argv, cwd, t("No terminal opened; the command for a new chat is copied."))
+
+    def _session_cwd(self):
+        """Return the folder this chat works in, which a new window should start in."""
+        session = getattr(self._engine, "session", None)
+        return str(getattr(session, "cwd", "") or self._state.get("cwd") or os.getcwd())
+
+    def _copy_window_command(self, argv, cwd, message):
+        """Copy the shell command for a window that could not be opened, and say so."""
         command = "cd %s && %s" % (shlex.quote(cwd), shlex.join(argv))
-        self.copy_text_with_toast(command, t("Fork saved. No terminal opened; its command is copied."))
+        self.copy_text_with_toast(command, message)
 
     def _open_terminal(self, argv, cwd):
-        """Open ``argv`` in a new terminal window (an override point for tests)."""
-        return open_terminal_window(argv, cwd)
+        """Open ``argv`` in a new terminal window the size of this one (tests override this)."""
+        size = (self.size.width, self.size.height)
+        return open_terminal_window(argv, cwd, size=size)
 
     def copy_turn_reply(self, turn_id):
         """Copy the agent prose for ``turn_id`` from the transcript model."""
@@ -3954,26 +4208,102 @@ class NeoV7App(App):
         else:
             self.notify(t("Nothing to copy for this turn"))
 
-    def copy_full_chat(self):
-        """Copy the full conversation.
+    def chat_markdown(self):
+        """Return the whole conversation as Markdown, or ``""`` when it is empty.
 
-        A live engine still supplies ``transcript_markdown()``, so Copy Chat stays
-        byte-identical to the previous live path. Without that transcript, the text
-        is built from the model, never from widgets.
+        A live engine supplies ``transcript_markdown()``. Without that transcript,
+        the text is built from the transcript model, never from widgets. Copy and
+        Save as Markdown share this so both give the same text.
         """
         if self._engine is not None and hasattr(self._engine, "transcript_markdown"):
             try:
-                md = str(self._engine.transcript_markdown() or "").strip()
-                if md:
-                    self.copy_text_with_toast(md, t("Full chat copied"))
-                    return
+                text = str(self._engine.transcript_markdown() or "").strip()
+                if text:
+                    from hotfix_coder.environment_notice import strip_environment_notices_from_transcript
+
+                    return strip_environment_notices_from_transcript(text)
             except Exception:
                 pass
-        text = copy_chat_from_model(self._segments)
+        return copy_chat_from_model(self._segments)
+
+    def copy_full_chat(self):
+        """Copy the full conversation (``chat_markdown``)."""
+        text = self.chat_markdown()
         if not text:
             self.notify(t("Chat is empty"))
             return
         self.copy_text_with_toast(text, t("Full chat copied"))
+
+    def open_save_chat_menu(self):
+        """Offer to copy this chat or to save it as a file.
+
+        The full record is offered only when the running harness can export it.
+        """
+        items = [
+            {
+                "id": "copy",
+                "label": t("Copy to clipboard"),
+                "hint": t("The conversation as Markdown."),
+                "on_select": lambda item: self.copy_full_chat(),
+            },
+            {
+                "id": "markdown",
+                "label": t("Save as Markdown"),
+                "hint": t("A readable file of the conversation."),
+                "on_select": lambda item: self.save_chat_markdown(),
+            },
+        ]
+        if hasattr(self._engine, "export_metadata_json"):
+            items.append(
+                {
+                    "id": "json",
+                    "label": t("Save full record (JSON)"),
+                    "hint": t("Includes tool output. Check it before sharing."),
+                    "on_select": lambda item: self.save_chat_record(),
+                }
+            )
+        self.push_screen(OptionPickerModal(t("Save Chat"), items, motion=self._settings["motion"]))
+
+    def save_chat_markdown(self):
+        """Save the conversation as a Markdown file and show its full path."""
+        text = self.chat_markdown()
+        if not text:
+            self.notify(t("Chat is empty"))
+            return
+        try:
+            path = write_export(self._export_folder(), self._state.get("session_name"), "md", text + "\n")
+        except OSError as exc:
+            self.notify(t("Could not save the chat: %(detail)s", detail=exc), severity="error")
+            return
+        self.notify(t("Saved to %(path)s", path=path), timeout=10)
+
+    def save_chat_record(self):
+        """Save everything the engine knows about this chat as JSON, off the UI thread.
+
+        The record can be large, so building and writing it must not freeze typing.
+        """
+        if not self.chat_markdown():
+            self.notify(t("Chat is empty"))
+            return
+        engine = self._engine
+        folder = self._export_folder()
+        name = self._state.get("session_name")
+
+        def _save():
+            try:
+                text = engine.export_metadata_json(client_versions=client_versions())
+                path = write_export(folder, name, "json", text + "\n")
+            except Exception as exc:
+                message = t("Could not save the chat: %(detail)s", detail=exc)
+                self.call_from_thread(self.notify, message, severity="error")
+                return
+            self.call_from_thread(self.notify, t("Saved to %(path)s", path=path), timeout=10)
+
+        self.run_worker(_save, thread=True, group="save-chat")
+
+    def _export_folder(self):
+        """Return the folder saved chats go to (tests and playtests override this)."""
+        return export_folder()
 
     def quote_into_composer(self, text):
         """Insert a markdown blockquote of ``text`` into the composer."""
@@ -5200,13 +5530,19 @@ class NeoV7App(App):
         """Route header, selection bar, composer, and jump-to-latest clicks."""
         bid = event.button.id or ""
         mot = self._settings["motion"]
-        if bid in ("neo-copy-chat-btn", "neo-logs-btn", "neo-shortcuts-btn", "neo-settings-btn", "neo-primary-btn"):
+        if event.button.has_class("neo-hdr-btn") or bid == "neo-primary-btn":
             flash_press(event.button, mot)
 
         if bid == "neo-rail-btn":
             self.action_toggle_rail()
-        elif bid == "neo-copy-chat-btn":
-            self.copy_full_chat()
+        elif bid == "neo-new-btn":
+            self.open_new_chat_menu()
+        elif bid == "neo-history-btn":
+            self.open_resume_modal()
+        elif bid == "neo-review-btn":
+            self.open_review_modal()
+        elif bid == "neo-save-btn":
+            self.open_save_chat_menu()
         elif bid == "neo-logs-btn":
             self.open_logs_modal()
         elif bid == "neo-shortcuts-btn":

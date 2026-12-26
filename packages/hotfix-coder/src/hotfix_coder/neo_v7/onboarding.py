@@ -613,7 +613,7 @@ class OnboardingScreen(CenteredModal):
     def _render_welcome_step(self, body, hints):
         """Render the splash: the animated ember wordmark, a tagline, and one Get Started button."""
         body.mount(Static("", id="onb-wordmark"))
-        body.mount(Static("Patch fast. Ship clean.", id="onb-tagline"))
+        body.mount(Static("Move fast and fix things", id="onb-tagline"))
         body.mount(Static(t("Setup takes about a minute."), id="onb-splash-note"))
         body.mount(Button(t("Get Started"), id="onb-get-started", classes="onb-primary-btn"))
         hints.update(t("Enter get started") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
@@ -2067,7 +2067,7 @@ class WelcomeForge(Vertical):
     def compose(self):
         """Compose block wordmark, tagline, colored mode pipe row, buttons, and status."""
         yield Static("", id="neo-welcome-wordmark")
-        yield Static("Patch fast. Ship clean.", id="neo-welcome-tagline")
+        yield Static("Move fast and fix things", id="neo-welcome-tagline")
         # Mode chips show as one line or as 4 + 3 (``mode_rows``), chosen in ``_layout_rows``.
         yield Vertical(id="neo-welcome-modes")
         yield Vertical(id="neo-welcome-actions")
@@ -2307,7 +2307,7 @@ class ReviewModal(CenteredModal):
         """Render the currently selected file's hunks."""
         target = self.query_one("#rev-diff-text", Static)
         if not self._diffs:
-            target.update(t("No edited files in this turn yet."))
+            target.update(t("No files edited in this chat yet."))
             return
         item = self._diffs[self._active_idx]
         header = Content.styled(item["path"] + "\n\n", "bold $neo-paper")

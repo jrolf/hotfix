@@ -36,7 +36,7 @@ Before that other harness starts, Hotfix fills in the connection details a froze
 
 V7C is the installed package. Every other generation runs from its own folder, `~/.hotfix/versions/hotfix-<gen>` (for example `hotfix-v7a`), never as an edit to the installed harness. Harness, coder, studio, and harness tests all come from one frozen generation folder (or from one git commit while a generation is still being built), so the folder is a complete, internally consistent build with its own `bin/hotfix`. Two terminals can run two generations at once.
 
-The default full-screen `hotfix` (Neo V7) is the exception to "the folder runs itself": it stays on screen and runs the folder's harness in a child process, so every registered generation is used through the current interface. Every other surface execs the folder's `bin/hotfix`. [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md) section 3.2 has the rule.
+The default full-screen `hotfix` (Neo V7) is the exception to "the folder runs itself": it stays on screen and runs the folder's harness in a child process, so every registered generation is used through the current interface. On that path Coder attaches a hidden environment notice when it loads a harness and again when the harness, model, or thinking level changes, so the agent can see the live configuration. The person does not see that notice. Every other surface execs the folder's `bin/hotfix`. [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md) section 3.2 has the rule.
 
 The folder comes from one of two places:
 

@@ -184,6 +184,135 @@ class NeoV7UnitTests(unittest.TestCase):
         self.assertEqual(detail, "Terminal")
         self.assertFalse(open_terminal_window(argv, "/repo", platform="linux", environ={}, which=lambda name: None)[0])
 
+    def test_terminal_windows_take_the_size_of_this_one(self):
+        """Each terminal that can be sized gets the columns and rows in its own syntax."""
+        from hotfix_coder.neo_v7.kit import terminal_window_commands
+
+        argv = ["python", "-m", "hotfix_coder", "neo-v7"]
+
+        def commands(platform, environ, names=None):
+            which = (lambda name: name) if names is None else (lambda name: name in names)
+            found = terminal_window_commands(
+                argv, "/repo", environ=environ, platform=platform, which=which, size=(132, 40)
+            )
+            return {label: " ".join(command) for label, command in found}
+
+        mac = commands("darwin", {"TERM_PROGRAM": "iTerm.app"})
+        self.assertIn("set columns to 132", mac["iTerm2"])
+        self.assertIn("set rows to 40", mac["iTerm2"])
+        self.assertIn("set number of columns of newTab to 132", mac["Terminal"])
+        self.assertIn("set number of rows of newTab to 40", mac["Terminal"])
+        wezterm = commands("darwin", {"TERM_PROGRAM": "WezTerm"})["WezTerm"]
+        self.assertIn("--config initial_cols=132 --config initial_rows=40 start", wezterm)
+        kitty = commands("darwin", {"TERM_PROGRAM": "kitty"})["kitty"]
+        self.assertIn("initial_window_width=132c -o initial_window_height=40c", kitty)
+        self.assertIn("wt --size 132,40 -d /repo", commands("win32", {})["Windows Terminal"])
+        linux = commands("linux", {})
+        self.assertIn("--geometry=132x40 --", linux["GNOME Terminal"])
+        self.assertIn("-p TerminalColumns=132 -p TerminalRows=40 -e", linux["Konsole"])
+        self.assertIn("xterm -geometry 132x40 -e", linux["xterm"])
+
+    def test_a_new_chat_window_has_its_own_session_and_the_running_harness(self):
+        """Without a session id both windows would save to the session named default."""
+        from hotfix_coder.cli import build_arg_parser
+        from hotfix_coder.neo_v7.app import NeoV7App
+
+        opened = []
+        app = SimpleNamespace(
+            _engine=SimpleNamespace(harness={"id": "hfx-v7b", "label": "HFX-V7B"}),
+            _session_cwd=lambda: "/repo",
+            _open_terminal=lambda argv, cwd: opened.append((argv, cwd)) or (True, "Terminal"),
+            _log=lambda kind, message: None,
+            notify=lambda message, **options: None,
+        )
+
+        NeoV7App.new_chat_in_window(app)
+        NeoV7App.new_chat_in_window(app)
+
+        first, second = [build_arg_parser().parse_args(argv[argv.index("neo-v7") + 1:]) for argv, _ in opened]
+        self.assertEqual(first.harness, "hfx-v7b")
+        self.assertNotEqual(first.session, "default")
+        self.assertNotEqual(first.session, second.session)
+        self.assertEqual(opened[0][1], "/repo")
+
+    def test_the_edited_file_list_is_dropped_only_when_the_chat_changes(self):
+        """A rename or harness switch keeps the list; New Chat and History do not."""
+        from hotfix_coder.neo_v7.app import NeoV7App
+
+        session = SimpleNamespace(session_id="one", config={}, mode="coder")
+        app = SimpleNamespace(
+            _engine=SimpleNamespace(session=session),
+            _state={"session_id": "one", "files": [{"path": "a.py"}]},
+            _apply_current_model=lambda current: None,
+            _engine_current_model=lambda: {},
+            _paint_header_identity=lambda: None,
+        )
+
+        NeoV7App._refresh_from_engine(app)
+        self.assertEqual(len(app._state["files"]), 1)
+
+        session.session_id = "two"
+        NeoV7App._refresh_from_engine(app)
+        self.assertEqual(app._state["files"], [])
+
+    def test_saved_chat_files_stay_in_the_folder_and_never_overwrite(self):
+        """A chat name cannot climb out of the folder, and a second save gets a number."""
+        import os
+        import tempfile
+        from datetime import datetime
+
+        from hotfix_coder.neo_v7.kit import export_file_path, export_folder, write_export
+
+        when = datetime(2026, 12, 25, 14, 5, 9)
+        with tempfile.TemporaryDirectory() as folder:
+            path = export_file_path(folder, "../../etc/pass wd!", "md", when=when)
+            self.assertEqual(os.path.dirname(path), folder)
+            self.assertEqual(os.path.basename(path), "hotfix-etc-pass-wd-20261225-140509.md")
+            self.assertIn("hotfix-chat-", export_file_path(folder, "", "json", when=when))
+
+            first = write_export(folder, "Cache fix", "md", "one")
+            second = write_export(folder, "Cache fix", "md", "two")
+            self.assertNotEqual(first, second)
+            with open(first, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "one")
+
+            self.assertEqual(export_folder(home=folder), folder)
+            os.mkdir(os.path.join(folder, "Downloads"))
+            self.assertEqual(export_folder(home=folder), os.path.join(folder, "Downloads"))
+
+    def test_the_save_menu_offers_the_full_record_only_when_it_can_be_exported(self):
+        """An older harness without the export still gets Copy and Markdown."""
+        from hotfix_coder.neo_v7.app import NeoV7App
+
+        def offered(engine):
+            shown = []
+            app = SimpleNamespace(_engine=engine, _settings={"motion": "off"}, push_screen=shown.append)
+            NeoV7App.open_save_chat_menu(app)
+            return [item["id"] for item in shown[0]._items]
+
+        self.assertEqual(offered(SimpleNamespace()), ["copy", "markdown"])
+        full = SimpleNamespace(export_metadata_json=lambda **options: "{}")
+        self.assertEqual(offered(full), ["copy", "markdown", "json"])
+
+    def test_new_chat_here_leaves_a_running_turn_alone(self):
+        """While a turn runs, the person is told to stop it and nothing is cleared."""
+        from hotfix_coder.neo_v7.app import NeoV7App
+
+        started = []
+        told = []
+        app = SimpleNamespace(
+            _state={"running": True},
+            _new_session=lambda: started.append(True),
+            notify=lambda message, **options: told.append(message),
+        )
+
+        NeoV7App.new_chat_here(app)
+        self.assertEqual((started, len(told)), ([], 1))
+
+        app._state["running"] = False
+        NeoV7App.new_chat_here(app)
+        self.assertEqual(started, [True])
+
     def test_think_chip_label_shows_na_when_no_level_is_certified(self):
         from hotfix_coder.neo_v7.tokens import think_chip_label
 

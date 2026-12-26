@@ -67,17 +67,17 @@ Streaming is append-only: `NeoMarkdown.feed` queues chunks into Textual's in-pla
 
 **Running and finished processes (`tokens.status_glyph`).** Every concurrent process carries a one-cell status glyph: a braille spinner while it runs (in the role color for lanes), a check in the ok color when it finishes, and a square in the warn color when it fails or is stopped. Lanes show it at the start of their head row (the tail is just the summary and time), tool rows at the start of their line, and the rail's TEAM list next to each member. Parallel groups count `2 running`, then `all done`. All spinners read their frame from the clock, so they turn in sync; one 12 fps app clock (`_tick_animations`) advances the user-card border and repaints only running, on-screen spinners. Lane outcome comes from the delegation status (`bridge.LANE_FAILED_STATUSES`).
 
-**Wheel scrolling (`kit.WHEEL_LINES`).** One row per wheel or trackpad event (Textual's default is two, which terminals sending two events per notch turned into 4-row jumps). Fast flicks still travel because terminals send more events.
+**Wheel scrolling (`kit.WHEEL_LINES`).** Permanent rule: the smallest user-driven line scroll in the Hotfix Coder TUI is one row. Textual's default is two. Some terminals also emit two events for one physical notch; `kit.WheelGate` drops that twin so one notch still moves one row. PageUp, PageDown, Home, End, and scrollbar-track clicks may still move a page or jump. Fast flicks still travel because terminals send more events. Classic `--classic` and the `--tui` workbench use the same one-row rule.
 
 **Prose hierarchy (`tokens.heading_colors`, `neo.tcss`).** Body text stays paper. H1 and H2 are bold soft tints of the primary heat hue, H3 and links soft tints of the ice hue, list bullets and the quote bar match H2, and links keep their underline (H2 loses Textual's underline; its color carries it). The tints are derived from each palette, so every theme gets them.
 
 **Theme keys.** Ctrl+T, and Cmd+T in terminals that forward it, cycle to the next theme with no dialog: the header clock shows `Theme: <name>` for 1.5 s. The choice is saved as `neo_palette` in `~/.hotfix/settings.json` (through `save_user_settings`, passed in by `launch_neo_v7`) and restored at startup. Every theme change (Settings, onboarding, the keys) goes through `_set_palette`. In first-run setup and in Settings, highlighting or clicking through themes only previews: Enter in setup selects and moves to Start chatting, Enter or a click in Settings saves, and Esc puts back the theme the screen opened with. Theme names are one word. The Thinking picker moved to Ctrl+R and still opens from the Think chip. Terminal.app keeps Cmd+T for its own new tab, so use Ctrl+T there.
 
-**Session name.** Clicking the date in the header opens an inline field. Enter saves a name of up to 60 characters, Esc cancels, and an empty name returns to the date. A long name shortens with `...` down to 8 characters before the clock drops its seconds. The resume list has a Name column, and its filter matches name, title, and id. `/rename` and `hotfix --resume` accept a name, an id, or a unique prefix.
+**Session name.** Clicking the date in the header opens an inline field. Enter saves a name of up to 60 characters, Esc cancels, and an empty name returns to the date. A long name shortens with `...` down to 8 characters to make room for the clock, and the clock is hidden when the whole time still does not fit. The resume list has a Name column, and its filter matches name, title, and id. `/rename` and `hotfix --resume` accept a name, an id, or a unique prefix.
 
-**Transcript model (`model.py`).** Each mounted transcript event is also a segment dict (`id`, `turn`, `kind`, `data`, `expanded`, `height`, `width`). The screen still draws the same widgets. Copy Msg, Undo, Fork, and Ctrl+G quoting read the model. Live Copy Chat still copies `engine.transcript_markdown()`. Without that transcript, Copy Chat formats the model's user and prose segments.
+**Transcript model (`model.py`).** Each mounted transcript event is also a segment dict (`id`, `turn`, `kind`, `data`, `expanded`, `height`, `width`). The screen still draws the same widgets. Copy Msg, Undo, Fork, and Ctrl+G quoting read the model. Copying the chat still uses `engine.transcript_markdown()`. Without that transcript, the copy formats the model's user and prose segments.
 
-**Block segments.** While a reply streams it stays one Markdown document, so the etch can append in place. When the reply finishes, and when a thought is expanded, the text is split at Markdown block boundaries into one widget per block. Thoughts stay Markdown. Copy Chat joins those blocks back into one agent reply.
+**Block segments.** While a reply streams it stays one Markdown document, so the etch can append in place. When the reply finishes, and when a thought is expanded, the text is split at Markdown block boundaries into one widget per block. Thoughts stay Markdown. Copying the chat joins those blocks back into one agent reply.
 
 **Transcript window (`window.py`, `app.sync_transcript_window`).** A long conversation keeps only a band of built turns around the reader. The stage holds two `BandSpacer` widgets, one above the band and one below, each exactly as tall as the released turns it stands in for, so the scrollbar still covers the whole chat and the scroll position never jumps. A turn is the unit: `_turn_widgets[turn_id]`, which WP-14 already split into small block widgets. Release means `display = False`, so widgets, fold state, selection, and etch state all survive and a restore cannot replay the etch.
 
@@ -88,6 +88,10 @@ Release has two tiers. Near the reader it only sets `display = False`, so a rest
 **Service registry (`skills/capabilities/services.json`).** Interactive sessions pass `skill_dirs` and `credential_slots` to the harness. The registry lists 21 services. The Keys screen shows those extra slots. Guides land in the next capabilities package.
 
 **Sidebar.** A new install starts with the left rail closed. When it is open, the rail sits beside the chat at every width and narrows from 32 cells to 26 below 120 columns. Ctrl+B and Settings both persist the new state as `neo_rail`, and the next launch restores it. The rail also offers New chat and Resume a session. Mode chips, the welcome card, and the mode picker show the mode name only; `READ ONLY` and `PLAN ONLY` are gone from those labels. The guards themselves are unchanged, and the picker's Promise column still explains them.
+
+**User-card actions (`UserMessage`).** Each sent message shows three icons in the top-right of the card: a reverse circular arrow for Undo, a pencil for Edit, and the same two-squares copy glyph as the header. Hover names the action. The old word labels are gone.
+
+**Work stretches (`WorkGroup`).** Consecutive hop-0 thoughts and tools stay visible one row at a time while the agent is working. When the agent sends user-facing text, a stretch of two or more rows folds to one summary line such as `14 thoughts, 16 tool calls`. Click the summary to expand it again. Delegation lanes, diffs, code cards, questions, and notices stay outside the fold and close the current stretch.
 
 **Edit (`UserMessage`, `begin_edit`, `_resend_edited`).** Edit puts a sent message back in the composer and shows Cancel beside Send. Nothing in the conversation changes until Send, which is Undo to that message followed by a normal send, so Cancel and Esc have nothing to restore. An unsent draft is set aside and comes back after either one. While a turn runs, Esc still means Stop, and Send stops the turn before it rewinds. A slash command typed during an edit runs and closes the edit without touching the chat. If the rewind is refused or the engine stays busy, the edit reopens with the text. Like Undo, Edit does not revert files the agent changed. Undo and Edit find the engine's message number with `model.engine_turn_index`, because the engine can store a steer as a message of its own while the screen draws it inside the running turn.
 
@@ -121,7 +125,7 @@ Release has two tiers. Near the reader it only sets `display = False`, so a rest
 
 **Mode chip.** The composer mode chip is a solid block in `MODE_COLORS`, with a dark bold label. `app._sync_chips` sets exactly one `-mode-<id>` class, and `neo.tcss` paints the chip from `$neo-mode-<id>`. Coder is the default mode, so its color is a quiet steel blue in every theme.
 
-**Top-bar tooltips.** `HEADER_TOOLTIPS` names a one-line hover explanation for each top-bar control. `app._sync_tooltips` applies them in the active language on mount and on every settings change.
+**Top-bar tooltips.** `HEADER_TOOLTIPS` gives each top-bar control a name, a shortcut (empty when it has none), and one line of description. `app._sync_tooltips` builds each hover card with `header_tooltip` in the active language on mount and on every settings change.
 
 ### Diff lines and error containment
 
@@ -141,7 +145,14 @@ The welcome card is the transcript's crown (`TranscriptScroll.mount_crown`). Whe
 
 ## Top bar, turn footer, and setup cards
 
-The four top-bar buttons (Shortcuts, Copy Chat, View Logs, Settings) are icons; `HEADER_TOOLTIPS` names each one on hover. The turn footer offers `Review changes` only when that turn changed a file (`TurnFooter(show_review=...)`, recorded as `changed` in the footer segment). The Cloud and Local cards in setup are as tall as their content: `_match_route_card_heights` gives both copy blocks the taller one's rows instead of stretching the cards.
+The top bar ends in seven icons: Shortcuts, New Chat, History, Review Changes, Save Chat, Logs, and Settings. Each is three cells (the Button's own line padding and no margin), and `HEADER_TOOLTIPS` names them on hover. `header_fit` shows the clock whole or not at all; the empty clock stays in the row as the spacer that holds the icons to the right.
+
+- **New Chat** (`open_new_chat_menu`) starts in this window (`new_chat_here`, refused while a turn runs) or in a new one (`new_chat_in_window`). The new window runs `neo-v7 --harness <running id> --session <new id>` in the same folder; without its own id it would share the session named `default`. `terminal_window_commands(size=...)` asks Terminal.app, iTerm2, WezTerm, kitty, Windows Terminal, GNOME Terminal, Konsole, and xterm for this window's columns and rows. When nothing opens, the command is copied.
+- **History** opens the same dialog as Resume a session.
+- **Review Changes** is dim until `_state["files"]` has an entry (`_sync_review_icon`). The list belongs to one session id, so New Chat and History start it over while a rename or harness switch keeps it. A resumed chat lists only edits made after it was resumed. A file edited twice keeps the hunks of its first edit.
+- **Save Chat** (`open_save_chat_menu`) copies (`copy_full_chat`, also Ctrl+Y), saves Markdown with the same text, or saves `engine.export_metadata_json` as JSON on a worker thread. The JSON row is offered only when the harness has the export. `write_export` puts files in Downloads, or the home folder without one, and never overwrites.
+
+The Cloud and Local cards in setup are as tall as their content: `_match_route_card_heights` gives both copy blocks the taller one's rows instead of stretching the cards.
 
 ## Key prompt
 

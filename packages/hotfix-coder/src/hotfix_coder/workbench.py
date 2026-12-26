@@ -47,9 +47,22 @@ def launch_tui(engine):
 
         def __init__(self):
             super().__init__()
+            # Same permanent one-row wheel rule as Neo V7. Textual's default is two.
+            from hotfix_coder.neo_v7.kit import WHEEL_LINES, apply_one_row_scroll
+
+            self.scroll_sensitivity_y = WHEEL_LINES
+            apply_one_row_scroll(self)
             cap = int(session.config.get("per_agent_context_cap_tokens") or 50000)
             self.wb_state = make_initial_workbench_state(cap_tokens=cap)
             self.wb_state["mode"] = session.mode
+
+        async def on_event(self, event):
+            """Drop a duplicate wheel notch before any scrollable widget sees it."""
+            from hotfix_coder.neo_v7.kit import accept_wheel_event
+
+            if not accept_wheel_event(self, event):
+                return
+            await super().on_event(event)
 
         def compose(self):
             yield Header()
@@ -73,8 +86,13 @@ def launch_tui(engine):
             log = self.query_one("#chat_log", RichLog)
             state = engine.state()
             log.write("[dim]session %s | mode %s | /help for commands[/dim]" % (state["sessionId"], state["mode"]))
+            from hotfix_coder.environment_notice import strip_environment_notice
+
             for msg in engine.visible_messages():
-                self._write_message(msg["role"], msg["content"])
+                content = msg["content"]
+                if msg["role"] == "user":
+                    content = strip_environment_notice(content)
+                self._write_message(msg["role"], content)
 
         def _placeholder(self):
             return "Message the Strategist [%s mode] (/help, Esc aborts)" % self.wb_state["mode"]
@@ -181,8 +199,13 @@ def launch_tui(engine):
                     log.write("[dim]%s[/dim]" % slash["output"])
                 if text.startswith("/resume") or text.startswith("/new"):
                     log.clear()
+                    from hotfix_coder.environment_notice import strip_environment_notice
+
                     for msg in engine.visible_messages():
-                        self._write_message(msg["role"], msg["content"])
+                        content = msg["content"]
+                        if msg["role"] == "user":
+                            content = strip_environment_notice(content)
+                        self._write_message(msg["role"], content)
                 return
 
             question = self.wb_state.get("question")
