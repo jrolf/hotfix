@@ -60,6 +60,16 @@
         "rpc",
         "team"
       ]
+    },
+    {
+      "id": "neo-04b",
+      "label": "NEO-04B",
+      "status": "experimental",
+      "summary": "NEO-04A with the eval request frame and clone rule of NEO-03A; the interactive frame is unchanged.",
+      "host_modes": [
+        "rpc",
+        "team"
+      ]
     }
   ]
 }

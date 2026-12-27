@@ -30,3 +30,4 @@ Bump to `0.5.0`, verify everything, publish to PyPI, and create a GitHub Release
 ```bash
 UV_PUBLISH_TOKEN="pypi-..." python3 scripts/release.py --set-version 0.5.0 --publish --github-release
 ```
+- [`render_eval_frame.py`](render_eval_frame.py): `python3 scripts/render_eval_frame.py neo-04b --against neo-03a` renders, in a subprocess per folder, the system prefix, tool declarations, and clone rule an eval session sends first, and reports which parts differ. `check_manifest.py` uses it for any generation that names `eval_frame_parent`.

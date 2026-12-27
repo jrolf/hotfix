@@ -61,3 +61,5 @@ python3 scripts/freeze_generation.py neo-01b --from-packages <staging> \
 
 - No web tools, no team mode, no RPC server, no chron scheduler. Clients that reach for them get a one-line refusal.
 - Scripted Coder playtests mount Neo V7 with a scripted agent on the installed harness. Live playtests open the named generation the same way `hotfix --harness` does.
+
+`neo-04b` is a working folder, not yet scored and not the default. It keeps the NEO-04A interactive frame and gives eval back the NEO-03A request frame: the NEO-03A prompt, tool names, tool order, and clone rule. Its `GENERATION.json` names `neo-03a` as its `eval_frame_parent`, and `scripts/check_manifest.py` refuses it if the eval frame drifts.
