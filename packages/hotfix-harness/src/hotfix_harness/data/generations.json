@@ -1,5 +1,5 @@
 {
-  "default": "neo-03a",
+  "default": "neo-04a",
   "generations": [
     {
       "id": "neo-01c",
@@ -24,7 +24,7 @@
     {
       "id": "neo-03a",
       "label": "NEO-03A",
-      "status": "default",
+      "status": "experimental",
       "summary": "NEO-03 plus the convergence clock: write deadline, idle stop, and cap stop on the owner's budget share.",
       "host_modes": [
         "rpc",
@@ -46,6 +46,16 @@
       "label": "NEO-03D",
       "status": "experimental",
       "summary": "NEO-03 plus a shadow proof recorder that reruns a failing reproduction at close and has no authority.",
+      "host_modes": [
+        "rpc",
+        "team"
+      ]
+    },
+    {
+      "id": "neo-04a",
+      "label": "NEO-04A",
+      "status": "default",
+      "summary": "NEO-03A plus the skill loader, so a client such as Hotfix Coder can layer its own skills onto a session.",
       "host_modes": [
         "rpc",
         "team"

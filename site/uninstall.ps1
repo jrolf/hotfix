@@ -89,6 +89,19 @@ if (-not $yes) {
     exit 2
 }
 
+# The routines scheduler is a scheduled task, so it would outlive the program.
+$routines = "com.hotfix.routines"
+if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
+    if (Get-ScheduledTask -TaskName $routines -ErrorAction SilentlyContinue) {
+        Unregister-ScheduledTask -TaskName $routines -Confirm:$false
+        Write-Host "Removed the routines scheduler."
+    }
+    $tickScript = Join-Path $dataDir "routines\tick.vbs"
+    if (Test-Path $tickScript) {
+        Remove-Item -Force $tickScript
+    }
+}
+
 if ((Test-Path $uvTool) -and (Get-Command uv -ErrorAction SilentlyContinue)) {
     Write-Host "Running: uv tool uninstall hotfix-coder"
     uv tool uninstall hotfix-coder

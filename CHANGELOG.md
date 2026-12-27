@@ -2,6 +2,24 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [0.17.0] - 2026-12-26
+
+### Added
+
+- **Routines (`hotfix-coder`, `hotfix-harness`)**: saved agent work that runs on demand, on a schedule, or after another routine. Say what you want in chat and approve the card. A dashboard shows every routine, run, and upcoming time, follows a run live, and stops one run or all of them. It opens from the new top-bar icon, the side panel, `/routines`, `/schedule`, or `/runs`. See [`docs/ROUTINES.md`](docs/ROUTINES.md).
+- **Running while Hotfix is closed (`hotfix-coder`)**: after your first scheduled routine, Hotfix asks whether it may add one background entry to this computer. The macOS entry is tested end to end. The Linux and Windows entries have not been run on those systems yet.
+- **`hotfix routines` (`hotfix-coder`)**: the same actions from a terminal or a script.
+- **NEO-04A (`hotfix-coder`)**: NEO-03A plus a skill loader, so Hotfix Coder's own skills and yours in `~/.hotfix/skills` reach the agent.
+
+### Changed
+
+- **`neo-04a` is the default harness (`hotfix-coder`)**: `neo-03a` stays in the picker. NEO-04A is still being developed and will change in the next release.
+- **Uninstalling removes the routines entry**: `hotfix uninstall`, `hotfix nuke`, and the uninstall scripts on hotfixcoder.com all do.
+
+### Removed
+
+- **`hotfix-harness chron` (`hotfix-harness`)**: replaced by `hotfix routines`. Nothing ever ran those jobs on a schedule.
+
 ## [0.16.5] - 2026-12-26
 
 ### Changed

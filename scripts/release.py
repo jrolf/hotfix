@@ -65,8 +65,22 @@ def read_workspace_version(root):
 
 
 def set_workspace_version(root, new_version):
-    """Synchronize `new_version` across all three `pyproject.toml` and `__init__.py` files."""
+    """Synchronize `new_version` across every package, their pins on each other, and the site."""
     builder._apply_version_override(root, new_version)
+
+    # The builder stages three packages. Lite is published too, and Coder pins both
+    # Lite and the harness with an extra (``hotfix-harness[embed]>=``). A missed pin
+    # would let an upgrade keep an older package that the new Coder cannot import.
+    for package in ("hotfix-harness", "hotfix-coder", "hotfix-studio", "hotfix-lite"):
+        pyproject = root / "packages" / package / "pyproject.toml"
+        text = pyproject.read_text(encoding="utf-8")
+        text = re.sub(r"(hotfix-(?:harness|studio|lite)(?:\[[^\]]*\])?>=)[0-9A-Za-z._-]+", r"\g<1>%s" % new_version, text)
+        text = re.sub(r'(?m)^version\s*=\s*"[^"]+"', 'version = "%s"' % new_version, text, count=1)
+        pyproject.write_text(text, encoding="utf-8")
+    lite_init = root / "packages" / "hotfix-lite" / "src" / "hotfix_lite" / "__init__.py"
+    text = lite_init.read_text(encoding="utf-8")
+    lite_init.write_text(re.sub(r'__version__\s*=\s*"[^"]+"', '__version__ = "%s"' % new_version, text), encoding="utf-8")
+
     version_json = root / "site" / "version.json"
     if version_json.is_file():
         payload = json.loads(version_json.read_text(encoding="utf-8"))

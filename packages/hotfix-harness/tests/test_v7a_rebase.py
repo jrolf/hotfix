@@ -164,11 +164,11 @@ class DefaultHarnessTests(unittest.TestCase):
 
     def test_default_aliases_resolve_to_the_registry_default(self):
         for name in ("hotfix", "hfx", "default", "latest", ""):
-            self.assertEqual(normalize_harness_id(name), "neo-03a", name)
+            self.assertEqual(normalize_harness_id(name), "neo-04a", name)
 
     def test_default_config_and_registry_point_at_neo_03a(self):
-        self.assertEqual(normalize_harness_id(DEFAULT_CONFIG["default_harness"]), "neo-03a")
-        self.assertEqual(default_generation_id(), "neo-03a")
+        self.assertEqual(normalize_harness_id(DEFAULT_CONFIG["default_harness"]), "neo-04a")
+        self.assertEqual(default_generation_id(), "neo-04a")
 
 
 if __name__ == "__main__":

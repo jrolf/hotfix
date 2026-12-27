@@ -206,11 +206,25 @@ class PinTests(unittest.TestCase):
     def test_listing_leads_with_the_default_and_covers_the_registry(self):
         rows = list_generations(home_dir=self.home)
         self.assertEqual(rows[0]["id"], default_generation_id())
-        self.assertEqual(default_generation_id(), "neo-03a")
+        self.assertEqual(default_generation_id(), "neo-04a")
         self.assertFalse(any(row["id"] == HARNESS_ID for row in rows))
         registered = [row["id"] for row in generations.load_registry()["generations"]]
         self.assertEqual(sorted(row["id"] for row in rows), sorted(registered))
-        self.assertEqual(sorted(registered), ["neo-01c", "neo-01f", "neo-03a", "neo-03c", "neo-03d"])
+        self.assertEqual(sorted(registered), ["neo-01c", "neo-01f", "neo-03a", "neo-03c", "neo-03d", "neo-04a"])
+
+    def test_every_later_generation_ships_the_skill_loader(self):
+        """Every folder after the first five loads skills, including the roots a client names."""
+        root = os.path.join(os.path.dirname(__file__), "..", "..", "..", "generations")
+        if not os.path.isdir(root):
+            self.skipTest("no generations folder beside this package")
+        before_skills = {"neo-01c", "neo-01f", "neo-03a", "neo-03c", "neo-03d"}
+        for gen in sorted(os.listdir(root)):
+            if gen in before_skills or not os.path.isfile(os.path.join(root, gen, "GENERATION.json")):
+                continue
+            package = os.path.join(root, gen, "packages", "hotfix-harness", "src", "hotfix_harness")
+            self.assertTrue(os.path.isfile(os.path.join(package, "prompt", "skills.py")), gen)
+            with open(os.path.join(package, "session_factory.py"), encoding="utf-8") as handle:
+                self.assertIn("skill_dirs", handle.read(), gen)
 
 
 class BundleTests(unittest.TestCase):
@@ -402,7 +416,7 @@ class ResolveLaunchBuildTests(unittest.TestCase):
         self.assertEqual(choice["id"], default_generation_id())
         self.assertEqual(choice["error"], "")
         self.assertIsNotNone(choice["build"])
-        self.assertEqual(choice["build"]["id"], "hotfix-neo-03a")
+        self.assertEqual(choice["build"]["id"], "hotfix-neo-04a")
 
     def test_the_unlisted_installed_host_is_not_a_launch_target(self):
         choice = resolve_launch_build(HARNESS_ID, home_dir=self.home, running_root=self.builtin_root)
@@ -456,8 +470,8 @@ class ResolveLaunchBuildTests(unittest.TestCase):
 
         choice = resolve_launch_build("", home_dir=self.home, running_root=self.builtin_root)
 
-        self.assertEqual(choice["id"], "neo-03a")
-        self.assertIn("no longer shipped. Starting neo-03a", choice["notice"])
+        self.assertEqual(choice["id"], "neo-04a")
+        self.assertIn("no longer shipped. Starting neo-04a", choice["notice"])
         self.assertEqual(choice["error"], "")
 
     def test_an_explicit_retired_harness_is_an_error(self):
@@ -479,10 +493,10 @@ class ResolveLaunchBuildTests(unittest.TestCase):
         )
 
         self.assertNotIn("hfx-v7b", rows)
-        self.assertEqual(choice["id"], "neo-03a")
+        self.assertEqual(choice["id"], "neo-04a")
         self.assertNotIn("hfx", choice["notice"])
         self.assertNotIn("hfx", listing.lower())
-        self.assertEqual(generations.effective_pin(home_dir=self.home), "neo-03a")
+        self.assertEqual(generations.effective_pin(home_dir=self.home), "neo-04a")
 
     def test_an_unpacked_folder_lists_what_this_release_ships(self):
         """The runnable copy drops its old registry; a second call writes nothing."""

@@ -74,6 +74,10 @@ class NeoRail(VerticalScroll):
             yield _RailLink("", "open_resume_modal", id="rail-resume-link")
 
         with Vertical(classes="rail-section"):
+            yield localized(Static("", classes="rail-heading"), "ROUTINES")
+            yield localized(_RailLink("", "open_routines", id="rail-routines-link"), "Dashboard")
+
+        with Vertical(classes="rail-section"):
             yield localized(Static("", classes="rail-heading"), "MODEL")
             yield _RailLink("", "open_model_modal", id="rail-model-link")
             yield _RailLink("", "open_think_modal", id="rail-think-link")

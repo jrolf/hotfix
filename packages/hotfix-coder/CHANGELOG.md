@@ -1,5 +1,19 @@
 # Changelog (`hotfix-coder`)
 
+## [0.17.0] - 2026-12-26
+
+### Added
+
+- **Routines**: saved agent work that runs on demand, on a schedule, or after another routine. Say what you want and approve the card. See [`docs/ROUTINES.md`](../../docs/ROUTINES.md).
+- **Routines dashboard (`neo_v7`)**: Overview, Routines, Runs, and Schedule, with a page for each routine and run, live progress, Stop, and Pause All. Opens from the new top-bar icon, the side panel, `/routines`, `/schedule`, or `/runs`, singular or plural.
+- **`hotfix routines`**: the same actions from a terminal, a script, or an agent.
+- **Skills reach every launch**: Hotfix Coder's own skills load on `neo-04a` in the full-screen interface and with `hotfix -p`.
+
+### Changed
+
+- **`neo-04a` is the default harness**: `neo-03a` plus the skill loader.
+- **Uninstalling removes the routines entry**: `hotfix uninstall`, `hotfix nuke`, and the website's uninstall scripts all do.
+
 ## [0.16.5] - 2026-12-26
 
 ### Changed

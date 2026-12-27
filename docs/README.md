@@ -10,7 +10,8 @@ The governing rule for unit tests is [`TESTING.md`](TESTING.md). Read that docum
 
 A generation is a complete Hotfix harness. `develop` is the development line. Short-lived feature branches are fine for active work and merge back into `develop`. Every preserved generation lives as a frozen folder under [`generations/<id>`](../generations/README.md) on `develop`. The registry, [`hotfix_harness/data/generations.json`](../packages/hotfix-harness/src/hotfix_harness/data/generations.json), lists every generation a release ships and names the default. The full rule, including why a generation is never a long-lived branch, is [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md).
 
-- `neo-03a` - **NEO-03A**, the default. A plain launch runs this frozen folder.
+- `neo-04a` - **NEO-04A**, the default. NEO-03A plus the skill loader. A working folder, still under active change.
+- `neo-03a` - **NEO-03A**, the convergence clock generation NEO-04A is built on.
 - `neo-01c`, `neo-01f`, `neo-03c`, and `neo-03d` - the other shipped generations, each a frozen folder. They pin and switch like the default.
 - The installed package declares `hotfix-host`. That tree is the host library the interface imports. It is not a picker choice. Retired generations live in the private lab repository.
 
@@ -18,7 +19,7 @@ Later generations never land on `develop` as edits to the shared harness. They s
 
 ### The pin
 
-Exactly one generation is pinned at a time: `default_harness` in `~/.hotfix/settings.json` holds its id, and a plain `hotfix` launch runs it. Ids are absolute (`neo-01c` means NEO-01C whichever generation is asking), and every spelling of the default that older releases wrote (`latest`, `hotfix`, `default`, an empty value) reads as `neo-03a`. A pin that names a generation this release no longer ships falls back to the default. All writers go through one function, `generations.save_harness_pin`, so the CLI, both TUIs, `/harness`, and RPC store the same spelling.
+Exactly one generation is pinned at a time: `default_harness` in `~/.hotfix/settings.json` holds its id, and a plain `hotfix` launch runs it. Ids are absolute (`neo-01c` means NEO-01C whichever generation is asking), and every spelling of the default that older releases wrote (`latest`, `hotfix`, `default`, an empty value) reads as `neo-04a`. A pin that names a generation this release no longer ships falls back to the default. All writers go through one function, `generations.save_harness_pin`, so the CLI, both TUIs, `/harness`, and RPC store the same spelling.
 
 ```text
 hotfix generation list                   every generation and local build; * is the pin, > is running now
@@ -71,6 +72,7 @@ To preserve it, merge the feature branch into `develop` and write the frozen fol
 - [`LOCAL_MODELS_AND_QWEN.md`](LOCAL_MODELS_AND_QWEN.md) - Local inference and Qwen presets.
 - [`MODEL_CERTIFICATION.md`](MODEL_CERTIFICATION.md) - A provider is connected only after a model answers the wake question.
 - [`MODES.md`](MODES.md) - The interactive modes.
+- [`ROUTINES.md`](ROUTINES.md) - Saved agent work that runs on demand, on a schedule, or after another routine.
 - [`NEO_FAMILY.md`](NEO_FAMILY.md) - The NEO harness family and its frozen folders.
 - [`TESTING.md`](TESTING.md) - Unit-test doctrine. The live three-package battery must finish in under 4 minutes.
 - [`LEAN_INSTALL.md`](LEAN_INSTALL.md) - One-generation install for serverless and other small runtimes. `hotfix generation pack` wrote a layer zip for all 29 registered generations on 2026-12-24. The `neo-03a` wheel installed in a clean Python 3.12 container and passed `--self-check --bare`.

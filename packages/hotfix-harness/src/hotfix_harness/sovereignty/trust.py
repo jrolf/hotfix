@@ -43,7 +43,7 @@ def is_repo_trusted(cwd, home_dir=None):
 
 
 def trust_repo(cwd, home_dir=None, ledger=None):
-    """Mark ``cwd`` as trusted for project-local ``.tfc/mcp.json``, skills, and ``chron.json``.
+    """Mark ``cwd`` as trusted for project-local ``.tfc/mcp.json`` and skills.
 
     The home directory itself is refused: a home launch is not a project, ``<home>/.hotfix``
     is the Hotfix home rather than a project extension folder, and a trust entry for the

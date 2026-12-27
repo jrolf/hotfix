@@ -71,6 +71,7 @@ from hotfix_coder.neo_v7.onboarding import (
     WelcomeForge,
 )
 from hotfix_coder.neo_v7.rail import NeoRail
+from hotfix_coder.neo_v7.routines_ui import RoutineCard, RoutinesMixin
 from hotfix_coder.neo_v7.model import (
     append_segment,
     copy_chat_from_model,
@@ -317,7 +318,7 @@ class _ControlsRow(Horizontal):
             painter()
 
 
-class NeoV7App(App):
+class NeoV7App(RoutinesMixin, App):
     """Live Neo V7 interface bound to ``SessionEngine`` (with fixture mode for tests/shots)."""
 
     CSS_PATH = "neo.tcss"
@@ -671,6 +672,7 @@ class NeoV7App(App):
             yield Button(GLYPHS["history"], id="neo-history-btn", classes="neo-hdr-btn")
             # ``idle`` dims Review until this chat has an edited file (``_sync_review_icon``).
             yield Button(GLYPHS["review"], id="neo-review-btn", classes="neo-hdr-btn idle")
+            yield Button(GLYPHS["routines"], id="neo-routines-btn", classes="neo-hdr-btn")
             yield Button(GLYPHS["save"], id="neo-save-btn", classes="neo-hdr-btn")
             yield Button(GLYPHS["logs"], id="neo-logs-btn", classes="neo-hdr-btn")
             yield Button(GLYPHS["gear"], id="neo-settings-btn", classes="neo-hdr-btn")
@@ -754,6 +756,7 @@ class NeoV7App(App):
         composer.focus()
         # From here the screen is usable, so later errors are contained, not fatal.
         self._ui_ready = True
+        self._routines_start()
 
         opening_onboarding = False
         if self._start_scenario:
@@ -1667,7 +1670,7 @@ class NeoV7App(App):
         if self._state.get("running") and self._active_turn_id and tid == self._active_turn_id:
             return True
         for widget in self._turn_widgets.get(tid) or []:
-            if isinstance(widget, (QuestionCard, ModeSwitchCard)):
+            if isinstance(widget, (QuestionCard, ModeSwitchCard, RoutineCard)):
                 if any(not button.disabled for button in widget.query(Button)):
                     return True
         return False
@@ -2771,6 +2774,7 @@ class NeoV7App(App):
     def _set_running(self, running):
         """Track run state: composer border and placeholder, HeatLine, and the rail."""
         self._state["running"] = bool(running)
+        self._routines_running(running)
         # A turn can start from a resting window (a queued or scripted send), so wake
         # now rather than on the next half-second tick.
         self._sync_ambient()
@@ -2953,6 +2957,8 @@ class NeoV7App(App):
             from hotfix_coder.neo_v7.kit import format_self_report
 
             self._mount_to_stage(NoticeLine(format_self_report(self._engine)))
+            return
+        if self._routines_slash(text):
             return
         if text.lower() == "/customize":
             self.open_settings_modal(initial_tab="tab-customize")
@@ -5413,6 +5419,8 @@ class NeoV7App(App):
 
     def action_handle_escape(self):
         """Dismiss an open modal, stop an active run, or cancel an open edit."""
+        if self._routines_escape():
+            return
         if isinstance(self.screen, ModalScreen):
             self.screen.dismiss(None)
             return
@@ -5541,6 +5549,8 @@ class NeoV7App(App):
             self.open_resume_modal()
         elif bid == "neo-review-btn":
             self.open_review_modal()
+        elif bid == "neo-routines-btn":
+            self.open_routines()
         elif bid == "neo-save-btn":
             self.open_save_chat_menu()
         elif bid == "neo-logs-btn":

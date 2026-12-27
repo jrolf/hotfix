@@ -98,6 +98,28 @@ if [ "$YES" -eq 0 ]; then
     exit 2
 fi
 
+# The routines scheduler is an entry in the operating system, so it would outlive the
+# program. It is removed here without calling Hotfix, which may already be broken.
+routines="com.hotfix.routines"
+agent="$HOME/Library/LaunchAgents/$routines.plist"
+if [ -f "$agent" ]; then
+    launchctl bootout "gui/$(id -u)/$routines" >/dev/null 2>&1 || true
+    rm -f "$agent"
+    say "Removed the routines scheduler."
+fi
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+if [ -f "$units/$routines.timer" ]; then
+    systemctl --user disable --now "$routines.timer" >/dev/null 2>&1 || true
+    rm -f "$units/$routines.timer" "$units/$routines.service"
+    say "Removed the routines scheduler."
+fi
+if command -v crontab >/dev/null 2>&1; then
+    if crontab -l 2>/dev/null | grep -q "# hotfix routines $routines\$"; then
+        crontab -l 2>/dev/null | { grep -v "# hotfix routines $routines\$" || true; } | crontab -
+        say "Removed the routines scheduler."
+    fi
+fi
+
 # Tool commands run only after --yes. A missing formula is not a failure:
 # `brew list` exiting non-zero just means Homebrew does not own Hotfix.
 if [ -d "$uv_tool" ] && command -v uv >/dev/null 2>&1; then
