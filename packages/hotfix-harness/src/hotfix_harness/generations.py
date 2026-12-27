@@ -249,7 +249,14 @@ def save_harness_pin(target, home_dir=None):
 
 
 def bundles_dir():
-    """Return the folder of release bundles inside the installed ``hotfix_coder``, or ``""``."""
+    """Return the folder of release bundles inside the installed ``hotfix_coder``, or ``""``.
+
+    ``HOTFIX_BUNDLES_DIR`` overrides it: ``hotfix launch --coder`` runs a custom
+    Coder copy but keeps using the installed release's bundles.
+    """
+    named = os.environ.get("HOTFIX_BUNDLES_DIR", "")
+    if named and os.path.isdir(named):
+        return named
     root = coder_package_root()
     if not root:
         return ""

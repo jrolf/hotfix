@@ -331,6 +331,9 @@ def main(argv=None):
         overrides["force_strategist_delegation"] = False
     if args.bare:
         overrides["bare"] = True
+    if args.print_prompt or args.prompt_words or args.mode == "json":
+        # Nobody can answer a card in a headless run, and clones must finish first.
+        overrides["one_shot"] = True
 
     config = load_config(cwd=cwd, overrides=overrides)
     team_cfg = None

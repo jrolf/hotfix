@@ -11,6 +11,7 @@ mode. Both have code that reads them, which is why they are fields rather than p
 - ``radar``: whether a one- or two-sentence adjacent-improvement pitch may close a reply.
   Rendered as a line in the Zone 4 notice, since ``SOUL.md`` defers to "when the mode
   allows radar".
+- ``voice``: how much personality shows, ``full`` or ``focused``.
 - ``next_steps``: whether the Strategist gets the ``suggest_next_steps`` tool, which turns
   2 or 3 inferred next moves into clickable chips. Planner is off because ``propose_plan``
   is how it closes.
@@ -69,6 +70,7 @@ MODE_SPECS = [
     {
         "id": "coder",
         "label": "Coder",
+        "voice": "full",
         "summary": "Collaborate and execute.",
         "promise": "I will adapt to what you need.",
         "guard": "none",
@@ -80,6 +82,7 @@ MODE_SPECS = [
     {
         "id": "thinker",
         "label": "Thinker",
+        "voice": "full",
         "summary": "Discuss and understand.",
         "promise": "I will preserve your environment while we think.",
         "guard": "read_only",
@@ -91,6 +94,7 @@ MODE_SPECS = [
     {
         "id": "planner",
         "label": "Planner",
+        "voice": "focused",
         "summary": "Clarify and organize.",
         "promise": "I will resolve uncertainty before we execute.",
         "guard": "plan_only",
@@ -102,6 +106,7 @@ MODE_SPECS = [
     {
         "id": "inventor",
         "label": "Inventor",
+        "voice": "full",
         "summary": "Imagine and create.",
         "promise": "I will expand your imagination.",
         "guard": "none",
@@ -113,6 +118,7 @@ MODE_SPECS = [
     {
         "id": "explorer",
         "label": "Explorer",
+        "voice": "focused",
         "summary": "Investigate and discover.",
         "promise": "I will actively seek the information you need.",
         "guard": "none",
@@ -124,6 +130,7 @@ MODE_SPECS = [
     {
         "id": "executor",
         "label": "Executor",
+        "voice": "focused",
         "summary": "Execute without interruption.",
         "promise": "I will get the work done with minimal demands on you.",
         "guard": "none",
@@ -135,6 +142,7 @@ MODE_SPECS = [
     {
         "id": "breaker",
         "label": "Breaker",
+        "voice": "focused",
         "summary": "Challenge and strengthen.",
         "promise": "I will challenge your thinking in pursuit of a stronger result.",
         "guard": "none",

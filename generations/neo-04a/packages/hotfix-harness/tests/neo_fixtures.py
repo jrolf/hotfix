@@ -28,10 +28,10 @@ def reply(content="", calls=None, usage=None, finish=None, raw_arguments=None):
 
     Example::
 
-        reply(calls=[("read", {"path": "a.py"})])
+        reply(calls=[("file_read", {"path": "a.py"})])
         reply("All done.")
         reply("partial solution...", finish="length")
-        reply(calls=[("write", {"path": "solution.py"})], finish="length",
+        reply(calls=[("file_write", {"path": "solution.py"})], finish="length",
               raw_arguments='{"path": "solution.py", "content": "unterminated')
     """
     return {

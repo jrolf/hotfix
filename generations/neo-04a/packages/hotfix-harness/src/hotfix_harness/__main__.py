@@ -114,6 +114,8 @@ def _config_from_args(args, cwd):
         overrides["per_agent_context_cap_tokens"] = int(args.cap_tokens)
     if args.bare:
         overrides["bare"] = True
+    # This entry point runs one prompt and exits: no question cards, no follow-up turn.
+    overrides["one_shot"] = True
     return load_config(cwd=cwd, overrides=overrides)
 
 
@@ -198,7 +200,7 @@ def main(argv=None):
             print(out.get("reply") or "")
         return 0
     finally:
-        session.close()
+        engine.close()
 
 
 if __name__ == "__main__":

@@ -41,7 +41,7 @@ class JsonModeTests(unittest.TestCase):
 
     def test_json_mode_prints_identity_events_and_turn_result(self):
         chat = ScriptedChat([
-            reply(calls=[("edit", {"path": "calc.py", "old": "X = 1", "new": "X = 2"})]),
+            reply(calls=[("file_edit", {"path": "calc.py", "old": "X = 1", "new": "X = 2"})]),
             reply("Set X to 2."),
         ])
         argv = ["--profile", "eval", "--bare", "--cwd", self.root, "--mode", "json", "-p", "set X to 2"]

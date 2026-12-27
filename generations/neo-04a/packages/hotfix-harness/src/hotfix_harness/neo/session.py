@@ -3,6 +3,10 @@
 ``NeoSession`` offers the surface the conversation engine already drives.
 State lives in ThoughtFlow ``MEMORY``. ``session_factory.build_session``
 injects model construction, pricing, redaction, and mode cards.
+
+Everything that is not the loop itself arrives through one seam, ``extras``: a
+plain dict of optional callables (see ``NeoSession``). The kernel never imports
+the packages behind them.
 """
 
 import os
@@ -15,7 +19,7 @@ from urllib.parse import urlparse
 from thoughtflow import MEMORY
 
 from hotfix_harness.neo import events
-from hotfix_harness.neo.agent import _budget_state, make_land_state, new_agent, new_artifact_state, run_agent
+from hotfix_harness.neo.agent import STEERING_PREFIX, _budget_state, make_land_state, new_agent, new_artifact_state, run_agent
 from hotfix_harness.neo.clock import clock_summary, new_clock_state
 from hotfix_harness.neo.context import build_system_prefix
 from hotfix_harness.neo.graded import new_graded_state
@@ -32,6 +36,8 @@ STATUS_PHRASES = (
     "what's running?", "what is running?", "how's it going?", "how is it going?", "progress?",
 )
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "::1")
+# How often the watcher looks for finished background clones.
+WATCH_TICK_S = 0.25
 LOCAL_PROVIDERS = ("ai-server-01", "vllm", "sglang", "llamacpp", "ollama", "mlx")
 
 def _default_price(usage, spec):
@@ -65,8 +71,30 @@ class NeoSession:
 
     ``llm_builder(role=...)`` returns ``(llm, spec)``; ``price(usage, spec)``
     returns dollars; ``redact(text)`` scrubs secrets; ``mode_card(mode)``
-    returns the mode's prompt card; ``skills`` holds the loader's ``catalog()``
-    and ``expand(message)``. Only ``llm_builder`` is required.
+    returns the mode's prompt card. Only ``llm_builder`` is required.
+
+    ``extras`` may hold any of these callables:
+
+    - ``tools(agent, mode)``: list of ``{"schema", "run", "mutating", "parallel"}``.
+    - ``prefix(mode)``: text appended to the system prefix.
+    - ``expand(message)``: the message with a leading slash command expanded.
+    - ``before_turn(message)``: chat messages to insert before the person's message.
+    - ``resume(text)``: the model-facing form of an answer to a pending question.
+    - ``steer(message)``: react to a message typed mid-turn; must return quickly.
+    - ``checkpoint(reason)``: snapshot the workspace before it changes.
+    - ``write_guard(label)``: why a path may not be written, or ``""``.
+    - ``before_tool(name, args)``: may rewrite ``args``; returns a refusal or ``""``.
+    - ``close()``: release anything the extras hold open.
+    - ``isolation(job_id, where, cwd)``: the separate work area for a writing clone.
+    - ``turn_end()``: called after each turn, however it ended.
+    - ``voice()``: a fresh ``feed``/``finish`` filter for the owner's prose.
+    - ``agents()``: ``{name: {"prompt", "tools"}}`` custom agents ``delegate`` may run.
+    - ``read_alias(path)``: the real file behind an alias such as ``@skill/x``, or ``""``.
+    - ``after_read(agent_id, label)``: text to append after reading a file (matched rules).
+    - ``redact(text)``: replaces ``redact`` for tool results.
+
+    Set ``on_background_done(text)`` to be called when clones that outlived a
+    reply finish while the session is idle.
 
     Example::
 
@@ -88,7 +116,7 @@ class NeoSession:
         redact=None,
         mode_card=None,
         home_dir=None,
-        skills=None,
+        extras=None,
     ):
         self.cwd = os.path.realpath(cwd)
         self.config = config
@@ -99,7 +127,12 @@ class NeoSession:
         self.price = price or _default_price
         self.redact = redact
         self.mode_card = mode_card
-        self.skills = skills
+        self.extras = dict(extras or {})
+        self.on_background_done = None
+        self._watcher = None
+        # The last answer already handled by the resume hook, so it is never handled twice.
+        self._intercepted = None
+        self._closed = False
         self.home_dir = home_dir
         self.memory = MEMORY()
         self.policy = policy_for(config)
@@ -125,6 +158,24 @@ class NeoSession:
         """Route every kernel event to ``fn`` (the engine's dispatcher)."""
         self._emit = events.make_emitter(fn)
         self.stream_events = bool(stream_events)
+
+    def emit_event(self, event):
+        """Send one event to the client (tools that draw cards use this)."""
+        self._emit(event)
+
+    def intercept_pending_answer(self, text):
+        """Return the model-facing form of ``text`` when it answers a pending question.
+
+        The engine calls this before anything records or shows the message, so a
+        key typed into a secret card is replaced before it can leak.
+        """
+        if not self.memory.is_suspended() or text == self._intercepted:
+            return text
+        resume = self.extras.get("resume")
+        if resume is not None:
+            text = resume(text)
+        self._intercepted = text
+        return text
 
     def set_mode(self, mode):
         """Switch the session mode (takes effect next turn) and return it."""
@@ -175,9 +226,12 @@ class NeoSession:
         with self._lock:
             owner = self._owner
             if owner is not None:
-                owner["inbox"].append("Steering from the person: %s" % message)
+                owner["inbox"].append(STEERING_PREFIX + message)
             else:
                 self._steering.append(message)
+        steer = self.extras.get("steer")
+        if owner is not None and steer is not None:
+            steer(message)
 
     def drain_steering(self):
         """Return and clear steering messages that never reached a running turn."""
@@ -208,8 +262,12 @@ class NeoSession:
 
     # ------------------------------------------------------------------ turns
 
-    def run_turn(self, text):
-        """Run one turn and return ``{"reply", "suspended", "metrics", "changed_files"}``."""
+    def run_turn(self, text, internal=False):
+        """Run one turn and return ``{"reply", "suspended", "metrics", "changed_files"}``.
+
+        ``internal`` marks a message the harness wrote (a background follow-up):
+        the model sees it, the person's transcript does not.
+        """
         message = str(text or "").strip()
         if message == STATUS_COMMAND:
             reply = self.status_text()
@@ -217,8 +275,17 @@ class NeoSession:
 
         self.policy = policy_for(self.config)
         self.profile = self.policy["name"]
+        if self.memory.is_suspended():
+            # The resume hook runs first: it may replace a pasted key before anything records it.
+            message = self.intercept_pending_answer(message)
+            self.memory.resolve_suspension(decision={"answer": message})
+        self._intercepted = None
         carried = self._carried_messages()
-        self.memory.add_msg("user", message)
+        if internal:
+            message = "[Harness notice]\n%s Review the receipts, check the work, and tell the person the outcome." % message
+            self.memory.add_msg("user", message, metadata={"internal": True, "control": "wake"})
+        else:
+            self.memory.add_msg("user", message)
         system_text = build_system_prefix(self.cwd, extra=self._prefix_extra())
         owner = new_agent(
             "owner",
@@ -228,10 +295,13 @@ class NeoSession:
             force_clones=bool(self.policy.get("neo_force_clones", True)),
         )
         owner["messages"].extend(carried)
-        owner["messages"].append({"role": "user", "content": self._expand_skill(message)})
+        before_turn = self.extras.get("before_turn")
+        if before_turn is not None:
+            owner["messages"].extend(before_turn(message) or [])
+        owner["messages"].append({"role": "user", "content": self._expand(message)})
         with self._lock:
             for queued in self._steering:
-                owner["inbox"].append("Steering from the person: %s" % queued)
+                owner["inbox"].append(STEERING_PREFIX + queued)
             self._steering = []
             self._owner = owner
             self._changed = set()
@@ -270,9 +340,17 @@ class NeoSession:
                 restored.append("solution.py")
             with self._lock:
                 self._owner = None
+            turn_end = self.extras.get("turn_end")
+            if turn_end is not None:
+                turn_end()
         self.turn_count += 1
         reply = result["reply"]
-        self.memory.add_msg("assistant", reply)
+        suspended = result["stop_reason"] == "suspended"
+        remembered = reply
+        if suspended and not remembered.strip():
+            # The next turn carries only text, so the question must be part of it.
+            remembered = "I asked: %s" % rt["suspended"]
+        self.memory.add_msg("assistant", remembered)
         changed = sorted(self._changed)
         jobs = self.jobs.list()
         clone_jobs = [job for job in jobs if job["kind"] == "agent" and job["started_s"] >= self._turn_started_s]
@@ -300,7 +378,54 @@ class NeoSession:
             for key, value in clock.items():
                 metrics["clock_" + key] = value
         self._emit({"type": "hotfix_neo_close", **metrics, "changed_files": changed})
-        return {"reply": reply, "suspended": False, "metrics": metrics, "changed_files": changed}
+        if self.policy.get("clones_outlive_reply"):
+            self._watch_background()
+        return {"reply": reply, "suspended": suspended, "metrics": metrics, "changed_files": changed}
+
+    # ------------------------------------------------------------------ background clones
+
+    def _watch_background(self):
+        """Start the one watcher thread when clones are still working after a reply."""
+        with self._lock:
+            if self._watcher is not None or not self.jobs.list(kind="agent", running_only=True):
+                return
+            self._watcher = threading.Thread(target=self._watch, daemon=True)
+        self._watcher.start()
+
+    def _watch(self):
+        """Wait for the last background clone, then report once while the session is idle.
+
+        A turn that starts meanwhile receives the receipts itself, as notices,
+        so then there is nothing left to report. While a question is pending the
+        watcher waits: the answer's turn will pick the receipts up.
+        """
+        while not self._closed:
+            time.sleep(WATCH_TICK_S)
+            with self._lock:
+                if self._owner is not None or self.jobs.list(kind="agent", running_only=True):
+                    continue
+                if self.memory.is_suspended():
+                    continue
+                unread = [job for job in self.jobs.list(owner="owner", kind="agent") if not job["delivered"]]
+                self._watcher = None
+            if unread and self.on_background_done is not None:
+                names = ", ".join("%s (%s)" % (job["job_id"], str(job["subject"])[:80]) for job in unread)
+                self.on_background_done("Background work finished: %s." % names)
+            return
+
+    def stop_background(self, reason="stopped"):
+        """Stop every clone, running now or left over from an earlier reply, without a follow-up."""
+        for job in self.jobs.list(kind="agent"):
+            if job["status"] == "running":
+                self.jobs.stop(job["job_id"], reason)
+            job["delivered"] = True
+
+    def _price(self, usage, spec):
+        """Return the cost of one call, counting calls whose price is unknown."""
+        if not (spec or {}).get("cost") and (usage or {}).get("cost") is None:
+            with self._lock:
+                self.totals["unknown_price_calls"] = self.totals.get("unknown_price_calls", 0) + 1
+        return self.price(usage, spec)
 
     def _carried_messages(self):
         """Return earlier person-visible exchanges from memory as plain chat messages."""
@@ -330,22 +455,23 @@ class NeoSession:
             parts.append("This mode is read-only: do not change files or run commands that change state.")
         if self.language:
             parts.append("Reply to the person in language %s." % self.language)
-        # Eval sessions get no catalog, so their prompt is unchanged by the loader.
-        if self.skills is not None and self.profile == "interactive":
-            catalog = self.skills["catalog"]()
-            if catalog:
-                parts.append(catalog)
+        prefix = self.extras.get("prefix")
+        if prefix is not None:
+            added = str(prefix(self.mode) or "").strip()
+            if added:
+                parts.append(added)
         return "\n\n".join(parts)
 
-    def _expand_skill(self, message):
-        """Return ``message`` with a leading ``/skill args`` replaced by that skill's body.
+    def _expand(self, message):
+        """Return ``message`` with a leading slash command replaced by what it stands for.
 
         Memory and the transcript keep what the person typed. Only the model sees
         the expanded text.
         """
-        if self.skills is None or self.profile != "interactive":
+        expand = self.extras.get("expand")
+        if expand is None:
             return message
-        return self.skills["expand"](message)
+        return expand(message)
 
     def _runtime(self, system_text):
         """Build the per-turn runtime dict ``run_agent`` reads (see ``agent.py``)."""
@@ -375,17 +501,25 @@ class NeoSession:
             "policy": policy,
             "jobs": self.jobs,
             "env": child_env(policy, session_token="neo-%s" % self.session_id, cwd=self.cwd),
-            "redact": self.redact,
+            "redact": self.extras.get("redact") or self.redact,
             "protected": protected,
             "changed": self._changed,
             "denied": denied_tools(self.mode),
+            "write_guard": self.extras.get("write_guard"),
+            "before_tool": self.extras.get("before_tool"),
+            "read_alias": self.extras.get("read_alias"),
+            "after_read": self.extras.get("after_read"),
         }
+        tools = self.extras.get("tools")
+        extra_tools = None
+        if tools is not None:
+            extra_tools = lambda agent: tools(agent, self.mode)
         max_parallel = int(policy["max_parallel_clones"])
         if _is_local(spec):
             max_parallel = 1
         return {
             "make_llm": make_llm,
-            "price": lambda usage: self.price(usage, spec),
+            "price": lambda usage: self._price(usage, spec),
             "emit": self._emit,
             "jobs": self.jobs,
             "tool_ctx": tool_ctx,
@@ -403,11 +537,20 @@ class NeoSession:
             "git_baseline": git_baseline,
             "graded": new_graded_state(self.cwd, self.config),
             "repairs": set(),
+            "extra_tools": extra_tools,
+            "voice": self.extras.get("voice"),
+            "custom_agents": self.extras["agents"]() if self.extras.get("agents") else {},
+            "checkpoint": self.extras.get("checkpoint"),
+            "isolation": self.extras.get("isolation"),
         }
 
     def close(self):
         """Stop every job (the process is ending or the workspace is being left)."""
+        self._closed = True
         self.jobs.close()
+        close_extras = self.extras.get("close")
+        if close_extras is not None:
+            close_extras()
 
 def _is_local(spec):
     """Return True when the model itself is served on this machine (one clone at a time).

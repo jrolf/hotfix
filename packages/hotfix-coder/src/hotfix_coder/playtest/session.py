@@ -511,6 +511,8 @@ def build_engine(scenario, world):
     the world home's settings file.
     """
     agent = scenario.get("agent") or {}
+    if agent.get("mode") == "scripted" and _generation_of(scenario).startswith("neo-"):
+        return _hosted_scripted_engine(scenario, world)
     if agent.get("mode") == "scripted":
         from hotfix_harness.conversation import INTERACTIVE_CONFIG, SessionEngine
         from hotfix_harness.roles.strategist import StrategistSession
@@ -565,6 +567,30 @@ def build_engine(scenario, world):
     if agent.get("provider") and agent.get("model"):
         engine.set_model(agent["provider"], agent["model"], persist=False)
     return engine
+
+
+def _hosted_scripted_engine(scenario, world):
+    """Open a NEO generation in its usual child process, with the scripted model inside it."""
+    from hotfix_coder import engine_client
+    from hotfix_coder.playtest import scripted_host
+    from hotfix_coder.skills.capabilities import client_session_settings
+    from hotfix_harness.conversation import INTERACTIVE_CONFIG
+
+    overrides = dict(INTERACTIVE_CONFIG)
+    overrides.update(client_session_settings())
+    os.environ[scripted_host.SCRIPT_ENV] = json.dumps(scenario.get("agent") or {})
+    normal = engine_client.HOST_PATH
+    engine_client.HOST_PATH = os.path.abspath(scripted_host.__file__)
+    try:
+        return engine_client.open_engine(
+            _generation_of(scenario),
+            world["workspace"],
+            overrides=overrides,
+            session_id="playtest",
+        )
+    finally:
+        engine_client.HOST_PATH = normal
+        os.environ.pop(scripted_host.SCRIPT_ENV, None)
 
 
 def _oracle_digest(scenario, workspace):

@@ -15,7 +15,7 @@ ELIDE_AT_FRACTION = 0.80
 ELIDE_TO_FRACTION = 0.50
 KEEP_RECENT_STEPS = 6
 INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md", ".hotfix/AGENTS.md")
-INSTRUCTION_CHARS = 6000
+INSTRUCTION_CHARS = 24000
 LISTING_ENTRIES = 60
 
 _PROMPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt.md")
@@ -72,20 +72,29 @@ def workspace_facts(cwd):
 
 
 def project_instructions(cwd):
-    """Return the first project instructions file found (capped), or ``""``."""
+    """Return every project instructions file (each capped), or ``""``.
+
+    ``AGENTS.md``, ``CLAUDE.md``, and ``.hotfix/AGENTS.md`` are all read, once
+    each: a ``CLAUDE.md`` that links to ``AGENTS.md`` is not repeated. A cut
+    file says how much is missing, so the model can read the rest.
+    """
+    sections = []
+    seen = set()
     for name in INSTRUCTION_FILES:
         path = os.path.join(cwd, name)
-        if not os.path.isfile(path):
+        if not os.path.isfile(path) or os.path.realpath(path) in seen:
             continue
+        seen.add(os.path.realpath(path))
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as handle:
-                text = handle.read(INSTRUCTION_CHARS + 1)
+                text = handle.read()
         except OSError:
             continue
         if len(text) > INSTRUCTION_CHARS:
-            text = text[:INSTRUCTION_CHARS] + "\n[truncated]"
-        return "## Project instructions (%s)\n%s" % (name, text.strip())
-    return ""
+            marker = "\n[truncated at %d of %d characters; read the rest with file_read]"
+            text = text[:INSTRUCTION_CHARS] + marker % (INSTRUCTION_CHARS, len(text))
+        sections.append("## Project instructions (%s)\n%s" % (name, text.strip()))
+    return "\n\n".join(sections)
 
 
 def build_system_prefix(cwd, extra=""):

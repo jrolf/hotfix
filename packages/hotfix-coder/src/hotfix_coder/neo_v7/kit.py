@@ -1638,6 +1638,29 @@ def customize_inventory_rows(engine):
     missing = "-" if hosted else t("none")
     rows.append((t("Skills"), ", ".join(skill_names) if skill_names else missing))
 
+    # A harness that lists its own capabilities is the authority, hosted or not.
+    listed = {}
+    lister = getattr(engine, "list_capabilities", None)
+    if callable(lister):
+        try:
+            listed = lister() or {}
+        except Exception:
+            listed = {}
+    if listed:
+        hosted = False
+        extensions = {
+            "skills": [{"name": "%s (%s)" % (row.get("name"), row.get("source"))} for row in listed.get("skills") or []],
+            "mcp_servers": [
+                row.get("name") if isinstance(row, dict) else row for row in listed.get("mcp_servers") or []
+            ],
+        }
+        skill_names = [item["name"] for item in extensions["skills"]]
+        rows[-1] = (t("Skills"), ", ".join(skill_names) or t("none"))
+        missing = t("none")
+        rules = ["%s (%s)" % (row.get("name"), row.get("source")) for row in listed.get("rules") or []]
+        rows.append((t("Rules"), ", ".join(rules) or missing))
+        rows.append((t("Custom tools"), ", ".join(listed.get("custom_tools") or []) or missing))
+        rows.append((t("Agents"), ", ".join(str(row.get("name")) for row in listed.get("agents") or []) or missing))
     mcp_names = [str(name) for name in (extensions.get("mcp_servers") or []) if name]
     rows.append((t("MCP servers"), ", ".join(mcp_names) if mcp_names else missing))
 
@@ -2671,6 +2694,41 @@ class ShortcutsModal(CenteredModal):
         """Close on Close button."""
         if event.button.id == "sc-close":
             self.dismiss(None)
+
+
+class RestoreFilesModal(CenteredModal):
+    """List what a restore would change, and ask before doing it. Dismisses ``True`` to restore."""
+
+    def __init__(self, preview, motion="full"):
+        super().__init__(motion=motion)
+        self._preview = preview
+
+    def compose(self):
+        """Compose the explanation, the file list, any warning, and the two buttons."""
+        with Vertical(classes="modal-shell-shortcuts"):
+            yield Static(t("Restore files"), classes="modal-title")
+            yield Static(t("Files go back to how they were before this turn. Later changes are undone too. Your messages stay."))
+            words = {"restore": t("Restore"), "recreate": t("Bring back"), "remove": t("Delete")}
+            lines = []
+            for row in self._preview.get("files") or []:
+                mark = "  (%s)" % t("edited after the agent finished") if row.get("changed_after") else ""
+                lines.append("%s  %s%s" % (words.get(row.get("action"), row.get("action")), row.get("path"), mark))
+            with VerticalScroll(classes="shortcuts-scroll"):
+                yield Static(Text("\n".join(lines) or t("Nothing differs.")))
+            if any(row.get("changed_after") for row in self._preview.get("files") or []):
+                yield Static(t("Restoring discards the edits made after the agent finished."), classes="settings-label")
+            with Horizontal(classes="modal-footer"):
+                yield Button(t("Restore"), id="restore-yes", classes="modal-close-btn")
+                yield Button(t("Cancel"), id="restore-no", classes="modal-close-btn")
+
+    def on_mount(self):
+        """Focus Cancel, so Enter alone never changes files."""
+        super().on_mount()
+        self.query_one("#restore-no", Button).focus()
+
+    def on_button_pressed(self, event):
+        """Restore or close."""
+        self.dismiss(event.button.id == "restore-yes")
 
 
 class CredentialEditModal(CenteredModal):

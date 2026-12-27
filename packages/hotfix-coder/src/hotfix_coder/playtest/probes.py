@@ -19,6 +19,7 @@ from hotfix_coder.playtest.world import PlaytestError, default_cache_dir, defaul
 
 
 SIZES = ("narrow", "default", "wide")
+NEO_GENERATION = "neo-04a"
 
 
 def run_probes(cache_dir="", vault_dir=""):
@@ -85,7 +86,7 @@ def _run_one(probe, cache, vault, batch):
 
 def _probes():
     """Return the probe list. Each item has an id, a scenario, and a check."""
-    return [
+    return _neo_probes() + [
         {"id": "theme-preview", "sizes": ("default",), "scenario": _theme_preview(), "check": _check_theme_preview},
         {"id": "model-choice", "sizes": ("default",), "scenario": _model_choice(), "check": _check_model_choice},
         {"id": "wordmark-top", "sizes": SIZES, "scenario": _hello(), "check": _check_wordmark},
@@ -117,6 +118,132 @@ def _probes():
         {"id": "rail-resume", "sizes": ("default",), "scenario": _rail_resume(), "check": _check_rail_resume},
         {"id": "settings-saved", "sizes": ("default",), "scenario": _settings_saved(), "check": _check_settings_saved},
     ]
+
+
+def _neo_probes():
+    """Probes for the screens a NEO generation drives: cards, wake, restore, and launch.
+
+    These name a NEO generation, so they run in its hosted child with a scripted
+    model; the older probes run on the installed harness.
+    """
+    rows = [
+        ("neo-question-reopen", _question_reopen(), _expect(["Which color?", "You picked blue."])),
+        ("neo-plan-approval", _plan_approval(), _expect(["Plan ready", "Building it now."])),
+        ("neo-next-steps", _next_steps(), _check_next_steps),
+        ("neo-wake", _wake(), _expect(["Still working in the background", "Background work finished"])),
+        ("neo-restore", _restore(), _expect(["Wrote notes.txt.", "Files restored: 1."])),
+        ("neo-launch-offer", _launch_offer(), _expect(["Your custom version is ready", "hotfix launch --harness probe --coder probe"])),
+    ]
+    probes = []
+    for name, scenario, check in rows:
+        scenario["harness"] = {"id": NEO_GENERATION}
+        probes.append({"id": name, "sizes": ("default",), "scenario": scenario, "check": check})
+    return probes
+
+
+def _expect(phrases):
+    """Return a check that every phrase was on some screen of the session."""
+    def check(record_dir, size):
+        """Hold when the screens showed each phrase."""
+        del size
+        seen = " ".join(_seen(record_dir).split())
+        missing = [phrase for phrase in phrases if phrase not in seen]
+        if missing:
+            return False, "Never on screen: %s" % ", ".join(missing)
+        return True, "Showed: %s" % ", ".join(phrases)
+
+    return check
+
+
+def _replies(*pairs):
+    """Build a scripted agent from ``(match, steps)`` pairs."""
+    return {"mode": "scripted", "replies": [{"match": match, "steps": steps} for match, steps in pairs]}
+
+
+def _question_reopen():
+    """Ask a question, reopen the saved chat, and answer the redrawn card."""
+    agent = _replies(
+        ("pick a color", [
+            {"tool": "ask_user", "arguments": {"question": "Which color?", "choices": ["blue", "green"]}},
+            {"text": "You picked blue."},
+        ]),
+        ("blue", [{"text": "You picked blue."}]),
+    )
+    return _script([
+        {"action": "say", "text": "pick a color"},
+        {"action": "press", "key": "ctrl+b"},
+        {"action": "click", "match": "Resume a session"},
+        {"action": "press", "key": "enter"},
+        {"action": "click", "match": "blue"},
+        {"action": "stop", "reason": "goal_met"},
+    ], agent=agent)
+
+
+def _plan_approval():
+    """Switch to Planner, get a plan card, and choose to build."""
+    agent = _replies(
+        ("plan the rate", [
+            {"tool": "propose_plan", "arguments": {"title": "Raise the rate", "steps": ["Set RATE to 2"]}},
+            {"text": "Building it now."},
+        ]),
+        ("Build", [{"text": "Building it now."}]),
+    )
+    return _script([
+        {"action": "press", "key": "ctrl+m"},
+        {"action": "click", "match": "Planner"},
+        {"action": "say", "text": "plan the rate"},
+        {"action": "click", "match": "Build this plan"},
+        {"action": "stop", "reason": "goal_met"},
+    ], agent=agent)
+
+
+def _wake():
+    """Delegate, answer before the clone is done, and wait for the wake turn."""
+    agent = _replies(
+        ("WAKE-NOTE", [{"tool": "shell", "arguments": {"command": "sleep 3"}}, {"text": "WAKE receipt."}]),
+        ("delegate the check", [
+            {"tool": "delegate", "arguments": {"goal": "WAKE-NOTE: look at calc.py."}},
+            {"text": "Started it."},
+        ]),
+    )
+    return _script([
+        {"action": "say", "text": "delegate the check"},
+        {"action": "wait"},
+        {"action": "wait"},
+        {"action": "stop", "reason": "goal_met"},
+    ], agent=agent)
+
+
+def _restore():
+    """Write a file, then restore the turn from its footer."""
+    agent = _replies(("write a note", [
+        {"tool": "file_write", "arguments": {"path": "notes.txt", "content": "one\n"}},
+        {"text": "Wrote notes.txt."},
+    ]))
+    return _script([
+        {"action": "say", "text": "write a note"},
+        {"action": "click", "match": "Restore files"},
+        # The two buttons together, so the match is the dialog row and its first cell is Restore.
+        {"action": "click", "match": "Restore      Cancel"},
+        {"action": "stop", "reason": "goal_met"},
+    ], agent=agent)
+
+
+def _launch_offer():
+    """Fork and test a version, then copy the launch command from its card."""
+    agent = _replies(("make my version", [
+        {"tool": "manage_version", "arguments": {"action": "fork", "name": "probe"}},
+        {"tool": "manage_version", "arguments": {"action": "test", "name": "probe"}},
+        {"text": "Your version is ready."},
+    ]))
+    scenario = _script([
+        {"action": "say", "text": "make my version"},
+        {"action": "wait"},
+        {"action": "click", "match": "Copy command"},
+        {"action": "stop", "reason": "goal_met"},
+    ], agent=agent)
+    scenario["turn_timeout_s"] = 180
+    return scenario
 
 
 def _script(steps, agent=None, world=None, brief="Probe the screen"):

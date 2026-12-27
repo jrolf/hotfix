@@ -115,8 +115,8 @@ class ClockSessionTests(unittest.TestCase):
         usage = {"prompt_tokens": 650, "completion_tokens": 0, "cost": 0.0}
         try:
             session, chat, events = make_session(root, [
-                reply(calls=[("write", {"path": "solution.py", "content": "x = 1\n"})], usage=usage),
-                reply(calls=[("read", {"path": "TASK.md"})], usage=usage),
+                reply(calls=[("file_write", {"path": "solution.py", "content": "x = 1\n"})], usage=usage),
+                reply(calls=[("file_read", {"path": "TASK.md"})], usage=usage),
             ], profile="eval", trial_token_budget=1000)
             result = session.run_turn("go")
             with open(os.path.join(root, "solution.py"), encoding="utf-8") as handle:

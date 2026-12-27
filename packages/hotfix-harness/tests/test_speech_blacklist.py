@@ -13,10 +13,22 @@ import os
 import re
 import unittest
 
+from hotfix_harness import speech
 from hotfix_harness.speech import LEMMAS, SpeechGate, contained_lemma, scrub
 
 
 class SpeechBlacklistTests(unittest.TestCase):
+    """The scanner itself, switched on for the length of each test."""
+
+    def setUp(self):
+        self.addCleanup(setattr, speech, "ACTIVE", speech.ACTIVE)
+        speech.ACTIVE = True
+
+    def test_switched_off_leaves_text_alone(self):
+        speech.ACTIVE = False
+        text = "Say it honestly, grapple with it, and feel free."
+        self.assertEqual(scrub(text), text)
+
     def test_thirty_spellings_include_honest(self):
         self.assertEqual(len(LEMMAS), 30)
         self.assertEqual(len(set(LEMMAS)), 30)
@@ -84,6 +96,7 @@ class SpeechBlacklistTests(unittest.TestCase):
         self.assertEqual(scrub("HONEST."), "DIRECT.")
 
 
+@unittest.skipUnless(speech.ACTIVE, "the word policy is switched off")
 class DocumentationBlacklistTests(unittest.TestCase):
     """Markdown in this repo is held to the same spellings."""
 

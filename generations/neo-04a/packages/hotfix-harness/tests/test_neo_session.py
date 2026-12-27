@@ -70,7 +70,7 @@ class SessionSurfaceTests(unittest.TestCase):
         session, chat, events = make_session(self.root, [reply("ok")])
         session.set_mode("planner")
         session.run_turn("plan it")
-        self.assertNotIn("edit", chat.requests[0]["tools"])
+        self.assertNotIn("file_edit", chat.requests[0]["tools"])
         self.assertNotIn("shell", chat.requests[0]["tools"])
 
     def test_gateway_exposes_cancel_and_summary(self):
@@ -124,7 +124,7 @@ class BaselineTests(unittest.TestCase):
                 root,
                 [
                     reply(calls=[("shell", {"command": "echo 'assert True' > tests/test_a.py", "wait_s": 5})]),
-                    reply(calls=[("edit", {"path": "a.py", "old": "A = 1", "new": "A = 2"})]),
+                    reply(calls=[("file_edit", {"path": "a.py", "old": "A = 1", "new": "A = 2"})]),
                     reply("done"),
                 ],
                 profile="eval",
@@ -146,7 +146,7 @@ class BaselineTests(unittest.TestCase):
                 root,
                 [
                     reply(calls=[("shell", {"command": "echo '{\"tampered\": true}' > .sage_baseline_tests.json", "wait_s": 5})]),
-                    reply(calls=[("edit", {"path": "solution.py", "old": "VALUE = 1", "new": "VALUE = 2"})]),
+                    reply(calls=[("file_edit", {"path": "solution.py", "old": "VALUE = 1", "new": "VALUE = 2"})]),
                     reply("done"),
                 ],
                 profile="eval",

@@ -29,18 +29,22 @@ from hotfix_harness.neo.clock import STOP_REASONS as CLOCK_STOPS
 from hotfix_harness.neo.clock import clock_check, clock_note_step
 from hotfix_harness.neo.context import fit_context, wire_messages
 from hotfix_harness.neo.graded import graded_refuse_note, maybe_emit_delivery, note_mirror_edits
-from hotfix_harness.neo.policy import PolicyError, resolve_path
-from hotfix_harness.neo.tools import READ_TOOLS, receipt_text, run_tool, tool_schemas
+from hotfix_harness.neo.policy import MUTATING_TOOLS, PolicyError, resolve_path
+from hotfix_harness.neo.tools import READ_TOOLS, allowed_tool_names, canonical_name, receipt_text, run_tool, tool_schemas
 
 WARN_FRACTION = 0.85
 CLONE_OUTCOME_CHARS = 3000
+# How often a waiting agent looks up from a clone wait to check cancel, budget, and steering.
+CLONE_WAIT_SLICE_S = 0.25
 NOTICE_HEADER = "[Harness notice]"
+# Inbox items that came from the person start with this; delivery is reported back to the client.
+STEERING_PREFIX = "Steering from the person: "
 # A completion that hits the output cap is not an answer. Ask the model to
 # continue with a tool call; stop only after this many cut-off replies.
 LENGTH_RETRY_LIMIT = 3
 LENGTH_NOTICE = (
     "Your last reply was cut off at the output token limit, so it is not a finished answer. "
-    "Do not paste a whole file as text. Call write or edit to change files, or give a short reply."
+    "Do not paste a whole file as text. Call file_write or file_edit to change files, or give a short reply."
 )
 # Source extensions used to decide whether a workspace is a multi-file repo task.
 SOURCE_EXTS = (
@@ -156,16 +160,41 @@ def _model_step(agent, rt, llm, tools):
     """
     emit = rt["emit"]
 
+    voice = rt.get("voice") if agent["depth"] == 0 else None
+    gate = [None]
+
+    def _say(text):
+        if text:
+            emit(events.text_delta_event(agent, text, "text"))
+
     def _on_event(event):
         kind = event.get("type")
         if kind == "text_delta" and event.get("delta"):
-            emit(events.text_delta_event(agent, event["delta"], "text"))
+            if voice is None:
+                _say(event["delta"])
+                return
+            if gate[0] is None:
+                gate[0] = voice()
+            _say(gate[0].feed(event["delta"]))
         elif kind == "reasoning_delta" and event.get("delta"):
             emit(events.text_delta_event(agent, event["delta"], "thinking"))
 
+    def _ask():
+        gate[0] = None
+        message = call_model(llm, agent["messages"], tools, params, agent["cancel"], _on_event)
+        if voice is None:
+            return message
+        # The session's speech gate covers what is streamed and what is kept.
+        if gate[0] is not None:
+            _say(gate[0].finish())
+        if message.get("content"):
+            spoken = voice()
+            message = dict(message, content=spoken.feed(message["content"]) + spoken.finish())
+        return message
+
     params = dict(rt.get("params") or {})
     try:
-        return call_model(llm, agent["messages"], tools, params, agent["cancel"], _on_event)
+        return _ask()
     except Exception as exc:
         text = str(exc).lower()
         timed_out = isinstance(exc, TimeoutError) or "timeout" in text or "timed out" in text
@@ -174,7 +203,7 @@ def _model_step(agent, rt, llm, tools):
         if agent["cancel"].is_set() or not (getattr(exc, "retryable", False) or timed_out) or not wall_ok:
             raise
         time.sleep(1.0)
-        return call_model(llm, agent["messages"], tools, params, agent["cancel"], _on_event)
+        return _ask()
 
 def _record_usage(agent, rt, message):
     """Add one call's usage to the agent and session totals and emit telemetry."""
@@ -238,7 +267,12 @@ def _history_message(message):
 # ---------------------------------------------------------------------- tools
 
 def _run_calls(agent, rt, calls, step):
-    """Run one step's tool calls (independent reads in parallel) and append their results."""
+    """Run one step's tool calls (independent reads in parallel) and append their results.
+
+    Returns True when every call succeeded and was marked ``rides_reply``: a call
+    that only decorates the reply written beside it, so the turn needs no
+    further model step.
+    """
     ctx = dict(rt["tool_ctx"])
     ctx["agent"] = agent
     ctx["cancel"] = agent["cancel"]
@@ -246,9 +280,25 @@ def _run_calls(agent, rt, calls, step):
     leaf_depth = 2 if force else 1
     if agent["depth"] < leaf_depth:
         ctx["delegate"] = lambda args: delegate(agent, rt, args)
+    box = agent.get("box")
+    if box:
+        # An isolated clone works in its own folder, under its own edit rules.
+        ctx["cwd"] = box["cwd"]
+        ctx["before_tool"] = box["before_tool"](ctx.get("before_tool"))
+        ctx["changed"] = box.get("changed", ctx["changed"])
     emit = rt["emit"]
     for call in calls:
         emit(events.tool_start_event(agent, call, step, len(calls), cwd=ctx["cwd"]))
+    _checkpoint_before_change(agent, rt, calls)
+    parallel_names = set(READ_TOOLS)
+    for entry in agent.get("extra_tools") or []:
+        if entry.get("parallel"):
+            parallel_names.add(entry["schema"]["function"]["name"])
+
+    def _move(outcome):
+        # A tool that moved the workspace applies to the very next call, not the next message.
+        if outcome.get("cwd") and agent["depth"] == 0:
+            ctx["cwd"] = rt["tool_ctx"]["cwd"] = outcome["cwd"]
 
     def _one(call):
         started = time.monotonic()
@@ -261,7 +311,7 @@ def _run_calls(agent, rt, calls, step):
                 "exit_code": None,
                 "job_id": "",
             }
-        elif (call.get("name") or "") == "search":
+        elif (call.get("name") or "") == "file_search":
             blocked = _search_block_text(agent, rt)
             if blocked:
                 outcome = {
@@ -274,12 +324,13 @@ def _run_calls(agent, rt, calls, step):
             else:
                 outcome = run_tool(ctx, call.get("name") or "", call.get("arguments") or {})
         else:
-            if (call.get("name") or "") in ("edit", "write"):
+            if (call.get("name") or "") in ("file_edit", "file_write"):
                 _snapshot_original(rt, (call.get("arguments") or {}).get("path"))
             outcome = run_tool(ctx, call.get("name") or "", call.get("arguments") or {})
+        _move(outcome)
         return outcome, time.monotonic() - started
 
-    parallel = len(calls) > 1 and all(call.get("name") in READ_TOOLS for call in calls)
+    parallel = len(calls) > 1 and all(call.get("name") in parallel_names for call in calls)
     if parallel:
         with ThreadPoolExecutor(max_workers=min(8, len(calls))) as pool:
             results = list(pool.map(_one, calls))
@@ -290,6 +341,9 @@ def _run_calls(agent, rt, calls, step):
         emit(events.tool_end_event(agent, call, outcome, elapsed))
         if outcome.get("repair"):
             note_surface_repair(agent, rt, outcome["repair"])
+        if outcome.get("suspend") and agent["depth"] == 0:
+            # Only the owner talks to the person; the loop ends the turn after this batch.
+            rt["suspended"] = outcome.get("question") or outcome["text"]
         if outcome.get("job_id"):
             job = rt["jobs"].get(outcome["job_id"])
             if job is not None and (job["status"] == "running" or job["kind"] == "agent"):
@@ -305,6 +359,25 @@ def _run_calls(agent, rt, calls, step):
         agent["messages"].append({"role": "tool", "tool_call_id": call.get("id") or "", "content": outcome["text"]})
     agent["stats"]["tool_calls"] += len(calls)
     _sync_land_write(agent, rt)
+    return all(outcome.get("rides_reply") and not outcome.get("is_error") for outcome, _ in results)
+
+def _checkpoint_before_change(agent, rt, calls):
+    """Call the session's checkpoint hook once, before the first tool that can change something."""
+    hook = rt.get("checkpoint")
+    if hook is None or rt.get("checkpointed"):
+        return
+    mutating = set(MUTATING_TOOLS)
+    for entry in agent.get("extra_tools") or []:
+        if entry.get("mutating"):
+            mutating.add(entry["schema"]["function"]["name"])
+    if not any(call.get("name") in mutating for call in calls):
+        return
+    rt["checkpointed"] = True
+    try:
+        hook("before_change")
+    except Exception as exc:  # a failed snapshot is reported, never fatal to the work
+        rt["emit"]({"type": "hotfix_notice", "text": "Checkpoint failed: %s" % exc})
+
 
 # ---------------------------------------------------------------------- notices
 
@@ -332,12 +405,18 @@ def _deliver_notices(agent, rt):
     jobs = rt["jobs"].take_notices(agent["id"])
     for job in jobs:
         parts.append(_job_notice(rt, job))
+        if job["kind"] == "agent" and agent["depth"] == 0:
+            # A clone that outlived an earlier turn still counts toward this turn's changes.
+            rt["tool_ctx"]["changed"].update((job.get("receipt") or {}).get("files_changed") or [])
     with rt["lock"]:
         inbox = list(agent["inbox"])
         agent["inbox"][:] = []
     parts.extend(inbox)
     if not parts:
         return 0
+    for item in inbox:
+        if item.startswith(STEERING_PREFIX):
+            rt["emit"]({"type": "steering_applied", "text": item[len(STEERING_PREFIX):]})
     agent["messages"].append({"role": "user", "content": NOTICE_HEADER + "\n" + "\n\n".join(parts)})
     rt["emit"]({
         "type": "hotfix_neo_notice",
@@ -746,6 +825,10 @@ def run_agent(agent, rt, max_steps):
     if hasattr(llm, "bind_cancel_event"):
         llm.bind_cancel_event(agent["cancel"])
     rt["jobs"].register_owner(agent["id"], agent["cancel"])
+    if rt.get("extra_tools") is not None:
+        agent["extra_tools"] = list(rt["extra_tools"](agent) or [])
+    if rt.get("custom_agents"):
+        agent["agent_names"] = sorted(rt["custom_agents"])
     if agent["depth"] == 0:
         rt["owner_max_steps"] = int(max_steps)
         rt["owner_steps"] = 0
@@ -788,6 +871,9 @@ def run_agent(agent, rt, max_steps):
         step += 1
         agent["stats"]["steps"] = step
         _record_usage(agent, rt, message)
+        for call in message.get("tool_calls") or []:
+            # Normalized before history is written, so the model sees the current names.
+            call["name"] = canonical_name(call.get("name") or "", agent)
         agent["messages"].append(_history_message(message))
         _note_skip_receipts(agent, rt, message)
         if message.get("content"):
@@ -809,12 +895,14 @@ def run_agent(agent, rt, max_steps):
                 agent["inbox"].append(LENGTH_NOTICE)
                 continue
         if calls:
-            _run_calls(agent, rt, calls, step)
+            rides_reply = _run_calls(agent, rt, calls, step)
             clock_note_step(agent, rt, _budget_state(rt)[0])
             _note_explore_step(agent, calls)
             if agent["depth"] == 0:
                 rt["owner_steps"] = step
                 maybe_force_wave(agent, rt)
+            if agent["depth"] == 0 and rt.get("suspended"):
+                return _stop(agent, rt, reply, "suspended", step)
             if cut_off:
                 # The truncated call is in history as valid JSON now, but the
                 # model still needs to be told not to paste the whole file again.
@@ -822,8 +910,13 @@ def run_agent(agent, rt, max_steps):
                 if length_hits > LENGTH_RETRY_LIMIT:
                     return _stop(agent, rt, reply, "length", step)
                 agent["inbox"].append(LENGTH_NOTICE)
-            continue
+            # Asking again after buttons that came with the reply only costs a call
+            # and lets a filler line replace the real answer.
+            if cut_off or not (rides_reply and str(message.get("content") or "").strip()):
+                continue
 
+        if _await_clones(agent, rt):
+            continue
         if not checked_finish:
             checked_finish = True
             note = _finish_check(agent, rt)
@@ -838,35 +931,71 @@ def run_agent(agent, rt, max_steps):
             reply = _finish(agent, rt, reply)
         return _stop(agent, rt, reply, "done", step)
 
-def _finish(agent, rt, reply):
-    """End the owner's turn: stop its clones, reap or keep its shell jobs, and return the reply.
+def _clones_outlive(agent, rt):
+    """Return True when this agent may reply while its clones keep working.
 
-    A reply ends the turn, so running clones are stopped (their partial receipts
-    stay in the job table). Under a reaping policy (eval) shell jobs are stopped
-    too. Otherwise they keep running, and a harness-written footer naming them is
-    appended to the reply and streamed, so the person knows what is still going.
+    Only the owner of an interactive session may. A clone always collects its
+    own clones, or their receipts would be lost when it finishes.
+    """
+    return agent["depth"] == 0 and bool(rt["policy"].get("clones_outlive_reply"))
+
+
+def _await_clones(agent, rt):
+    """Return True when the agent must take another step before it may finish.
+
+    An unread receipt always earns a step. When clones may not outlive the
+    reply, this also blocks until one finishes, the person steers, or the
+    budget runs out. Clones are never stopped silently at a reply.
     """
     jobs = rt["jobs"]
-    # Stop every clone in the tree, including grandchildren owned by a depth-1 clone.
-    for job in jobs.list(kind="agent", running_only=True):
-        jobs.stop(job["job_id"], "owner finished")
+    while True:
+        mine = jobs.list(owner=agent["id"], kind="agent")
+        if any(job["status"] != "running" and not job["delivered"] for job in mine):
+            return True
+        running = [job for job in mine if job["status"] == "running"]
+        if not running or _clones_outlive(agent, rt):
+            return False
+        if agent["cancel"].is_set() or _budget_state(rt)[1] or agent["inbox"]:
+            return True
+        jobs.wait(running[0]["job_id"], CLONE_WAIT_SLICE_S, agent["cancel"])
+
+
+def _finish(agent, rt, reply):
+    """End the owner's turn: settle its clones and shell jobs, and return the reply.
+
+    Interactive clones and shell jobs keep running, and a harness-written footer
+    naming them is appended to the reply and streamed, so the person knows what
+    is still going. Otherwise any clone still running (only possible after a
+    budget stop) is stopped, and a reaping policy (eval) stops shell jobs too.
+    """
+    jobs = rt["jobs"]
+    footer = ""
+    if _clones_outlive(agent, rt):
+        working = jobs.list(kind="agent", running_only=True)
+        if working:
+            rows = ["%s (%s)" % (job["job_id"], str(job["subject"])[:80]) for job in working]
+            footer += "\n\nStill working in the background: %s. I will follow up when they finish." % "; ".join(rows)
+    else:
+        # Every clone in the tree, including grandchildren owned by a depth-1 clone.
+        for job in jobs.list(kind="agent", running_only=True):
+            jobs.stop(job["job_id"], "owner finished")
     live = jobs.list(owner=agent["id"], kind="shell", running_only=True)
-    if not live:
-        return reply
-    if rt["policy"]["reap_jobs_at_reply"]:
+    if live and rt["policy"]["reap_jobs_at_reply"]:
         jobs.stop_owner(agent["id"], "owner finished")
-        return reply
-    rows = []
-    for job in live:
-        rows.append("%s `%s` (%.0fs)" % (job["job_id"], str(job["subject"])[:80], job["elapsed_s"]))
-    footer = "\n\nStill running: %s. Results arrive with your next message; type /status to check." % "; ".join(rows)
-    rt["emit"](events.text_delta_event(agent, footer))
+    elif live:
+        rows = []
+        for job in live:
+            rows.append("%s `%s` (%.0fs)" % (job["job_id"], str(job["subject"])[:80], job["elapsed_s"]))
+        footer += "\n\nStill running: %s. Results arrive with your next message; type /status to check." % "; ".join(rows)
+    if footer:
+        rt["emit"](events.text_delta_event(agent, footer))
     return reply + footer
 
 def _stop(agent, rt, reply, reason, step):
     """Finish a run: stop the agent's jobs when it was cancelled, and return the result dict.
 
-    Any stop other than ``done`` appends ``Stopped before finishing (...)`` so
+    ``suspended`` is a pause for the person's answer, not a failure. Any other
+    stop than ``done`` appends ``Stopped before finishing (...)`` so
     earlier prose cannot hide a budget, step, length, or model-error stop.
     """
     if reason == "cancelled":
@@ -877,7 +1006,7 @@ def _stop(agent, rt, reply, reason, step):
     # budget death: sage_tbench_001 edited the mirror and then hit token_budget.
     if agent["depth"] == 0:
         maybe_emit_delivery(rt)
-    if reason != "done":
+    if reason not in ("done", "suspended"):
         notice = "Stopped before finishing (%s)." % reason.replace("_", " ")
         if reply.strip():
             if notice not in reply:
@@ -920,7 +1049,11 @@ def delegate(owner, rt, args, source="owner"):
             return _refuse(rt, owner, goal, "grandchildren cannot delegate.")
     elif owner["depth"] > 0:
         return _refuse(rt, owner, goal, "clones cannot delegate.")
-    key = _normalize_goal(goal)
+    chosen = str(args.get("agent") or "").strip()
+    definition = (rt.get("custom_agents") or {}).get(chosen)
+    if chosen and definition is None:
+        return _refuse(rt, owner, goal, "there is no custom agent named %r." % chosen)
+    key = _normalize_goal("%s %s" % (chosen, goal))
     known = rt["clones"].get(key)
     if known:
         job = rt["jobs"].get(known)
@@ -971,11 +1104,42 @@ def delegate(owner, rt, args, source="owner"):
             clone["messages"] = copy.deepcopy(parent_messages)
             clone["ledger"]["files_read"] = list(parent_files_read)
             clone["ledger"]["files_changed"] = list(parent_files_changed)
-        clone["messages"].append({"role": "user", "content": brief})
-        result = run_agent(clone, rt, clone_steps)
-        for child in rt["jobs"].list(owner=job_id, kind="agent", running_only=True):
-            rt["jobs"].stop(child["job_id"], "clone finished")
-        return build_receipt(job_id, clone, result)
+        task = brief
+        if definition is not None:
+            task = "%s\n\nYou are the custom agent %r. Follow these instructions:\n%s" % (brief, chosen, definition["prompt"])
+            if definition.get("tools") is not None:
+                clone["allowed_tools"] = allowed_tool_names(definition["tools"])
+        box = None
+        isolate = rt.get("isolation")
+        if isolate is not None and force:
+            box = isolate(job_id, where, (owner.get("box") or rt["tool_ctx"])["cwd"])
+            clone["box"] = box
+            task = "%s\n%s" % (task, box["note"]) if box["note"] else task
+        clone["messages"].append({"role": "user", "content": task})
+        lane = {
+            "type": "hotfix_delegation_node",
+            "run_id": job_id,
+            "parent_run_id": None if owner["depth"] == 0 else owner["id"],
+            "role": "clone",
+            "hop": child_depth,
+        }
+        rt["emit"](dict(lane, phase="started", contract={"role": "clone", "objective": goal}))
+        status = "failed"
+        try:
+            result = run_agent(clone, rt, clone_steps)
+            for child in rt["jobs"].list(owner=job_id, kind="agent", running_only=True):
+                rt["jobs"].stop(child["job_id"], "clone finished")
+            receipt = build_receipt(job_id, clone, result)
+            if box is not None:
+                receipt = box["finish"](receipt)
+                if owner["depth"] == 0:
+                    rt["tool_ctx"]["changed"].update(receipt["files_changed"])
+            status = receipt["status"]
+            return receipt
+        finally:
+            seconds = round(time.time() - clone["stats"]["started_s"], 1)
+            actions = clone["stats"]["tool_calls"]
+            rt["emit"](dict(lane, phase="finished", status=status, seconds=seconds, actions=actions))
 
     job = rt["jobs"].start_agent(owner["id"], goal, _run_clone, clone_cancel, paths=where)
     rt["clones"][key] = job["job_id"]
@@ -1028,7 +1192,7 @@ def render_brief(args, force_clones=True):
         lines.append("You have the parent conversation up to spawn. Use it; do not rediscover work already done.")
         return "\n".join(lines)
     lines = [
-        "You are a clone: a read-only investigator working for another agent. You have read and search only.",
+        "You are a clone: a read-only investigator working for another agent. You have file_read and file_search only.",
         "Goal: %s" % str(args.get("goal") or "").strip(),
     ]
     if str(args.get("why") or "").strip():
@@ -1073,11 +1237,11 @@ def build_receipt(job_id, clone, result):
 def _note_explore_step(agent, calls):
     """Count an owner step that only explored (read, search, shell, job) and wrote nothing."""
     names = [call.get("name") for call in calls]
-    mutating = [name for name in names if name in ("edit", "write")]
+    mutating = [name for name in names if name in ("file_edit", "file_write")]
     if mutating:
         agent["explore_steps"] = 0
         return
-    explore = ("read", "search", "shell", "job")
+    explore = ("file_read", "file_search", "shell", "job")
     if names and all(name in explore for name in names):
         agent["explore_steps"] = int(agent.get("explore_steps") or 0) + 1
 
@@ -1126,7 +1290,7 @@ def is_repo_workspace(cwd):
     return len(sources) >= 2
 
 def _task_md_read(agent):
-    """Return True when the owner has read TASK.md through the read tool."""
+    """Return True when the owner has read TASK.md through the file_read tool."""
     for label in agent["ledger"]["files_read"]:
         if os.path.basename(str(label)).upper() == "TASK.MD":
             return True
