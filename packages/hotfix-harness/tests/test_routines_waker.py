@@ -2,9 +2,10 @@
 
 import os
 import plistlib
+import tempfile
 import unittest
 
-from hotfix_harness.routines import notify, waker
+from hotfix_harness.routines import notify, store, waker
 
 
 FACTS = {
@@ -46,6 +47,14 @@ class WakerTextTests(unittest.TestCase):
     def test_another_home_gets_its_own_label(self):
         self.assertEqual(waker.label(os.path.expanduser("~/.hotfix")), "com.hotfix.routines")
         self.assertNotEqual(waker.label("/tmp/other-home"), "com.hotfix.routines")
+
+    def test_an_entry_deleted_outside_hotfix_reads_as_off(self):
+        with tempfile.TemporaryDirectory() as home:
+            path = os.path.join(home, "entry.plist")
+            store.update_scheduler(lambda state: state.update({"entry": {"argv": [], "path": path}}), home)
+            self.assertFalse(waker.is_on(home))
+            open(path, "w").close()
+            self.assertTrue(waker.is_on(home))
 
     def test_notifications_per_system(self):
         self.assertEqual(notify.notification_argv('Say "hi"', "b", "darwin")[2],

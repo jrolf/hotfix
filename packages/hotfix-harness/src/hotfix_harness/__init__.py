@@ -15,7 +15,7 @@ from hotfix_harness.session_factory import build_session
 # generations a person picks, so it carries a neutral name. A normal launch runs the
 # registry default and shows that generation's badge. This one appears only when the
 # host itself answers: RPC and team launches, or when the default cannot start.
-__version__ = "0.16.5"
+__version__ = "0.17.0"
 HARNESS_GENERATION = "HOTFIX-HOST"
 HARNESS_ID = "hotfix-host"
 __all__ = [

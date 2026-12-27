@@ -1,3 +1,3 @@
 """Hotfix Studio: loopback browser IDE and multi-harness arena."""
 
-__version__ = "0.16.5"
+__version__ = "0.17.0"

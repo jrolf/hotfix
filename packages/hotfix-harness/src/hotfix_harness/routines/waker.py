@@ -168,7 +168,7 @@ def _current_crontab():
 
 
 def _apply(facts, home_dir):
-    """Install the entry for this system."""
+    """Install the entry for this system and return the file that shows it is there, or ``""``."""
     if sys.platform == "darwin":
         path = _agent_path(facts)
         domain = "gui/%d" % os.getuid()
@@ -178,7 +178,7 @@ def _apply(facts, home_dir):
         for attempt in range(5):
             try:
                 _run(["launchctl", "bootstrap", domain, path])
-                return
+                return path
             except OSError:
                 # Unloading finishes a moment after ``bootout`` returns.
                 if attempt == 4:
@@ -188,14 +188,17 @@ def _apply(facts, home_dir):
         script = os.path.join(home_dir, "routines", "tick.vbs")
         _write(script, windows_script(facts))
         _run(windows_argv(facts, script))
+        return script
     elif _has_systemd():
         service, timer = systemd_units(facts)
         _write(os.path.join(_unit_folder(), facts["label"] + ".service"), service)
         _write(os.path.join(_unit_folder(), facts["label"] + ".timer"), timer)
         _run(["systemctl", "--user", "daemon-reload"])
         _run(["systemctl", "--user", "enable", "--now", facts["label"] + ".timer"])
+        return os.path.join(_unit_folder(), facts["label"] + ".timer")
     else:
         _run(["crontab", "-"], with_crontab_line(_current_crontab(), facts, True))
+    return ""
 
 
 def turn_on(home_dir=None):
@@ -204,11 +207,12 @@ def turn_on(home_dir=None):
     folder = facts["environment"]["HOTFIX_HOME"]
     os.makedirs(os.path.join(folder, "routines"), exist_ok=True)
 
+    path = _apply(facts, folder)
+
     def _change(state):
-        state["entry"] = {"argv": facts["argv"], "label": facts["label"]}
+        state["entry"] = {"argv": facts["argv"], "label": facts["label"], "path": path}
         state["asked"] = True
 
-    _apply(facts, folder)
     store.update_scheduler(_change, home_dir)
 
 
@@ -240,8 +244,15 @@ def turn_off(home_dir=None):
 
 
 def is_on(home_dir=None):
-    """Return True when the per-minute entry was installed from this home."""
-    return bool(store.load_scheduler(home_dir).get("entry"))
+    """Return True when the per-minute entry was installed from this home and is still there.
+
+    An uninstall script or a person can delete the entry without telling Hotfix. The
+    interface then runs due routines itself, and offers to turn the scheduler on again.
+    """
+    entry = store.load_scheduler(home_dir).get("entry")
+    if not entry:
+        return False
+    return not entry.get("path") or os.path.exists(entry["path"])
 
 
 def refresh(home_dir=None):
@@ -251,7 +262,7 @@ def refresh(home_dir=None):
     the old entry would then wake nothing.
     """
     entry = store.load_scheduler(home_dir).get("entry")
-    if not entry or entry.get("argv") == entry_facts(home_dir)["argv"]:
+    if not is_on(home_dir) or entry.get("argv") == entry_facts(home_dir)["argv"]:
         return False
     if all(os.path.exists(part) for part in entry.get("argv") or []):
         # The other install still works, so two installs do not fight over the entry.
