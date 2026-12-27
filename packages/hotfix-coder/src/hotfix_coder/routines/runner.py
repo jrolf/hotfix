@@ -20,6 +20,9 @@ LOCAL_WAIT_S = 2.0
 SUMMARY_CHARS = 400
 _OUTCOME_RE = re.compile(r"^\W*OUTCOME:\s*([A-Za-z0-9_ -]+?)\W*$", re.IGNORECASE | re.MULTILINE)
 
+# The end of what Hotfix adds in front of the prompt. ``clean_transcript`` cuts there.
+LAST_HEADER_LINE = "End with a final message of one or two sentences that says what you did and what you found."
+
 SOURCE_WORDS = {
     "schedule": "its schedule",
     "person": "the person, by hand",
@@ -37,11 +40,13 @@ def compose_message(routine, record, now):
             SOURCE_WORDS.get(record.get("source"), "Hotfix"), now.strftime("%A, %B %d, %Y, %H:%M"),
         ),
         "Nobody is watching this run, so do not ask questions. Make reasonable choices and finish the work.",
-        "End with a final message of one or two sentences that says what you did and what you found.",
-        "If the task below names outcomes, put the one that applies on its own last line, as OUTCOME: <label>.",
+        LAST_HEADER_LINE,
         "",
         routine["prompt"],
     ]
+    # Said only when the prompt names outcomes. Otherwise a model invents one.
+    if "outcome" in routine["prompt"].lower():
+        lines += ["", "Put the outcome that applies alone on the last line, in the form OUTCOME: label."]
     if record.get("input"):
         lines += ["", "Input for this run:", record["input"]]
     return "\n".join(lines)
@@ -204,6 +209,20 @@ def follow(engine, message, folder, advanced, started):
     return found
 
 
+def clean_transcript(text, steps=""):
+    """Return a transcript for reading: without the standing header, and with the steps taken."""
+    text = str(text or "")
+    start = text.find("[Hotfix environment]")
+    if start < 0:
+        start = text.find("[Hotfix routine: ")
+    end = text.find(LAST_HEADER_LINE)
+    if 0 <= start < end:
+        text = text[:start] + text[end + len(LAST_HEADER_LINE):].lstrip()
+    if steps.strip():
+        text = "%s\n\n## Steps\n\n```text\n%s\n```\n" % (text.rstrip(), steps.strip().replace("```", "'''"))
+    return text
+
+
 def _save_transcript(engine, folder):
     """Write the run's transcript as Markdown, when the harness can produce one."""
     try:
@@ -211,8 +230,13 @@ def _save_transcript(engine, folder):
     except Exception:
         # A stopped harness cannot answer. The session file is still in the folder.
         return
+    steps = ""
+    log_path = os.path.join(folder, "live.log")
+    if os.path.exists(log_path):
+        with open(log_path, "r", encoding="utf-8") as handle:
+            steps = handle.read()
     with open(os.path.join(folder, "transcript.md"), "w", encoding="utf-8") as handle:
-        handle.write(str(text or ""))
+        handle.write(clean_transcript(text, steps))
 
 
 def start_followers(routine, record, home_dir=None, start=invoke.invoke):

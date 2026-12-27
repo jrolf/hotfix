@@ -17,7 +17,7 @@ from hotfix_harness.llm_factory import (
 )
 from hotfix_harness.graph.worktree import WorktreeManager
 from hotfix_harness.roles.strategist import StrategistSession
-from hotfix_harness.schedule import ChronService, InboxStore
+from hotfix_harness.schedule import InboxStore
 from hotfix_harness.sovereignty import (
     AuditLedger,
     CapabilityGate,
@@ -256,20 +256,8 @@ def handle_management_subcommand(argv, cwd, config):
         return 2
 
     if sub == "chron":
-        svc = ChronService(cwd=cwd, llm_builder=make_runtime_llm_builder(config), config=config)
-        action = rest[0] if rest else "list"
-        if action == "list":
-            print(json.dumps(svc.list_jobs(), indent=2, sort_keys=True))
-            return 0
-        if action == "add" and len(rest) >= 3:
-            rec = svc.add_durable_job(name=rest[1], prompt=rest[2], every=int(rest[3]) if len(rest) >= 4 else 3600)
-            print(json.dumps(rec, indent=2, sort_keys=True))
-            return 0
-        if action == "run" and len(rest) >= 2:
-            out = svc.fire_now(rest[1])
-            print(json.dumps(out.get("chron_result"), indent=2, sort_keys=True))
-            return 0
-        sys.stderr.write("Usage: hotfix-harness chron [list | add <NAME> <PROMPT> [EVERY_SEC] | run <NAME>]\n")
+        # Kept as a word so an old command never becomes a model prompt.
+        sys.stderr.write("Scheduled jobs are now routines. Use: hotfix routines\n")
         return 2
 
     if sub == "ledger":

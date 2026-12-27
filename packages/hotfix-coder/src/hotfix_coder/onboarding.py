@@ -1134,6 +1134,16 @@ def run_cli_removal(mode="uninstall", yes=False, dry_run=False, out=None, run_cm
             _emit("Nothing was removed. Re-run with: hotfix %s --yes" % mode)
             return 2
 
+    # The scheduler entry lives in the operating system and would outlive the program.
+    from hotfix_harness.routines import waker
+
+    if waker.is_on(plan["data_home"]):
+        try:
+            waker.turn_off(plan["data_home"])
+            _emit("Removed the routines scheduler.")
+        except OSError as exc:
+            _emit("Could not remove the routines scheduler: %s" % exc)
+
     runner = run_cmd or subprocess.run
     for cmd in plan["commands"]:
         _emit("Running: %s" % " ".join(cmd))

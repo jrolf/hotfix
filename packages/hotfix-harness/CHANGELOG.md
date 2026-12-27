@@ -1,5 +1,16 @@
 # Changelog (`hotfix-harness`)
 
+## [Unreleased]
+
+### Added
+
+- **Routines engine (`routines/`)**: store, schedules, the single entry point for runs, the per-minute check, and the entry for launchd, systemd, crontab, and Task Scheduler.
+- **`neo-04a` (`generations/`)**: `neo-03a` plus the skill loader, and the new default. It is a working folder, re-stamped with `scripts/restamp_generation.py`. Every later generation must ship the loader.
+
+### Removed
+
+- **`ChronService` and `hotfix-harness chron`**: replaced by `hotfix routines`. Nothing ever ran those jobs on a schedule.
+
 ## [0.16.5] - 2026-12-26
 
 ### Changed

@@ -104,6 +104,12 @@ Screen {
     color: $neo-faint;
 }
 
+/* A routine failed or needs the person. Opening the dashboard clears it. */
+.neo-hdr-btn.attention {
+    color: $neo-warn;
+    text-style: bold;
+}
+
 .neo-hdr-btn:hover {
     background: $neo-lift;
     color: $neo-paper;
@@ -963,6 +969,194 @@ Screen.narrow .neo-user-msg .neo-inline-btn {
 
 .neo-mode-switch-yes, .neo-mode-switch-no {
     margin-right: 1;
+}
+
+/* Routines: the approval card in the chat. */
+.neo-routine-card {
+    height: auto;
+    margin: 1 0 1 2;
+    padding: 1 2;
+    background: $neo-surface;
+    border: round $neo-heat-0;
+}
+
+.routine-card-title {
+    color: $neo-muted;
+}
+
+.routine-card-name {
+    margin-bottom: 1;
+    color: $neo-paper;
+    text-style: bold;
+}
+
+.routine-card-note {
+    margin: 1 0;
+    color: $neo-body;
+}
+
+.routine-card-line {
+    height: auto;
+}
+
+.routine-card-label {
+    height: auto;
+    color: $neo-muted;
+}
+
+.routine-card-value {
+    width: 1fr;
+    height: auto;
+    color: $neo-body;
+}
+
+.routine-card-opens:hover .routine-card-value {
+    color: $neo-paper;
+    text-style: underline;
+}
+
+.routine-card-detail {
+    height: auto;
+    margin: 1 0 0 0;
+    padding: 1 2;
+    background: $neo-stage;
+    color: $neo-body;
+}
+
+.routine-card-result {
+    height: auto;
+    margin-top: 1;
+    color: $neo-paper;
+}
+
+.routine-card-actions {
+    height: auto;
+    margin-top: 1;
+}
+
+.routine-card-btn {
+    width: auto;
+    min-width: 12;
+    height: 1;
+    margin-right: 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-body;
+}
+
+.routine-card-btn:hover, .routine-card-btn:focus {
+    background: $neo-heat-0;
+    color: $neo-paper;
+    text-style: bold;
+}
+
+/* Routines: the dashboard that covers the chat. */
+RoutinesScreen {
+    background: $neo-stage;
+    padding: 1 2;
+}
+
+#routines-top, #routines-tabs, #routines-subtabs, #routines-keys {
+    height: 1;
+}
+
+#routines-title {
+    width: 1fr;
+    color: $neo-paper;
+    text-style: bold;
+}
+
+#routines-health {
+    width: auto;
+    color: $neo-muted;
+}
+
+#routines-tabs, #routines-subtabs {
+    margin-top: 1;
+}
+
+.routines-tab {
+    width: auto;
+    margin-right: 3;
+    color: $neo-muted;
+}
+
+.routines-tab:hover {
+    color: $neo-paper;
+}
+
+.routines-tab.active {
+    color: $neo-paper;
+    text-style: bold underline;
+}
+
+#routines-head {
+    height: auto;
+    margin-top: 1;
+    color: $neo-body;
+}
+
+#routines-body {
+    height: 1fr;
+    margin-top: 1;
+    border-top: solid $neo-line;
+    border-bottom: solid $neo-line;
+}
+
+#routines-loading {
+    padding: 1 2;
+    color: $neo-muted;
+}
+
+#routines-list {
+    height: 1fr;
+    padding: 0;
+    border: none;
+    background: $neo-stage;
+    color: $neo-body;
+}
+
+#routines-list:focus {
+    border: none;
+    background: $neo-stage;
+    background-tint: $neo-stage 0%;
+}
+
+#routines-list > .option-list--option-highlighted {
+    background: $neo-raised;
+    color: $neo-paper;
+}
+
+#routines-text {
+    height: 1fr;
+    padding: 1 2;
+}
+
+#routines-plain {
+    height: auto;
+    color: $neo-body;
+}
+
+#routines-field {
+    height: 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-paper;
+}
+
+#routines-message {
+    height: 1;
+    color: $neo-muted;
+}
+
+.routines-key {
+    width: auto;
+    margin-right: 4;
+    color: $neo-muted;
+}
+
+.routines-key:hover {
+    color: $neo-paper;
 }
 
 /* Subdued turn footer (no files/tests clutter). */

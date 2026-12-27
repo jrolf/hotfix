@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import threading
+import uuid
 
 from hotfix_coder import __version__
 from hotfix_coder.engine_client import open_engine
@@ -515,6 +516,13 @@ def main(argv=None):
         client_overrides["bare"] = True
 
     opener = _generation_opener(cwd, client_overrides) if hosted else None
+    if hosted:
+        # The agent's shell inherits this window's id, so its proposals come back here.
+        # Set before the harness process starts, because that process copies it.
+        from hotfix_coder.routines.launcher import prepare_agent_shell
+
+        os.environ.pop("HOTFIX_RUN_ID", None)
+        prepare_agent_shell(uuid.uuid4().hex[:12])
     if hosted_id:
         try:
             engine = open_engine(

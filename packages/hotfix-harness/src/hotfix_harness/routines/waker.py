@@ -205,7 +205,6 @@ def turn_on(home_dir=None):
     os.makedirs(os.path.join(folder, "routines"), exist_ok=True)
 
     def _change(state):
-        state["runner_argv"] = [sys.executable, "-m", "hotfix_coder", "routines", "exec"]
         state["entry"] = {"argv": facts["argv"], "label": facts["label"]}
         state["asked"] = True
 

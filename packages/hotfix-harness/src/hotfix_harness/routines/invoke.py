@@ -108,10 +108,13 @@ def release_lock(routine_id, home_dir=None):
 # ------------------------------------------------------------------ starting
 
 
-def runner_argv(home_dir=None):
-    """Return the command that carries out a run; the run's id is added to the end."""
-    saved = store.load_scheduler(home_dir).get("runner_argv")
-    return list(saved) if saved else [sys.executable, "-m", "hotfix_coder", "routines", "exec"]
+def runner_argv():
+    """Return the command that carries out a run; the run's id is added to the end.
+
+    The tick, the command line, and the interface all run on the Python this install
+    lives in, so the same Python carries out the run.
+    """
+    return [sys.executable, "-m", "hotfix_coder", "routines", "exec"]
 
 
 def _start_process(argv, log_path):
@@ -197,7 +200,7 @@ def invoke(routine_id, source, source_ref="", input_text="", parent_run="", draf
         store.write_json(os.path.join(folder, "routine.json"), routine)
         store.write_json(os.path.join(folder, "run.json"), record)
         store.append_run_event(record, home_dir)
-        command = list(argv or runner_argv(home_dir)) + [run_id]
+        command = list(argv or runner_argv()) + [run_id]
         process = _start_process(command, os.path.join(folder, "process.log"))
     except OSError as exc:
         release_lock(routine_id, home_dir)

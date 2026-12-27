@@ -72,6 +72,7 @@ To preserve it, merge the feature branch into `develop` and write the frozen fol
 - [`LOCAL_MODELS_AND_QWEN.md`](LOCAL_MODELS_AND_QWEN.md) - Local inference and Qwen presets.
 - [`MODEL_CERTIFICATION.md`](MODEL_CERTIFICATION.md) - A provider is connected only after a model answers the wake question.
 - [`MODES.md`](MODES.md) - The interactive modes.
+- [`ROUTINES.md`](ROUTINES.md) - Saved agent work that runs on demand, on a schedule, or after another routine.
 - [`NEO_FAMILY.md`](NEO_FAMILY.md) - The NEO harness family and its frozen folders.
 - [`TESTING.md`](TESTING.md) - Unit-test doctrine. The live three-package battery must finish in under 4 minutes.
 - [`LEAN_INSTALL.md`](LEAN_INSTALL.md) - One-generation install for serverless and other small runtimes. `hotfix generation pack` wrote a layer zip for all 29 registered generations on 2026-12-24. The `neo-03a` wheel installed in a clean Python 3.12 container and passed `--self-check --bare`.
