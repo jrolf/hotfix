@@ -1,6 +1,6 @@
 # Changelog (`hotfix-coder`)
 
-## [Unreleased]
+## [0.18.0] - 2026-12-27
 
 ### Added
 
