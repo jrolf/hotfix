@@ -45,7 +45,7 @@ There are three folders in this design. They look similar and they do different 
 
 `generations/<id>/` on `develop` is the preserved generation. It holds the complete `packages/` tree that generation ran, plus `GENERATION.json`.
 
-Current preserved folders on `develop` are the five frozen generations: `neo-01c`, `neo-01f`, `neo-03a`, `neo-03c`, and `neo-03d`. One folder may carry `"working": true` in its `GENERATION.json`. That is the single generation still under active change, today `neo-04a`. It is edited in place, re-stamped with `python3 scripts/restamp_generation.py <id>` after each edit, and never scored. `scripts/freeze_generation.py` ends that state. Every earlier frozen folder is kept outside this repository. The registry names `neo-04a` as the default and lists all six as pinnable. A generation can be preserved and scored without being shipped in the picker of every install. Shipping is a registry decision. Preservation is a folder.
+Current preserved folders on `develop` are the six frozen generations: `neo-01c`, `neo-01f`, `neo-03a`, `neo-03c`, `neo-03d`, and `neo-04a`. At most one folder may carry `"working": true` in its `GENERATION.json`, marking a generation still under active change; none does today. It is edited in place, re-stamped with `python3 scripts/restamp_generation.py <id>` after each edit, and never scored. `scripts/freeze_generation.py` ends that state. Every earlier frozen folder is kept outside this repository. The registry names `neo-04a` as the default and lists all six as pinnable. A generation can be preserved and scored without being shipped in the picker of every install. Shipping is a registry decision. Preservation is a folder.
 
 Rules for a frozen folder:
 
