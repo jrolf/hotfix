@@ -2,6 +2,13 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **`neo-04b`** (working folder, not the default): NEO-04A with the eval request frame and clone rule of NEO-03A. Interactive mode is unchanged. Four switches (`look_before_delegate`, `read_before_overwrite`, `ledger_shell_reads`, `close_sweep`) ship off.
+- **Eval frame check**: a generation may name `eval_frame_parent` in `GENERATION.json`; `scripts/check_manifest.py` then refuses it when its eval prompt, tools, or clone rule drift from that parent.
+
 ## [0.18.0] - 2026-12-27
 
 ### Added

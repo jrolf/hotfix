@@ -1,0 +1,3078 @@
+"""Main Textual application and launcher for the live, shippable ``hotfix neo-v7`` interface."""
+
+import argparse
+from datetime import datetime
+import os
+from pathlib import Path
+import shlex
+import sys
+import time
+import traceback
+
+from rich.cells import cell_len
+from rich.text import Text
+from textual.app import App
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import ModalScreen, Screen
+from textual.widget import Widget
+from textual.widgets import Button, Static
+
+from hotfix_harness.conversation.modes import canonical_mode, get_mode_spec
+from hotfix_coder.neo_v7.bridge import EngineBridge
+from hotfix_coder.neo_v7.i18n import (
+    language_entry,
+    language_ids,
+    localized,
+    mark,
+    normalize_language,
+    relabel,
+    set_language,
+    t,
+)
+from hotfix_coder.neo_v7.kit import (
+    CredentialEditModal,
+    HeatLine,
+    LogsModal,
+    NeoComposer,
+    OptionPickerModal,
+    SettingsModal,
+    ShortcutsModal,
+    TablePickerModal,
+    TerminalInputGuard,
+    ThinkingPulse,
+    TranscriptScroll,
+    StopLink,
+    TurnLiveRow,
+    WHEEL_LINES,
+    copy_native_clipboard,
+    flash_press,
+    open_terminal_window,
+)
+from hotfix_coder.neo_v7.onboarding import (
+    OnboardingScreen,
+    ResumeSessionModal,
+    ReviewModal,
+    WelcomeForge,
+)
+from hotfix_coder.neo_v7.rail import NeoRail
+from hotfix_coder.neo_v7.script import SCENARIOS, ScriptReplayer
+from hotfix_coder.neo_v7.streamer import RevealQueue
+from hotfix_coder.neo_v7.tokens import (
+    BRAND_GRADIENT,
+    DEFAULT_SETTINGS,
+    GLYPHS,
+    HOTFIX_URL,
+    LINKEDIN_URL,
+    MODES,
+    PALETTES,
+    THINK_LEVELS,
+    accent_roles,
+    build_textual_theme,
+    get_palette,
+    gradient_text,
+    palette_css_variables,
+    model_chip_label,
+    short_model_name,
+)
+from hotfix_coder.neo_v7.transcript import (
+    ArtifactCard,
+    CodeBlockCard,
+    DelegationGroup,
+    DiffCard,
+    LaneCard,
+    NextStepChips,
+    NoticeLine,
+    PipeFrame,
+    PlanCard,
+    ProseBlock,
+    QuestionCard,
+    RecoveryCard,
+    SteerCard,
+    ThoughtBlock,
+    ToolRow,
+    TurnFooter,
+    TurnPipe,
+    UserMessage,
+    local_hhmmss_cc,
+)
+
+
+def _format_header_clock(dt=None):
+    """Format local date and time as ``Mon Sept 03 ~ 14:23:43``."""
+    now = dt or datetime.now()
+    text = now.strftime("%a %b %d ~ %H:%M:%S")
+    return text.replace(" Sep ", " Sept ")
+
+
+def _model_row_id(provider, model):
+    """The model picker's row key: the same id can live under two providers, so both are in it."""
+    return "%s::%s" % (provider, model)
+
+
+def _picker_route_label(item):
+    """Short route name for a picker row: ``Local :8741`` for local servers, else the provider name.
+
+    ``item`` is a ``list_catalog_models`` row (``provider``, ``provider_name``, ``base_url``,
+    ``is_local``, ``pinned_providers``). Example: ``{"provider": "anthropic", "provider_name":
+    "Anthropic"}`` is ``"Anthropic"``; ``{"is_local": True, "base_url":
+    "http://localhost:8741/v1"}`` is ``"Local :8741"``. An OpenRouter row the catalog pins to
+    an upstream provider names it, ``"OpenRouter (z-ai/fp8)"``, because that pin decides who
+    actually serves the request.
+    """
+    if item.get("is_local"):
+        base_url = str(item.get("base_url") or "")
+        port = ""
+        if ":" in base_url.split("//", 1)[-1]:
+            port = base_url.split("//", 1)[-1].split("/", 1)[0].rsplit(":", 1)[-1]
+        return "Local :%s" % port if port.isdigit() else "Local"
+    label = str(item.get("provider_name") or item.get("provider") or "openrouter")
+    pinned = item.get("pinned_providers") or []
+    if pinned:
+        label = "%s (%s)" % (label, ", ".join(pinned))
+    return label
+
+
+def _model_picker_row(item, live=False):
+    """Turn one catalog row into a model picker row (``None`` without an id).
+
+    Cells: display name, route, wire id, ``$in / $out`` per million tokens, and context
+    window. ``live`` marks a model a running local server reported (not in the catalog).
+    """
+    model_id = str(item.get("id") or "")
+    if not model_id:
+        return None
+    provider = str(item.get("provider") or "openrouter")
+    name = str(item.get("name") or "") or short_model_name(model_id)
+    cost = item.get("cost") or {}
+    if cost.get("input") is not None and cost.get("output") is not None:
+        price = "$%.2f / $%.2f" % (float(cost["input"]), float(cost["output"]))
+    else:
+        price = "-"
+    context = item.get("contextWindow")
+    context_label = ("%dk" % (int(context) // 1000)) if context else "-"
+    route = _picker_route_label(item)
+    if live:
+        route = "%s (%s)" % (route, t("live"))
+    return {
+        "id": _model_row_id(provider, model_id),
+        "provider": provider,
+        "model": model_id,
+        "cells": [name, route, model_id, price, context_label],
+    }
+
+
+class _BrandLink(Static):
+    """Clickable flame brand that opens ``https://hotfixcoder.com`` in a new tab."""
+
+    def on_click(self):
+        """Open Hotfix Coder website."""
+        self.app.open_url(HOTFIX_URL)
+
+
+class _CreditLink(Static):
+    """Clickable composer footer credit linking to James Rolfsen's LinkedIn."""
+
+    def on_click(self):
+        """Open James Rolfsen's LinkedIn profile."""
+        self.app.open_url(LINKEDIN_URL)
+
+
+class _ControlsRow(Horizontal):
+    """Composer controls row that refits the credit whenever its own width changes.
+
+    The row narrows without an app resize when the rail opens or a chip label grows, so
+    the app-level ``on_resize`` alone would leave a stale (possibly clipped) credit.
+    """
+
+    def on_resize(self):
+        """Refit the credit for the new row width."""
+        painter = getattr(self.app, "_paint_credit", None)
+        if callable(painter):
+            painter()
+
+
+class NeoV7App(App):
+    """Live Neo V7 interface bound to ``SessionEngine`` (with fixture mode for tests/shots)."""
+
+    CSS_PATH = "neo.tcss"
+    ENABLE_COMMAND_PALETTE = False
+
+    # Seconds Stop waits for the engine's own turn end before closing the turn locally.
+    STOP_WATCHDOG_S = 5.0
+
+    # Crash-loop cutoff for ``_handle_exception``: more than this many contained UI
+    # errors inside this many seconds falls back to Textual's normal exit.
+    UI_ERROR_BURST = 5
+    UI_ERROR_WINDOW_S = 10.0
+
+    # Turn-content events dropped once Stop was pressed: the person asked for silence,
+    # so late deltas, tool rows, lanes, and cards from the aborting turn never render.
+    # ``file_changed`` and ``usage`` still apply because those edits and costs happened.
+    LATE_EVENT_KINDS = (
+        "thinking_delta", "lane_text", "delegation_open", "delegation_close",
+        "tool_start", "tool_end", "tool_error", "parallel_open", "lane_open",
+        "lane_step", "lane_close", "parallel_fold", "prose_delta", "prose_end",
+        "code_open", "code_delta", "code_end", "diff_open", "diff_line", "diff_end",
+        "question", "hotfix_plan", "hotfix_decision", "hotfix_verifier_gate",
+        "hotfix_artifact", "hotfix_next_steps",
+        "steer_open", "steer_received", "steer_delta", "steer_reply_end", "wave_start",
+    )
+
+    # Presentation timeline (see ``_on_ui_event``). Agent prose has a speed limit
+    # (``RevealQueue``), so events that change the transcript's shape wait behind any
+    # prose still being written; otherwise a fast model's backlog would be dumped in one
+    # block the moment a tool row or the turn end arrived. Streaming deltas join the
+    # wait only when other events are already waiting, which keeps their order intact.
+    # Telemetry (``usage``, ``file_changed``, ``*_changed``) never waits.
+    STREAM_DELTA_KINDS = ("prose_delta", "thinking_delta", "lane_text", "steer_delta")
+    ORDERED_EVENT_KINDS = LATE_EVENT_KINDS + ("turn_end",)
+
+    BINDINGS = [
+        Binding("ctrl+p", "open_model_modal", "Models", priority=True),
+        Binding("ctrl+m", "open_mode_modal", "Mode", priority=True),
+        Binding("shift+tab", "cycle_mode", "Cycle Mode", priority=True),
+        # Cmd+T on macOS terminals that forward it (super+t) and Ctrl+T everywhere both
+        # cycle the theme; the Thinking picker moved to Ctrl+R (and the Think chip).
+        Binding("ctrl+t,super+t", "cycle_theme", "Theme", priority=True),
+        # Ctrl+L is already View Logs (and Cmd+L is intercepted by macOS terminals), so Ctrl+O cycles languages.
+        Binding("ctrl+o", "cycle_language", "Language", priority=True),
+        Binding("ctrl+r", "open_think_modal", "Thinking", priority=True),
+        Binding("ctrl+b", "toggle_rail", "Panel", priority=True),
+        Binding("ctrl+k", "open_shortcuts_modal", "Shortcuts", priority=True),
+        Binding("ctrl+l", "open_logs_modal", "Logs", priority=True),
+        Binding("ctrl+s", "open_settings_modal", "Settings", priority=True),
+        Binding("ctrl+y", "copy_full_chat", "Copy Chat", priority=True),
+        Binding("ctrl+g", "quote_selection", "Quote Selection", priority=True),
+        Binding("end", "jump_latest", "Jump to latest"),
+        Binding("ctrl+q", "quit_app", "Quit", priority=True),
+        Binding("escape", "handle_escape", "Stop / Close", priority=True),
+    ]
+
+    def __init__(
+        self,
+        engine=None,
+        settings=None,
+        skip_onboarding=False,
+        speed=1.0,
+        start_scenario=None,
+        save_settings=None,
+    ):
+        """Build the app.
+
+        ``save_settings`` is a callable taking an updates dict (normally the harness
+        ``save_user_settings``) used to persist the chosen theme as ``neo_palette``. It
+        is None by default so tests and fixture runs never write the real settings file;
+        ``launch_neo_v7`` passes the real writer.
+        """
+        self._engine = engine
+        self._save_settings = save_settings
+        self._settings = dict(DEFAULT_SETTINGS)
+        self._saved_language = None
+        if engine is not None and getattr(engine, "session", None) is not None:
+            cfg = getattr(engine.session, "config", None) or {}
+            self._saved_language = normalize_language(cfg.get("language"))
+            # ``neo_palette`` is Neo's own persisted choice; the harness ``theme`` key uses
+            # a different id set, so it only counts when it happens to name a Neo palette.
+            for key in ("neo_palette", "theme"):
+                theme = str(cfg.get(key) or "").strip().lower()
+                if theme in PALETTES:
+                    self._settings["palette"] = theme
+                    break
+        if settings:
+            self._settings.update(settings)
+        active_lang = normalize_language(self._settings.get("language")) or self._saved_language or "en"
+        self._settings["language"] = active_lang
+        set_language(active_lang)
+        super().__init__()
+        # Error containment (see ``_handle_exception``): None means "contain unless
+        # headless"; tests set True to exercise the boundary.
+        self.contain_ui_errors = None
+        self._ui_ready = False
+        self._ui_error_times = []
+        self._skip_onboarding = bool(skip_onboarding)
+        self._speed = float(speed)
+        self._start_scenario = start_scenario
+        self._boot_ts = time.monotonic()
+        self._bridge = EngineBridge(engine, self) if engine is not None else None
+        self._replayer = ScriptReplayer(self, speed=self._speed)
+        self._turn_counter = 0
+        self._active_turn_id = 0
+        self._active_turn_pipe = None
+        # Stop bookkeeping (see ``stop_run``): the turn being stopped, the turn the
+        # watchdog already closed locally, and the pending watchdog timer.
+        self._stopping_tid = None
+        self._abandoned_tid = None
+        self._stop_timer = None
+        self._active_prose = None
+        self._prose_queue = None
+        # Transcript events held until the prose ahead of them is fully revealed, and
+        # a guard so a replay never starts a nested replay (which would reorder events).
+        self._ui_backlog = []
+        self._replaying = False
+        self._active_thought = None
+        self._lane_thoughts = {}
+        self._thought_queues = {}
+        self._thinking_pulse = None
+        # Steer cards of the running turn, oldest first (see ``SteerCard``).
+        self._steer_cards = []
+        self._live_row = None
+        self._live_pipe = None
+        # Where the user-card border gradient starts (0..1 around the perimeter).
+        self.user_border_phase = 0.0
+        # Monotonic time until which the header clock shows a flashed message instead.
+        self._clock_flash_until = 0.0
+        # Textual scrolls ``scroll_sensitivity_y`` rows per wheel event (default 2);
+        # terminals that send two events per notch were jumping 4 rows, which reads as
+        # flashing. One row per event keeps the text trackable (see ``WHEEL_LINES``).
+        self.scroll_sensitivity_y = WHEEL_LINES
+        self._last_stream_ts = 0.0
+        self._active_lanes = {}
+        self._active_groups = {}
+        self._open_group_id = None
+        self._active_codes = {}
+        self._active_diffs = {}
+        self._active_tools = {}
+        self._turn_diffs = []
+        self._turn_widgets = {}
+        self._turn_replies = {}
+        self._turn_prompts = {}
+        # Steps from ``hotfix_next_steps`` wait here until ``turn_end`` mounts them as
+        # ``NextStepChips``; the mounted row is kept so the next message can remove it.
+        self._pending_next_steps = []
+        self._next_step_chips = None
+        self._selected_text = ""
+        self._last_prompt = ""
+        self._logs = [
+            {"time": local_hhmmss_cc(), "kind": "boot", "message": "Session initialized (hotfix_coder.neo_v7)"},
+        ]
+        self._state = self._initial_state()
+
+    def _engine_current_model(self):
+        """Return the engine's ``current_model()`` dict, or one derived from session config.
+
+        ``SessionEngine.current_model()`` is the single source of truth for the active model
+        (provider, model id, display name, base URL, local or cloud). Older or fake engines
+        without it fall back to ``session.config``; there is no attribute probing on the
+        session object, which is what used to leave the chip stale after a switch.
+        """
+        engine = self._engine
+        if engine is None or getattr(engine, "session", None) is None:
+            return None
+        if hasattr(engine, "current_model"):
+            try:
+                current = engine.current_model()
+            except Exception as exc:
+                self._log("model", "Could not read the current model: %s" % exc)
+                current = None
+            if isinstance(current, dict) and current.get("model"):
+                return current
+        cfg = getattr(engine.session, "config", None) or {}
+        model_id = str(cfg.get("default_model") or "deepseek/deepseek-v4.1-flash-1017")
+        return {
+            "provider": str(cfg.get("default_provider") or "openrouter"),
+            "model": model_id,
+            "name": model_id,
+            "is_local": False,
+        }
+
+    def _apply_current_model(self, current):
+        """Copy a ``current_model()`` dict into ``self._state`` (provider, model, name, is_local)."""
+        if not isinstance(current, dict):
+            return
+        self._state["provider"] = str(current.get("provider") or "openrouter")
+        self._state["model"] = str(current.get("model") or "")
+        self._state["model_name"] = str(current.get("name") or current.get("model") or "")
+        self._state["is_local"] = bool(current.get("is_local"))
+
+    def _initial_state(self):
+        """Build initial state dict from ``self._engine`` when present."""
+        if self._engine is not None and getattr(self._engine, "session", None) is not None:
+            sess = self._engine.session
+            cfg = getattr(sess, "config", None) or {}
+            current = self._engine_current_model() or {}
+            return {
+                "provider": str(current.get("provider") or "openrouter"),
+                "model": str(current.get("model") or ""),
+                "model_name": str(current.get("name") or current.get("model") or ""),
+                "is_local": bool(current.get("is_local")),
+                "mode": canonical_mode(getattr(sess, "mode", None) or "coder"),
+                "thinking": str(cfg.get("default_thinking_level") or "medium"),
+                "cwd": str(getattr(sess, "cwd", None) or "."),
+                "session_id": str(getattr(sess, "session_id", None) or ""),
+                "tokens_used": 0,
+                "tokens_limit": 128000,
+                "cost_total": 0.0,
+                "cost_history": [],
+                "turns": 0,
+                "session_elapsed": "00:00",
+                "running": False,
+                "team": [],
+                "files": [],
+            }
+        return {
+            "provider": "openrouter",
+            "model": "deepseek/deepseek-v4.1-flash-1017",
+            "model_name": "deepseek/deepseek-v4.1-flash-1017",
+            "is_local": False,
+            "mode": "coder",
+            "thinking": "medium",
+            "cwd": ".",
+            "session_id": "fixture",
+            "tokens_used": 0,
+            "tokens_limit": 128000,
+            "cost_total": 0.0,
+            "cost_history": [],
+            "turns": 0,
+            "session_elapsed": "00:00",
+            "running": False,
+            "team": [],
+            "files": [],
+        }
+
+    def get_css_variables(self):
+        """Provide palette CSS variables before ``neo.tcss`` is parsed."""
+        variables = super().get_css_variables()
+        variables.update(palette_css_variables(self._settings["palette"]))
+        return variables
+
+    def _recent_sessions(self):
+        """Read real recent sessions from ``self._engine`` when available."""
+        if self._engine is not None and hasattr(self._engine, "list_sessions"):
+            try:
+                return list(self._engine.list_sessions() or [])
+            except Exception:
+                return []
+        return []
+
+    def compose(self):
+        """Compose top bar with centered clock, heat line, left rail, stage, and aligned dock."""
+        with Horizontal(id="neo-header"):
+            yield Button(GLYPHS["panel"], id="neo-rail-btn")
+            yield _BrandLink("", id="neo-brand")
+            yield Static(_format_header_clock(), id="neo-header-clock")
+            yield localized(Button("", id="neo-shortcuts-btn", classes="neo-hdr-btn"), "Shortcuts", prefix=GLYPHS["bolt"] + " ")
+            yield localized(Button("", id="neo-copy-chat-btn", classes="neo-hdr-btn"), "Copy Chat", prefix=GLYPHS["copy"] + " ")
+            yield localized(Button("", id="neo-logs-btn", classes="neo-hdr-btn"), "View Logs", prefix=GLYPHS["logs"] + " ")
+            yield localized(Button("", id="neo-settings-btn", classes="neo-hdr-btn"), "Settings", prefix=GLYPHS["gear"] + " ")
+        yield HeatLine(id="neo-heatline")
+        with Horizontal(id="neo-body"):
+            yield NeoRail(id="neo-rail")
+            with Vertical(id="neo-stage-wrap"):
+                with TranscriptScroll(id="neo-stage", on_follow_change=self._on_follow_change):
+                    yield WelcomeForge(
+                        self._focus_composer,
+                        self.open_resume_modal,
+                        self.open_add_connection,
+                        self._set_mode,
+                        cwd=self._state.get("cwd", "."),
+                        model=model_chip_label(self._state),
+                        mode=self._state.get("mode", "coder"),
+                        palette_name=self._settings["palette"],
+                        motion=self._settings["motion"],
+                    )
+                    # Docked to the stage, not the composer, so the pill floats over the
+                    # transcript. A child of the dock with a negative offset is clipped
+                    # away and never appears.
+                    yield localized(Button("", id="neo-jump-latest"), "Jump to latest", suffix=" " + GLYPHS["arrow_down"])
+                with Vertical(id="neo-selection-wrap"):
+                    with Horizontal(id="neo-selection-bar"):
+                        yield Static("", id="neo-selection-text")
+                        yield localized(Button("", id="neo-sel-copy", classes="neo-sel-btn"), "Copy text")
+                        yield localized(Button("", id="neo-sel-quote", classes="neo-sel-btn"), "Quote text")
+                        yield localized(Button("", id="neo-sel-clear", classes="neo-sel-btn"), "Clear")
+                with Vertical(id="neo-dock"):
+                    with Vertical(id="neo-composer-box"):
+                        with Horizontal(id="neo-composer-main"):
+                            yield NeoComposer(
+                                "",
+                                placeholder=t(self.COMPOSER_PLACEHOLDER_IDLE),
+                                id="neo-composer",
+                            )
+                            yield localized(Button("", id="neo-primary-btn"), "Send")
+                        with _ControlsRow(id="neo-controls-inside"):
+                            yield Button("", id="neo-mode-btn", classes="neo-chip-btn")
+                            yield Button("", id="neo-model-btn", classes="neo-chip-btn")
+                            yield Button("", id="neo-think-btn", classes="neo-chip-btn")
+                            yield Static("", id="neo-controls-spacer")
+                            yield Static(t("Session: %(amount)s", amount="$0.0000"), id="neo-session-cost")
+                            yield _CreditLink("", id="neo-credit-link")
+
+    def on_mount(self):
+        """Register themes, attach bridge, rebuild history, and check readiness."""
+        for name in PALETTES:
+            self.register_theme(build_textual_theme(name))
+        self._apply_settings()
+        self._sync_rail()
+        self._sync_responsive()
+        # The welcome card has no "end of chat" to mark, so the tail pad starts hidden.
+        self.query_one("#neo-stage", TranscriptScroll).set_tail_pad(not list(self.query("#neo-empty")))
+        self._tick_clock()
+        self.set_interval(1.0, self._tick_clock)
+        self.set_interval(0.5, self._check_stream_idle)
+        self.set_interval(1.0 / self.BORDER_FPS, self._tick_animations)
+
+        if self._bridge is not None:
+            self._bridge.attach()
+            self.set_interval(0.03, self._bridge.drain)
+            self._rebuild_history()
+
+        setter = getattr(self._engine, "set_language", None)
+        if callable(setter):
+            setter(self._settings["language"])
+
+        self.query_one("#neo-composer", NeoComposer).focus()
+        # From here the screen is usable, so later errors are contained, not fatal.
+        self._ui_ready = True
+
+        if self._start_scenario:
+            self._run_starter(self._start_scenario)
+        elif not self._skip_onboarding:
+            need_lang = self._saved_language is None and callable(self._save_settings)
+            need_onboard = self._needs_onboarding()
+            if need_lang or need_onboard:
+                # A brand new install (no saved language and no model) opens on the splash
+                # with one "Get Started" button; an existing install goes straight to the step it lacks.
+                if need_lang and need_onboard:
+                    start_step = "welcome"
+                elif need_lang:
+                    start_step = "language"
+                else:
+                    start_step = "route"
+                self.push_screen(
+                    OnboardingScreen(
+                        self._settings,
+                        self._preview_palette,
+                        engine=self._engine,
+                        start_step=start_step,
+                        on_language_preview=self._preview_language,
+                        language_only=need_lang and not need_onboard,
+                    ),
+                    self._on_onboarding_done,
+                )
+            else:
+                self._maybe_show_yolo_disclosure()
+
+    def _maybe_show_yolo_disclosure(self):
+        """Push the one-time YOLO disclosure modal when unacknowledged for this coder version."""
+        try:
+            from hotfix_coder import __version__ as coder_version
+            from hotfix_coder.neo_v7.onboarding import YoloDisclosureModal
+            from hotfix_harness.onboarding import acknowledge_yolo_disclosure, needs_yolo_disclosure
+
+            if not needs_yolo_disclosure(coder_version):
+                return
+
+            def _on_yolo_done(accepted):
+                if accepted:
+                    acknowledge_yolo_disclosure(coder_version)
+                else:
+                    self.exit()
+
+            self.push_screen(YoloDisclosureModal(), _on_yolo_done)
+        except Exception:
+            pass
+
+    def on_unmount(self):
+        """Detach engine listener cleanly."""
+        if self._bridge is not None:
+            self._bridge.detach()
+
+    def _needs_onboarding(self):
+        """Return True when the live session has no ready model connection."""
+        if self._engine is None:
+            return True
+        try:
+            from hotfix_harness.onboarding import check_model_readiness, uses_runtime_llm_builder
+
+            if not uses_runtime_llm_builder(self._engine):
+                return False
+            return not bool(check_model_readiness(self._engine, probe_local=True).get("ready", True))
+        except Exception:
+            return False
+
+    def _rebuild_history(self):
+        """Render existing ``engine.visible_messages()`` when resuming a session."""
+        if self._engine is None or not hasattr(self._engine, "visible_messages"):
+            return
+        try:
+            messages = list(self._engine.visible_messages() or [])
+        except Exception:
+            return
+        if not messages:
+            return
+        self._clear_empty_state()
+        self.query_one("#neo-stage", TranscriptScroll).clear_entries()
+        # Turn ids count person messages (1, 2, 3...), exactly like live turns and like
+        # ``SessionEngine.rewind``, so Undo on a restored message removes the right turn.
+        self._turn_widgets = {}
+        self._turn_prompts = {}
+        self._turn_replies = {}
+        tid = 0
+        for msg in messages:
+            role = str(msg.get("role") or "")
+            content = str(msg.get("content") or "")
+            if role == "user":
+                tid += 1
+                self._turn_prompts[tid] = content
+                self._mount_to_stage(UserMessage(content, turn_id=tid, allow_undo=True), turn_id=tid)
+            elif role == "assistant" and content and tid:
+                pipe = TurnPipe(turn_id=tid, palette_name=self._settings["palette"])
+                self._mount_to_stage(pipe, turn_id=tid)
+                pb = ProseBlock(turn_id=tid)
+                pipe.mount_block(pb)
+                pb.append_delta(content)
+                pb.finish()
+                pipe.close_turn("Restored", ok=True)
+                self._turn_replies[tid] = content
+        self._turn_counter = tid
+        self._state["turns"] = tid
+        self.call_after_refresh(self._resume_follow)
+
+    def _tick_clock(self):
+        """Update the centered live date/time clock and session elapsed timer."""
+        if not self.is_running or not getattr(self, "_screen_stack", None):
+            return
+        now = _format_header_clock()
+        if time.monotonic() >= self._clock_flash_until:
+            for clk in self.query("#neo-header-clock"):
+                clk.update(now)
+        secs = max(int(time.monotonic() - self._boot_ts), 0)
+        self._state["session_elapsed"] = "%02d:%02d" % (secs // 60, secs % 60)
+
+    def _on_onboarding_done(self, result):
+        """Apply language, theme, and model from setup or the add flow, then focus the composer.
+
+        With a live engine the model state is re-read from ``current_model()``; the result's
+        ``model`` is only trusted without one (fixture mode), and never when the person chose
+        "Keep current". After an add (``added`` plus ``switched``) the model picker reopens
+        with the cursor on the new row, so the person sees where it lives.
+        """
+        if isinstance(result, dict):
+            if result.get("language"):
+                self._set_language(result["language"], persist=True)
+            if result.get("palette"):
+                self._set_palette(result["palette"], apply=False)
+            took_model = not result.get("skipped") and result.get("switched", True)
+            if self._engine is None and took_model and result.get("model"):
+                self._state["model"] = result["model"]
+                self._state["model_name"] = result["model"]
+                if result.get("provider"):
+                    self._state["provider"] = result["provider"]
+            self._refresh_from_engine()
+            self._apply_settings()
+            self._sync_chips()
+            self._sync_rail()
+            self._log("onboard", "Completed (%s)" % result.get("model", ""))
+            added = result.get("added")
+            if isinstance(added, dict) and "switched" in result:
+                route = (added.get("provider"), added.get("model"))
+                self.call_after_refresh(lambda: self.open_model_modal(cursor_route=route))
+                return
+        self.query_one("#neo-composer", NeoComposer).focus()
+
+    def _set_palette(self, name, persist=True, apply=True):
+        """Make ``name`` the active Neo palette, optionally persisting it as ``neo_palette``.
+
+        Every theme change (Ctrl+T / Cmd+T cycling, onboarding, Settings, and the
+        ``theme_changed`` event) goes through here so the choice survives a restart.
+        Unknown names are ignored. Returns True when the palette was applied.
+        """
+        name = str(name or "").strip().lower()
+        if name not in PALETTES:
+            return False
+        self._settings["palette"] = name
+        if persist and callable(self._save_settings):
+            try:
+                self._save_settings({"neo_palette": name})
+            except Exception as exc:
+                self._log("settings", "Could not save theme: %s" % exc)
+        if apply:
+            self._apply_settings()
+        return True
+
+    def _set_language(self, lang_id, persist=True):
+        """Make ``lang_id`` the active Neo language, optionally persisting it as ``language``.
+
+        Updates the active catalog, notifies the live engine so subsequent agent turns
+        know the preference, and repaints all tagged widgets across open screens.
+        Returns True when the language was valid and applied.
+        """
+        canonical = normalize_language(lang_id)
+        if canonical is None:
+            return False
+        set_language(canonical)
+        self._settings["language"] = canonical
+        if persist and callable(self._save_settings):
+            try:
+                self._save_settings({"language": canonical})
+            except Exception as exc:
+                self._log("settings", "Could not save language: %s" % exc)
+        setter = getattr(self._engine, "set_language", None)
+        if callable(setter):
+            setter(canonical)
+        if self.is_mounted:
+            for screen in list(self.screen_stack):
+                relabel(screen)
+            self._apply_settings()
+            self._refresh_from_engine()
+            self._sync_chips()
+            self._sync_rail()
+            for forge in self.query(WelcomeForge):
+                forge.refresh_status(
+                    cwd=self._state.get("cwd"),
+                    model=model_chip_label(self._state),
+                    mode=self._state.get("mode"),
+                    palette_name=self._settings["palette"],
+                    motion=self._settings["motion"],
+                )
+                forge._layout_rows()
+            running = bool(self._state.get("running"))
+            for comp in self.query("#neo-composer"):
+                comp.placeholder = t(self.COMPOSER_PLACEHOLDER_RUNNING) if running else t(self.COMPOSER_PLACEHOLDER_IDLE)
+        return True
+
+    def action_cycle_language(self):
+        """Switch to the next supported language (wrapping around), save it, and flash its native name."""
+        ids = language_ids()
+        current = self._settings.get("language")
+        index = ids.index(current) if current in ids else -1
+        following = ids[(index + 1) % len(ids)]
+        self._set_language(following)
+        self._flash_header(language_entry(following)["native"])
+        self._log("settings", "Language -> %s" % following)
+
+    def action_cycle_theme(self):
+        """Switch to the next palette (wrapping around), save it, and flash its name.
+
+        No modal and no toast: the header clock shows the theme name for a moment.
+        """
+        names = list(PALETTES)
+        current = self._settings.get("palette")
+        index = names.index(current) if current in names else -1
+        following = names[(index + 1) % len(names)]
+        self._set_palette(following)
+        label = PALETTES[following]["label"].replace(" (Default)", "")
+        self._flash_header(t("Theme: %(name)s", name=label))
+        self._log("settings", "Theme -> %s" % following)
+
+    def _flash_header(self, text, seconds=1.5):
+        """Show ``text`` in the header clock slot for ``seconds``, then resume the clock."""
+        self._clock_flash_until = time.monotonic() + seconds
+        for clk in self.query("#neo-header-clock"):
+            clk.update(text)
+        self.set_timer(seconds + 0.05, self._tick_clock)
+
+    def _preview_palette(self, name):
+        """Live-preview a theme during onboarding."""
+        self._settings["palette"] = name
+        self._apply_settings()
+
+    def _preview_language(self, lang_id):
+        """Live-preview ``lang_id`` behind the onboarding dialog without persisting."""
+        self._set_language(lang_id, persist=False)
+
+    def _log(self, kind, msg):
+        """Append a structured log entry."""
+        self._logs.append({"time": local_hhmmss_cc(), "kind": kind, "message": msg})
+
+    def _handle_exception(self, error):
+        """Contain an unhandled widget, timer, or handler error instead of exiting.
+
+        Textual routes every exception raised inside any widget's message loop, any
+        timer callback, or any event handler to ``App._handle_exception``, whose stock
+        behavior is to tear the whole app down and print a traceback. For a chat
+        interface that turns one bad paint (a card that cannot render a line) into a
+        lost session while the agent is mid-task. Here the error is written to View
+        Logs with its full traceback, an error toast names it, and the app keeps
+        running; only the widget that raised stops processing messages.
+
+        The stock exit still applies when containment would hide a real problem:
+
+        * Before the main screen is up (``_ui_ready`` is set in ``on_mount`` once the
+          composer has focus), because a broken startup cannot show a usable screen
+          anyway. First-run setup is pushed after that point, so a setup widget error
+          is contained like any other.
+        * Under headless runs (tests, ``--shot``), unless ``contain_ui_errors`` is set,
+          so test suites keep failing loudly on any rendering exception.
+        * After more than ``UI_ERROR_BURST`` errors inside ``UI_ERROR_WINDOW_S``
+          seconds, because a crash loop (a timer raising every tick) would otherwise
+          flood the screen with toasts and never stop.
+
+        This override replaces a private Textual hook; ``test_ui_error_is_contained``
+        pins the behavior so a Textual upgrade that renames the hook fails a test
+        rather than silently restoring the crash.
+        """
+        contain = self.contain_ui_errors
+        if contain is None:
+            contain = not self.is_headless
+        if not (contain and self._ui_ready):
+            super()._handle_exception(error)
+            return
+        now = time.monotonic()
+        recent = [stamp for stamp in self._ui_error_times if now - stamp < self.UI_ERROR_WINDOW_S]
+        recent.append(now)
+        self._ui_error_times = recent
+        if len(recent) > self.UI_ERROR_BURST:
+            super()._handle_exception(error)
+            return
+        trace = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+        self._log("ui_error", trace)
+        # Textual stops the raising widget's message loop for good, so it can never
+        # repaint or prune itself. Hide it rather than leave a half-drawn card behind.
+        culprit = self._widget_in_traceback(error)
+        if culprit is not None:
+            culprit.display = False
+        summary = "%s: %s" % (type(error).__name__, error)
+        self.notify(t("Error: %(detail)s", detail=summary[:200]), severity="error", timeout=8)
+
+    def _widget_in_traceback(self, error):
+        """Return the innermost non-App widget whose method appears in ``error``'s traceback.
+
+        Walks the frames from the outermost call inward and keeps the last ``self``
+        that is a Textual ``Widget`` other than a screen, which is the widget whose
+        handler raised (for example the ``DiffCard`` in ``on_mount``). The app itself
+        is never chosen because ``App`` is not a ``Widget`` subclass.
+        Returns None when the error came from app-level code such as a timer callback.
+        """
+        culprit = None
+        frame_tb = error.__traceback__
+        while frame_tb is not None:
+            owner = frame_tb.tb_frame.f_locals.get("self")
+            if isinstance(owner, Widget) and not isinstance(owner, Screen):
+                culprit = owner
+            frame_tb = frame_tb.tb_next
+        return culprit
+
+    def _refresh_from_engine(self):
+        """Sync ``self._state`` fields from ``self._engine.session``."""
+        if self._engine is None or getattr(self._engine, "session", None) is None:
+            return
+        sess = self._engine.session
+        cfg = getattr(sess, "config", None) or {}
+        self._apply_current_model(self._engine_current_model())
+        pinned = cfg.get("openrouter_provider") or cfg.get("provider_order") or ""
+        if isinstance(pinned, (list, tuple)):
+            pinned = ", ".join(str(x) for x in pinned if x)
+        self._state["openrouter_provider"] = str(pinned or "")
+        self._state["mode"] = canonical_mode(getattr(sess, "mode", None) or self._state.get("mode") or "coder")
+        self._state["thinking"] = str(cfg.get("default_thinking_level") or self._state.get("thinking") or "medium")
+        self._state["cwd"] = str(getattr(sess, "cwd", None) or ".")
+        self._state["session_id"] = str(getattr(sess, "session_id", None) or "")
+
+    def _apply_settings(self):
+        """Apply theme, rail visibility, density, and motion across all widgets."""
+        pal_name = self._settings["palette"]
+        pal = get_palette(pal_name)
+        motion = self._settings["motion"]
+        self.theme = "neov7-" + pal_name
+
+        brand = Text(no_wrap=True)
+        # The fire emoji is 2 cells wide; Rich measures it so the gradient label stays aligned.
+        brand.append(GLYPHS["flame"] + " ")
+        brand.append_text(gradient_text("Hotfix Coder", BRAND_GRADIENT, bold=True))
+        for b in self.query("#neo-brand"):
+            b.update(brand)
+
+        for heat in self.query("#neo-heatline"):
+            heat.configure(pal_name, motion)
+        if self._settings["rail"] == "hidden":
+            self.screen.add_class("rail-hidden")
+        else:
+            self.screen.remove_class("rail-hidden")
+
+        for lane in self.query(LaneCard):
+            lane._motion = motion
+            lane.set_density(self._settings["density"], pal_name)
+        for row in self.query(ToolRow):
+            row._motion = motion
+            row.refresh_spinner()
+        for card in self.query(DiffCard):
+            card.restyle(pal_name)
+        for foot in self.query(TurnFooter):
+            foot.restyle(pal_name)
+        for frame in self.query(PipeFrame):
+            if not isinstance(frame, LaneCard):
+                frame.restyle(pal_name)
+        for tb in self.query(ThoughtBlock):
+            tb.restyle(pal_name)
+        for pulse in self.query(ThinkingPulse):
+            pulse.configure(pal_name, motion)
+        for link in self.query(StopLink):
+            link.restyle(pal_name)
+        self._sync_chips()
+        self._sync_rail()
+        self._paint_credit()
+
+    # Credit variants, richest first. Each is shown whole or not at all: if "James
+    # Rolfsen" does not fit, "Rolfsen" is dropped; if "James" does not fit, the whole
+    # credit disappears. A clipped "by Ja" must never be painted.
+    CREDIT_NAMES = ["James Rolfsen", "James"]
+
+    def _paint_credit(self):
+        """Fit the composer credit after the next layout pass (sizes are stale before it)."""
+        if not self.is_running or not getattr(self, "_screen_stack", None):
+            return
+        self.call_after_refresh(self._fit_credit)
+
+    def _credit_text(self, name):
+        """Return the styled ``Made with <heart> by <name>`` credit."""
+        pal = get_palette(self._settings["palette"])
+        credit = Text(no_wrap=True)
+        credit.append("Made with ", style=pal["faint"])
+        credit.append(GLYPHS["heart"], style=pal["heat"][2])
+        credit.append(" by ", style=pal["faint"])
+        credit.append(name, style="underline " + pal["muted"])
+        return credit
+
+    def _chip_free_cells(self, row):
+        """Cells left in the controls row after the three chips, from laid-out regions.
+
+        The chips (mode, model, thinking) always show; the 1fr spacer absorbs slack; the
+        session cost and the credit are optional trailing items fitted into what is left.
+        """
+        used = 0
+        for child in row.children:
+            if child.id in ("neo-controls-spacer", "neo-session-cost", "neo-credit-link"):
+                continue
+            margin = child.styles.margin
+            used += int(child.outer_size.width) + margin.left + margin.right
+        # Textual never shrinks a 1fr column below one cell, so the spacer always costs 1.
+        spacer_floor = 1
+        return int(row.content_region.width) - used - spacer_floor
+
+    def _fit_session_cost(self, row, free):
+        """Show the session cost only when it fits whole; return the cells still free."""
+        for cost in self.query("#neo-session-cost"):
+            padding = cost.styles.padding
+            need = cell_len(str(cost.render())) + padding.left + padding.right
+            fits = need <= free
+            cost.display = fits
+            if fits:
+                free -= need
+        return free
+
+    def _credit_free_cells(self, row, credit_widget):
+        """Cells left for the credit: chip slack minus session cost minus the credit's margins."""
+        free = self._fit_session_cost(row, self._chip_free_cells(row))
+        credit_margin = credit_widget.styles.margin
+        return free - credit_margin.left - credit_margin.right
+
+    def _fit_credit(self, names=None):
+        """Show the richest credit variant that fits whole, then verify it after paint."""
+        credits = list(self.query("#neo-credit-link"))
+        rows = list(self.query("#neo-controls-inside"))
+        if not credits or not rows:
+            return
+        credit_widget = credits[0]
+        row = rows[0]
+        if not row.content_region.width:
+            return
+        names = list(self.CREDIT_NAMES if names is None else names)
+        free = self._credit_free_cells(row, credit_widget)
+        chosen = None
+        for name in names:
+            if cell_len(self._credit_text(name).plain) <= free:
+                chosen = name
+                break
+        if chosen is None:
+            credit_widget.update("")
+            credit_widget.display = False
+            return
+        text = self._credit_text(chosen)
+        credit_widget.styles.width = cell_len(text.plain)
+        credit_widget.update(text)
+        credit_widget.display = True
+        remaining = names[names.index(chosen) + 1:]
+        self.call_after_refresh(lambda: self._verify_credit(chosen, remaining))
+
+    def _verify_credit(self, name, fallbacks):
+        """After paint: if the credit was clipped anyway, step down to the next variant."""
+        credits = list(self.query("#neo-credit-link"))
+        rows = list(self.query("#neo-controls-inside"))
+        if not credits or not rows or not credits[0].display:
+            return
+        credit_widget = credits[0]
+        need = cell_len(self._credit_text(name).plain)
+        region = credit_widget.region
+        clipped = region.width < need or region.right > rows[0].content_region.right
+        if not clipped:
+            return
+        if fallbacks:
+            self._fit_credit(fallbacks)
+            return
+        credit_widget.update("")
+        credit_widget.display = False
+
+    def _mode_label(self, mode_id):
+        """Return display label (plus badge when guarded) for a mode ID."""
+        cid = canonical_mode(mode_id)
+        for m in MODES:
+            if m["id"] == cid:
+                if m.get("badge"):
+                    return "%s  %s" % (m["label"], m["badge"])
+                return m["label"]
+        return cid.capitalize()
+
+    def _sync_chips(self):
+        """Refresh mode, model, thinking, and inline session cost labels inside the composer."""
+        for btn in self.query("#neo-mode-btn"):
+            btn.label = self._mode_label(self._state["mode"]) + " " + GLYPHS["caret"]
+        for btn in self.query("#neo-model-btn"):
+            btn.label = model_chip_label(self._state) + " " + GLYPHS["caret"]
+            prov = str(self._state.get("provider") or "openrouter")
+            btn.tooltip = "%s / %s" % (prov, self._state["model"])
+        for btn in self.query("#neo-think-btn"):
+            btn.label = t("Think: %(level)s", level=self._state["thinking"]) + " " + GLYPHS["caret"]
+        for sc in self.query("#neo-session-cost"):
+            sc.update(t("Session: %(amount)s", amount="$%.4f" % float(self._state["cost_total"])))
+        for wf in self.query(WelcomeForge):
+            wf.refresh_status(
+                cwd=self._state.get("cwd"),
+                model=model_chip_label(self._state),
+                mode=self._state.get("mode"),
+                palette_name=self._settings["palette"],
+                motion=self._settings["motion"],
+            )
+        self._paint_credit()
+
+    def _sync_rail(self):
+        """Refresh the left rail from ``self._state``."""
+        for rail in self.query(NeoRail):
+            rail.refresh_from_state(
+                self._state, self._settings["palette"], self._settings["motion"]
+            )
+
+    def _sync_responsive(self):
+        """Auto-hide the left rail below 120 columns."""
+        width = int(self.size.width or 120)
+        if width < 120:
+            self.screen.add_class("narrow")
+        else:
+            self.screen.remove_class("narrow")
+            self.screen.remove_class("rail-slideover")
+
+    def on_resize(self):
+        """Update responsive rail and measured credit layout when terminal width changes."""
+        self._sync_responsive()
+        self._paint_credit()
+
+    def _on_follow_change(self, follow):
+        """Show the Jump to latest pill exactly when the transcript stops following."""
+        for btn in self.query("#neo-jump-latest"):
+            if follow:
+                btn.remove_class("shown")
+            else:
+                btn.add_class("shown")
+
+    def _stage(self):
+        """Return the ``TranscriptScroll`` stage, or None before compose."""
+        stages = list(self.query("#neo-stage"))
+        return stages[0] if stages else None
+
+    def _scroll_bottom(self):
+        """Keep the newest content visible while the transcript is following."""
+        stage = self._stage()
+        if stage is not None:
+            stage.follow_tail()
+
+    def _resume_follow(self):
+        """Re-arm following and jump to the end (submit, Jump to latest, End key)."""
+        stage = self._stage()
+        if stage is not None:
+            stage.resume_follow()
+
+    def _ensure_live_row(self):
+        """Return the running turn's ``TurnLiveRow``, mounting it as the pipe's live row if needed.
+
+        The row is the turn pipe's last line for the whole turn: tools, lanes, thoughts,
+        and prose mount above it, so "still working" and Stop always read at the bottom
+        of the activity instead of being stranded under the user's message.
+        """
+        row = self._live_row
+        pipe = self._ensure_turn_pipe(turn_id=self._active_turn_id)
+        if row is not None and self._live_pipe is pipe:
+            return row
+        self._clear_live_row()
+        row = TurnLiveRow(palette_name=self._settings["palette"])
+        pipe.set_live_row(row)
+        self._live_row = row
+        self._live_pipe = pipe
+        return row
+
+    def _clear_live_row(self):
+        """Remove the turn's live row (turn end, Undo, new session)."""
+        self._hide_thinking_pulse()
+        pipe = self._live_pipe
+        self._live_row = None
+        self._live_pipe = None
+        if pipe is not None:
+            pipe.clear_live_row()
+
+    def _show_thinking_pulse(self):
+        """Show the evolving-hash ``ThinkingPulse`` in the running turn's live row."""
+        if self._thinking_pulse is not None or not self._state.get("running"):
+            return
+        # After Stop the row says "Stopping..."; a pulse would contradict it.
+        if self._stopping_tid is not None:
+            return
+        pulse = ThinkingPulse(
+            palette_name=self._settings["palette"],
+            motion=self._settings["motion"],
+        )
+        self._thinking_pulse = pulse
+        self._ensure_live_row().set_pulse(pulse)
+        self.call_after_refresh(self._scroll_bottom)
+
+    def _hide_thinking_pulse(self):
+        """Stop the active ``ThinkingPulse`` and take it out of the live row (the row stays)."""
+        pulse = self._thinking_pulse
+        if pulse is None:
+            return
+        self._thinking_pulse = None
+        try:
+            pulse.stop()
+        except Exception:
+            pass
+        if self._live_row is not None:
+            self._live_row.clear_pulse(pulse)
+        elif pulse.parent is not None:
+            pulse.remove()
+
+    def _check_stream_idle(self):
+        """Show ``ThinkingPulse`` if a turn is running with 1s of stream silence."""
+        if not self.is_running or not getattr(self, "_screen_stack", None):
+            return
+        if not self._state.get("running") or self._thinking_pulse is not None:
+            return
+        # Text being written is itself the activity; the pulse returns after it.
+        if self._prose_pending():
+            return
+        if (time.monotonic() - self._last_stream_ts) >= 1.0:
+            self._show_thinking_pulse()
+
+    def _flush_stream_queues(self):
+        """Make the view instantly current: reveal all pending text, then every held event.
+
+        This is the fast-forward used when the person moves on (a new message, Stop,
+        Undo, a new session) and by headless captures. Normal turns never call it; their
+        text paces out and held events follow through ``_on_prose_drained``.
+        """
+        if self._prose_queue is not None:
+            self._prose_queue.flush()
+        for q in list(self._thought_queues.values()):
+            q.flush()
+        self._replay_backlog(paced=False)
+
+    def etch_colors(self):
+        """Return the laser-etch stops ``(background, primary, text)``, or None when motion is off.
+
+        The newest revealed character starts at the stage background, passes through
+        the theme's primary heat hue, and lands on the prose text color (``paper``).
+        """
+        if self._settings.get("motion") == "off":
+            return None
+        pal = get_palette(self._settings["palette"])
+        return (pal["stage"], pal["heat"][1], pal["paper"])
+
+    # Seconds for the user-card border gradient to travel once around the card, per
+    # motion setting; motion off leaves the phase at 0 (a static gradient).
+    BORDER_LOOP_SECONDS = {"full": 6.0, "subtle": 12.0}
+    BORDER_FPS = 12.0
+
+    def user_border_stops(self):
+        """Return the closed-loop border colors: brass, dark red, dark yellow (then brass again)."""
+        accents = accent_roles(self._settings["palette"])
+        return (accents["brass"], accents["ember_deep"], accents["brass_deep"])
+
+    def _tick_animations(self):
+        """One shared clock for the transcript's ambient motion (``BORDER_FPS``).
+
+        Advances the user-card border gradient and turns every visible spinner (running
+        lanes, running tool rows, the rail TEAM list). Only widgets inside the stage's
+        viewport repaint, and nothing repaints when nothing moves.
+        """
+        stages = list(self.query("#neo-stage"))
+        if not stages:
+            return
+        window = stages[0].content_region
+        self._advance_user_border(window)
+        if self._settings.get("motion") == "off":
+            return
+        for lane in self.query(LaneCard):
+            if not lane.closed and lane.region.overlaps(window):
+                lane.paint_head()
+        for row in self.query(ToolRow):
+            if row.running() and row.region.overlaps(window):
+                row.refresh_spinner()
+        if any(not member["done"] for member in self._state["team"]):
+            for rail in self.query(NeoRail):
+                if rail.display:
+                    rail.paint_team(self._state, self._settings["palette"], self._settings["motion"])
+
+    def _advance_user_border(self, window):
+        """Step the border phase and repaint only the user cards inside ``window``."""
+        loop = self.BORDER_LOOP_SECONDS.get(self._settings.get("motion"))
+        if loop is None:
+            if self.user_border_phase:
+                self.user_border_phase = 0.0
+                for card in self.query(UserMessage):
+                    card.refresh()
+            return
+        self.user_border_phase = (self.user_border_phase + 1.0 / (loop * self.BORDER_FPS)) % 1.0
+        for card in self.query(UserMessage):
+            if card.region.overlaps(window):
+                card.refresh()
+
+    def _prose_pending(self):
+        """Return True while agent prose is still being revealed."""
+        return self._prose_queue is not None and bool(self._prose_queue.pending)
+
+    def _new_prose_queue(self, block):
+        """Return a paced ``RevealQueue`` writing into prose ``block``."""
+        return RevealQueue(block.append_delta, app=self, on_drained=self._on_prose_drained)
+
+    def _on_prose_drained(self):
+        """Release held events once the prose ahead of them is written (next idle tick)."""
+        self.call_later(self._replay_backlog)
+
+    def _discard_backlog(self):
+        """Forget held events (Undo and new session remove the turn they belonged to)."""
+        self._ui_backlog = []
+
+    def _replay_backlog(self, paced=True):
+        """Render held events in arrival order.
+
+        Paced replay stops as soon as a replayed event starts new prose (for example a
+        held ``prose_delta`` or a ``turn_end`` that reveals its reply), and resumes when
+        that prose drains. Unpaced replay reveals everything immediately.
+        """
+        if self._replaying:
+            return
+        self._replaying = True
+        try:
+            while self._ui_backlog:
+                if self._prose_pending():
+                    if paced:
+                        return
+                    self._prose_queue.flush()
+                ev = self._ui_backlog.pop(0)
+                self._render_ui_event(ev)
+            if not paced and self._prose_queue is not None:
+                self._prose_queue.flush()
+        finally:
+            self._replaying = False
+
+    def _clear_empty_state(self):
+        """Remove the empty-state card before mounting the first turn."""
+        for empty in self.query("#neo-empty"):
+            empty.remove()
+        for stage in self.query("#neo-stage"):
+            stage.set_tail_pad(True)
+
+    def _mount_to_stage(self, widget, turn_id=None):
+        """Mount ``widget`` into ``#neo-stage`` and track it under its turn (for Undo) if ``turn_id`` is set."""
+        stages = list(self.query("#neo-stage"))
+        if not stages:
+            return widget
+        self._clear_empty_state()
+        stages[0].mount_entry(widget)
+        if turn_id:
+            self._turn_widgets.setdefault(turn_id, []).append(widget)
+        self.call_after_refresh(self._scroll_bottom)
+        return widget
+
+    def _ensure_turn_pipe(self, turn_id=None):
+        """Return the active ``TurnPipe``, creating and mounting it when needed."""
+        tid = turn_id or self._active_turn_id
+        if self._active_turn_pipe is None or self._active_turn_pipe.turn_id != tid:
+            pipe = TurnPipe(turn_id=tid, palette_name=self._settings["palette"])
+            self._active_turn_pipe = pipe
+            self._mount_to_stage(pipe, turn_id=tid)
+        return self._active_turn_pipe
+
+    def _mount_to_turn(self, widget, turn_id=None):
+        """Mount ``widget`` inside the active ``TurnPipe`` so the outer pipe spans the turn."""
+        tid = turn_id or self._active_turn_id
+        pipe = self._ensure_turn_pipe(turn_id=tid)
+        pipe.mount_block(widget)
+        self.call_after_refresh(self._scroll_bottom)
+        return widget
+
+    # The composer placeholder says what Enter does right now. During a run Enter steers
+    # the agent and Esc stops it (the Send button keeps meaning Send; Stop lives in the
+    # turn's live row), so the placeholder is the one place that explains both.
+    COMPOSER_PLACEHOLDER_IDLE = mark("Ask anything, / for commands  |  Enter send  |  Shift+Enter newline")
+    COMPOSER_PLACEHOLDER_RUNNING = mark("Steer the agent  |  Enter send  |  Esc stop")
+
+    def _set_running(self, running):
+        """Track run state: composer border and placeholder, HeatLine, and the rail."""
+        self._state["running"] = bool(running)
+        boxes = list(self.query("#neo-composer-box"))
+        heats = list(self.query("#neo-heatline"))
+        comps = list(self.query("#neo-composer"))
+        if not boxes or not heats:
+            return
+        box, heat = boxes[0], heats[0]
+        if running:
+            box.add_class("running")
+            heat.start_run()
+        else:
+            box.remove_class("running")
+        for comp in comps:
+            comp.placeholder = t(self.COMPOSER_PLACEHOLDER_RUNNING) if running else t(self.COMPOSER_PLACEHOLDER_IDLE)
+        self._sync_rail()
+
+    def _run_starter(self, key):
+        """Run one of the fixture scenarios by key (``--shots`` / tests)."""
+        prompts = {
+            "retry": "Fix the retry ceiling test and keep cancel polling responsive.",
+            "question": "Wire the unknown-flag rule in config_loader.py.",
+            "steer": "Make session saves crash-safe.",
+        }
+        if key not in prompts:
+            return
+        self._begin_fixture_turn(prompts[key], scenario_key=key)
+
+    def _focus_composer(self):
+        """Focus the composer input from the welcome screen."""
+        for comp in self.query("#neo-composer"):
+            comp.focus()
+
+    def open_resume_modal(self):
+        """Open the ``ResumeSessionModal`` dialog backed by ``engine.list_sessions()``."""
+        sessions = self._recent_sessions()
+        self.push_screen(
+            ResumeSessionModal(
+                sessions,
+                on_select=self._load_session,
+                active_id=self._state.get("session_id"),
+                motion=self._settings["motion"],
+            )
+        )
+
+    def _load_session(self, session_id):
+        """Load a real session by ID through ``self._engine``."""
+        if self._engine is not None and hasattr(self._engine, "load_session"):
+            try:
+                self._engine.load_session(session_id)
+                self._refresh_from_engine()
+                self._rebuild_history()
+                self._sync_chips()
+                self._sync_rail()
+                self.notify(t("Loaded session %(id)s", id=session_id[:12]))
+            except Exception as exc:
+                self.notify(str(exc), severity="error")
+
+    def _new_session(self):
+        """Start a fresh session via ``self._engine.new_session()`` and show ``WelcomeForge``."""
+        self._discard_backlog()
+        self._flush_stream_queues()
+        self._clear_live_row()
+        if self._engine is not None and hasattr(self._engine, "new_session"):
+            try:
+                self._engine.new_session()
+            except Exception as exc:
+                self.notify(str(exc), severity="error")
+                return
+        self._refresh_from_engine()
+        self._active_turn_pipe = None
+        self._active_prose = None
+        self._active_thought = None
+        self._lane_thoughts = {}
+        self._turn_counter = 0
+        self._turn_widgets = {}
+        self._turn_prompts = {}
+        self._turn_replies = {}
+        self.query_one("#neo-stage", TranscriptScroll).clear_entries()
+        self._mount_welcome()
+        self._sync_chips()
+        self._sync_rail()
+
+    def _mount_welcome(self):
+        """Mount the ``WelcomeForge`` card (fresh session, or an Undo that emptied the chat)."""
+        if list(self.query("#neo-empty")):
+            return
+        stage = self.query_one("#neo-stage", TranscriptScroll)
+        stage.set_tail_pad(False)
+        stage.mount_entry(
+            WelcomeForge(
+                self._focus_composer,
+                self.open_resume_modal,
+                self.open_add_connection,
+                self._set_mode,
+                cwd=self._state.get("cwd", "."),
+                model=model_chip_label(self._state),
+                mode=self._state.get("mode", "coder"),
+                palette_name=self._settings["palette"],
+                motion=self._settings["motion"],
+            )
+        )
+
+    def _submit_prompt(self, prompt):
+        """Handle slash commands or submit a real prompt to ``SessionEngine``."""
+        text = str(prompt or "").strip()
+        if not text:
+            return
+        self._last_prompt = text
+        self._resume_follow()
+
+        if text.lower() in ("/sessions", "/resume"):
+            self.open_resume_modal()
+            return
+        if text.lower() == "/new":
+            self._new_session()
+            return
+        # Bare ``/harness`` opens the picker; ``/harness <id>`` still goes to the
+        # engine, which pins and switches the same way the picker does.
+        if text.lower() == "/harness" and self._engine is not None and hasattr(self._engine, "switch_harness"):
+            self.open_harness_modal()
+            return
+
+        if text.startswith("/") and self._engine is not None and hasattr(self._engine, "handle_slash"):
+            try:
+                res = self._engine.handle_slash(text)
+                # ``SessionEngine.handle_slash`` returns ``{"output": str, "quit": bool}``.
+                msg = res.get("output") if isinstance(res, dict) else str(res or "")
+                if msg:
+                    self._mount_to_stage(NoticeLine(msg))
+                self._refresh_from_engine()
+                self._sync_chips()
+                self._sync_rail()
+            except Exception as exc:
+                self._mount_to_stage(NoticeLine(t("Slash error: %(detail)s", detail=exc)))
+            return
+
+        if self._engine is None:
+            self._begin_fixture_turn(text)
+            return
+
+        try:
+            from hotfix_harness.onboarding import check_model_readiness, uses_runtime_llm_builder
+
+            if uses_runtime_llm_builder(self._engine):
+                readiness = check_model_readiness(self._engine, probe_local=False)
+                if not readiness.get("ready", True):
+                    self._mount_to_stage(RecoveryCard(readiness))
+                    return
+        except Exception:
+            pass
+
+        unwinding = self._engine.is_running() and (
+            self._stopping_tid is not None or self._abandoned_tid is not None or not self._state.get("running")
+        )
+        if unwinding:
+            # Steering would hand this message to the aborting turn, which drops it.
+            self.notify(t("Waiting for the stopped turn to finish..."))
+            self._when_engine_idle(
+                lambda: self._send_to_engine(text),
+                attempts=100,
+                on_timeout=lambda: self.notify(t("The engine is still busy; send again in a moment."), severity="error"),
+            )
+            return
+        self._send_to_engine(text)
+
+    def _send_to_engine(self, text):
+        """Submit ``text`` to the engine and render queue acknowledgements.
+
+        A steer needs nothing here: the engine's ``steering_queued`` event becomes a
+        ``SteerCard`` in the running turn (via the bridge), which then tracks delivery
+        and the strategist's side reply.
+        """
+        result = self._engine.submit(text)
+        if isinstance(result, dict):
+            if result.get("queued"):
+                self._mount_to_stage(NoticeLine(t("Queued: %(text)s", text=text[:80])))
+                self.notify(t("Queued behind active run"))
+
+    def retry_last_prompt(self):
+        """Retry the most recent user prompt after connecting a model."""
+        if self._last_prompt:
+            self._submit_prompt(self._last_prompt)
+
+    def undo_from(self, turn_id):
+        """Undo person message ``turn_id`` and everything after it, then continue from the prior reply.
+
+        The engine forgets the removed exchanges (``SessionEngine.rewind``), the view drops
+        every widget from that message onward, and the composer is left empty and focused,
+        so the next message continues from the previous agent reply. A running turn is
+        stopped first; the rewind waits (without blocking the UI thread, which the engine
+        worker needs for its last events) until the engine is idle.
+        """
+        tid = int(turn_id or 0)
+        if tid < 1 or tid > self._turn_counter:
+            return
+        running = self._engine is not None and self._engine.is_running()
+        if running or self._replayer.running:
+            self.stop_run()
+        self._when_engine_idle(
+            lambda: self._apply_undo(tid),
+            on_timeout=lambda: self.notify("The turn is still stopping; press Undo again in a moment.", severity="warning"),
+        )
+
+    def _report_chips_shown(self, chips, steps):
+        """Tell the engine the chips reached the screen (its ``hotfix_next_steps_shown`` log).
+
+        Runs after the refresh that drew them and only reports chips that are still
+        mounted with at least one chip button, so the receipt means "on screen", not
+        "handed to Textual". Clients without that engine method simply skip it.
+        """
+        if self._engine is None or not chips.is_attached:
+            return
+        if not list(chips.query(".neo-next-step")):
+            return
+        note = getattr(self._engine, "note_next_steps_shown", None)
+        if callable(note):
+            note(steps)
+
+    def _clear_next_steps(self):
+        """Remove the visible next-step chips and forget any steps not yet shown."""
+        self._pending_next_steps = []
+        chips = self._next_step_chips
+        self._next_step_chips = None
+        if chips is not None and chips.is_attached:
+            chips.remove()
+
+    def _apply_undo(self, tid):
+        """Rewind the engine to before message ``tid`` and remove that turn and all later ones."""
+        if self._engine is not None and hasattr(self._engine, "rewind"):
+            try:
+                self._engine.rewind(tid)
+            except Exception as exc:
+                # The view never drops turns the engine still remembers.
+                self.notify(t("Undo failed: %(detail)s", detail=exc), severity="error")
+                return
+        self._discard_backlog()
+        self._flush_stream_queues()
+        self._prose_queue = None
+        self._thought_queues = {}
+        self._clear_live_row()
+        self._set_running(False)
+        self._clear_next_steps()
+        for gone in [t for t in list(self._turn_widgets) if t >= tid]:
+            for widget in self._turn_widgets.pop(gone, []):
+                widget.remove()
+            self._turn_prompts.pop(gone, None)
+            self._turn_replies.pop(gone, None)
+        self._turn_counter = tid - 1
+        self._state["turns"] = self._turn_counter
+        del self._state["cost_history"][self._turn_counter:]
+        self._state["cost_total"] = sum(self._state["cost_history"])
+        self._active_turn_id = None
+        self._active_turn_pipe = None
+        self._active_prose = None
+        self._active_thought = None
+        self._active_lanes = {}
+        self._active_groups = {}
+        self._open_group_id = None
+        if self._turn_counter == 0:
+            self._mount_welcome()
+        comp = self.query_one("#neo-composer", NeoComposer)
+        comp.load_text("")
+        comp.focus()
+        self._sync_chips()
+        self._sync_rail()
+        self._resume_follow()
+        self.notify(t("Undid message %(number)d and everything after it", number=tid))
+
+    def _begin_fixture_turn(self, prompt, scenario_key=None):
+        """Replay a deterministic fixture turn when running without a live engine."""
+        text = str(prompt or "").strip()
+        if not text:
+            return
+        if self._replayer.running:
+            # Fixture turns cannot answer, but the steer still lands in the running turn.
+            self._on_ui_event({"type": "steer_open", "text": text})
+            self._on_ui_event({"type": "steer_received", "text": text})
+            return
+        self._on_ui_event({"type": "user_message", "text": text, "stamp": local_hhmmss_cc()})
+        if scenario_key is None:
+            lower = text.lower()
+            scenario_key = "question" if ("auth" in lower or "question" in lower or "config" in lower) else "retry"
+        events = SCENARIOS.get(scenario_key, SCENARIOS["retry"])
+        self._replayer.start(events, self._on_ui_event, self._on_script_finish)
+
+    def _on_script_finish(self, cancelled):
+        """Clear running state if fixture replay finishes or is cancelled."""
+        if cancelled:
+            self._set_running(False)
+
+    def _on_ui_event(self, ev):
+        """Accept one normalized UI event from ``EngineBridge`` or a fixture, in order.
+
+        The screen must show events in engine order, but agent text has a speed limit.
+        A new person message fast-forwards everything (they have moved on). Otherwise a
+        transcript event waits in the backlog while prose ahead of it is still being
+        revealed, or while earlier events are already waiting; ``_on_prose_drained``
+        releases it. Everything else renders at once.
+        """
+        kind = ev["type"]
+        if kind == "user_message":
+            self._flush_stream_queues()
+        elif kind in self.ORDERED_EVENT_KINDS:
+            waiting = bool(self._ui_backlog)
+            structural = kind not in self.STREAM_DELTA_KINDS
+            if waiting or (structural and self._prose_pending()):
+                self._ui_backlog.append(ev)
+                return
+        self._render_ui_event(ev)
+
+    def _render_ui_event(self, ev):
+        """Render one normalized UI event dict (called in timeline order)."""
+        kind = ev["type"]
+        if self._abandoned_tid is not None and (kind in self.LATE_EVENT_KINDS or kind == "turn_end"):
+            # The watchdog already closed this turn locally; its real end is a duplicate.
+            if kind == "turn_end":
+                self._abandoned_tid = None
+            return
+        if self._stopping_tid is not None and kind in self.LATE_EVENT_KINDS:
+            return
+        if kind == "turn_end" and self._stopping_tid is not None:
+            self._clear_stop_watch()
+        pal = self._settings["palette"]
+        den = self._settings["density"]
+        mot = self._settings["motion"]
+
+        if kind == "user_message":
+            self._flush_stream_queues()
+            self._clear_next_steps()
+            self._turn_counter += 1
+            tid = self._turn_counter
+            self._state["turns"] = tid
+            self._active_turn_id = tid
+            self._active_turn_pipe = None
+            self._active_prose = None
+            self._prose_queue = None
+            self._active_thought = None
+            self._lane_thoughts = {}
+            self._thought_queues = {}
+            self._clear_live_row()
+            self._last_stream_ts = time.monotonic()
+            self._active_lanes = {}
+            self._active_groups = {}
+            self._open_group_id = None
+            self._active_codes = {}
+            self._active_diffs = {}
+            self._active_tools = {}
+            self._turn_diffs = []
+            self._steer_cards = []
+            self._turn_replies[tid] = ""
+            self._turn_prompts[tid] = str(ev.get("text") or "")
+            self._state["team"] = []
+            self._mount_to_stage(
+                UserMessage(ev.get("text") or "", turn_id=tid, stamp=ev.get("stamp") or "", allow_undo=True),
+                turn_id=tid,
+            )
+            self._set_running(True)
+            self._ensure_live_row()
+            self._show_thinking_pulse()
+            # Sending a message always brings the view back to the live end.
+            self._resume_follow()
+            self._log("turn", "Turn %d started" % tid)
+            return
+
+        tid = self._active_turn_id
+
+        if kind == "thinking_delta":
+            self._last_stream_ts = time.monotonic()
+            hop = int(ev.get("hop") or 0)
+            aid = str(ev.get("agent_id") or "")
+            role = str(ev.get("role") or ("strategist" if hop == 0 else "specialist"))
+            chunk = str(ev.get("delta") or ev.get("text") or "")
+            if chunk:
+                if hop == 0:
+                    if self._active_thought is None:
+                        self._active_thought = ThoughtBlock(role="strategist", hop=0, palette_name=pal, turn_id=tid)
+                        self._mount_to_turn(self._active_thought, turn_id=tid)
+                        self._thought_queues[("hop0", 0)] = RevealQueue(self._active_thought.append_delta, app=self)
+                    q = self._thought_queues.get(("hop0", 0))
+                    if q is not None:
+                        q.feed(chunk)
+                else:
+                    tb = self._lane_thoughts.get(aid)
+                    if tb is None:
+                        tb = ThoughtBlock(role=role, hop=hop, palette_name=pal, turn_id=tid)
+                        self._lane_thoughts[aid] = tb
+                        self._thought_queues[("lane", aid)] = RevealQueue(tb.append_delta, app=self)
+                        lane = self._active_lanes.get(aid)
+                        if lane is not None:
+                            lane.mount_child(tb)
+                        else:
+                            self._mount_to_turn(tb, turn_id=tid)
+                    q = self._thought_queues.get(("lane", aid))
+                    if q is not None:
+                        q.feed(chunk)
+                self._scroll_bottom()
+            return
+
+        if kind == "lane_text":
+            # Specialist words stream into one dim block per lane (paced like prose),
+            # instead of one row per token batch.
+            self._last_stream_ts = time.monotonic()
+            aid = str(ev.get("agent_id") or "")
+            chunk = str(ev.get("delta") or "")
+            lane = self._active_lanes.get(aid)
+            if lane is not None and chunk:
+                q = self._thought_queues.get(("lane_text", aid))
+                if q is None:
+                    q = RevealQueue(lane.append_text, app=self)
+                    self._thought_queues[("lane_text", aid)] = q
+                q.feed(chunk)
+                self._scroll_bottom()
+            return
+
+        if kind == "delegation_open":
+            # Parallel batches get one muted group pipe; sequential lanes mount directly.
+            self._active_thought = None
+            parallel = str(ev.get("concurrency") or "") in ("parallel", "worktree_parallel")
+            if parallel and int(ev.get("count") or 0) > 1:
+                group = DelegationGroup(ev["id"], palette_name=pal, turn_id=tid)
+                self._active_groups[ev["id"]] = group
+                self._open_group_id = ev["id"]
+                self._mount_to_turn(group, turn_id=tid)
+            return
+
+        if kind == "delegation_close":
+            group = self._active_groups.get(ev.get("id"))
+            if group is not None:
+                group.finish_group()
+            if self._open_group_id == ev.get("id"):
+                self._open_group_id = None
+            return
+
+        if kind == "tool_start":
+            self._active_thought = None
+            row = ToolRow(ev["id"], ev["name"], ev.get("detail") or "", palette_name=pal, motion=self._settings["motion"])
+            self._active_tools[ev["id"]] = row
+            self._mount_to_turn(row, turn_id=tid)
+        elif kind == "tool_end":
+            row = self._active_tools.pop(ev.get("id"), None)
+            if row is not None:
+                row.finish(ev.get("summary") or "", ok=True)
+        elif kind == "tool_error":
+            self._mount_to_turn(
+                ToolRow(
+                    ev.get("name") or "tool",
+                    ev.get("name") or "tool",
+                    ev.get("error") or "failed",
+                    palette_name=pal,
+                    motion=self._settings["motion"],
+                ),
+                turn_id=tid,
+            )
+            for row in list(self._active_tools.values())[-1:]:
+                row.finish(ev.get("error") or "failed", ok=False)
+        elif kind == "parallel_open":
+            group = DelegationGroup(ev["group"], label=ev.get("label") or "", palette_name=pal, turn_id=tid)
+            self._active_groups[ev["group"]] = group
+            self._open_group_id = ev["group"]
+            self._mount_to_turn(group, turn_id=tid)
+        elif kind == "lane_open":
+            self._active_thought = None
+            parent_id = ev.get("parent")
+            parent_lane = self._active_lanes.get(parent_id) if parent_id else None
+            depth = (parent_lane.depth + 1) if parent_lane is not None else 0
+            lane = LaneCard(
+                ev["id"],
+                ev["role"],
+                ev["label"],
+                depth=depth,
+                palette_name=pal,
+                density=den,
+                motion=mot,
+                turn_id=tid,
+            )
+            self._active_lanes[ev["id"]] = lane
+            # A lane nests inside its parent lane, else inside its (or the open) group,
+            # else directly in the strategist pipe. Each container is a PipeFrame, so
+            # the gutter columns line up by construction at every depth.
+            group = self._active_groups.get(ev.get("group") or self._open_group_id)
+            if parent_lane is not None:
+                parent_lane.mount_child(lane)
+            elif group is not None:
+                group.add_lane(lane)
+            else:
+                self._mount_to_turn(lane, turn_id=tid)
+            self._state["team"].append(
+                {"id": ev["id"], "role": ev["role"], "status": ev["label"], "done": False, "depth": depth}
+            )
+            self._sync_rail()
+        elif kind == "lane_step":
+            lane = self._active_lanes.get(ev["id"])
+            if lane is not None:
+                lane.add_step(ev["text"])
+                self._scroll_bottom()
+        elif kind == "lane_close":
+            lane = self._active_lanes.get(ev["id"])
+            if lane is not None:
+                q = self._thought_queues.pop(("lane_text", ev["id"]), None)
+                if q is not None:
+                    q.flush()
+                lane.finish_lane(
+                    summary=ev["summary"],
+                    duration=ev["duration"],
+                    actions=ev["actions"],
+                    ok=ev.get("ok", True),
+                )
+            for member in self._state["team"]:
+                if member["id"] == ev["id"]:
+                    member["status"] = ev["summary"]
+                    member["done"] = True
+                    member["ok"] = bool(ev.get("ok", True))
+            self._sync_rail()
+        elif kind == "parallel_fold":
+            group = self._active_groups.get(ev.get("group"))
+            if den != "expanded":
+                for lid in ev.get("ids") or []:
+                    lane = self._active_lanes.get(lid)
+                    if lane is not None:
+                        lane.set_folded(True)
+            if group is not None:
+                group.finish_group()
+            if self._open_group_id == ev.get("group"):
+                self._open_group_id = None
+        elif kind == "prose_delta":
+            self._last_stream_ts = time.monotonic()
+            self._hide_thinking_pulse()
+            self._active_thought = None
+            chunk = ev.get("delta") or ev.get("text") or ""
+            if self._active_prose is None:
+                self._active_prose = ProseBlock(turn_id=tid)
+                self._mount_to_turn(self._active_prose, turn_id=tid)
+                self._prose_queue = self._new_prose_queue(self._active_prose)
+            if self._prose_queue is not None:
+                self._prose_queue.feed(chunk)
+            self._turn_replies[tid] = self._turn_replies.get(tid, "") + chunk
+            self._scroll_bottom()
+        elif kind == "prose_end":
+            if self._prose_queue is not None:
+                self._prose_queue.flush()
+                self._prose_queue = None
+            if self._active_prose is not None:
+                self._active_prose.finish()
+                self._active_prose = None
+        elif kind == "code_open":
+            if self._active_prose is not None:
+                self._active_prose.finish()
+                self._active_prose = None
+            card = CodeBlockCard(ev["lang"], "", turn_id=tid)
+            self._active_codes[ev["id"]] = card
+            self._mount_to_turn(card, turn_id=tid)
+        elif kind == "code_delta":
+            card = self._active_codes.get(ev["id"])
+            if card is not None:
+                card.append_delta(ev["delta"])
+                self._scroll_bottom()
+        elif kind == "code_end":
+            card = self._active_codes.get(ev["id"])
+            if card is not None:
+                card.finish()
+        elif kind == "diff_open":
+            diff_item = {"path": ev["path"], "added": ev["added"], "removed": ev["removed"], "hunks": []}
+            self._turn_diffs.append(diff_item)
+            card = DiffCard(ev["path"], ev["added"], ev["removed"], [], palette_name=pal, turn_id=tid)
+            self._active_diffs[ev["id"]] = (card, diff_item)
+            self._mount_to_turn(card, turn_id=tid)
+        elif kind == "diff_line":
+            pair = self._active_diffs.get(ev["id"])
+            if pair is not None:
+                card, diff_item = pair
+                card.append_line(ev["line"])
+                diff_item["hunks"].append(ev["line"])
+                self._scroll_bottom()
+        elif kind == "diff_end":
+            pair = self._active_diffs.get(ev["id"])
+            if pair is not None:
+                pair[0].finish()
+        elif kind == "file_changed":
+            existing = next((f for f in self._state["files"] if f["path"] == ev["path"]), None)
+            if existing is None:
+                hunks = next((d["hunks"] for d in self._turn_diffs if d["path"] == ev["path"]), [])
+                self._state["files"].append(
+                    {"path": ev["path"], "added": ev["added"], "removed": ev["removed"], "hunks": list(hunks)}
+                )
+            else:
+                existing["added"] = ev["added"]
+                existing["removed"] = ev["removed"]
+            self._sync_rail()
+        elif kind == "usage":
+            self._state["tokens_used"] = int(ev.get("context_used", self._state["tokens_used"]))
+            if ev.get("context_limit"):
+                self._state["tokens_limit"] = int(ev["context_limit"])
+            turn_cost = float(ev.get("turn_cost", 0.0))
+            if "session_cost" in ev:
+                self._state["cost_total"] = float(ev["session_cost"])
+            else:
+                base = sum(self._state["cost_history"][:-1]) if self._state["cost_history"] else 0.0
+                if len(self._state["cost_history"]) < tid:
+                    self._state["cost_history"].append(turn_cost)
+                elif self._state["cost_history"]:
+                    self._state["cost_history"][-1] = turn_cost
+                self._state["cost_total"] = base + turn_cost
+            self._sync_chips()
+            self._sync_rail()
+        elif kind == "question":
+            self._hide_thinking_pulse()
+            if self._active_prose is not None:
+                self._active_prose.finish()
+                self._active_prose = None
+            req_id = ev.get("request_id")
+            self._mount_to_turn(
+                QuestionCard(
+                    ev["prompt"],
+                    ev["options"],
+                    lambda ans, rid=req_id: self._on_question_answered(ans, rid),
+                    turn_id=tid,
+                ),
+                turn_id=tid,
+            )
+        elif kind == "hotfix_plan":
+            self._mount_to_turn(
+                PlanCard(ev.get("path"), ev.get("markdown"), palette_name=pal, turn_id=tid),
+                turn_id=tid,
+            )
+        elif kind == "hotfix_decision":
+            choice = str(ev.get("choice") or "decision")
+            reason = str(ev.get("reason") or "")
+            body = choice if not reason else "%s: %s" % (choice, reason)
+            body = " ".join(body.split())[:200]
+            self._mount_to_turn(NoticeLine(t("Decision: %(body)s", body=body)), turn_id=tid)
+        elif kind == "wave_start":
+            # A ``waves`` plan runs its groups in order, each fed the earlier results; the
+            # notice names which wave is starting so a pause between lanes reads as planned.
+            tasks = ", ".join(ev.get("task_ids") or []) or "-"
+            notice = t(
+                "Wave %(wave)d of %(waves)d: %(tasks)s",
+                wave=int(ev.get("wave") or 1),
+                waves=int(ev.get("waves") or 1),
+                tasks=tasks,
+            )
+            self._mount_to_turn(NoticeLine(notice), turn_id=tid)
+        elif kind == "hotfix_verifier_gate":
+            status = str(ev.get("status") or ("passed" if ev.get("passed") else "failed"))
+            defects = int(ev.get("defect_count") or len(ev.get("defects") or []))
+            self._mount_to_turn(
+                NoticeLine(t("Verifier %(status)s (%(count)d defects)", status=status, count=defects)),
+                turn_id=tid,
+            )
+        elif kind == "hotfix_artifact":
+            title = str(ev.get("title") or ev.get("path") or t("Artifact"))
+            content = str(ev.get("content") or ev.get("summary") or "")
+            self._mount_to_turn(ArtifactCard(title, content, turn_id=tid), turn_id=tid)
+        elif kind == "hotfix_next_steps":
+            self._pending_next_steps = [str(s) for s in (ev.get("steps") or []) if str(s).strip()]
+        elif kind == "steer_open":
+            running = [lane.role for lane in self._active_lanes.values() if not lane.closed]
+            card = SteerCard(ev.get("text") or "", running_roles=running, turn_id=tid)
+            self._steer_cards.append(card)
+            self._mount_to_turn(card, turn_id=tid)
+        elif kind == "steer_received":
+            card = self._steer_card_for(str(ev.get("text") or ""))
+            if card is not None:
+                card.mark_received()
+        elif kind == "steer_delta":
+            self._last_stream_ts = time.monotonic()
+            card = self._steer_reply_card()
+            chunk = str(ev.get("delta") or "")
+            if card is not None and chunk:
+                key = ("steer", id(card))
+                q = self._thought_queues.get(key)
+                if q is None:
+                    q = RevealQueue(card.reply_block().append_delta, app=self)
+                    self._thought_queues[key] = q
+                q.feed(chunk)
+                self._scroll_bottom()
+        elif kind == "steer_reply_end":
+            card = self._steer_reply_card()
+            if card is not None:
+                q = self._thought_queues.pop(("steer", id(card)), None)
+                if q is not None:
+                    q.flush()
+                card.finish_reply(decision=str(ev.get("decision") or "continue"), text=str(ev.get("text") or ""))
+        elif kind == "turn_end":
+            # Reply text the stream never delivered (a non-streamed final call) is
+            # revealed at the normal pace first; this same event then waits at the head
+            # of the backlog and closes the turn once that text is written.
+            missing = ""
+            if not ev.get("_reply_fed") and ev.get("status") != "Stopped":
+                missing = self._unrevealed_reply(tid, ev.get("reply"))
+            if missing:
+                if self._active_prose is None:
+                    self._active_prose = ProseBlock(turn_id=tid)
+                    self._mount_to_turn(self._active_prose, turn_id=tid)
+                    self._prose_queue = self._new_prose_queue(self._active_prose)
+                self._hide_thinking_pulse()
+                self._prose_queue.feed(missing)
+                self._turn_replies[tid] = self._turn_replies.get(tid, "") + missing
+                self._ui_backlog.insert(0, dict(ev, _reply_fed=True))
+                return
+            self._flush_stream_queues()
+            self._prose_queue = None
+            self._thought_queues = {}
+            self._clear_live_row()
+            self._active_thought = None
+            if self._active_prose is not None:
+                self._active_prose.finish()
+                self._active_prose = None
+            if ev.get("error"):
+                self._mount_to_turn(NoticeLine(t("Error: %(detail)s", detail=str(ev["error"]))), turn_id=tid)
+            turn_cost = float(ev.get("turn_cost", 0.0))
+            if turn_cost and (len(self._state["cost_history"]) < tid):
+                self._state["cost_history"].append(turn_cost)
+                self._state["cost_total"] = sum(self._state["cost_history"])
+            self._set_running(False)
+            for heat in self.query("#neo-heatline"):
+                heat.finish_run(ok=bool(ev.get("ok", True)))
+            # Any lane or group still open (abort, error) is closed so every curve ends.
+            for lane in self._active_lanes.values():
+                if not lane.closed:
+                    lane.finish_lane(summary=str(ev.get("status") or "stopped").lower(), ok=False)
+            for member in self._state["team"]:
+                if not member["done"]:
+                    member["done"] = True
+                    member["ok"] = False
+            for group in self._active_groups.values():
+                if not group._pipe_closed:
+                    group.finish_group()
+            self._open_group_id = None
+            footer = TurnFooter(
+                status=ev["status"],
+                duration=ev["duration"],
+                turn_cost=turn_cost or (self._state["cost_history"][-1] if self._state["cost_history"] else 0.0),
+                session_cost=self._state["cost_total"],
+                trace_id=ev.get("trace_id") or "",
+                ok=bool(ev.get("ok", True)),
+                palette_name=pal,
+                turn_id=tid,
+                allow_fork=self._engine is not None and hasattr(self._engine, "fork"),
+            )
+            # The footer is the strategist pipe's tail row, so the curve closes on it.
+            pipe = self._ensure_turn_pipe(turn_id=tid)
+            pipe.close_turn(ev.get("status") or "Done", ok=bool(ev.get("ok", True)), footer=footer)
+            self._active_turn_pipe = None
+            steps = self._pending_next_steps
+            self._pending_next_steps = []
+            # A turn still waiting on a question card is not finished, so it gets no chips.
+            if steps and ev.get("ok", True) and not ev.get("suspended"):
+                chips = self._mount_to_stage(
+                    NextStepChips(steps, self._submit_prompt, turn_id=tid),
+                    turn_id=tid,
+                )
+                self._next_step_chips = chips
+                self.call_after_refresh(lambda: self._report_chips_shown(chips, steps))
+            self._sync_chips()
+            self._sync_rail()
+            self._log("turn", "Turn %d finished (%s)" % (tid, ev["status"]))
+        elif kind == "mode_changed":
+            self._refresh_from_engine()
+            self._sync_chips()
+            self._sync_rail()
+            spec = get_mode_spec(ev.get("mode") or self._state["mode"])
+            self._mount_to_stage(NoticeLine(t("Mode: %(label)s - %(summary)s", label=spec["label"], summary=t(spec["summary"]))))
+        elif kind in ("model_changed", "thinking_level_changed", "workspace_changed"):
+            self._refresh_from_engine()
+            if kind == "model_changed" and isinstance(ev.get("current"), dict):
+                self._apply_current_model(ev["current"])
+            self._sync_chips()
+            self._sync_rail()
+        elif kind == "theme_changed":
+            # The sender already saved its choice; only follow it here.
+            self._set_palette(ev.get("theme"), persist=False)
+        elif kind == "session_changed":
+            self._refresh_from_engine()
+            self._rebuild_history()
+            self._sync_chips()
+            self._sync_rail()
+        elif kind == "harness_switch":
+            self.exit()
+
+    def _steer_card_for(self, text):
+        """Return the oldest not-yet-received steer card (preferring one whose text matches)."""
+        waiting = [card for card in self._steer_cards if not card.received]
+        for card in waiting:
+            if card.text.strip() == text.strip():
+                return card
+        return waiting[0] if waiting else None
+
+    def _steer_reply_card(self):
+        """Return the steer card a side reply belongs to: the newest received one still open.
+
+        One side reply answers every steer drained together, so it attaches to the last
+        of them. Falls back to the newest open card when ``steering_applied`` never came.
+        """
+        open_cards = [card for card in self._steer_cards if not card.reply_done]
+        received = [card for card in open_cards if card.received]
+        if received:
+            return received[-1]
+        return open_cards[-1] if open_cards else None
+
+    def _unrevealed_reply(self, tid, reply):
+        """Return the part of turn ``tid``'s final ``reply`` that never reached the screen.
+
+        - Nothing was streamed: the whole reply.
+        - The open prose block holds an exact prefix of the reply: the missing suffix.
+        - Earlier hops streamed prose, but the final reply is not among it (its last
+          call was not streamed): the whole reply, as a new block.
+        - Otherwise the reply is already on screen: nothing. Comparison ignores
+          whitespace and checks the reply's opening, so a reformatted copy of text
+          that did stream is never shown twice.
+        """
+        text = str(reply or "")
+        if not text.strip():
+            return ""
+        streamed = self._turn_replies.get(tid, "")
+        if not streamed.strip():
+            return text
+        if self._active_prose is not None:
+            shown = self._active_prose.plain_text()
+            if shown and text.startswith(shown):
+                return text[len(shown):]
+        flat_streamed = " ".join(streamed.split())
+        flat_reply = " ".join(text.split())
+        if flat_reply in flat_streamed or flat_reply[:80] in flat_streamed:
+            return ""
+        if self._active_prose is not None:
+            return ""
+        return text
+
+    def _on_question_answered(self, answer, request_id=None):
+        """Forward question/approval answer to ``SessionEngine`` or fixture."""
+        self._mount_to_stage(UserMessage("Selected: " + answer, turn_id=self._active_turn_id), turn_id=self._active_turn_id)
+        self._log("question", "Answered: " + answer)
+        if self._engine is not None and hasattr(self._engine, "answer"):
+            self._engine.answer(answer, request_id=request_id)
+        else:
+            self._replayer.resume()
+
+    def copy_to_clipboard(self, text):
+        """Copy ``text`` via OSC 52 (remote-friendly) and the OS clipboard tool (local-reliable).
+
+        Every copy path funnels through here: Copy buttons, Copy Chat, and the composer's
+        Cut/Copy keys (``TextArea`` calls ``app.copy_to_clipboard``). Headless runs (tests,
+        screenshot capture) skip the native tool so they never overwrite the real clipboard.
+        """
+        super().copy_to_clipboard(text)
+        if not self.is_headless:
+            copy_native_clipboard(text)
+
+    def copy_text_with_toast(self, text, toast_msg):
+        """Copy ``text`` to clipboard and show a short confirmation toast."""
+        self.copy_to_clipboard(str(text))
+        self.notify(toast_msg)
+
+    def fork_from(self, turn_id):
+        """Copy the chat through exchange ``turn_id`` into a new session and open it in a new window.
+
+        The engine saves the copy (``SessionEngine.fork``); a new terminal window then
+        runs ``python -m hotfix_coder neo-v7 --resume <id>`` in the session's folder. When
+        no terminal can be opened, the command is copied to the clipboard instead so the
+        person can paste it into any terminal. This session is never changed.
+        """
+        if self._engine is None or not hasattr(self._engine, "fork"):
+            self.notify(t("Forking needs a live session."), severity="warning")
+            return
+        try:
+            result = self._engine.fork(int(turn_id))
+        except Exception as exc:
+            self.notify(t("Fork failed: %(detail)s", detail=exc), severity="error")
+            return
+        cwd = str(getattr(self._engine.session, "cwd", "") or os.getcwd())
+        argv = [sys.executable, "-m", "hotfix_coder", "neo-v7", "--resume", result["session_id"]]
+        ok, detail = self._open_terminal(argv, cwd)
+        self._log("fork", "Turn %s -> %s (%s)" % (turn_id, result["session_id"], detail))
+        if ok:
+            self.notify(t("Forked into a new %(app)s window.", app=detail))
+            return
+        command = "cd %s && %s" % (shlex.quote(cwd), shlex.join(argv))
+        self.copy_text_with_toast(command, t("Fork saved. No terminal opened; its command is copied."))
+
+    def _open_terminal(self, argv, cwd):
+        """Open ``argv`` in a new terminal window (an override point for tests)."""
+        return open_terminal_window(argv, cwd)
+
+    def copy_turn_reply(self, turn_id):
+        """Copy the agent prose for ``turn_id``."""
+        reply = self._turn_replies.get(turn_id, "").strip()
+        if reply:
+            self.copy_text_with_toast(reply, t("Reply copied"))
+        else:
+            self.notify(t("Nothing to copy for this turn"))
+
+    def copy_full_chat(self):
+        """Copy the full conversation transcript (from ``engine.transcript_markdown()`` when live)."""
+        if self._engine is not None and hasattr(self._engine, "transcript_markdown"):
+            try:
+                md = str(self._engine.transcript_markdown() or "").strip()
+                if md:
+                    self.copy_text_with_toast(md, t("Full chat copied"))
+                    return
+            except Exception:
+                pass
+        chunks = []
+        for widget in self.query_one("#neo-stage", VerticalScroll).children:
+            if isinstance(widget, UserMessage):
+                chunks.append("YOU (%s):\n%s" % (widget._stamp, widget._text))
+            elif isinstance(widget, ProseBlock):
+                text = widget.plain_text().strip()
+                if text:
+                    chunks.append("AGENT:\n" + text)
+        if not chunks:
+            self.notify(t("Chat is empty"))
+            return
+        self.copy_text_with_toast("\n\n".join(chunks), t("Full chat copied"))
+
+    def quote_into_composer(self, text):
+        """Insert a markdown blockquote of ``text`` into the composer."""
+        lines = ["> " + line for line in str(text).splitlines()[:4]]
+        comp = self.query_one("#neo-composer", NeoComposer)
+        comp.insert("\n".join(lines) + "\n\n")
+        comp.focus()
+
+    def undo_last_turn(self):
+        """Rail Undo: undo the most recent person message (same path as a message's Undo)."""
+        if self._turn_counter:
+            self.undo_from(self._turn_counter)
+        else:
+            self.notify(t("Nothing to undo"))
+
+    def open_review_modal(self, initial_path=None):
+        """Open the centered Review Changes modal."""
+        self.push_screen(
+            ReviewModal(
+                self._state["files"],
+                initial_path=initial_path,
+                palette_name=self._settings["palette"],
+                motion=self._settings["motion"],
+            )
+        )
+
+    def open_mode_modal(self):
+        """Open the Mode picker as a navigable table: Mode, Promise, and Current columns.
+
+        Up/Down moves the row cursor, Enter (or a click) switches mode, and typing filters.
+        The same ``TablePickerModal`` backs the model picker, so both pickers behave alike.
+        """
+        active = canonical_mode(self._state["mode"])
+        rows = []
+        for m in MODES:
+            label = ("%s  %s" % (m["label"], m["badge"])) if m.get("badge") else m["label"]
+            promise = t(m.get("promise") or m.get("hint") or "")
+            current = t("Current").lower() if m["id"] == active else ""
+            rows.append({"id": m["id"], "cells": [label, promise, current]})
+        self.push_screen(
+            TablePickerModal(
+                t("Select Mode"),
+                [t("Mode"), t("Promise"), t("Current")],
+                rows,
+                active_id=active,
+                on_select=lambda row: self._set_mode(row["id"]),
+                motion=self._settings["motion"],
+            )
+        )
+
+    def action_cycle_mode(self):
+        """Shift+Tab shortcut to cycle to the next interaction mode."""
+        ids = [m["id"] for m in MODES]
+        cur = canonical_mode(self._state["mode"])
+        idx = ids.index(cur) if cur in ids else 0
+        nxt = ids[(idx + 1) % len(ids)]
+        self._set_mode(nxt)
+
+    def open_model_modal(self, cursor_route=None):
+        """Open the Model picker: every catalog and live local model, with the current one focused.
+
+        Rows come from ``engine.list_models()`` (already filtered by the serving policy) and
+        show name, route (``OpenRouter``, ``Anthropic``, ``Local :8741``...), id, price, and
+        context. The model in use is always a row, bulleted, with the cursor on it, even
+        when the catalog does not list it. Typing an id the list does not have offers a
+        ``Use: <route> - <id>`` row that commits it through ``engine.parse_model_target``.
+        Local servers are probed on a worker thread and their mounted models are added as
+        rows when the probe answers, so opening the picker never waits on the network.
+        Enter on the row already in use writes nothing.
+
+        ``cursor_route`` (``(provider, model)``) starts the cursor on that row instead; the
+        add flow uses it so the picker reopens on the model that was just added.
+        """
+        catalog = []
+        if self._engine is not None and hasattr(self._engine, "list_models"):
+            try:
+                catalog = list(self._engine.list_models() or [])
+            except Exception:
+                catalog = []
+        current = (str(self._state.get("provider") or "openrouter"), str(self._state.get("model") or ""))
+        rows = []
+        provider_names = {}
+        for item in catalog:
+            row = _model_picker_row(item)
+            if row is not None:
+                rows.append(row)
+            if item.get("provider") and item.get("provider_name"):
+                provider_names[str(item["provider"])] = str(item["provider_name"])
+        current_id = _model_row_id(current[0], current[1])
+        if current[1] and current_id not in set(row["id"] for row in rows):
+            rows.insert(
+                0,
+                _model_picker_row(
+                    {
+                        "provider": current[0],
+                        "id": current[1],
+                        "name": self._state.get("model_name") or current[1],
+                        "is_local": self._state.get("is_local"),
+                    }
+                ),
+            )
+
+        def _on_pick(row):
+            route = (row["provider"], row["model"])
+            if route == current:
+                return
+            self._set_model(row["provider"], row["model"])
+
+        picker = TablePickerModal(
+            t("Select Model"),
+            [t("Model"), t("Route"), t("ID"), t("$ in / out per M"), t("Context")],
+            rows,
+            active_id=current_id,
+            on_select=_on_pick,
+            add_label=t("+ Add Model"),
+            on_add=self.open_add_connection,
+            motion=self._settings["motion"],
+            focus_filter=True,
+            custom_row_for=lambda text: self._typed_model_row(text, provider_names),
+            cursor_id=_model_row_id(*cursor_route) if cursor_route else None,
+        )
+        self.push_screen(picker)
+        self._probe_local_rows(picker)
+
+    def _typed_model_row(self, text, provider_names=None):
+        """Build the ``Use: <route> - <id>`` commit row for typed ``text``, or ``None``.
+
+        The route comes from ``engine.parse_model_target`` (the same rules ``/model`` uses),
+        so what the row says is what Enter does. ``None`` when the engine refuses the id.
+        ``provider_names`` maps provider ids to display names (``openrouter`` is ``OpenRouter``).
+        """
+        if self._engine is None or not hasattr(self._engine, "parse_model_target"):
+            return None
+        try:
+            provider, model = self._engine.parse_model_target(text)
+        except ValueError:
+            return None
+        route = _picker_route_label({"provider": provider, "provider_name": (provider_names or {}).get(provider)})
+        return {
+            "id": "typed::" + _model_row_id(provider, model),
+            "provider": provider,
+            "model": model,
+            "custom": True,
+            "cells": [t("Use: %(route)s - %(model)s", route=route, model=model), route, model, "-", "-"],
+        }
+
+    def _probe_local_rows(self, picker):
+        """Probe policy-allowed local servers on a worker thread and add their models to ``picker``."""
+        engine = self._engine
+        if engine is None or getattr(engine, "session", None) is None or not hasattr(engine, "current_model"):
+            return
+
+        def _probe():
+            try:
+                from hotfix_harness.llm_factory import providers_available_to_session
+                from hotfix_harness.onboarding import list_local_provider_options
+
+                config = getattr(engine.session, "config", None)
+                cwd = getattr(engine.session, "cwd", None)
+                home_dir = getattr(engine.session, "home_dir", None)
+                # A running server the person never connected is not a picker row.
+                # The current route and servers saved during setup still appear.
+                allowed = providers_available_to_session(config, home_dir=home_dir, cwd=cwd)
+                options = list_local_provider_options(
+                    config=config,
+                    probe=True,
+                    timeout=0.35,
+                    cwd=cwd,
+                )
+            except Exception:
+                return
+            live_rows = []
+            for opt in options or []:
+                if not opt.get("ready"):
+                    continue
+                if str(opt.get("provider") or "") not in allowed:
+                    continue
+                for model_id in opt.get("detected_models") or []:
+                    row = _model_picker_row(
+                        {
+                            "provider": opt["provider"],
+                            "id": model_id,
+                            "name": model_id,
+                            "base_url": opt.get("base_url"),
+                            "is_local": True,
+                            "provider_name": opt.get("name"),
+                        },
+                        live=True,
+                    )
+                    live_rows.append(row)
+            if not live_rows:
+                return
+            try:
+                self.call_from_thread(picker.add_rows, live_rows)
+            except Exception:
+                # The app closed while the probe ran.
+                pass
+
+        self.run_worker(_probe, thread=True, exclusive=True, group="model-picker-probe")
+
+    def open_add_connection(self):
+        """Open the standard add-model flow at the Cloud API / Local server choice.
+
+        Every add entry (picker ``+ Add Model``, the welcome screen, the recovery card,
+        and Settings) lands here, so none of them assumes a route or a provider.
+        """
+        self.push_screen(
+            OnboardingScreen(
+                self._settings,
+                self._preview_palette,
+                engine=self._engine,
+                start_step="route",
+                single_purpose=True,
+            ),
+            self._on_onboarding_done,
+        )
+
+    def open_harness_modal(self):
+        """Open the Harness picker: every generation and local build, pinned and running marked.
+
+        Rows come from ``list_tfc_harnesses`` (the registry's generations, default
+        first, then locally forged builds), the same list ``/harness`` prints and the
+        classic picker shows. Enter pins the choice through ``engine.switch_harness``,
+        so it is also what the next plain ``hotfix`` launch runs. When the choice is
+        not the harness running now, the engine saves the session and emits
+        ``harness_switch``; this app exits and the launcher resumes the conversation
+        in the chosen harness. Choosing the running harness only moves the pin.
+        """
+        from hotfix_harness.config import list_tfc_harnesses
+        from hotfix_harness.generations import current_pin
+
+        home_dir = getattr(getattr(self._engine, "session", None), "home_dir", None)
+        try:
+            builds = list_tfc_harnesses(home_dir=home_dir)
+            pinned = current_pin(home_dir=home_dir)
+        except Exception as exc:
+            self.notify(str(exc), severity="error")
+            return
+        rows = []
+        running_id = None
+        for build in builds:
+            if build.get("active"):
+                running_id = build["id"]
+            marks = []
+            if build.get("active"):
+                marks.append(t("running"))
+            if build["id"] == pinned:
+                marks.append(t("pinned"))
+            if build.get("status"):
+                status = build["status"]
+            else:
+                status = "verified" if build.get("verified") else "untested"
+            rows.append({
+                "id": build["id"],
+                "cells": [
+                    build.get("generation") or build["id"],
+                    status,
+                    build.get("version") or "-",
+                    ", ".join(marks),
+                ],
+            })
+
+        def _on_pick(row):
+            try:
+                result = self._engine.switch_harness(row["id"])
+            except (ValueError, RuntimeError) as exc:
+                self.notify(str(exc), severity="error")
+                return
+            # A real switch arrives as ``harness_switch`` and exits the app.
+            if not result.get("switched"):
+                self.notify(t("Next launch: %(id)s", id=result["id"]))
+
+        self.push_screen(
+            TablePickerModal(
+                t("Select Harness"),
+                [t("Harness"), t("Status"), t("Version"), t("Current")],
+                rows,
+                active_id=running_id,
+                on_select=_on_pick,
+                motion=self._settings["motion"],
+                cursor_id=pinned if pinned in set(row["id"] for row in rows) else None,
+            )
+        )
+
+    def open_think_modal(self):
+        """Open the keyboard-navigable Thinking depth picker."""
+        items = [
+            {
+                "id": item["id"],
+                "label": t(item["label"]),
+                "hint": t(item["hint"]),
+                "on_select": lambda picked: self._set_thinking(picked["id"]),
+            }
+            for item in THINK_LEVELS
+        ]
+        self.push_screen(OptionPickerModal(t("Thinking Depth"), items, active_id=self._state["thinking"], motion=self._settings["motion"]))
+
+    def open_shortcuts_modal(self):
+        """Open the static Shortcuts guide modal."""
+        self.push_screen(ShortcutsModal(motion=self._settings["motion"]))
+
+    def open_settings_modal(self):
+        """Open the unified tabbed Settings modal."""
+        def _on_update(key, value):
+            if key == "palette":
+                self._set_palette(value)
+            elif key == "language":
+                self._set_language(value)
+            else:
+                self._settings[key] = value
+                self._apply_settings()
+            self._log("settings", "Updated %s -> %s" % (key, value))
+
+        def _after_settings(action):
+            if action == "open_model":
+                self.open_model_modal()
+            elif action == "open_mode":
+                self.open_mode_modal()
+            elif action == "open_think":
+                self.open_think_modal()
+            elif action == "open_harness":
+                self.open_harness_modal()
+            elif action in ("replay_onboarding", "add_model"):
+                self.open_add_connection()
+            elif action == "edit_credential":
+                def _on_cred_done(res):
+                    if isinstance(res, dict) and res.get("action"):
+                        self.notify("%s %s" % (res["name"], res["action"]))
+
+                self.push_screen(
+                    CredentialEditModal(cwd=self._state.get("cwd"), motion=self._settings["motion"]),
+                    _on_cred_done,
+                )
+
+        self.push_screen(SettingsModal(self._state, self._settings, _on_update), _after_settings)
+
+    def open_logs_modal(self):
+        """Open the View Logs modal backed by ``engine.log_events()`` when live."""
+        entries = list(self._logs)
+        if self._engine is not None and hasattr(self._engine, "log_events"):
+            try:
+                for ev in self._engine.log_events(limit=150) or []:
+                    entries.append(
+                        {
+                            "time": str(ev.get("local_time") or ev.get("timestamp") or ""),
+                            "kind": str(ev.get("type") or "event"),
+                            "message": str(ev.get("text") or ev.get("toolName") or ev.get("status") or "")[:140],
+                        }
+                    )
+            except Exception:
+                pass
+        self.push_screen(LogsModal(entries, motion=self._settings["motion"]))
+
+    def _set_mode(self, mode_id):
+        """Persist mode change through ``self._engine`` when live."""
+        if self._engine is not None and hasattr(self._engine, "set_mode"):
+            self._state["mode"] = self._engine.set_mode(mode_id)
+        else:
+            self._state["mode"] = mode_id
+        self._sync_chips()
+        self._sync_rail()
+
+    def _set_model(self, provider, model_id):
+        """Persist model change through ``self._engine`` when live."""
+        if self._engine is not None and hasattr(self._engine, "set_model"):
+            try:
+                self._engine.set_model(provider, model_id)
+                self._refresh_from_engine()
+            except Exception as exc:
+                self.notify(str(exc), severity="error")
+                return
+        else:
+            self._state["provider"] = provider
+            self._state["model"] = model_id
+            self._state["model_name"] = model_id
+        self._sync_chips()
+        self._sync_rail()
+
+    def _set_thinking(self, level):
+        """Persist thinking level through ``self._engine`` when live."""
+        if self._engine is not None and hasattr(self._engine, "set_thinking_level"):
+            self._state["thinking"] = self._engine.set_thinking_level(level)
+        else:
+            self._state["thinking"] = level
+        self._sync_chips()
+        self._sync_rail()
+
+    def action_open_model_modal(self):
+        """Ctrl+P shortcut to open the model picker."""
+        self.open_model_modal()
+
+    def action_open_mode_modal(self):
+        """Ctrl+M shortcut to open the mode picker."""
+        self.open_mode_modal()
+
+    def action_open_think_modal(self):
+        """Ctrl+R shortcut to open the thinking picker (the Think chip opens it too)."""
+        self.open_think_modal()
+
+    def action_open_shortcuts_modal(self):
+        """Ctrl+K shortcut to open the shortcuts guide."""
+        self.open_shortcuts_modal()
+
+    def action_open_logs_modal(self):
+        """Ctrl+L shortcut to open logs."""
+        self.open_logs_modal()
+
+    def action_open_settings_modal(self):
+        """Ctrl+S shortcut to open settings."""
+        self.open_settings_modal()
+
+    def action_copy_full_chat(self):
+        """Ctrl+Y shortcut to copy full chat."""
+        self.copy_full_chat()
+
+    def on_mouse_up(self, _event):
+        """Check for highlighted text after mouse release and show the floating selection bar."""
+        self.call_after_refresh(self._refresh_selection_bar)
+
+    def _refresh_selection_bar(self):
+        """Inspect Textual screen/composer selection and toggle ``#neo-selection-wrap``."""
+        if not self.is_running or not getattr(self, "_screen_stack", None):
+            return
+        if isinstance(self.screen, ModalScreen):
+            return
+        selected = ""
+        getter = getattr(self.screen, "get_selected_text", None)
+        if callable(getter):
+            selected = str(getter() or "")
+        if not selected:
+            for comp in self.query("#neo-composer"):
+                selected = str(getattr(comp, "selected_text", "") or "")
+                break
+        if selected.strip():
+            self.show_selection_bar(selected)
+
+    def show_selection_bar(self, text):
+        """Display the elevated selection action bar for ``text``."""
+        clean = str(text or "")
+        if not clean.strip():
+            self.clear_selection()
+            return
+        self._selected_text = clean
+        for lbl in self.query("#neo-selection-text"):
+            lbl.update(t("Selected %(count)d chars  %(dot)s  Ctrl+G quote", count=len(clean), dot=GLYPHS["dot"]))
+        for wrap in self.query("#neo-selection-wrap"):
+            wrap.add_class("shown")
+
+    def clear_selection(self):
+        """Hide the selection bar and clear any active screen selection."""
+        self._selected_text = ""
+        for wrap in self.query("#neo-selection-wrap"):
+            wrap.remove_class("shown")
+        clearer = getattr(self.screen, "clear_selection", None)
+        if callable(clearer):
+            clearer()
+
+    def action_quote_selection(self):
+        """Ctrl+G shortcut to quote highlighted text into the composer."""
+        if self._selected_text:
+            self.quote_into_composer(self._selected_text)
+            self.clear_selection()
+
+    def action_jump_latest(self):
+        """End shortcut to jump to the bottom of the transcript and resume following."""
+        self._resume_follow()
+
+    def action_toggle_rail(self):
+        """Toggle the left control rail (or slide-over when narrow)."""
+        if self.screen.has_class("narrow"):
+            self.screen.toggle_class("rail-slideover")
+        else:
+            self._settings["rail"] = "hidden" if self._settings["rail"] == "left" else "left"
+            self._apply_settings()
+
+    def action_quit_app(self):
+        """Abort any active run and exit."""
+        if self._engine is not None and self._engine.is_running():
+            self._engine.abort()
+        self.exit()
+
+    def action_handle_escape(self):
+        """Dismiss an open modal, or stop an active run."""
+        if isinstance(self.screen, ModalScreen):
+            self.screen.dismiss(None)
+            return
+        self.stop_run()
+
+    def stop_run(self):
+        """Stop the active engine turn or fixture replay (Escape, the live row's Stop link, Undo).
+
+        Stop is immediate in the interface even when the engine needs time to unwind:
+        the live row's Stop link reads "Stopping..." at once, late turn content is dropped
+        (``LATE_EVENT_KINDS``), and if the engine's own turn end has not arrived after
+        ``STOP_WATCHDOG_S`` seconds the turn is closed locally as Stopped and the
+        composer is cleared. The engine's late turn end is then ignored.
+        """
+        if self._engine is not None and self._engine.is_running():
+            if self._stopping_tid is not None:
+                return
+            tid = self._active_turn_id
+            self._stopping_tid = tid
+            self._engine.abort()
+            self._flush_stream_queues()
+            self._prose_queue = None
+            self._thought_queues = {}
+            self._hide_thinking_pulse()
+            if self._live_row is not None:
+                self._live_row.mark_stopping()
+            self._stop_timer = self.set_timer(self.STOP_WATCHDOG_S, lambda: self._stop_watchdog(tid))
+            return
+        if self._replayer.running:
+            self._replayer.stop()
+            self._flush_stream_queues()
+            self._hide_thinking_pulse()
+            self._on_ui_event(
+                {"type": "turn_end", "status": "Stopped", "duration": 1, "turn_cost": 0.0, "trace_id": "", "ok": False}
+            )
+
+    def _clear_stop_watch(self):
+        """Forget the pending stop: the engine's turn end arrived in time."""
+        self._stopping_tid = None
+        if self._stop_timer is not None:
+            self._stop_timer.stop()
+            self._stop_timer = None
+
+    def _stop_watchdog(self, tid):
+        """Close turn ``tid`` locally when the engine has not ended it since Stop."""
+        if self._stopping_tid != tid:
+            return
+        self._stopping_tid = None
+        self._stop_timer = None
+        self._on_ui_event(
+            {"type": "turn_end", "status": "Stopped", "duration": 0, "turn_cost": 0.0, "trace_id": "", "ok": False}
+        )
+        self._abandoned_tid = tid
+        self.notify(t("Stopped. The engine is still unwinding; your next message waits for it."), severity="warning")
+
+    def _when_engine_idle(self, callback, attempts=50, on_timeout=None):
+        """Run ``callback`` once the engine is idle, polling every 0.1 s without blocking.
+
+        The UI thread must never wait on the engine: its worker delivers final events
+        through ``call_from_thread``, which needs this thread free. After ``attempts``
+        polls ``on_timeout`` runs instead (when given).
+        """
+        busy = self._engine is not None and self._engine.is_running()
+        if not busy:
+            callback()
+            return
+        if attempts <= 0:
+            if callable(on_timeout):
+                on_timeout()
+            return
+        self.set_timer(0.1, lambda: self._when_engine_idle(callback, attempts - 1, on_timeout))
+
+    def on_click(self, event):
+        """Focus the composer when clicking empty space inside ``#neo-composer-box``."""
+        widget = getattr(event, "widget", None)
+        if widget is None or isinstance(widget, Button):
+            return
+        if widget.id == "neo-composer":
+            return
+        box = None
+        for b in self.query("#neo-composer-box"):
+            box = b
+            break
+        if box is None:
+            return
+        in_box = widget is box or box in widget.ancestors
+        if not in_box:
+            return
+        for comp in self.query("#neo-composer"):
+            comp.focus()
+            if not comp.text:
+                comp.cursor_location = (0, 0)
+            else:
+                lines = comp.text.split("\n")
+                comp.cursor_location = (len(lines) - 1, len(lines[-1]))
+            break
+
+    def on_neo_composer_submitted(self, event):
+        """Send prompt when Enter is pressed in the composer."""
+        comp = self.query_one("#neo-composer", NeoComposer)
+        text = event.text.strip()
+        if not text:
+            return
+        comp.record_sent(text)
+        comp.clear()
+        self._submit_prompt(text)
+
+    def on_button_pressed(self, event):
+        """Route header, selection bar, composer, and jump-to-latest clicks."""
+        bid = event.button.id or ""
+        mot = self._settings["motion"]
+        if bid in ("neo-copy-chat-btn", "neo-logs-btn", "neo-shortcuts-btn", "neo-settings-btn", "neo-primary-btn"):
+            flash_press(event.button, mot)
+
+        if bid == "neo-rail-btn":
+            self.action_toggle_rail()
+        elif bid == "neo-copy-chat-btn":
+            self.copy_full_chat()
+        elif bid == "neo-logs-btn":
+            self.open_logs_modal()
+        elif bid == "neo-shortcuts-btn":
+            self.open_shortcuts_modal()
+        elif bid == "neo-settings-btn":
+            self.open_settings_modal()
+        elif bid == "neo-sel-copy":
+            if self._selected_text:
+                self.copy_text_with_toast(self._selected_text, t("Selection copied"))
+                self.clear_selection()
+        elif bid == "neo-sel-quote":
+            self.action_quote_selection()
+        elif bid == "neo-sel-clear":
+            self.clear_selection()
+        elif bid == "neo-mode-btn":
+            self.open_mode_modal()
+        elif bid == "neo-model-btn":
+            self.open_model_modal()
+        elif bid == "neo-think-btn":
+            self.open_think_modal()
+        elif bid == "neo-primary-btn":
+            # Send always sends; during a run ``_submit_prompt`` turns it into a steer.
+            comp = self.query_one("#neo-composer", NeoComposer)
+            text = comp.text.strip()
+            if text:
+                comp.record_sent(text)
+                comp.clear()
+                self._submit_prompt(text)
+        elif bid == "neo-jump-latest":
+            self.action_jump_latest()
+
+
+def launch_neo_v7(engine):
+    """Run the live Neo V7 interface bound to ``engine`` with ``TerminalInputGuard``."""
+    with TerminalInputGuard():
+        from hotfix_harness.config import save_user_settings
+
+        NeoV7App(engine=engine, save_settings=save_user_settings).run()
+
+
+def _parse_args(argv):
+    """Parse CLI flags for ``hotfix neo-v7 --shots``."""
+    parser = argparse.ArgumentParser(prog="hotfix neo-v7", description="Live Neo V7 interface")
+    parser.add_argument("--skip-onboarding", action="store_true")
+    parser.add_argument("--palette", choices=list(PALETTES.keys()), default="crimson")
+    parser.add_argument("--rail", choices=["left", "hidden"], default="left")
+    parser.add_argument("--density", choices=["live", "folded", "expanded"], default="live")
+    parser.add_argument("--motion", choices=["full", "subtle", "off"], default="full")
+    parser.add_argument("--speed", type=float, default=1.0)
+    parser.add_argument("--scenario", choices=sorted(SCENARIOS), default=None)
+    parser.add_argument("--language", choices=language_ids(), default=None, help="Override interface language")
+    parser.add_argument("--shots", default=None, help="Render verification SVGs into directory and exit")
+    return parser.parse_args(argv)
+
+
+def _capture_shots(out_dir, settings):
+    """Run headless SVG captures of key Neo V7 states into ``out_dir``."""
+    import asyncio
+
+    target = Path(out_dir)
+    target.mkdir(parents=True, exist_ok=True)
+
+    async def _run():
+        app_welcome = NeoV7App(settings=settings, skip_onboarding=True)
+        async with app_welcome.run_test(size=(144, 42)) as pilot:
+            await pilot.pause(0.2)
+            app_welcome.save_screenshot(str(target / "01_welcome_forge.svg"))
+
+        app_narrow = NeoV7App(settings=settings, skip_onboarding=True)
+        async with app_narrow.run_test(size=(80, 28)) as pilot:
+            await pilot.pause(0.2)
+            app_narrow.save_screenshot(str(target / "05_narrow_80.svg"))
+
+        app = NeoV7App(settings=settings, skip_onboarding=True, speed=8.0)
+        async with app.run_test(size=(144, 42)) as pilot:
+            await pilot.pause(0.1)
+            app._on_ui_event({"type": "user_message", "text": "Inspect auth and runner pipes.", "stamp": "12:00:00.00"})
+            app._on_ui_event({"type": "thinking_delta", "hop": 0, "role": "strategist", "delta": "Comparing auth flow and runner gates."})
+            app._on_ui_event({"type": "parallel_open", "group": "g1", "label": "2 specialists", "roles": ["scout", "researcher"]})
+            app._on_ui_event({"type": "lane_open", "id": "l1", "role": "scout", "label": "Scan auth.py", "parent": None})
+            app._on_ui_event({"type": "lane_open", "id": "l2", "role": "researcher", "label": "Check runner.py", "parent": None})
+            app._on_ui_event({"type": "lane_step", "id": "l1", "text": "read_file auth.py"})
+            app._on_ui_event({"type": "lane_step", "id": "l2", "text": "grep retry runner.py"})
+            app._flush_stream_queues()
+            await pilot.pause(0.15)
+            app.save_screenshot(str(target / "02_running_two_lanes.svg"))
+
+            for tb in app.query(ThoughtBlock):
+                tb.toggle()
+            # Long enough for the stream-idle check to show the thinking pulse and for
+            # its cells to finish easing in.
+            await pilot.pause(1.8)
+            app.save_screenshot(str(target / "03_thinking_expanded.svg"))
+
+            app._on_ui_event({"type": "lane_close", "id": "l1", "summary": "scanned", "duration": 2, "actions": 1})
+            app._on_ui_event({"type": "lane_close", "id": "l2", "summary": "checked", "duration": 2, "actions": 1})
+            app._on_ui_event(
+                {
+                    "type": "prose_delta",
+                    "delta": "| File | Status |\n| --- | --- |\n| `auth.py` | Clean |\n| `runner.py` | Ready |\n",
+                }
+            )
+            # Shot 04 also shows the next-step chips mounted under the finished turn.
+            app._on_ui_event(
+                {"type": "hotfix_next_steps", "steps": ["Run the full test suite", "Tighten the retry backoff"]}
+            )
+            app._on_ui_event({"type": "turn_end", "status": "Done", "duration": 3, "turn_cost": 0.0012, "trace_id": "abcd1234ef567890", "ok": True})
+            # The footer waits behind the paced table text; fast-forward for a stable shot.
+            app._flush_stream_queues()
+            await pilot.pause(0.2)
+            app.save_screenshot(str(target / "04_table.svg"))
+
+        # Pipe-geometry stress shot: three parallel lanes (one with a nested
+        # verifier) and a sequential builder, so every gutter and elbow is visible.
+        # Expanded density keeps closed lanes unfolded for the same reason.
+        six_settings = dict(settings, density="expanded")
+        app_six = NeoV7App(settings=six_settings, skip_onboarding=True, speed=8.0)
+        async with app_six.run_test(size=(144, 48)) as pilot:
+            await pilot.pause(0.1)
+            ev = app_six._on_ui_event
+            ev({"type": "user_message", "text": "Run six specialists end to end.", "stamp": "12:00:00.00"})
+            ev({"type": "thinking_delta", "hop": 0, "role": "strategist", "delta": "Plan one bounded task per specialist."})
+            ev({"type": "delegation_open", "id": "d1", "concurrency": "parallel", "count": 3})
+            ev({"type": "lane_open", "id": "l1", "role": "scout", "label": "Read exactly one file", "parent": None})
+            ev({"type": "lane_open", "id": "l2", "role": "researcher", "label": "Perform exactly one web search", "parent": None})
+            ev({"type": "lane_open", "id": "l3", "role": "architect", "label": "Produce a design sketch only", "parent": None})
+            ev({"type": "lane_open", "id": "n1", "role": "verifier", "label": "Check the scout's line count", "parent": "l1"})
+            ev({"type": "lane_step", "id": "l1", "text": "read_file auth.py"})
+            ev({"type": "lane_text", "agent_id": "l2", "delta": "I'll run the single required search."})
+            ev({"type": "lane_close", "id": "n1", "summary": "line count confirmed", "duration": 1, "actions": 1})
+            for lane_id in ("l1", "l2", "l3"):
+                ev({"type": "lane_close", "id": lane_id, "summary": "done", "duration": 2, "actions": 1})
+            ev({"type": "delegation_close", "id": "d1"})
+            ev({"type": "delegation_open", "id": "d2", "concurrency": "sequential", "count": 1})
+            ev({"type": "lane_open", "id": "l4", "role": "builder", "label": "Write greet.py", "parent": None})
+            ev({"type": "lane_step", "id": "l4", "text": "write_file greet.py"})
+            ev({"type": "lane_close", "id": "l4", "summary": "wrote greet.py", "duration": 1, "actions": 1})
+            ev({"type": "delegation_close", "id": "d2"})
+            ev({"type": "prose_delta", "delta": "All six specialists finished."})
+            ev({"type": "turn_end", "status": "Done", "duration": 6, "turn_cost": 0.0031, "trace_id": "feed1234beef5678", "ok": True})
+            app_six._flush_stream_queues()
+            await pilot.pause(0.3)
+            app_six.save_screenshot(str(target / "06_six_specialists.svg"))
+
+        # Laser-etch edge mid-reveal (needs motion on; with --motion off it is plain text).
+        app_etch = NeoV7App(settings=settings, skip_onboarding=True)
+        async with app_etch.run_test(size=(144, 42)) as pilot:
+            await pilot.pause(0.1)
+            app_etch._on_ui_event({"type": "user_message", "text": "Explain the retry policy.", "stamp": "12:00:00.00"})
+            reply = (
+                "The runner retries a failed step up to three times with exponential backoff, "
+                "starting at half a second and doubling each attempt, so a flaky network call "
+                "gets a fair second chance without hammering the service. "
+            ) * 3
+            app_etch._on_ui_event({"type": "prose_delta", "delta": reply})
+            await pilot.pause(0.9)
+            app_etch.save_screenshot(str(target / "07_etch_midstream.svg"))
+
+        # History read from above: the tail rows scroll away with the content.
+        app_hist = NeoV7App(settings=settings, skip_onboarding=True)
+        async with app_hist.run_test(size=(144, 42)) as pilot:
+            await pilot.pause(0.1)
+            for turn in range(1, 5):
+                app_hist._on_ui_event({"type": "user_message", "text": "Question %d about the runner." % turn, "stamp": "12:0%d:00.00" % turn})
+                body = "\n\n".join("Point %d.%d: the runner keeps its state in one place." % (turn, n) for n in range(1, 7))
+                app_hist._on_ui_event({"type": "prose_delta", "delta": body})
+                app_hist._on_ui_event({"type": "turn_end", "status": "Done", "duration": 2, "turn_cost": 0.001, "trace_id": "", "ok": True})
+                app_hist._flush_stream_queues()
+            await pilot.pause(0.3)
+            app_hist.query_one("#neo-stage", TranscriptScroll).scroll_to(y=12, animate=False)
+            await pilot.pause(0.2)
+            app_hist.save_screenshot(str(target / "08_scrolled_up.svg"))
+
+        # A long essay reply: soft heading tints, tinted bullets and quote bar, a link,
+        # and body text staying paper.
+        app_essay = NeoV7App(settings=settings, skip_onboarding=True)
+        async with app_essay.run_test(size=(144, 42)) as pilot:
+            await pilot.pause(0.1)
+            app_essay._on_ui_event({"type": "user_message", "text": "Write a short essay on retries.", "stamp": "12:00:00.00"})
+            essay = (
+                "# Why Retries Need Backoff\n\n"
+                "A retry is a bet that the failure was temporary. Placed carelessly, it turns "
+                "a brief outage into a stampede.\n\n"
+                "## The cost of retrying at once\n\n"
+                "Every client that fails at the same moment retries at the same moment:\n\n"
+                "- the service sees a second wave right when it is weakest\n"
+                "- queues fill faster than they drain\n"
+                "- timeouts cascade into more retries\n\n"
+                "### Exponential backoff with jitter\n\n"
+                "> Wait a little, then longer, and never in lockstep.\n\n"
+                "Doubling the delay spreads load over time, and random jitter keeps clients "
+                "from synchronizing. See the [AWS architecture note](https://aws.amazon.com/builders-library/) "
+                "for the long version.\n"
+            )
+            app_essay._on_ui_event({"type": "prose_delta", "delta": essay})
+            app_essay._on_ui_event({"type": "turn_end", "status": "Done", "duration": 4, "turn_cost": 0.0011, "trace_id": "", "ok": True})
+            app_essay._flush_stream_queues()
+            await pilot.pause(0.6)
+            app_essay.save_screenshot(str(target / "09_essay_headings.svg"))
+
+        # Live steering mid-run: the steer card with the Strategist's side reply while both
+        # specialists keep working, the quiet Stop in the live row, and Send left as Send.
+        app_steer = NeoV7App(settings=settings, skip_onboarding=True)
+        async with app_steer.run_test(size=(144, 42)) as pilot:
+            await pilot.pause(0.1)
+            app_steer._on_ui_event({"type": "user_message", "text": "Make session saves crash-safe.", "stamp": "12:00:00.00"})
+            for ev in SCENARIOS["steer"]:
+                if ev["type"] == "lane_close":
+                    break
+                app_steer._on_ui_event(dict(ev))
+            app_steer._flush_stream_queues()
+            await pilot.pause(0.4)
+            app_steer.save_screenshot(str(target / "10_steer_during_lanes.svg"))
+
+        # First-run greeting and language selection modal.
+        app_lang = NeoV7App(settings=settings, skip_onboarding=True)
+        async with app_lang.run_test(size=(144, 42)) as pilot:
+            await pilot.pause(0.1)
+            app_lang.push_screen(
+                OnboardingScreen(
+                    app_lang._settings,
+                    app_lang._preview_palette,
+                    engine=app_lang._engine,
+                    start_step="language",
+                    on_language_preview=app_lang._preview_language,
+                )
+            )
+            await pilot.pause(0.25)
+            app_lang.save_screenshot(str(target / "11_language_greeting.svg"))
+
+    asyncio.run(_run())
+
+
+def main(argv=None):
+    """CLI entrypoint for ``hotfix neo-v7 --shots`` or fixture mode."""
+    args = _parse_args(argv or [])
+    settings = {
+        "palette": args.palette,
+        "rail": args.rail,
+        "density": args.density,
+        "motion": args.motion,
+    }
+    if args.language:
+        settings["language"] = args.language
+    if args.shots:
+        _capture_shots(args.shots, settings)
+        return 0
+    with TerminalInputGuard():
+        NeoV7App(
+            settings=settings,
+            skip_onboarding=args.skip_onboarding,
+            speed=args.speed,
+            start_scenario=args.scenario,
+        ).run()
+    return 0

@@ -1,0 +1,24 @@
+{
+  "eval_frame_changes": [],
+  "eval_frame_parent": "neo-03a",
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-04b",
+  "id": "neo-04b",
+  "label": "NEO-04B",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close",
+    "hotfix_neo_clock"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-04A with the eval request frame and clone rule of NEO-03A, and the interactive frame of NEO-04A unchanged.",
+    "ref": ""
+  },
+  "source_hash": "8436a743f286df75b2b7e225611585c04d143cfbc790c681b899917269c30b72",
+  "version": "0.1.0",
+  "working": true
+}

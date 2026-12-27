@@ -148,6 +148,34 @@ def test_problems(results):
     return problems
 
 
+def frame_problems(generation_id, folder, python_bin=None):
+    """Return why the eval frame drifted from the parent named in ``GENERATION.json``.
+
+    A generation whose document names ``eval_frame_parent`` promises that a
+    scored session sends the model what that parent sent, except for the parts
+    listed in ``eval_frame_changes`` (``prompt``, ``tools``, ``clone_rule``).
+    A generation without the key is not checked. The check always renders the
+    committed folder under ``generations/``, because a staged copy has no parent
+    folder beside it.
+    """
+    doc_path = Path(folder) / "GENERATION.json"
+    if not doc_path.is_file():
+        return []
+    doc = json.loads(doc_path.read_text(encoding="utf-8"))
+    parent = doc.get("eval_frame_parent")
+    if not parent:
+        return []
+    import render_eval_frame
+
+    changed = render_eval_frame.differences(render_eval_frame.render(generation_id, python_bin), render_eval_frame.render(parent, python_bin))
+    allowed = set(doc.get("eval_frame_changes") or [])
+    problems = []
+    for part in changed:
+        if part not in allowed:
+            problems.append("The eval %s differs from %s and is not listed in eval_frame_changes." % (part, parent))
+    return problems
+
+
 def check(generation_id, folder=None, packages_dir=None, python_bin=None):
     """Return every reason ``generation_id`` does not satisfy the manifest (empty when it does).
 
@@ -162,7 +190,7 @@ def check(generation_id, folder=None, packages_dir=None, python_bin=None):
     record = json.loads(path.read_text(encoding="utf-8"))
     problems = record_problems(record)
     results = run_manifest_tests(packages_dir or folder / "packages", python_bin=python_bin)
-    return problems + test_problems(results)
+    return problems + test_problems(results) + frame_problems(generation_id, folder, python_bin=python_bin)
 
 
 def main(argv=None):

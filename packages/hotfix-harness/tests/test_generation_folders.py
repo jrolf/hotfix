@@ -210,7 +210,7 @@ class PinTests(unittest.TestCase):
         self.assertFalse(any(row["id"] == HARNESS_ID for row in rows))
         registered = [row["id"] for row in generations.load_registry()["generations"]]
         self.assertEqual(sorted(row["id"] for row in rows), sorted(registered))
-        self.assertEqual(sorted(registered), ["neo-01c", "neo-01f", "neo-03a", "neo-03c", "neo-03d", "neo-04a"])
+        self.assertEqual(sorted(registered), ["neo-01c", "neo-01f", "neo-03a", "neo-03c", "neo-03d", "neo-04a", "neo-04b"])
 
     def test_every_later_generation_ships_the_skill_loader(self):
         """Every folder after the first five loads skills, including the roots a client names."""
