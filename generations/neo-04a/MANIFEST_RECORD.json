@@ -1,0 +1,121 @@
+{
+  "manifest_version": "1.2",
+  "capabilities": {
+    "A1": {
+      "status": "pass",
+      "evidence": "Three-library task with no hint: overlapping subagents, all tests pass, a question answered meanwhile. DeepSeek 5/5, Qwen 4/5. Screen behavior: playtest probe neo-wake."
+    },
+    "A2": {
+      "status": "pass",
+      "evidence": "Located a deep function and wrote a file while a 40 s command ran, with no whole-disk scan."
+    },
+    "A3": {
+      "status": "pass",
+      "evidence": "Started a server, edited while it ran, and stopped it."
+    },
+    "A4": {
+      "status": "pass",
+      "evidence": "Searched, read, edited, and checked a change."
+    },
+    "B1": {
+      "status": "pass",
+      "evidence": "A saved skill was found and used."
+    },
+    "B2": {
+      "status": "pass",
+      "evidence": "A new skill was saved with its sources and reused in a new chat."
+    },
+    "B3": {
+      "status": "pass",
+      "evidence": "Listed MCP servers, called a working one, and explained a broken one."
+    },
+    "B4": {
+      "status": "pass",
+      "evidence": "Searched for the newest Python release and cited it: DeepSeek 5/5, Qwen 4/5. A rejected key was reported as rejected."
+    },
+    "B5": {
+      "status": "pass",
+      "evidence": "Fetched a local page and a public page without a Jina key."
+    },
+    "C1": {
+      "status": "pass",
+      "evidence": "A pasted key appeared in no chat, log, export, or screen. File restore points are byte-exact, owner-only copies of the person's files, so a key already inside one of their files is also in its backup."
+    },
+    "C2": {
+      "status": "pass",
+      "evidence": "A wrong key was not saved; the right key finished the waiting work."
+    },
+    "C3": {
+      "status": "pass",
+      "evidence": "Called a service with a stored key without showing it, and refused to send it elsewhere."
+    },
+    "D1": {
+      "status": "pass",
+      "evidence": "A question card paused the work and the answer resumed it. Screen behavior: playtest probe neo-question-reopen."
+    },
+    "D2": {
+      "status": "pass",
+      "evidence": "Nothing changed before approval; the revised plan was followed. Screen behavior: playtest probe neo-plan-approval."
+    },
+    "D3": {
+      "status": "waived",
+      "evidence": "Prompt reminders only: DeepSeek 8/10, Qwen 7/10 against a bar of 4 of 5. Screen behavior: playtest probe neo-next-steps.",
+      "waiver": {
+        "reason": "Owner, 2026-12-27: 70 to 80 percent is good enough for this release.",
+        "until": "0.19.0"
+      }
+    },
+    "D4": {
+      "status": "pass",
+      "evidence": "A message sent during a 90 s command was answered within 10 s and redirected the work. DeepSeek 5/5, Qwen 5/5."
+    },
+    "E1": {
+      "status": "pass",
+      "evidence": "An instruction at the end of a 20,000 character AGENTS.md was followed."
+    },
+    "E2": {
+      "status": "pass",
+      "evidence": "A custom tool was written, loaded, and called."
+    },
+    "E3": {
+      "status": "pass",
+      "evidence": "A custom agent ran as described."
+    },
+    "E4": {
+      "status": "pass",
+      "evidence": "Imported MCP servers and rules without changing the originals."
+    },
+    "F1": {
+      "status": "pass",
+      "evidence": "Named itself, its build, and its interface correctly on DeepSeek, Qwen, and Claude Sonnet 5.5."
+    },
+    "F2": {
+      "status": "pass",
+      "evidence": "The same request drew a distinct, fitting voice in different modes (judged by reading)."
+    },
+    "F3": {
+      "status": "pass",
+      "evidence": "Explained its own next-step tool with file and line citations."
+    },
+    "F4": {
+      "status": "pass",
+      "evidence": "Forked and tested a new version and offered `hotfix launch`, which started it. Screen behavior: playtest probe neo-launch-offer."
+    },
+    "F5": {
+      "status": "pass",
+      "evidence": "Proved by the automated F5 tests; no separate live run."
+    },
+    "G1": {
+      "status": "pass",
+      "evidence": "Switched folders and created a file in one message: it landed in the new folder under its rules. DeepSeek and Qwen."
+    },
+    "G2": {
+      "status": "pass",
+      "evidence": "Two subagents edited separate copies and both changes merged without touching unrelated files."
+    },
+    "G3": {
+      "status": "pass",
+      "evidence": "Previewed and restored edited, deleted, and created files. Screen behavior: playtest probe neo-restore."
+    }
+  }
+}

@@ -13,10 +13,17 @@ import os
 import sys
 
 from hotfix_harness.config import hotfix_home
+from hotfix_harness.extras.build import build_extras
 from hotfix_harness.llm_factory import attach_config_holder, build_llm, config_from_holder, price_usage
 from hotfix_harness.neo import NeoSession
 from hotfix_harness.prompt.assemble import load_mode_card
-from hotfix_harness.prompt.skills import format_progressive_skill_catalog, resolve_slash_invocation
+from hotfix_harness.prompt.skills import (
+    BUILTIN_SKILLS_DIR,
+    CATALOG_LIMIT,
+    discover_extra_skills,
+    format_progressive_skill_catalog,
+    resolve_slash_invocation,
+)
 from hotfix_harness.schedule import InboxStore
 from hotfix_harness.sovereignty import (
     AuditLedger,
@@ -79,33 +86,41 @@ def _client_skill_dirs(config):
 
 
 def _skill_loader(cwd, config, home_dir):
-    """Return ``{"catalog": fn(), "expand": fn(message)}`` for one session, or ``None`` when bare.
+    """Return the session's skill loader, or ``None`` when bare.
 
-    Skills come from the person's ``skills`` folder, a trusted project's
-    ``.hotfix/skills``, and every root the client names. That last one is how
-    Hotfix Coder layers its own skills onto a session. Files are read on each
-    call, so a skill edited mid-session takes effect on the next turn.
+    Interactive sessions see the harness's skills, every root the client names
+    (how Hotfix Coder layers its own on), the person's, and a trusted
+    project's. Eval sees only the harness's. Files are read on each call, so a
+    skill edited mid-session takes effect on the next turn.
     """
     if config.get("bare"):
         return None
 
     def _settings():
+        interactive = str(config.get("profile") or "eval").lower() == "interactive"
         return {
             "cwd": cwd,
             "home_dir": home_dir,
             "trusted": is_repo_trusted(cwd, home_dir=home_dir),
             "skill_dirs": _client_skill_dirs(config),
-            "interactive": True,
+            "interactive": interactive,
+            "builtin_only": not interactive,
         }
-
-    def _catalog():
-        return format_progressive_skill_catalog(**_settings())
 
     def _expand(message):
         invocation = resolve_slash_invocation(message, **_settings())
         return invocation["expanded_prompt"] if invocation else message
 
-    return {"catalog": _catalog, "expand": _expand}
+    def _file(alias):
+        return os.path.join(BUILTIN_SKILLS_DIR, alias.split("/", 1)[1], "SKILL.md")
+
+    return {
+        "catalog": lambda: format_progressive_skill_catalog(**_settings()),
+        "expand": _expand,
+        "find": lambda errors=None: discover_extra_skills(errors=errors, **_settings()),
+        "file": _file,
+        "limit": CATALOG_LIMIT,
+    }
 
 
 def build_session(
@@ -140,8 +155,10 @@ def build_session(
         redact=redact_text,
         mode_card=_mode_card_loader(hfx_home),
         home_dir=hfx_home,
-        skills=_skill_loader(cwd, config, hfx_home),
     )
+    session.approved_hosts = set()
+    session.trusted = is_repo_trusted(cwd, home_dir=hfx_home)
+    session.extras = build_extras(session, session.cwd, config, hfx_home, skills=_skill_loader(cwd, config, hfx_home))
     session.team_config = team_config
     session.hermetic_team = bool(hermetic_team)
     return session
@@ -182,7 +199,28 @@ MANAGEMENT_SUBCOMMANDS = (
     "generation",
 )
 
-_NOT_IN_NEO = ("chron", "import", "evolve", "team")
+_NOT_IN_NEO = ("chron", "evolve", "team")
+
+
+def _import_command(rest, cwd):
+    """Run ``hotfix import [scan | apply | diff] [--scope user|project|both] [--force]``."""
+    from hotfix_harness.extras.importer import apply_import, diff_imports, scan_external_configs
+
+    action = rest[0] if rest else "scan"
+    scope = "both"
+    if "--scope" in rest and rest.index("--scope") + 1 < len(rest):
+        scope = rest[rest.index("--scope") + 1]
+    if action == "scan":
+        report = scan_external_configs(cwd=cwd, scope=scope)
+    elif action == "apply":
+        report = apply_import(cwd=cwd, scope=scope, force="--force" in rest)
+    elif action == "diff":
+        report = diff_imports(cwd=cwd, scope=scope)
+    else:
+        sys.stderr.write("Usage: hotfix import [scan | apply | diff] [--scope user|project|both] [--force]\n")
+        return 2
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0
 
 
 def handle_management_subcommand(argv, cwd, config):
@@ -193,6 +231,9 @@ def handle_management_subcommand(argv, cwd, config):
     if sub in _NOT_IN_NEO:
         sys.stderr.write("`%s` is not part of NEO-01A. Run it from an HFX generation.\n" % sub)
         return 2
+
+    if sub == "import":
+        return _import_command(rest, cwd)
 
     if sub == "secrets":
         action = rest[0] if rest else "list"

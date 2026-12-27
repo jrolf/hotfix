@@ -11,12 +11,13 @@ import shutil
 import tempfile
 import unittest
 
+from hotfix_harness import session_factory
 from hotfix_harness.conversation import SessionEngine
 
 # The forge runs discovery from the build root (``-t .``), so the fixture module is found by path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from neo_fixtures import ScriptedChat, events_of, make_session, make_workspace, remove_workspace, reply
+from neo_fixtures import ScriptedChat, builder_for, events_of, make_session, make_workspace, remove_workspace, reply
 
 
 class EngineSeamTests(unittest.TestCase):
@@ -47,7 +48,7 @@ class EngineSeamTests(unittest.TestCase):
 
     def test_submit_runs_a_turn_and_the_transcript_shows_it(self):
         _, seen = self._engine([
-            reply(calls=[("read", {"path": "calc.py"})]),
+            reply(calls=[("file_read", {"path": "calc.py"})]),
             reply("add subtracts; it should add."),
         ])
         self.engine.submit("What is wrong with calc.py?")
@@ -88,7 +89,7 @@ class EngineSeamTests(unittest.TestCase):
 
     def test_ask_mode_denies_edits(self):
         chat, seen = self._engine([
-            reply(calls=[("edit", {"path": "calc.py", "old": "a - b", "new": "a + b"})]),
+            reply(calls=[("file_edit", {"path": "calc.py", "old": "a - b", "new": "a + b"})]),
             reply("I can only explain in ask mode."),
         ])
         self.engine.set_mode("ask")
@@ -96,7 +97,7 @@ class EngineSeamTests(unittest.TestCase):
         self.assertEqual(self.engine.session.mode, "thinker")
         self.engine.submit("fix calc.py")
         self.engine.wait_idle(5)
-        self.assertNotIn("edit", chat.requests[0]["tools"])
+        self.assertNotIn("file_edit", chat.requests[0]["tools"])
         with open(os.path.join(self.root, "calc.py")) as handle:
             self.assertIn("a - b", handle.read())
 
@@ -121,7 +122,7 @@ class EngineSeamTests(unittest.TestCase):
         self.engine.wait_idle(3)
         self.assertEqual(len(chat.requests), 1)
 
-    def test_set_workspace_carries_the_conversation_and_the_model(self):
+    def test_manifest_G1_set_workspace_carries_the_conversation_and_the_model(self):
         chat, _ = self._engine([reply("here."), reply("there.")])
         self.engine.submit("first")
         self.engine.wait_idle(5)
@@ -136,6 +137,51 @@ class EngineSeamTests(unittest.TestCase):
         self.engine.wait_idle(5)
         self.assertEqual(len(self.engine.visible_messages()), 4)
         self.assertEqual(len(chat.requests), 2)
+
+    def test_manifest_G1_a_switch_applies_to_the_rest_of_the_same_turn(self):
+        calls = [("set_workspace", {"path": self.other}), ("file_write", {"path": "hello.py", "content": "hi\n"})]
+        chat = ScriptedChat([reply(calls=calls), reply("done")])
+        builder = session_factory.make_runtime_llm_builder
+        session_factory.make_runtime_llm_builder = lambda config: builder_for(chat)
+        self.addCleanup(setattr, session_factory, "make_runtime_llm_builder", builder)
+        config = {"profile": "interactive", "per_agent_context_cap_tokens": 128000}
+        session = session_factory.build_session(self.root, config, home_dir=self.home)
+        self.engine = SessionEngine(session, sessions_dir=self.store_dir)
+        self.engine.submit("switch and write")
+        self.engine.wait_idle(10)
+        session.close()
+
+        self.assertTrue(os.path.isfile(os.path.join(self.other, "hello.py")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "hello.py")))
+        # The new folder got its own restore point, so the write can be undone there.
+        self.assertTrue(self.engine.session.checkpoints.listing())
+
+    def test_manifest_G1_new_folder_rules_replace_the_old_and_a_missing_folder_is_refused(self):
+        for root, rule in ((self.root, "RULE-OLD"), (self.other, "RULE-NEW")):
+            with open(os.path.join(root, "AGENTS.md"), "w", encoding="utf-8") as handle:
+                handle.write(rule + "\n")
+        chat = ScriptedChat([reply("here."), reply("there.")])
+        builder = session_factory.make_runtime_llm_builder
+        session_factory.make_runtime_llm_builder = lambda config: builder_for(chat)
+        self.addCleanup(setattr, session_factory, "make_runtime_llm_builder", builder)
+        config = {"profile": "interactive", "per_agent_context_cap_tokens": 128000}
+        session = session_factory.build_session(self.root, config, home_dir=self.home)
+        self.engine = SessionEngine(session, sessions_dir=self.store_dir)
+
+        with self.assertRaises((ValueError, RuntimeError)):
+            self.engine.set_workspace(os.path.join(self.root, "nowhere"))
+        self.engine.submit("first")
+        self.engine.wait_idle(5)
+        self.engine.set_workspace(self.other)
+        session.close()
+        self.engine.submit("second")
+        self.engine.wait_idle(5)
+
+        before = str(chat.requests[0]["messages"])
+        after = str(chat.requests[1]["messages"][0])
+        self.assertIn("RULE-OLD", before)
+        self.assertIn("RULE-NEW", after)
+        self.assertNotIn("RULE-OLD", after)
 
 
 if __name__ == "__main__":

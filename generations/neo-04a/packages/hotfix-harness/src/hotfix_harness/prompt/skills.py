@@ -111,7 +111,17 @@ def _normalize_inline_skill(raw, idx):
     }
 
 
-def _load_skills_root(skills_root, by_name):
+def _add_skill(skill_md, source, by_name, errors):
+    """Parse one ``SKILL.md`` into ``by_name``, recording why when it cannot be loaded."""
+    parsed = _parse_skill_file(skill_md, is_command=False)
+    if parsed:
+        parsed["source"] = source
+        by_name[parsed["name"]] = parsed
+    elif errors is not None:
+        errors.append("%s: cannot be read or has no instructions" % skill_md)
+
+
+def _load_skills_root(skills_root, by_name, source, errors=None):
     """Load every ``<name>/SKILL.md`` under ``skills_root`` into ``by_name``."""
     if not skills_root or not os.path.isdir(skills_root):
         return
@@ -120,105 +130,92 @@ def _load_skills_root(skills_root, by_name):
             continue
         skill_md = os.path.join(skills_root, entry, "SKILL.md")
         if os.path.isfile(skill_md):
-            parsed = _parse_skill_file(skill_md, is_command=False)
-            if parsed:
-                by_name[parsed["name"]] = parsed
+            _add_skill(skill_md, source, by_name, errors)
 
 
-def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, skill_dirs=None, interactive=False):
-    """Discover custom skills from ``inline_skills`` and (unless ``bare``/``hermetic``) ``.tfc/``.
+def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, skill_dirs=None, interactive=False, builtin_only=False, errors=None):
+    """Return the skills this session may use, each with its ``source``.
 
-    ``skill_dirs`` is a list of extra skill roots a client ships with itself. Each
-    root holds ``<name>/SKILL.md`` folders, the same layout as ``~/.hotfix/skills``.
-    Those roots load even in a hermetic team, because the client named them. ``bare``
-    still returns nothing, so eval and bare sessions stay unchanged.
+    Load order is harness built-ins, then the client's ``skill_dirs``, then the
+    person's ``skills`` folder, then a trusted project's. A later skill
+    replaces an earlier one of the same name, so the person's own wins.
 
-    ``interactive`` defaults to False so eval catalogs stay byte-identical. Skills
-    whose frontmatter sets ``interactive_only: true`` appear only when the caller
-    passes ``interactive=True``.
+    ``builtin_only`` (eval) returns only the skills shipped inside the harness
+    that are not marked ``interactive_only``, so results match on every
+    computer. ``errors`` collects a line for each skill that cannot be loaded.
+    ``bare`` returns nothing.
+
+    Example::
+
+        >>> [s["source"] for s in discover_extra_skills(builtin_only=True)]
+        ['harness']
     """
     if bare:
         return []
 
-    _ROLE_STARTER_NAMES = frozenset({"scout", "researcher", "architect", "builder", "debugger", "verifier"})
     by_name = {}
-    if not hermetic and os.path.isdir(BUILTIN_SKILLS_DIR):
-        for entry in sorted(os.listdir(BUILTIN_SKILLS_DIR)):
-            if entry.startswith(".") or entry in _ROLE_STARTER_NAMES:
+    if not hermetic:
+        _load_skills_root(BUILTIN_SKILLS_DIR, by_name, "harness", errors)
+        for skill in by_name.values():
+            # An alias rather than a real path, so eval can read it from inside its workspace.
+            skill["path"] = "@skill/%s" % os.path.basename(os.path.dirname(skill["path"]))
+
+    if not builtin_only:
+        for idx, raw in enumerate(inline_skills or []):
+            parsed = _normalize_inline_skill(raw, idx)
+            if parsed:
+                parsed["source"] = "team"
+                by_name[parsed["name"]] = parsed
+        for skills_root in skill_dirs or []:
+            _load_skills_root(str(skills_root or ""), by_name, "coder", errors)
+        bases = []
+        if not hermetic:
+            bases.append(("yours", home_dir or hotfix_home()))
+            if cwd and trusted:
+                bases.append(("project", project_legacy_tfc_dir(cwd)))
+                bases.append(("project", project_hotfix_dir(cwd)))
+        for source, base in bases:
+            _load_skills_root(os.path.join(base, "skills"), by_name, source, errors)
+            cmds_root = os.path.join(base, "commands")
+            if not os.path.isdir(cmds_root):
                 continue
-            skill_md = os.path.join(BUILTIN_SKILLS_DIR, entry, "SKILL.md")
-            if os.path.isfile(skill_md):
-                parsed = _parse_skill_file(skill_md, is_command=False)
-                if parsed:
-                    parsed["path"] = "@self/prompt/skills_builtin/%s/SKILL.md" % entry
+            for fname in sorted(os.listdir(cmds_root)):
+                if fname.startswith(".") or not fname.endswith(".md"):
+                    continue
+                parsed = _parse_skill_file(os.path.join(cmds_root, fname), is_command=True)
+                if parsed and parsed["name"] not in by_name:
+                    parsed["source"] = source
                     by_name[parsed["name"]] = parsed
 
-    for idx, raw in enumerate(inline_skills or []):
-        parsed = _normalize_inline_skill(raw, idx)
-        if parsed:
-            by_name[parsed["name"]] = parsed
-
-    if not hermetic:
-        bases = [home_dir or hotfix_home()]
-        if cwd and trusted:
-            bases.append(project_hotfix_dir(cwd))
-            bases.append(project_legacy_tfc_dir(cwd))
-
-        for base in bases:
-            _load_skills_root(os.path.join(base, "skills"), by_name)
-
-            cmds_root = os.path.join(base, "commands")
-            if os.path.isdir(cmds_root):
-                for fname in sorted(os.listdir(cmds_root)):
-                    if fname.startswith(".") or not fname.endswith(".md"):
-                        continue
-                    cmd_md = os.path.join(cmds_root, fname)
-                    if os.path.isfile(cmd_md):
-                        parsed = _parse_skill_file(cmd_md, is_command=True)
-                        if parsed and parsed["name"] not in by_name:
-                            by_name[parsed["name"]] = parsed
-
-    # Client skill roots are explicit session config, so they load after disk
-    # skills and can replace a same-named skill the person already has.
-    for skills_root in skill_dirs or []:
-        _load_skills_root(str(skills_root or ""), by_name)
-
+    interactive = interactive and not builtin_only
     found = []
     for name in sorted(by_name.keys()):
         sk = by_name[name]
         if role and sk["roles"] and str(role).lower() not in sk["roles"]:
             continue
-        # Interactive-only skills stay out of eval Zone 2 even if the file is on disk.
         if sk.get("interactive_only") and not interactive:
             continue
         found.append(sk)
     return found
 
 
-def format_progressive_skill_catalog(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, skill_dirs=None, interactive=False):
-    """Render a compact 1-line ``name: trigger (path)`` catalog for Zone 2 when extra skills exist."""
-    if bare:
-        return ""
-    skills = [
-        sk
-        for sk in discover_extra_skills(
-            role=role,
-            cwd=cwd,
-            home_dir=home_dir,
-            trusted=trusted,
-            bare=False,
-            inline_skills=inline_skills,
-            hermetic=hermetic,
-            skill_dirs=skill_dirs,
-            interactive=interactive,
-        )
-        if sk.get("model_invocable", True)
-    ]
+# Skills listed in the prompt; the rest are reachable through ``skill_search``.
+CATALOG_LIMIT = 20
+
+
+def format_progressive_skill_catalog(**settings):
+    """Render a compact ``name: trigger (path)`` catalog of model-invocable skills.
+
+    ``settings`` are ``discover_extra_skills`` arguments.
+    """
+    skills = [sk for sk in discover_extra_skills(**settings) if sk.get("model_invocable", True)]
     if not skills:
         return ""
-    lines = ["Available skills (read the file on demand with the read tool when one fits the request):"]
-    for sk in skills[:20]:
+    lines = ["Available skills (read one with file_read when it fits the request):"]
+    for sk in skills[:CATALOG_LIMIT]:
         lines.append("- %s: %s (%s)" % (sk["name"], sk["trigger"] or "custom skill", sk["path"]))
+    if len(skills) > CATALOG_LIMIT:
+        lines.append("- %d more skills are not listed; find them with skill_search." % (len(skills) - CATALOG_LIMIT))
     return "\n".join(lines)
 
 
@@ -268,7 +265,7 @@ def _preprocess_shell_bangs(text, cwd=None, trusted=False, timeout=15):
     return _SHELL_BANG_RE.sub(_replace, text)
 
 
-def resolve_slash_invocation(prompt_text, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, skill_dirs=None, interactive=False):
+def resolve_slash_invocation(prompt_text, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, skill_dirs=None, interactive=False, builtin_only=False):
     """If ``prompt_text`` begins with ``/<skill> [args]``, return an expanded invocation dict or ``None``."""
     if bare:
         return None
@@ -291,6 +288,7 @@ def resolve_slash_invocation(prompt_text, cwd=None, home_dir=None, trusted=False
         hermetic=hermetic,
         skill_dirs=skill_dirs,
         interactive=interactive,
+        builtin_only=builtin_only,
     )
     matched = None
     for sk in skills:

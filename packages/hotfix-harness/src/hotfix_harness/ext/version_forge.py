@@ -888,7 +888,7 @@ def revert_to_previous(home_dir=None, engine=None):
     return activate_harness_version(slug, engine=engine, home_dir=home_dir, require_verified=True)
 
 
-_GENERATION_ID_RE = re.compile(r"^hfx-[a-z0-9][a-z0-9._-]{0,40}$")
+_GENERATION_ID_RE = re.compile(r"^(hfx|neo)-[a-z0-9][a-z0-9._-]{0,40}$")
 
 
 def _git_output(args, cwd):

@@ -32,6 +32,8 @@ EVAL_POLICY = {
     "land_write": True,
     # NEO-03A convergence clock: budget lines the harness enforces. Off restores NEO-03.
     "convergence_clock": True,
+    # May the owner reply while clones keep working? Interactive: yes, and the session follows up.
+    "clones_outlive_reply": False,
 }
 
 INTERACTIVE_POLICY = {
@@ -53,6 +55,8 @@ INTERACTIVE_POLICY = {
     "land_write": True,
     # NEO-03A convergence clock: budget lines the harness enforces. Off restores NEO-03.
     "convergence_clock": True,
+    # May the owner reply while clones keep working? Interactive: yes, and the session follows up.
+    "clones_outlive_reply": True,
 }
 
 # Config keys that may override a policy value (config key -> policy key).
@@ -70,7 +74,7 @@ _CONFIG_OVERRIDES = {
 # Modes in which nothing in the workspace may change. Mirrors the conversation
 # layer's read-only modes; the kernel keeps its own copy so it imports nothing.
 READ_ONLY_MODES = ("ask", "plan", "thinker", "planner")
-MUTATING_TOOLS = ("edit", "write", "shell")
+MUTATING_TOOLS = ("file_edit", "file_write", "shell")
 
 # Credential-shaped env names. Match the suffix, the same rule as
 # ``sovereignty.redact.is_secret_env_name``, so ``GIT_CONFIG_KEY_0`` stays
@@ -106,6 +110,9 @@ def policy_for(config):
     for config_key, policy_key in _CONFIG_OVERRIDES.items():
         if config.get(config_key) is not None:
             policy[policy_key] = config[config_key]
+    if config.get("one_shot"):
+        # A headless run exits after its reply, so there is nobody to follow up with.
+        policy["clones_outlive_reply"] = False
     return policy
 
 def denied_tools(mode):

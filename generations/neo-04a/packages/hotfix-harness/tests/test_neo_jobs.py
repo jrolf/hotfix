@@ -57,7 +57,7 @@ class ShellToolTests(unittest.TestCase):
         self.assertIn("finished", self.ctx["jobs"].output_text(job_id))
         self.assertEqual(self.ctx["jobs"].take_notices("owner"), [])
 
-    def test_job_tool_waits_and_stops(self):
+    def test_manifest_A3_job_tool_lists_waits_and_stops(self):
         started = run_tool(self.ctx, "shell", {"command": "sleep 30", "wait_s": 0})
         listing = run_tool(self.ctx, "job", {})
         self.assertIn(started["job_id"], listing["text"])

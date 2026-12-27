@@ -2,6 +2,7 @@
 
 import os
 import sys
+import threading
 import time
 import unittest
 
@@ -11,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from neo_fixtures import events_of, make_session, make_workspace, remove_workspace, reply
 
 
-FULL_CLONE_TOOLS = ["read", "search", "edit", "write", "shell", "job", "delegate"]
+FULL_CLONE_TOOLS = ["delegate", "shell", "job", "file_read", "file_search", "file_edit", "file_write"]
 
 
 def _clone_brief(messages):
@@ -74,7 +75,7 @@ class DelegateTests(unittest.TestCase):
                 _wait_then_check,
             ],
             clone_script=[
-                reply(calls=[("write", {"path": "lib.py", "content": "def helper():\n    return 2\n"})]),
+                reply(calls=[("file_write", {"path": "lib.py", "content": "def helper():\n    return 2\n"})]),
                 reply("Changed lib.py."),
             ],
         )
@@ -140,19 +141,53 @@ class DelegateTests(unittest.TestCase):
         self.assertEqual(refused[0]["decision"], "refused")
         self.assertIn("too little time", refused[0]["reason"])
 
-    def test_owner_reply_stops_running_clones(self):
+    def test_manifest_A1_interactive_reply_leaves_clones_working_and_follows_up(self):
         session, chat, events = make_session(
             self.root,
             [reply(calls=[("delegate", {"goal": "slow question"})]), reply("Answered without it.")],
-            clone_script=[reply(calls=[("read", {"path": "lib.py"})]), reply("late")],
+            clone_script=[reply(calls=[("file_read", {"path": "lib.py"})]), reply("late")],
+        )
+        chat.delay_s = 0.2
+        woken = threading.Event()
+        notes = []
+        session.on_background_done = lambda text: (notes.append(text), woken.set())
+        result = session.run_turn("x")
+        self.assertIn("Still working in the background: j1", result["reply"])
+        self.assertTrue(woken.wait(5.0))
+        self.assertIn("Background work finished: j1", notes[0])
+        phases = [event["phase"] for event in events_of(events, "hotfix_delegation_node")]
+        self.assertEqual(phases, ["started", "finished"])
+
+    def test_manifest_A1_eval_waits_for_the_receipt_before_it_replies(self):
+        def _owner_after(messages):
+            return reply("saw receipt" if "Files read:" in str(messages[-1].get("content")) else "nothing")
+
+        session, chat, events = make_session(
+            self.root,
+            [reply(calls=[("delegate", {"goal": "slow question"})]), reply("Too early."), _owner_after],
+            clone_script=[reply("clone answer")],
+            profile="eval",
+            neo_require_change=False,
+        )
+        chat.delay_s = 0.2
+        result = session.run_turn("x")
+        self.assertEqual(result["reply"], "saw receipt")
+
+    def test_abort_stops_background_clones_without_a_follow_up(self):
+        session, chat, events = make_session(
+            self.root,
+            [reply(calls=[("delegate", {"goal": "slow question"})]), reply("Answered without it.")],
+            clone_script=[reply(calls=[("file_read", {"path": "lib.py"})]), reply("late")],
         )
         chat.delay_s = 0.3
-        started = time.monotonic()
-        result = session.run_turn("x")
-        self.assertLess(time.monotonic() - started, 2.0)
-        self.assertEqual(result["reply"], "Answered without it.")
+        notes = []
+        session.on_background_done = notes.append
+        session.run_turn("x")
+        session.stop_background("aborted")
+        time.sleep(0.6)
         clone = [job for job in session.jobs.list() if job["kind"] == "agent"][0]
         self.assertEqual(clone["status"], "stopped")
+        self.assertEqual(notes, [])
 
     def test_depth_one_clone_can_delegate(self):
         def _clone_side(messages):
@@ -216,7 +251,7 @@ class DelegateTests(unittest.TestCase):
         session, chat, events = make_session(
             self.root,
             [
-                reply(calls=[("read", {"path": "lib.py"})]),
+                reply(calls=[("file_read", {"path": "lib.py"})]),
                 reply(calls=[("delegate", {"goal": "inspect helper", "where": ["lib.py"]})]),
                 reply("owner done"),
             ],
@@ -242,13 +277,13 @@ class DelegateTests(unittest.TestCase):
         )
         session.run_turn("x")
         clone_requests = [r for r in chat.requests if r["clone"]]
-        self.assertEqual(clone_requests[0]["tools"], ["read", "search"])
+        self.assertEqual(clone_requests[0]["tools"], ["file_read", "file_search"])
         clone_tool_ends = [e for e in events_of(events, "tool_execution_end") if e["role"] == "clone"]
         self.assertEqual(clone_tool_ends[0]["error_code"], "denied_by_mode")
 
 
 class WaveTests(unittest.TestCase):
-    def test_harness_starts_a_wave_on_a_multi_file_workspace(self):
+    def test_manifest_A1_harness_starts_a_wave_on_a_multi_file_workspace(self):
         root = make_workspace({
             "TASK.md": "Fix alpha.py and beta.py so the helpers return the right values.\n",
             "alpha.py": "def alpha():\n    return 0\n",
@@ -258,7 +293,7 @@ class WaveTests(unittest.TestCase):
             session, chat, events = make_session(
                 root,
                 [
-                    reply(calls=[("read", {"path": "TASK.md"})]),
+                    reply(calls=[("file_read", {"path": "TASK.md"})]),
                     reply("owner kept the remaining slice"),
                 ],
                 clone_script=[reply("changed beta")],
@@ -283,7 +318,7 @@ class WaveTests(unittest.TestCase):
             session, chat, events = make_session(
                 root,
                 [
-                    reply(calls=[("read", {"path": "TASK.md"})]),
+                    reply(calls=[("file_read", {"path": "TASK.md"})]),
                     reply("local task done"),
                 ],
             )

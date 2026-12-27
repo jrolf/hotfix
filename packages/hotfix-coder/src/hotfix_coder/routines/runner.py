@@ -81,6 +81,7 @@ def _overrides(routine):
 
     overrides = client_session_settings()
     overrides["session_mode"] = "executor"
+    overrides["one_shot"] = True
     model = routine["model"]
     if model.get("provider") and model.get("model"):
         overrides["default_provider"] = model["provider"]

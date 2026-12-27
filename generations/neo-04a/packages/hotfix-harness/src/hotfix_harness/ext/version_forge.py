@@ -309,6 +309,7 @@ def fork_harness_version(
     version=None,
     checkout_root=None,
     manifest_extra=None,
+    coder_root=None,
 ):
     """Clone a ``hotfix_harness`` source into ``<HOTFIX_HOME>/versions/hotfix-<version>``.
 
@@ -318,6 +319,9 @@ def fork_harness_version(
     tests from that one tree, so the build is internally consistent: this is
     how ``forge_generation`` builds a parked branch whose coder differs from
     the installed one. ``manifest_extra`` is merged into the manifest last.
+
+    ``coder_root`` names the Coder source to copy when the host knows it better
+    than this process's import path does.
 
     Every manifest records the ``generation`` the cloned tree declares in its
     own ``__init__.py``, so listings show what a folder
@@ -384,9 +388,9 @@ def fork_harness_version(
             # coder tree on PYTHONPATH, not next to the v5c harness export.
             monorepo_pkgs = os.path.dirname(proj_root)
             sibling_coder = os.path.join(monorepo_pkgs, "hotfix-coder", "src", "hotfix_coder")
-            live_coder = coder_package_root()
+            live_coder = coder_root or coder_package_root()
             coder_pkg_src = live_coder if live_coder and os.path.isdir(live_coder) else ""
-            if not coder_pkg_src and os.path.isdir(sibling_coder):
+            if coder_root is None and not coder_pkg_src and os.path.isdir(sibling_coder):
                 coder_pkg_src = sibling_coder
 
             # Studio is optional the same way the terminal interface is. A harness-only
@@ -482,6 +486,25 @@ def _collect_forged_changed_paths(dest_dir):
     return changed
 
 
+def _coder_env(dest_dir, src_path, env, existing_pp):
+    """Return the environment to import a version's Coder in.
+
+    A NEO harness runs as a child of the interface, so its copied Coder sits on
+    the installed harness, never on the copy. Only the Coder goes on the path,
+    through the same ``coder_path`` folder ``hotfix launch --coder`` uses.
+    """
+    if not os.path.isdir(os.path.join(src_path, "hotfix_harness", "neo")):
+        return env
+    coder_path = os.path.join(dest_dir, "coder_path")
+    link = os.path.join(coder_path, "hotfix_coder")
+    os.makedirs(coder_path, exist_ok=True)
+    if not os.path.islink(link):
+        os.symlink(os.path.join(src_path, "hotfix_coder"), link)
+    own = os.path.realpath(os.path.dirname(harness_package_root()))
+    kept = [p for p in existing_pp.split(os.pathsep) if p and os.path.realpath(p) != own]
+    return dict(env, PYTHONPATH=os.pathsep.join([coder_path] + kept))
+
+
 def test_harness_version(
     version,
     test_prompt="",
@@ -542,7 +565,7 @@ def test_harness_version(
         coder_proc = subprocess.run(
             [sys.executable, "-c", "import hotfix_coder.interface"],
             cwd=dest_dir,
-            env=env,
+            env=_coder_env(dest_dir, src_path, env, existing_pp),
             capture_output=True,
             text=True,
             timeout=60,
@@ -877,7 +900,7 @@ def revert_to_previous(home_dir=None, engine=None):
     return activate_harness_version(slug, engine=engine, home_dir=home_dir, require_verified=True)
 
 
-_GENERATION_ID_RE = re.compile(r"^hfx-[a-z0-9][a-z0-9._-]{0,40}$")
+_GENERATION_ID_RE = re.compile(r"^(hfx|neo)-[a-z0-9][a-z0-9._-]{0,40}$")
 
 
 def _git_output(args, cwd):

@@ -22,6 +22,11 @@ holds an unfinished word. ``honest`` followed by a later ``ly`` is one token,
 
 import re
 
+# The word policy is switched off for now (owner's decision, 2026-12-27): it
+# disrupted more than it helped. While False, every string passes through
+# unchanged and the document check is skipped. Set True to turn it back on.
+ACTIVE = False
+
 # Longest first so ``risk-free`` wins over ``free`` when both sit in one token.
 LEMMAS = (
     "groundbreaking",
@@ -167,7 +172,7 @@ def contained_lemma(token):
     ``comprehension`` returns ``None`` because that string is not inside it.
     """
     folded = str(token or "").lower()
-    if not folded:
+    if not folded or not ACTIVE:
         return None
     for lemma in LEMMAS:
         if lemma in folded:
@@ -206,7 +211,7 @@ def _replace_word(word):
     spelling is removed. A token with no blacklist spelling is returned unchanged.
     """
     folded = word.lower()
-    if folded in _EXACT:
+    if ACTIVE and folded in _EXACT:
         return _match_case(word, _EXACT[folded])
     if contained_lemma(word):
         return ""
@@ -317,7 +322,7 @@ class SpeechGate:
                     self._skip_with = False
                     continue
                 replaced = _replace_word(word)
-                self._skip_with = folded in _DROP_WITH and bool(replaced)
+                self._skip_with = ACTIVE and folded in _DROP_WITH and bool(replaced)
                 if replaced == "":
                     i = _drop_gap(out, text, j)
                     continue

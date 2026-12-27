@@ -32,8 +32,8 @@ class LoopTests(unittest.TestCase):
 
     def test_read_edit_answer_flow(self):
         session, chat, events = make_session(self.root, [
-            reply(calls=[("read", {"path": "calc.py"})]),
-            reply(calls=[("edit", {"path": "calc.py", "old": "a - b", "new": "a + b"})]),
+            reply(calls=[("file_read", {"path": "calc.py"})]),
+            reply(calls=[("file_edit", {"path": "calc.py", "old": "a - b", "new": "a + b"})]),
             reply("Fixed add in calc.py."),
         ])
         result = session.run_turn("Fix add")
@@ -42,7 +42,7 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(result["metrics"]["stop_reason"], "done")
         self.assertEqual(result["metrics"]["steps"], 3)
         starts = events_of(events, "tool_execution_start")
-        self.assertEqual([e["toolName"] for e in starts], ["read", "edit"])
+        self.assertEqual([e["toolName"] for e in starts], ["file_read", "file_edit"])
         self.assertEqual(starts[0]["role"], "owner")
         self.assertEqual(starts[0]["hop"], 0)
         self.assertEqual(len(events_of(events, "hotfix_mmu_telemetry")), 3)
@@ -51,7 +51,7 @@ class LoopTests(unittest.TestCase):
 
     def test_independent_reads_run_in_one_step(self):
         session, chat, events = make_session(self.root, [
-            reply(calls=[("read", {"path": "calc.py"}), ("read", {"path": "b.py"})]),
+            reply(calls=[("file_read", {"path": "calc.py"}), ("file_read", {"path": "b.py"})]),
             reply("Both read."),
         ])
         session.run_turn("Read both")
@@ -65,7 +65,7 @@ class LoopTests(unittest.TestCase):
     def test_background_job_result_arrives_as_a_notice(self):
         def _slow_step(messages):
             time.sleep(0.6)
-            return reply(calls=[("read", {"path": "b.py"})])
+            return reply(calls=[("file_read", {"path": "b.py"})])
 
         def _check_notice(messages):
             text = _last_user_text(messages)
@@ -94,7 +94,7 @@ class LoopTests(unittest.TestCase):
 
     def test_eval_reply_reaps_jobs_after_one_reminder(self):
         session, chat, events = make_session(self.root, [
-            reply(calls=[("edit", {"path": "b.py", "old": "B = 2", "new": "B = 3"})]),
+            reply(calls=[("file_edit", {"path": "b.py", "old": "B = 2", "new": "B = 3"})]),
             reply(calls=[("shell", {"command": "sleep 5", "wait_s": 0})]),
             reply("Done."),
             reply("Done anyway."),
@@ -107,7 +107,7 @@ class LoopTests(unittest.TestCase):
     def test_length_cutoff_is_not_treated_as_done(self):
         session, chat, events = make_session(self.root, [
             reply("here is a huge unfinished solution dump", finish="length"),
-            reply(calls=[("edit", {"path": "calc.py", "old": "a - b", "new": "a + b"})]),
+            reply(calls=[("file_edit", {"path": "calc.py", "old": "a - b", "new": "a + b"})]),
             reply("Fixed add in calc.py."),
         ], profile="eval")
         result = session.run_turn("Fix add")
@@ -121,8 +121,8 @@ class LoopTests(unittest.TestCase):
         # and CoreWeave answered HTTP 400 instead of letting the trial continue.
         truncated = '{"path": "calc.py", "content": "unterminated'
         session, chat, events = make_session(self.root, [
-            reply(calls=[("write", {"path": "calc.py"})], finish="length", raw_arguments=truncated),
-            reply(calls=[("edit", {"path": "calc.py", "old": "a - b", "new": "a + b"})]),
+            reply(calls=[("file_write", {"path": "calc.py"})], finish="length", raw_arguments=truncated),
+            reply(calls=[("file_edit", {"path": "calc.py", "old": "a - b", "new": "a + b"})]),
             reply("Fixed add in calc.py."),
         ], profile="eval")
         result = session.run_turn("Fix add")
@@ -148,7 +148,7 @@ class LoopTests(unittest.TestCase):
         self.assertTrue(result["metrics"]["empty_done_refused"])
 
     def test_step_limit_warns_on_the_last_step_then_stops(self):
-        always_read = [reply(calls=[("read", {"path": "b.py"})]) for _ in range(5)]
+        always_read = [reply(calls=[("file_read", {"path": "b.py"})]) for _ in range(5)]
         session, chat, events = make_session(self.root, always_read, neo_max_steps=2)
         result = session.run_turn("Loop")
         self.assertEqual(result["metrics"]["stop_reason"], "step_limit")
@@ -165,7 +165,7 @@ class LoopTests(unittest.TestCase):
     def test_wall_budget_stops_the_loop(self):
         def _slow_read(messages):
             time.sleep(0.1)
-            return reply(calls=[("read", {"path": "b.py"})])
+            return reply(calls=[("file_read", {"path": "b.py"})])
 
         session, chat, events = make_session(self.root, [_slow_read, reply("never")], trial_wall_budget_seconds=0.05)
         result = session.run_turn("Anything")
@@ -178,7 +178,7 @@ class LoopTests(unittest.TestCase):
         # could look finished.
         session, chat, events = make_session(
             self.root,
-            [reply("Working on it.", calls=[("read", {"path": "b.py"})]), reply("never")],
+            [reply("Working on it.", calls=[("file_read", {"path": "b.py"})]), reply("never")],
             trial_token_budget=50,
         )
         result = session.run_turn("Go")
@@ -202,9 +202,9 @@ class LandWriteTests(unittest.TestCase):
 
     def test_named_file_read_then_search_is_refused(self):
         session, chat, events = make_session(self.root, [
-            reply(calls=[("read", {"path": "calc.py"})]),
-            reply(calls=[("search", {"pattern": "add"})]),
-            reply(calls=[("edit", {"path": "calc.py", "old": "a - b", "new": "a + b"})]),
+            reply(calls=[("file_read", {"path": "calc.py"})]),
+            reply(calls=[("file_search", {"pattern": "add"})]),
+            reply(calls=[("file_edit", {"path": "calc.py", "old": "a - b", "new": "a + b"})]),
             reply("Fixed add in calc.py."),
         ], profile="eval")
         result = session.run_turn("Fix add in calc.py")
@@ -222,9 +222,9 @@ class LandWriteTests(unittest.TestCase):
 
     def test_skip_receipt_unblocks_search(self):
         session, chat, events = make_session(self.root, [
-            reply(calls=[("read", {"path": "calc.py"})]),
-            reply("skip calc.py", calls=[("search", {"pattern": "B = 2"})]),
-            reply(calls=[("edit", {"path": "b.py", "old": "B = 2", "new": "B = 3"})]),
+            reply(calls=[("file_read", {"path": "calc.py"})]),
+            reply("skip calc.py", calls=[("file_search", {"pattern": "B = 2"})]),
+            reply(calls=[("file_edit", {"path": "b.py", "old": "B = 2", "new": "B = 3"})]),
             reply("Skipped calc.py and changed B."),
         ], profile="eval")
         result = session.run_turn("Fix add in calc.py")
@@ -255,7 +255,7 @@ class LandWriteTests(unittest.TestCase):
         session, chat, events = make_session(
             self.root,
             [
-                reply(calls=[("edit", {"path": "calc.py", "old": "a - b", "new": "a + b"})]),
+                reply(calls=[("file_edit", {"path": "calc.py", "old": "a - b", "new": "a + b"})]),
                 reply("never"),
             ],
             profile="eval",
@@ -273,8 +273,8 @@ class LandWriteTests(unittest.TestCase):
         session, chat, events = make_session(
             self.root,
             [
-                reply(calls=[("read", {"path": "calc.py"})]),
-                reply(calls=[("search", {"pattern": "add"})]),
+                reply(calls=[("file_read", {"path": "calc.py"})]),
+                reply(calls=[("file_search", {"pattern": "add"})]),
                 reply("Nothing to do."),
                 reply("Still nothing."),
             ],
@@ -329,7 +329,7 @@ class ModelErrorTests(unittest.TestCase):
     def test_model_error_after_prose_still_names_the_failure(self):
         # A later hung call used to keep the earlier sentence and hide the timeout.
         chat = ScriptedChat([
-            reply("I'll start by inspecting the workspace.", calls=[("read", {"path": "a.py"})]),
+            reply("I'll start by inspecting the workspace.", calls=[("file_read", {"path": "a.py"})]),
         ])
         original = chat.chat
         state = {"calls": 0}
@@ -381,7 +381,7 @@ class ContextTests(unittest.TestCase):
     def test_old_tool_results_are_elided_past_the_cap(self):
         messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
         for step in range(10):
-            messages.append({"role": "assistant", "content": "", "tool_calls": [{"id": "c%d" % step, "type": "function", "function": {"name": "read", "arguments": "{}"}}]})
+            messages.append({"role": "assistant", "content": "", "tool_calls": [{"id": "c%d" % step, "type": "function", "function": {"name": "file_read", "arguments": "{}"}}]})
             messages.append({"role": "tool", "tool_call_id": "c%d" % step, "content": "x" * 3500})
         elided = fit_context(messages, cap_tokens=10000)
         self.assertGreater(elided, 0)
@@ -399,10 +399,10 @@ class ContextTests(unittest.TestCase):
 
         root = make_workspace({"solution.py": "VALUE = 1\n"})
         try:
-            traced = trace_args("search", {"path": root, "pattern": "VALUE"}, cwd=root)
+            traced = trace_args("file_search", {"path": root, "pattern": "VALUE"}, cwd=root)
             self.assertEqual(traced["path"], ".")
             self.assertEqual(traced["pattern"], "VALUE")
-            nested = trace_args("read", {"path": os.path.join(root, "solution.py")}, cwd=root)
+            nested = trace_args("file_read", {"path": os.path.join(root, "solution.py")}, cwd=root)
             self.assertEqual(nested["path"], "solution.py")
         finally:
             remove_workspace(root)

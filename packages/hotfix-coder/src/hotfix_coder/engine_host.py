@@ -66,6 +66,10 @@ ENGINE_MEMBERS = (
     "declare_client_capabilities",
     "note_next_steps_shown",
     "close",
+    "list_capabilities",
+    "list_checkpoints",
+    "preview_restore",
+    "restore_files",
 )
 
 # What a current mode is called by a tree that predates it (HFX-V7A knows only

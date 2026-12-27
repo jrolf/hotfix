@@ -97,7 +97,7 @@ class GradedSyncTests(unittest.TestCase):
             return reply("Synced and checked.")
 
         session, chat, events = make_session(self.root, [
-            reply(calls=[("write", {"path": "container_workdir/app.py", "content": "VALUE = 2\n"})]),
+            reply(calls=[("file_write", {"path": "container_workdir/app.py", "content": "VALUE = 2\n"})]),
             reply("Finished."),
             _after_refuse,
         ], profile="eval")
@@ -123,7 +123,7 @@ class GradedSyncTests(unittest.TestCase):
     def test_non_tbench_workspace_is_unchanged(self):
         self.root = make_workspace({"calc.py": "def add(a, b):\n    return a - b\n"})
         session, chat, events = make_session(self.root, [
-            reply(calls=[("edit", {"path": "calc.py", "old": "a - b", "new": "a + b"})]),
+            reply(calls=[("file_edit", {"path": "calc.py", "old": "a - b", "new": "a + b"})]),
             reply("Fixed add in calc.py."),
         ], profile="eval")
         result = session.run_turn("Fix add")
@@ -136,7 +136,7 @@ class GradedSyncTests(unittest.TestCase):
         self.root = make_workspace({"container_workdir/app.py": "VALUE = 1\n"})
         _install_tb_exec(self.root)
         session, chat, events = make_session(self.root, [
-            reply(calls=[("write", {"path": "container_workdir/app.py", "content": "VALUE = 2\n"})]),
+            reply(calls=[("file_write", {"path": "container_workdir/app.py", "content": "VALUE = 2\n"})]),
             reply("Finished."),
         ], profile="eval", neo_graded_sync=False)
         result = session.run_turn("Fix the container app")

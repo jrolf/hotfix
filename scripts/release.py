@@ -31,6 +31,7 @@ import tempfile
 import time
 
 import build_and_verify_pypi as builder
+import check_manifest
 
 
 FORBIDDEN_TOKENS = (
@@ -524,6 +525,22 @@ def main(argv=None):
         for item in gate_issues:
             sys.stderr.write("  - %s\n" % item)
         return 1
+
+    # A generation the manifest governs ships only with a complete record and passing proofs.
+    sys.path.insert(0, str(root / "packages" / "hotfix-harness" / "src"))
+    from hotfix_harness.generations import default_generation_id
+
+    default_id = default_generation_id()
+    if not args.reserve_pypi and not args.skip_tests and check_manifest.governs(default_id):
+        started = time.monotonic()
+        manifest_issues = check_manifest.check(default_id, python_bin=python_bin)
+        durations["manifest"] = round(time.monotonic() - started, 3)
+        sys.stderr.write("manifest (%s): %.1fs\n" % (default_id, durations["manifest"]))
+        if manifest_issues:
+            sys.stderr.write("Manifest gate FAILED:\n")
+            for item in manifest_issues:
+                sys.stderr.write("  - %s\n" % item)
+            return 1
 
     test_counts = {}
     if not args.skip_tests:
