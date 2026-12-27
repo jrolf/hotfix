@@ -2,7 +2,7 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
-## [Unreleased]
+## [0.18.0] - 2026-12-27
 
 ### Added
 
@@ -13,6 +13,7 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 - **The word filter is off for now**: replies are no longer rewritten to avoid certain words.
 - **Delegation reaches further**: `delegate` is the first tool, background agents can report back after the reply, and Hotfix answers you while it works.
+- **Next-step buttons are not guaranteed**: in testing they followed finished work about 7 to 8 times in 10.
 - **NEO-04A is not yet scored on SAGE**: its eval tools and prompt differ from NEO-03A, which stays in the picker.
 
 ## [0.17.0] - 2026-12-26
