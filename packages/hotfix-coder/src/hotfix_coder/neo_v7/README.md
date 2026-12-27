@@ -139,13 +139,25 @@ This boundary is for interface bugs only. The agent's own failures (a failing te
 
 `hotfix neo-v7` is registered in the `ENGINE_BOUND_NEO` table in `cli.py`, next to `neo-v5` and `neo-v6`. A new engine-bound Neo version is one more line in that table.
 
+## Routines
+
+Routines are saved agent work that runs on demand, on a schedule, or after another routine. [`docs/ROUTINES.md`](../../../../../docs/ROUTINES.md) is the guide. In this interface:
+
+- `routines_view.py` decides every word, row, and key, as functions that touch no widget and no file. Tests cover this file.
+- `routines_ui.py` holds `RoutineCard` and `RoutinesMixin`, the app's side. `app.py` only calls into the mixin.
+- `routines_screen.py` is the dashboard, a full `Screen` over the chat. It reads the store in a worker thread when it opens and every 3 seconds while it is open. Nothing about routines is loaded before that, except one small file for the mark on the top-bar icon and, once per launch, the ledger for the "since your last visit" line.
+
+An agent proposes a routine with `hotfix routines propose`, which writes a file for this window (`HOTFIX_CLIENT_ID`, set in `cli.py` before the harness starts). The app looks for such files once a second while a turn runs and for 5 seconds after, then rests. A click on the card is handled here and spends no model turn.
+
+A choice set has at most four choices of one or two words each. One action has one name and one key on every page. `test_every_key_line_follows_the_interface_rules` holds that.
+
 ## The welcome wordmark stays
 
 The welcome card is the transcript's crown (`TranscriptScroll.mount_crown`). When the first turn mounts, `WelcomeForge.condense` hides the mode chips, buttons, and status line and drops the box, leaving the animated wordmark and tagline at the top of the chat. A new session or an Undo that empties the chat calls `expand` on the same card. The crown is never part of the transcript window: `band_turns` and `clear_entries` skip it, and the window arithmetic subtracts `crown_rows` from the scroll position. A wordmark scrolled off the top is not repainted.
 
 ## Top bar, turn footer, and setup cards
 
-The top bar ends in seven icons: Shortcuts, New Chat, History, Review Changes, Save Chat, Logs, and Settings. Each is three cells (the Button's own line padding and no margin), and `HEADER_TOOLTIPS` names them on hover. `header_fit` shows the clock whole or not at all; the empty clock stays in the row as the spacer that holds the icons to the right.
+The top bar ends in eight icons: Shortcuts, New Chat, History, Review Changes, Routines, Save Chat, Logs, and Settings. Each is three cells (the Button's own line padding and no margin), and `HEADER_TOOLTIPS` names them on hover. `header_fit` shows the clock whole or not at all; the empty clock stays in the row as the spacer that holds the icons to the right.
 
 - **New Chat** (`open_new_chat_menu`) starts in this window (`new_chat_here`, refused while a turn runs) or in a new one (`new_chat_in_window`). The new window runs `neo-v7 --harness <running id> --session <new id>` in the same folder; without its own id it would share the session named `default`. `terminal_window_commands(size=...)` asks Terminal.app, iTerm2, WezTerm, kitty, Windows Terminal, GNOME Terminal, Konsole, and xterm for this window's columns and rows. When nothing opens, the command is copied.
 - **History** opens the same dialog as Resume a session.

@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import threading
+import uuid
 
 from hotfix_coder import __version__
 from hotfix_coder.engine_client import open_engine
@@ -292,6 +293,14 @@ def exec_launch_build(requested, launch_args):
         sys.stderr.write("hotfix: %s Starting the installed harness.\n" % problem)
         return None
     argv = [build["bin"]] + _without_option(launch_args, "--harness")
+    # The folder runs its own Coder tree, so this install's skills travel by environment.
+    from hotfix_coder.skills.capabilities import client_skill_dirs
+
+    os.environ["HOTFIX_SKILL_DIRS"] = os.pathsep.join(client_skill_dirs())
+    # Its agent can call ``hotfix routines``, but has no window to show an approval card.
+    from hotfix_coder.routines.launcher import prepare_agent_shell
+
+    prepare_agent_shell("headless")
     sys.stdout.flush()
     sys.stderr.flush()
     os.execv(argv[0], argv)
@@ -442,6 +451,11 @@ def main(argv=None):
     if raw_args and raw_args[0] in ("uninstall", "nuke"):
         return _dispatch_removal(raw_args[0], raw_args[1:])
 
+    if raw_args and raw_args[0] in ("routines", "routine"):
+        from hotfix_coder.routines.cli import main as routines_main
+
+        return routines_main(raw_args[1:])
+
     if raw_args and raw_args[0] in MANAGEMENT_SUBCOMMANDS:
         cfg = load_config(cwd=cwd)
         rc = handle_management_subcommand(raw_args, cwd=cwd, config=cfg)
@@ -502,6 +516,13 @@ def main(argv=None):
         client_overrides["bare"] = True
 
     opener = _generation_opener(cwd, client_overrides) if hosted else None
+    if hosted:
+        # The agent's shell inherits this window's id, so its proposals come back here.
+        # Set before the harness process starts, because that process copies it.
+        from hotfix_coder.routines.launcher import prepare_agent_shell
+
+        os.environ.pop("HOTFIX_RUN_ID", None)
+        prepare_agent_shell(uuid.uuid4().hex[:12])
     if hosted_id:
         try:
             engine = open_engine(

@@ -1,6 +1,6 @@
 # The NEO harness family
 
-NEO is a family of Hotfix harness generations built from a small kernel instead of from the accumulated V5 to V8 machinery. Each member is a frozen folder under [`generations/`](../generations/README.md) with an id of the form `neo-<number><letter>` (`neo-01a`, then `neo-01b`, and so on). The members this repository ships are `neo-01c`, `neo-01f`, `neo-03a`, `neo-03c`, and `neo-03d`. `neo-03a` is the default. Earlier members stay frozen in the private lab repository. Do not edit a NEO frozen folder in place.
+NEO is a family of Hotfix harness generations built from a small kernel instead of from the accumulated V5 to V8 machinery. Each member is a frozen folder under [`generations/`](../generations/README.md) with an id of the form `neo-<number><letter>` (`neo-01a`, then `neo-01b`, and so on). The members this repository ships are `neo-01c`, `neo-01f`, `neo-03a`, `neo-03c`, and `neo-03d`. `neo-04a`, a working folder that adds the skill loader to `neo-03a`, is the default. Earlier members stay frozen in the private lab repository. Do not edit a NEO frozen folder in place.
 
 NEO generations follow every rule in [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md). They are frozen folders, never branches. They are built beside the shared harness, never as edits to it. They are scored on `SAGE-50-V1` against same-window controls, and none replaces the default until it beats the current default by the North Star score.
 

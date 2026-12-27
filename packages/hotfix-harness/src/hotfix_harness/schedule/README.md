@@ -1,8 +1,5 @@
-# Scheduling & Crash-Safe Suspension Inbox (`tfc/schedule/`)
+# Suspension inbox (`schedule/`)
 
-This package wraps `thoughtflow.CHRON` for unattended recurring coding tasks and provides a crash-safe file-backed suspension inbox (`InboxStore`) so paused `ask_user` / capability-approval sessions survive process restarts cleanly.
+[`inbox.py`](inbox.py) holds `InboxStore`, a crash-safe file-backed queue for a session that paused on a question or an approval. It saves the paused `MEMORY` as JSON and marks an item resolved **only after** the resumed session is safely on disk. `hotfix-harness inbox list` and `inbox reply` read it.
 
-## Modules
-
-- [`inbox.py`](inbox.py): `InboxStore` persisting suspended `MEMORY` JSON records and closing inbox items (`status = "resolved"`) **strictly after** durable post-resume session persistence succeeds.
-- [`chron_runner.py`](chron_runner.py): `ChronService` loading global (`<HOTFIX_HOME>/chron.json`) and trusted workspace (`.tfc/chron.json`) job definitions into `thoughtflow.CHRON`, executing due jobs via `StrategistSession`, and routing suspended runs into `InboxStore`.
+Scheduled work used to live here as `ChronService`. It is now [`routines/`](../routines/README.md), run with `hotfix routines`.

@@ -1,4 +1,4 @@
-"""Slice 5 exit tests: Sovereignty perimeters, SHA-256 ledger, crash-safe Inbox/CHRON, and Mode C worktrees."""
+"""Slice 5 exit tests: Sovereignty perimeters, SHA-256 ledger, crash-safe Inbox, and Mode C worktrees."""
 
 import json
 import os
@@ -13,7 +13,7 @@ from hotfix_harness.graph.artifacts import ArtifactStore
 from hotfix_harness.graph.work_graph import WorkGraph
 from hotfix_harness.graph.worktree import WorktreeManager, paths_are_strictly_disjoint
 from hotfix_harness.roles.gateway import AdmissionGateway
-from hotfix_harness.schedule import ChronService, InboxStore
+from hotfix_harness.schedule import InboxStore
 from hotfix_harness.sovereignty import AuditLedger, CapabilityGate, is_repo_trusted, revoke_repo_trust, trust_repo
 
 
@@ -134,49 +134,6 @@ class Slice5SovereigntyChronWorktreeTests(unittest.TestCase):
             legacy_ok = inbox.resolve_item(legacy_id, "prod", _clean_resume)
             self.assertEqual(legacy_ok["item"]["status"], "resolved")
             self.assertTrue(os.path.isfile(legacy_ok["item"]["post_record_path"]))
-
-            # Also verify ChronService firing a Strategist job that calls ask_user -> lands in InboxStore!
-            class SuspendingStrategistLLM:
-                service = "openai"
-                model = "susp-llm"
-
-                def __init__(self):
-                    self.step = 0
-
-                def chat(self, messages, tools=None, **kwargs):
-                    self.step += 1
-                    if self.step == 1:
-                        return {
-                            "role": "assistant",
-                            "content": "",
-                            "tool_calls": [{
-                                "id": "ask_1",
-                                "name": "ask_user",
-                                "arguments": {"question": "Approve nightly migration?", "choices": ["yes", "no"]},
-                            }],
-                            "finish_reason": "tool_calls",
-                            "usage": {"prompt_tokens": 200, "completion_tokens": 20},
-                        }
-                    return {
-                        "role": "assistant",
-                        "content": "Paused for user.",
-                        "tool_calls": [],
-                        "finish_reason": "stop",
-                        "usage": {"prompt_tokens": 220, "completion_tokens": 10},
-                    }
-
-            svc = ChronService(
-                cwd=tmp,
-                llm_builder=lambda role=None: (SuspendingStrategistLLM(), {"model": "susp-llm", "cost": {}}),
-                home_dir=tmp,
-                inbox=inbox,
-            )
-            svc.register_job("nightly_mig", "Run nightly migration check", every=3600)
-            fired = svc.fire_now("nightly_mig")
-            self.assertTrue(fired["outcome"]["suspended"])
-            open_items = inbox.list_items(status="open")
-            self.assertEqual(len(open_items), 1)
-            self.assertEqual(open_items[0]["item_id"], fired["outcome"]["inbox_item_id"])
 
     def test_mode_c_contract_locked_parallel_worktrees_merge_disjoint_and_reject_overlap(self):
         """Mode C rejects missing contracts or overlapping paths, and merges disjoint parallel builders cleanly."""

@@ -80,7 +80,7 @@ def load_registry():
 
 
 def default_generation_id():
-    """Return the id of the generation a new install runs (``neo-03a``)."""
+    """Return the id of the generation a new install runs (``neo-04a``)."""
     return load_registry()["default"]
 
 
@@ -462,6 +462,25 @@ def _refresh_release_listing(row):
         return
 
 
+def _is_checkout_build(manifest, checkout):
+    """Return True when a build came from ``checkout`` and still matches its bytes.
+
+    A frozen folder never changes, so its path is enough. A working folder is
+    edited in place and re-stamped (``scripts/restamp_generation.py``), so its
+    build is current only while both record the same ``source_hash``.
+    """
+    if not checkout or manifest.get("generation_folder") != os.path.abspath(checkout):
+        return False
+    try:
+        with open(os.path.join(checkout, "GENERATION.json"), "r", encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    if not doc.get("working"):
+        return True
+    return manifest.get("source_hash") == doc.get("source_hash")
+
+
 def ensure_generation_folder(generation_id, home_dir=None):
     """Return a runnable folder of ``generation_id``, listing this release's harnesses.
 
@@ -498,7 +517,7 @@ def _find_generation_folder(generation_id, home_dir=None):
     if row is not None and row.get("verified"):
         built_from_git = bool(manifest.get("git_ref")) and not manifest.get("release") and not manifest.get("generation_folder")
         current_release = manifest.get("release") == __version__
-        checkout_current = bool(checkout) and manifest.get("generation_folder") == os.path.abspath(checkout)
+        checkout_current = _is_checkout_build(manifest, checkout)
         if built_from_git or current_release or checkout_current or (not bundle and not checkout):
             return {"ok": True, "row": row}
     if bundle:
