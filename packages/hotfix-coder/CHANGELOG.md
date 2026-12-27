@@ -1,6 +1,6 @@
 # Changelog (`hotfix-coder`)
 
-## [Unreleased]
+## [0.17.0] - 2026-12-26
 
 ### Added
 
@@ -12,6 +12,7 @@
 ### Changed
 
 - **`neo-04a` is the default harness**: `neo-03a` plus the skill loader.
+- **Uninstalling removes the routines entry**: `hotfix uninstall`, `hotfix nuke`, and the website's uninstall scripts all do.
 
 ## [0.16.5] - 2026-12-26
 

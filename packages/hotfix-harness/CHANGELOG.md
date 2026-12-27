@@ -1,6 +1,6 @@
 # Changelog (`hotfix-harness`)
 
-## [Unreleased]
+## [0.17.0] - 2026-12-26
 
 ### Added
 
