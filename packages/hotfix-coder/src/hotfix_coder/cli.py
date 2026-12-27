@@ -294,9 +294,11 @@ def exec_launch_build(requested, launch_args):
         return None
     argv = [build["bin"]] + _without_option(launch_args, "--harness")
     # The folder runs its own Coder tree, so this install's skills travel by environment.
-    from hotfix_coder.skills.capabilities import client_skill_dirs
+    from hotfix_coder.skills.capabilities import CODER_ROOT, client_identity_dirs, client_skill_dirs
 
     os.environ["HOTFIX_SKILL_DIRS"] = os.pathsep.join(client_skill_dirs())
+    os.environ["HOTFIX_IDENTITY_DIRS"] = os.pathsep.join(client_identity_dirs())
+    os.environ["HOTFIX_CODER_ROOT"] = CODER_ROOT
     # Its agent can call ``hotfix routines``, but has no window to show an approval card.
     from hotfix_coder.routines.launcher import prepare_agent_shell
 
@@ -377,6 +379,85 @@ def _dispatch_removal(mode, rest):
     return run_cli_removal(mode=mode, yes="--yes" in rest, dry_run="--dry-run" in rest)
 
 
+def _launch_names(home):
+    """Return ``(harness_names, coder_names)`` that ``hotfix launch`` can open."""
+    from hotfix_harness.ext.version_forge import list_forged_versions
+    from hotfix_harness.generations import load_registry
+
+    harnesses = [row["id"] for row in load_registry()["generations"]]
+    coders = []
+    for row in list_forged_versions(home_dir=home):
+        name = str(row.get("id") or "")[len("hotfix-"):]
+        if not name:
+            continue
+        harnesses.append(name)
+        if os.path.isdir(os.path.join(row.get("pythonpath") or "", "hotfix_coder")):
+            coders.append(name)
+    return harnesses, coders
+
+
+def _dispatch_launch(rest):
+    """Run ``hotfix launch [--harness NAME] [--coder NAME] [other flags]``.
+
+    Without ``--coder`` this is a normal launch on the named harness; the pin
+    does not change. With ``--coder NAME`` the custom Coder under
+    ``~/.hotfix/versions/hotfix-NAME`` replaces this process. The installed
+    package and the frozen folders are never edited.
+
+    Example::
+
+        hotfix launch --harness myfork --coder myfork
+    """
+    from hotfix_harness.config import hotfix_home
+    from hotfix_harness.ext.version_forge import versions_root
+    from hotfix_harness.generations import bundles_dir
+
+    if any(flag in rest for flag in ("-h", "--help")):
+        print("Usage: hotfix launch [--harness NAME] [--coder NAME] [other flags]")
+        return 0
+    harness = _launch_flag(rest, "--harness")
+    coder = _launch_flag(rest, "--coder")
+    others = _without_option(_without_option(rest, "--harness"), "--coder")
+    home = hotfix_home()
+    harnesses, coders = _launch_names(home)
+    unknown_harness = harness and harness not in harnesses and harness not in ["hotfix-%s" % n for n in harnesses]
+    if unknown_harness or (coder and coder not in coders):
+        sys.stderr.write(
+            "hotfix: unknown %s %r.\nHarnesses: %s\nCoders: %s\n"
+            % (
+                "harness" if unknown_harness else "coder",
+                harness if unknown_harness else coder,
+                ", ".join(harnesses),
+                ", ".join(coders) or "none (ask Hotfix to make a version)",
+            )
+        )
+        return 2
+    if harness and os.path.isdir(os.path.join(versions_root(home_dir=home), "hotfix-%s" % harness)):
+        harness = "hotfix-%s" % harness
+    if harness:
+        others = others + ["--harness", harness]
+    if not coder:
+        return main(others)
+
+    folder = os.path.join(versions_root(home_dir=home), "hotfix-%s" % coder)
+    # Only the Coder comes from the version folder, so it gets a path of its own.
+    coder_path = os.path.join(folder, "coder_path")
+    link = os.path.join(coder_path, "hotfix_coder")
+    os.makedirs(coder_path, exist_ok=True)
+    if not os.path.islink(link):
+        os.symlink(os.path.join(folder, "src", "hotfix_coder"), link)
+    installed_bundles = bundles_dir()
+    if installed_bundles:
+        os.environ["HOTFIX_BUNDLES_DIR"] = installed_bundles
+    os.environ["HOTFIX_CODER_NAME"] = coder
+    inherited = os.environ.get("PYTHONPATH", "")
+    os.environ["PYTHONPATH"] = coder_path + (os.pathsep + inherited if inherited else "")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execv(sys.executable, [sys.executable, "-m", "hotfix_coder", "neo-v7"] + others)
+    return 0
+
+
 def _run_neo_v7(engine, opener, cwd):
     """Run Neo V7 with harness switching; return the exit code.
 
@@ -397,6 +478,9 @@ def main(argv=None):
     # Kept intact (Neo prefix included) so a pinned build receives exactly what was typed.
     launch_args = list(raw_args)
     cwd = os.path.abspath(os.getcwd())
+
+    if raw_args and raw_args[0] == "launch":
+        return _dispatch_launch(raw_args[1:])
 
     if raw_args and raw_args[0] == "studio":
         return _dispatch_studio(raw_args[1:])
@@ -514,6 +598,9 @@ def main(argv=None):
         client_overrides["force_strategist_delegation"] = False
     if args.bare:
         client_overrides["bare"] = True
+    if args.print_prompt or args.prompt_words or args.mode == "json":
+        # Nobody can answer a card in a headless run, and clones must finish first.
+        client_overrides["one_shot"] = True
 
     opener = _generation_opener(cwd, client_overrides) if hosted else None
     if hosted:

@@ -2,6 +2,20 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [0.18.0] - 2026-12-27
+
+### Added
+
+- **The capabilities manifest (`docs/HARNESS_MANIFEST.md`)**: the list of what every default harness must do. Releases now stop without a passing record.
+- **NEO-04A does all of it**: web search and reading pages, safe key handling, MCP servers, questions, plans, next-step buttons, custom skills, rules, tools and agents, file restore points, separate copies for parallel writers, and `hotfix launch`.
+
+### Changed
+
+- **The word filter is off for now**: replies are no longer rewritten to avoid certain words.
+- **Delegation reaches further**: `delegate` is the first tool, background agents can report back after the reply, and Hotfix answers you while it works.
+- **Next-step buttons are not guaranteed**: in testing they followed finished work about 7 to 8 times in 10.
+- **NEO-04A is not yet scored on SAGE**: its eval tools and prompt differ from NEO-03A, which stays in the picker.
+
 ## [0.17.0] - 2026-12-26
 
 ### Added

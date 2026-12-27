@@ -46,6 +46,9 @@ import tempfile
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "packages" / "hotfix-harness" / "src"))
+sys.path.insert(0, str(REPO / "scripts"))
+
+import check_manifest  # noqa: E402
 
 from hotfix_harness.ext.version_forge import (  # noqa: E402
     GENERATION_FILE_NAME,
@@ -251,9 +254,20 @@ def freeze(
             "eval_settings": eval_settings if eval_settings is not None else previous.get("eval_settings") or {},
         }
 
+        # The manifest record sits beside GENERATION.json and travels with the folder.
+        record = None
+        if check_manifest.governs(generation_id):
+            holder = dest if (dest / check_manifest.RECORD_NAME).is_file() else Path(from_folder or from_packages or dest)
+            problems = check_manifest.check(generation_id, folder=holder, packages_dir=staging / "packages")
+            if problems:
+                raise SystemExit("Refusing to freeze; the manifest is not satisfied:\n  " + "\n  ".join(problems))
+            record = (holder / check_manifest.RECORD_NAME).read_text(encoding="utf-8")
+
         if dest.exists():
             shutil.rmtree(dest)
         dest.mkdir(parents=True)
+        if record is not None:
+            (dest / check_manifest.RECORD_NAME).write_text(record, encoding="utf-8")
         shutil.copytree(staging / "packages", dest / "packages")
         (dest / GENERATION_FILE_NAME).write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return doc

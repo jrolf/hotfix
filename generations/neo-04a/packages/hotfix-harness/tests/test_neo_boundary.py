@@ -14,7 +14,9 @@ PACKAGE_DIR = os.path.dirname(NEO_DIR)
 # graded.py, and those two seams cannot fit in the remaining 67 lines.
 # NEO-03 adds about 110 lines for the three surface repairs (3866 lines in all).
 # NEO-03A adds clock.py.
-KERNEL_LINE_BUDGET = 4200
+# The manifest upgrade of NEO-04A adds the extras seam, suspension, and the
+# clone lifecycle to the loop; everything else it added lives outside ``neo/``.
+KERNEL_LINE_BUDGET = 4600
 PROMPT_WORD_BUDGET = 900
 FORBIDDEN_IN_PACKAGE = ("roles", "mmu", "graph", "index", "team.py", "rpc")
 

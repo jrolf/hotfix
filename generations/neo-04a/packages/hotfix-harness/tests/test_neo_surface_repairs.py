@@ -30,29 +30,29 @@ class SearchRepairTests(unittest.TestCase):
         remove_workspace(self.root)
 
     def test_path_without_pattern_lists_the_directory(self):
-        outcome = run_tool(self.ctx, "search", {"path": "pkg"})
+        outcome = run_tool(self.ctx, "file_search", {"path": "pkg"})
         self.assertFalse(outcome["is_error"])
         self.assertIn("core.py", outcome["text"])
         self.assertEqual(outcome["repair"], "search_listed")
 
     def test_glob_without_pattern_lists_matching_files(self):
         for glob in ("*.py", "**/*.py", "pkg/*.py"):
-            outcome = run_tool(self.ctx, "search", {"path": ".", "glob": glob})
+            outcome = run_tool(self.ctx, "file_search", {"path": ".", "glob": glob})
             self.assertEqual(outcome["text"].splitlines(), ["pkg/core.py", "pkg/util.py"], glob)
 
     def test_file_without_pattern_points_to_read(self):
-        outcome = run_tool(self.ctx, "search", {"path": "pkg/core.py"})
+        outcome = run_tool(self.ctx, "file_search", {"path": "pkg/core.py"})
         self.assertFalse(outcome["is_error"])
-        self.assertIn("Use read", outcome["text"])
+        self.assertIn("Use file_read", outcome["text"])
 
     def test_invalid_regex_is_matched_as_plain_text(self):
-        outcome = run_tool(self.ctx, "search", {"pattern": "integrate("})
+        outcome = run_tool(self.ctx, "file_search", {"pattern": "integrate("})
         self.assertFalse(outcome["is_error"])
         self.assertTrue(outcome["text"].startswith("[pattern was not a valid regular expression"))
         self.assertIn("pkg/core.py:1", outcome["text"])
 
     def test_valid_regex_is_untouched(self):
-        outcome = run_tool(self.ctx, "search", {"pattern": "integr.te"})
+        outcome = run_tool(self.ctx, "file_search", {"pattern": "integr.te"})
         self.assertNotIn("repair", outcome)
         self.assertIn("pkg/core.py:1", outcome["text"])
 
@@ -68,9 +68,9 @@ class ArtifactFinishTests(unittest.TestCase):
 
     def test_stray_file_does_not_satisfy_the_change_rule(self):
         session, chat, events = make_session(self.root, [
-            reply(calls=[("write", {"path": "scratch.txt", "content": "notes\n"})]),
+            reply(calls=[("file_write", {"path": "scratch.txt", "content": "notes\n"})]),
             reply("Done."),
-            reply(calls=[("write", {"path": "solution.py", "content": FIXED})]),
+            reply(calls=[("file_write", {"path": "solution.py", "content": FIXED})]),
             reply("Done."),
         ], profile="eval")
         result = session.run_turn("Implement task_func")
@@ -82,7 +82,7 @@ class ArtifactFinishTests(unittest.TestCase):
 
     def test_changed_solution_finishes_at_once(self):
         session, chat, events = make_session(self.root, [
-            reply(calls=[("write", {"path": "solution.py", "content": FIXED})]),
+            reply(calls=[("file_write", {"path": "solution.py", "content": FIXED})]),
             reply("Done."),
         ], profile="eval")
         session.run_turn("Implement task_func")

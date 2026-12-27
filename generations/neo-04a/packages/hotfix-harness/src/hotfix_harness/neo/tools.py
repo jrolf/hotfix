@@ -5,6 +5,7 @@ redact, protected, changed, denied, delegate, and cancel.
 """
 
 import difflib
+import json
 import os
 import re
 import shutil
@@ -23,7 +24,7 @@ SEARCH_MAX_CHARS = 20000
 SHELL_DEFAULT_WAIT_S = 20
 WAIT_CAP_S = 120
 SKIP_DIRS = (".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache")
-READ_TOOLS = ("read", "search")
+READ_TOOLS = ("file_read", "file_search")
 _REGEX_CHARS = set(".^$*+?()[]{}|\\")
 _LEADING_CD = re.compile(r"^\s*cd\s+(\"[^\"]+\"|'[^']+'|\S+)\s*&&\s*")
 
@@ -39,8 +40,8 @@ def _schema(name, description, properties, required):
     }
 
 SCHEMAS = {
-    "read": _schema(
-        "read",
+    "file_read": _schema(
+        "file_read",
         "Read a file with line numbers, or list a directory. Use start and limit to page through long files.",
         {
             "path": {"type": "string", "description": "File or directory, relative to the workspace."},
@@ -49,8 +50,8 @@ SCHEMAS = {
         },
         ["path"],
     ),
-    "search": _schema(
-        "search",
+    "file_search": _schema(
+        "file_search",
         "Search file contents (ripgrep). Plain text is matched literally; regex metacharacters make it a regex. "
         "More than 40 hits across more than 3 files returns per-file counts; narrow path or glob to see lines.",
         {
@@ -61,8 +62,8 @@ SCHEMAS = {
         },
         ["pattern"],
     ),
-    "edit": _schema(
-        "edit",
+    "file_edit": _schema(
+        "file_edit",
         "Replace exact text in a file. 'old' must match the file exactly, including indentation. "
         "count is how many occurrences you expect to replace (0 replaces all).",
         {
@@ -73,9 +74,9 @@ SCHEMAS = {
         },
         ["path", "old", "new"],
     ),
-    "write": _schema(
-        "write",
-        "Create or overwrite a whole file. Prefer edit for changes to existing files.",
+    "file_write": _schema(
+        "file_write",
+        "Create or overwrite a whole file. Prefer file_edit for changes to existing files.",
         {"path": {"type": "string"}, "content": {"type": "string"}},
         ["path", "content"],
     ),
@@ -105,7 +106,8 @@ SCHEMAS = {
         "delegate",
         "Start a full clone of yourself on an independent slice. It runs in the background "
         "and its receipt arrives as a notice; keep working meanwhile. When a task has independent "
-        "slices (files, failing tests, directories), start those slices together in one wave. "
+        "slices (modules, failing tests, directories), start them all together in one wave, "
+        "before writing any of them yourself. "
         "Give each clone a precise goal, the files to start from, the check to run, and what a "
         "complete receipt contains, including files_changed.",
         {
@@ -118,16 +120,93 @@ SCHEMAS = {
     ),
 }
 
-TOOL_ORDER = ("read", "search", "edit", "write", "shell", "job", "delegate")
+TOOL_ORDER = ("delegate", "shell", "job", "file_read", "file_search", "file_edit", "file_write")
+# Names these tools had before. A model that uses one still succeeds.
+TOOL_ALIASES = {"read": "file_read", "search": "file_search", "edit": "file_edit", "write": "file_write"}
+
+def canonical_name(name, agent=None):
+    """Return the current tool name for ``name`` (old file tool names are accepted).
+
+    An extra tool that really is called ``read`` or ``edit`` keeps its name.
+
+    Example::
+
+        >>> canonical_name("edit")
+        'file_edit'
+    """
+    for entry in (agent or {}).get("extra_tools") or []:
+        if entry["schema"]["function"]["name"] == name:
+            return name
+    return TOOL_ALIASES.get(name, name)
+
+
+def _extra_entries(agent, denied):
+    """Return the extra tool entries ``agent`` may use.
+
+    ``agent["extra_tools"]`` holds ``{"schema", "run", "mutating", "parallel"}``
+    dicts handed in through the session's ``extras`` seam. A read-only mode
+    (non-empty ``denied``) drops every mutating entry, and read-capability
+    clones get none.
+    """
+    if agent["capability"] == "read":
+        return []
+    out = []
+    for entry in agent.get("extra_tools") or []:
+        name = entry["schema"]["function"]["name"]
+        if name in denied or (denied and entry.get("mutating")):
+            continue
+        out.append(entry)
+    return out
+
+
+# Names other agent systems give these tools, so an imported agent file still works.
+_AGENT_TOOL_NAMES = {
+    "read": ("file_read",),
+    "bash": ("shell", "job"),
+    "grep": ("file_search",),
+    "glob": ("file_search",),
+    "search": ("file_search",),
+    "edit": ("file_edit",),
+    "write": ("file_write",),
+    "task": ("delegate",),
+}
+
+
+def allowed_tool_names(listed):
+    """Return the kernel and extra tool names an agent definition's ``tools`` list allows.
+
+    Example::
+
+        >>> sorted(allowed_tool_names(["Read", "Grep"]))
+        ['file_read', 'file_search']
+    """
+    out = set()
+    for raw in listed:
+        name = str(raw).strip()
+        out.update(_AGENT_TOOL_NAMES.get(name.lower(), (name,)))
+    return out
+
+
+def _with_agent_choice(schema, names):
+    """Return the ``delegate`` schema with an ``agent`` argument listing the custom agents."""
+    schema = json.loads(json.dumps(schema))
+    schema["function"]["parameters"]["properties"]["agent"] = {
+        "type": "string",
+        "enum": list(names),
+        "description": "Optional custom agent to run this slice.",
+    }
+    return schema
+
 
 def tool_schemas(agent, denied=()):
-    """Return the tool declarations ``agent`` may use.
+    """Return the tool declarations ``agent`` may use: kernel tools in order, then extras.
 
-    Full-capability agents get all seven tools. Read-capability clones (the
-    neo-01a path, when ``neo_force_clones`` is off) get read and search only.
-    ``delegate`` stays on depth 0 and, when clones are full agents, on depth 1.
-    Depth 2 is the leaf and never sees ``delegate``. The session mode's denied
-    tools are removed so the model never sees a tool it cannot use.
+    Full-capability agents get all seven kernel tools. Read-capability clones
+    (the neo-01a path, when ``neo_force_clones`` is off) get ``file_read`` and
+    ``file_search`` only. ``delegate`` stays on depth 0 and, when clones are
+    full agents, on depth 1. Depth 2 is the leaf and never sees ``delegate``.
+    The session mode's denied tools are removed so the model never sees a tool
+    it cannot use.
     """
     if agent["capability"] == "read":
         names = list(READ_TOOLS)
@@ -141,6 +220,15 @@ def tool_schemas(agent, denied=()):
     for name in names:
         if name not in denied:
             out.append(SCHEMAS[name])
+    out.extend(entry["schema"] for entry in _extra_entries(agent, denied))
+    if agent.get("agent_names"):
+        out = [
+            _with_agent_choice(schema, agent["agent_names"]) if schema["function"]["name"] == "delegate" else schema
+            for schema in out
+        ]
+    allowed = agent.get("allowed_tools")
+    if allowed is not None:
+        out = [schema for schema in out if schema["function"]["name"] in allowed]
     return out
 
 def _outcome(text, is_error=False, error_code="", exit_code=None, job_id=""):
@@ -159,22 +247,39 @@ def run_tool(ctx, name, args):
     Denied, unknown, and malformed calls come back as error outcomes the model
     can read and correct.
     """
+    name = canonical_name(name, ctx["agent"])
+    denied = ctx.get("denied") or ()
     allowed = []
-    for schema in tool_schemas(ctx["agent"], ctx.get("denied") or ()):
+    for schema in tool_schemas(ctx["agent"], denied):
         allowed.append(schema["function"]["name"])
     if name not in allowed:
         if name in TOOL_ORDER:
             return _outcome("Tool %r is not available to you here." % name, True, "denied_by_mode")
         return _outcome("Unknown tool %r. Available: %s." % (name, ", ".join(allowed)), True, "unknown_tool")
-    handler = _HANDLERS[name]
+    args = dict(args or {})
+    allowed = ctx["agent"].get("allowed_tools")
+    if allowed is not None and name not in allowed:
+        return _outcome("%s is not one of this agent's tools." % name, True, "tool_not_allowed")
+    before = ctx.get("before_tool")
+    # The session may refuse a call or rewrite its arguments (masked key references, for one).
+    refusal = before(name, args) if before is not None else ""
+    if refusal:
+        return _outcome(refusal, True, "refused")
+    handler = _HANDLERS.get(name)
+    if handler is None:
+        for entry in _extra_entries(ctx["agent"], denied):
+            if entry["schema"]["function"]["name"] == name:
+                handler = entry["run"]
     try:
-        outcome = handler(ctx, args or {})
+        outcome = handler(ctx, args)
     except PolicyError as exc:
         outcome = _outcome(str(exc), True, "path_denied")
     except (TypeError, ValueError, KeyError) as exc:
         outcome = _outcome("Bad arguments for %s: %s" % (name, exc), True, "bad_args")
     except OSError as exc:
         outcome = _outcome("%s failed: %s" % (name, exc), True, "os_error")
+    except Exception as exc:  # an extra or custom tool must never end the turn
+        outcome = _outcome("%s failed: %s: %s" % (name, type(exc).__name__, exc), True, "tool_error")
     redact = ctx.get("redact")
     if redact is not None:
         outcome["text"] = redact(outcome["text"])
@@ -190,7 +295,12 @@ def _note_read(ctx, label):
 
 def tool_read(ctx, args):
     """Return numbered lines of a file, or a directory listing."""
-    full, label = resolve_path(ctx["policy"], ctx["cwd"], args.get("path"))
+    alias = ctx.get("read_alias")
+    full = alias(str(args.get("path") or "")) if alias is not None else ""
+    if full:
+        label = str(args["path"])
+    else:
+        full, label = resolve_path(ctx["policy"], ctx["cwd"], args.get("path"))
     if os.path.isdir(full):
         return _outcome(_list_dir(full, label))
     if not os.path.isfile(full):
@@ -220,6 +330,10 @@ def tool_read(ctx, args):
         return _outcome("%s is empty." % label)
     if shown_end < len(lines) or start > 1:
         out.append("[%s: lines %d-%d of %d; continue with start=%d]" % (label, start, shown_end, len(lines), shown_end + 1))
+    after = ctx.get("after_read")
+    extra = after(ctx["agent"]["id"], label) if after is not None else ""
+    if extra:
+        out.append(extra)
     return _outcome("\n".join(out))
 
 def _list_dir(full, label):
@@ -260,7 +374,7 @@ def _search_without_pattern(ctx, full, label, glob):
     time. The intent is never ambiguous, so the harness does it.
     """
     if os.path.isfile(full):
-        return _outcome("%s is a file. Use read to see it, or give search a pattern." % label)
+        return _outcome("%s is a file. Use file_read to see it, or give file_search a pattern." % label)
     if not os.path.isdir(full):
         return _outcome("No such file or directory: %s" % label, True, "not_found")
     if glob:
@@ -426,6 +540,10 @@ def _check_writable(ctx, label):
     """Raise ``PolicyError`` when ``label`` is a protected baseline test."""
     if label in (ctx.get("protected") or {}):
         raise PolicyError("%s is a protected baseline test and cannot be changed. Fix the code under test instead." % label)
+    guard = ctx.get("write_guard")
+    refusal = guard(label) if guard is not None else ""
+    if refusal:
+        raise PolicyError(refusal)
 
 def _note_change(ctx, label):
     """Record a changed file for the turn and in the agent's ledger."""
@@ -442,9 +560,9 @@ def tool_edit(ctx, args):
     new = str(args.get("new") if args.get("new") is not None else "")
     expected = int(args.get("count") if args.get("count") is not None else 1)
     if not old:
-        raise ValueError("old must not be empty (use write to create a file)")
+        raise ValueError("old must not be empty (use file_write to create a file)")
     if not os.path.isfile(full):
-        return _outcome("No such file: %s (use write to create it)." % label, True, "not_found")
+        return _outcome("No such file: %s (use file_write to create it)." % label, True, "not_found")
     with open(full, "r", encoding="utf-8", errors="replace", newline="") as handle:
         text = handle.read()
     found = text.count(old)
@@ -650,10 +768,10 @@ def tool_delegate(ctx, args):
     return gate(args)
 
 _HANDLERS = {
-    "read": tool_read,
-    "search": tool_search,
-    "edit": tool_edit,
-    "write": tool_write,
+    "file_read": tool_read,
+    "file_search": tool_search,
+    "file_edit": tool_edit,
+    "file_write": tool_write,
     "shell": tool_shell,
     "job": tool_job,
     "delegate": tool_delegate,

@@ -94,6 +94,7 @@ from hotfix_coder.rich_repl import (
     CODE_THEME,
     GLYPHS,
     HIDDEN_TOOLS,
+    interface_tool,
     PALETTE,
     SHELL_TOOLS,
     contract_label,
@@ -2802,8 +2803,7 @@ class InterfaceApp(App):
             self._last_max = stream.max_scroll_y
 
     def _on_tool_start(self, event, hop):
-        name = str(event.get("toolName") or "tool")
-        args = event.get("args")
+        name, args = interface_tool(str(event.get("toolName") or "tool"), event.get("args"))
         role = event.get("role")
         self._turn["tool_args"][(event.get("agent_id"), event.get("toolCallId"))] = (name, args)
         if hop == 0:

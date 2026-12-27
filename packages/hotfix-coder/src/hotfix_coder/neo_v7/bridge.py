@@ -5,7 +5,7 @@ import time
 
 from hotfix_coder.neo_v7.syntax import language_for_path
 from hotfix_coder.repl import short_args
-from hotfix_coder.rich_repl import edit_diff_lines
+from hotfix_coder.rich_repl import edit_diff_lines, interface_tool
 
 # ``suggest_next_steps`` renders as chips under the turn (``hotfix_next_steps``), so its
 # tool row would only repeat them.
@@ -286,6 +286,8 @@ class EngineBridge:
             "hotfix_verifier_gate",
             "hotfix_next_steps",
             "hotfix_notice",
+            "hotfix_wake",
+            "hotfix_launch_offer",
             "mode_changed",
             "model_changed",
             "thinking_level_changed",
@@ -298,8 +300,7 @@ class EngineBridge:
 
     def _on_tool_start(self, event, hop):
         """Handle ``tool_execution_start`` and track args for ``tool_execution_end``."""
-        name = str(event.get("toolName") or "tool")
-        args = event.get("args")
+        name, args = interface_tool(str(event.get("toolName") or "tool"), event.get("args"))
         aid = str(event.get("agent_id") or "")
         tcid = str(event.get("toolCallId") or "")
         self._tool_args[(aid, tcid)] = (name, args)

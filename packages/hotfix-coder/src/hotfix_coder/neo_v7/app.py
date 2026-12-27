@@ -43,6 +43,7 @@ from hotfix_coder.neo_v7.kit import (
     OptionPickerModal,
     service_picker_items,
     SettingsModal,
+    RestoreFilesModal,
     ShortcutsModal,
     MODEL_PICKER_CLOUD_ORDER,
     ModelPickerModal,
@@ -118,6 +119,7 @@ from hotfix_coder.neo_v7.transcript import (
     DelegationGroup,
     DiffCard,
     LaneCard,
+    LaunchOfferCard,
     NextStepChips,
     ModeSwitchCard,
     NoticeLine,
@@ -875,7 +877,89 @@ class NeoV7App(RoutinesMixin, App):
                 self._turn_replies[tid] = content
         self._turn_counter = tid
         self._state["turns"] = tid
+        self._seen_checkpoints = {row.get("id") for row in self._checkpoint_rows()}
         self.call_after_refresh(self._resume_follow)
+        self.call_after_refresh(self._remount_suspension)
+
+    def _remount_suspension(self):
+        """Redraw the card a resumed session is still waiting on."""
+        state = getattr(self._engine, "state", None)
+        try:
+            waiting = (state() or {}).get("suspension") if callable(state) else None
+        except Exception:
+            waiting = None
+        if not waiting:
+            return
+        pending = waiting.get("pending") or {}
+        choices = list(pending.get("choices") or [])
+        self._active_turn_id = self._turn_counter
+        self._active_turn_pipe = None
+        self._render_ui_event(
+            {
+                "type": "question",
+                "request_id": waiting.get("id"),
+                "prompt": str(waiting.get("reason") or ""),
+                "choices": choices,
+                "options": [row.get("label") for row in choices],
+                "kind": str(pending.get("kind") or "question"),
+            }
+        )
+
+    def _checkpoint_rows(self):
+        """Return the engine's file checkpoints, newest first; older harnesses have none."""
+        lister = getattr(self._engine, "list_checkpoints", None)
+        if not callable(lister):
+            return []
+        try:
+            return list(lister() or [])
+        except Exception:
+            return []
+
+    def _turn_checkpoint(self):
+        """Return the id of the checkpoint the turn just took, or ``""`` when it changed nothing."""
+        seen = getattr(self, "_seen_checkpoints", set())
+        found = ""
+        for row in reversed(self._checkpoint_rows()):
+            if row.get("id") in seen:
+                continue
+            seen.add(row.get("id"))
+            if not found and not str(row.get("label") or "").startswith("before restoring"):
+                found = row.get("id")
+        self._seen_checkpoints = seen
+        return found
+
+    def restore_files_dialog(self, checkpoint_id):
+        """Show what a restore would change and restore on confirmation."""
+        try:
+            preview = self._engine.preview_restore(checkpoint_id)
+        except Exception as exc:
+            self.notify(str(exc), severity="error")
+            return
+
+        def _apply(confirmed):
+            if not confirmed:
+                return
+            try:
+                done = self._engine.restore_files(checkpoint_id)
+            except Exception as exc:
+                self.notify(str(exc), severity="error")
+                return
+            self._seen_checkpoints = {row.get("id") for row in self._checkpoint_rows()}
+            text = t("Files restored: %(count)d. Your messages were not undone.", count=len(done.get("restored") or []))
+            line = NoticeLine(text)
+            self._bind_segment(line, self._record_segment("notice", {"text": text}, turn=0))
+            self._mount_to_stage(line)
+
+        self.push_screen(RestoreFilesModal(preview, motion=self._settings["motion"]), _apply)
+
+    def open_launch_command(self, command):
+        """Run a ``hotfix launch`` command in a new terminal window, or copy it when none opens."""
+        argv = [sys.executable, "-m", "hotfix_coder"] + shlex.split(command)[1:]
+        opened, detail = open_terminal_window(argv, self._state.get("cwd") or os.getcwd())
+        if opened:
+            self.notify(t("Opened in %(terminal)s", terminal=detail))
+        else:
+            self.copy_text_with_toast(command, t("Command copied. Paste it into a terminal."))
 
     def _tick_clock(self):
         """Update the centered live date/time clock and session elapsed timer."""
@@ -1057,7 +1141,9 @@ class NeoV7App(RoutinesMixin, App):
         for icon in base.query(".neo-hdr-btn"):
             fixed += cell_len(str(icon.label)) + 2
         shown, shown_clock = header_fit(width - fixed, label, _format_header_time())
-        button.label = shown
+        # A custom Coder from ``hotfix launch --coder`` says which one is on screen.
+        coder = os.environ.get("HOTFIX_CODER_NAME", "")
+        button.label = "%s [%s]" % (shown, coder) if coder else shown
         clock.update(shown_clock)
 
     def _begin_header_rename(self):
@@ -2236,6 +2322,7 @@ class NeoV7App(RoutinesMixin, App):
                 group.finish_group()
             if isinstance(footer, dict):
                 tail = TurnFooter(
+                    checkpoint_id=footer.get("checkpoint_id") or "",
                     status=footer.get("status") or "Done",
                     duration=int(footer.get("duration") or 0),
                     turn_cost=float(footer.get("turn_cost") or 0.0),
@@ -3723,6 +3810,18 @@ class NeoV7App(RoutinesMixin, App):
                 )
                 self._bind_segment(card, recorded)
                 self._mount_to_turn(card, turn_id=tid)
+        elif kind == "hotfix_wake":
+            # Clones finished after the reply: a new turn starts that nobody typed.
+            self._active_turn_pipe = None
+            self._active_prose = None
+            self._set_running(True)
+            text = t("Background work finished")
+            line = NoticeLine(text)
+            self._bind_segment(line, self._record_segment("notice", {"text": text}, turn=tid))
+            self._mount_to_turn(line, turn_id=tid)
+        elif kind == "hotfix_launch_offer":
+            card = LaunchOfferCard(ev.get("command"), turn_id=tid)
+            self._mount_to_turn(card, turn_id=tid)
         elif kind == "hotfix_plan":
             card = PlanCard(ev.get("path"), ev.get("markdown"), palette_name=pal, turn_id=tid)
             recorded = self._record_segment(
@@ -3874,7 +3973,9 @@ class NeoV7App(RoutinesMixin, App):
                 if not group._pipe_closed:
                     group.finish_group()
             self._open_group_id = None
+            checkpoint_id = self._turn_checkpoint()
             footer = TurnFooter(
+                checkpoint_id=checkpoint_id,
                 status=ev["status"],
                 duration=ev["duration"],
                 turn_cost=turn_cost or (self._state["cost_history"][-1] if self._state["cost_history"] else 0.0),
@@ -3902,6 +4003,7 @@ class NeoV7App(RoutinesMixin, App):
                         "ok": bool(ev.get("ok", True)),
                         "turn_cost_known": bool(ev.get("turn_cost_known", True)),
                         "session_cost_known": bool(ev.get("session_cost_known", self._state.get("session_cost_known", True))),
+                        "checkpoint_id": checkpoint_id,
                     },
                     turn=tid,
                 ),

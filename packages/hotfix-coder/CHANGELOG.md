@@ -1,5 +1,16 @@
 # Changelog (`hotfix-coder`)
 
+## [0.18.0] - 2026-12-27
+
+### Added
+
+- **Cards and controls for NEO-04A**: questions, plan approval, next-step buttons, key entry, quick replies while working, file restore, and launching a version you made.
+- **`hotfix launch`**: starts a harness or version by name.
+
+### Changed
+
+- Hotfix Coder tells the agent about itself through its own identity document.
+
 ## [0.17.0] - 2026-12-26
 
 ### Added

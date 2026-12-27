@@ -121,6 +121,23 @@ CODE_THEME = "nord"
 PANEL_MAX_WIDTH = 110
 
 
+def interface_tool(name, args):
+    """Return ``(name, args)`` in the names the interfaces draw.
+
+    NEO-04A calls its file tools ``file_edit`` (``old``/``new``) and
+    ``file_write``; the diff and Review views read ``edit`` and ``write``.
+
+    Example::
+
+        >>> interface_tool("file_edit", {"path": "a.py", "old": "x", "new": "y"})[0]
+        'edit'
+    """
+    name = {"file_edit": "edit", "file_write": "write"}.get(name, name)
+    if name == "edit" and isinstance(args, dict) and "old" in args:
+        args = dict(args, oldText=args.get("old"), newText=args.get("new"))
+    return name, args
+
+
 def edit_diff_lines(args, max_lines=MAX_DIFF_LINES):
     """Return ``[(kind, text)]`` diff lines for an ``edit`` call's replacements.
 
@@ -395,8 +412,7 @@ def make_rich_renderer(engine, out=None, console=None):
         start_live()
 
     def on_tool_start(event, hop):
-        name = str(event.get("toolName") or "tool")
-        args = event.get("args")
+        name, args = interface_tool(str(event.get("toolName") or "tool"), event.get("args"))
         role = event.get("role")
         turn["tool_args"][(event.get("agent_id"), event.get("toolCallId"))] = (name, args)
         if hop == 0:

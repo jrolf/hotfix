@@ -26,25 +26,25 @@ class ReadAndSearchTests(unittest.TestCase):
     def tearDown(self):
         remove_workspace(self.root)
 
-    def test_read_numbers_lines_and_pages(self):
-        out = run_tool(self.ctx, "read", {"path": "pkg/calc.py", "start": 2, "limit": 2})
+    def test_manifest_A4_read_numbers_lines_and_pages(self):
+        out = run_tool(self.ctx, "file_read", {"path": "pkg/calc.py", "start": 2, "limit": 2})
         self.assertFalse(out["is_error"])
         self.assertIn("     2\t    return a + b", out["text"])
         self.assertIn("continue with start=4", out["text"])
         self.assertEqual(self.ctx["agent"]["ledger"]["files_read"], ["pkg/calc.py"])
 
     def test_read_lists_a_directory(self):
-        out = run_tool(self.ctx, "read", {"path": "pkg"})
+        out = run_tool(self.ctx, "file_read", {"path": "pkg"})
         self.assertIn("calc.py", out["text"])
 
     def test_search_is_literal_for_plain_text_with_dots_escaped(self):
-        out = run_tool(self.ctx, "search", {"pattern": "def sub"})
+        out = run_tool(self.ctx, "file_search", {"pattern": "def sub"})
         self.assertIn("pkg/calc.py:5:", out["text"])
-        regex = run_tool(self.ctx, "search", {"pattern": "a\\.b\\(c\\)"})
+        regex = run_tool(self.ctx, "file_search", {"pattern": "a\\.b\\(c\\)"})
         self.assertIn("notes.md:1:", regex["text"])
 
     def test_search_many_hits_in_few_files_shows_lines(self):
-        out = run_tool(self.ctx, "search", {"pattern": "needle"})
+        out = run_tool(self.ctx, "file_search", {"pattern": "needle"})
         self.assertIn("pkg/many.txt:50: needle 49", out["text"])
 
     def test_search_many_hits_across_many_files_returns_counts(self):
@@ -52,21 +52,21 @@ class ReadAndSearchTests(unittest.TestCase):
             path = os.path.join(self.root, "pkg", "spread%d.txt" % index)
             with open(path, "w") as handle:
                 handle.write("needle\n" * 3)
-        out = run_tool(self.ctx, "search", {"pattern": "needle"})
+        out = run_tool(self.ctx, "file_search", {"pattern": "needle"})
         self.assertIn("62 matches in 5 files", out["text"])
 
     def test_search_files_only(self):
-        out = run_tool(self.ctx, "search", {"pattern": "return", "files_only": True})
+        out = run_tool(self.ctx, "file_search", {"pattern": "return", "files_only": True})
         self.assertEqual(out["text"].strip(), "pkg/calc.py")
 
     def test_search_no_match_names_the_workspace_not_dotdot(self):
         # ``in .`` plus the sentence period used to read as ``in ..``.
-        out = run_tool(self.ctx, "search", {"pattern": "no-such-needle-xyz"})
+        out = run_tool(self.ctx, "file_search", {"pattern": "no-such-needle-xyz"})
         self.assertEqual(out["text"], "No matches for 'no-such-needle-xyz' in the workspace.")
 
     def test_search_without_a_pattern_lists_the_path(self):
         """NEO-03 lists the path. NEO-02 answered this call with an instruction and an error."""
-        out = run_tool(self.ctx, "search", {"path": "."})
+        out = run_tool(self.ctx, "file_search", {"path": "."})
         self.assertFalse(out["is_error"])
         self.assertIn("entries)", out["text"])
 
@@ -75,7 +75,7 @@ class ReadAndSearchTests(unittest.TestCase):
         os.makedirs(hooks, exist_ok=True)
         with open(os.path.join(hooks, "pre-push.sample"), "w", encoding="utf-8") as handle:
             handle.write("if test \"$local_oid\" = \"$zero\"\n")
-        out = run_tool(self.ctx, "search", {"pattern": "test", "glob": "**/*"})
+        out = run_tool(self.ctx, "file_search", {"pattern": "test", "glob": "**/*"})
         self.assertNotIn(".git/hooks", out["text"])
 
 
@@ -97,32 +97,32 @@ class EditAndWriteTests(unittest.TestCase):
             return handle.read()
 
     def test_edit_replaces_exact_text_and_records_change(self):
-        out = run_tool(self.ctx, "edit", {"path": "calc.py", "old": "a - b", "new": "a + b"})
+        out = run_tool(self.ctx, "file_edit", {"path": "calc.py", "old": "a - b", "new": "a + b"})
         self.assertFalse(out["is_error"], out["text"])
         self.assertIn("a + b", self._text("calc.py"))
         self.assertEqual(self.ctx["changed"], {"calc.py"})
 
-    def test_edit_miss_shows_closest_lines(self):
-        out = run_tool(self.ctx, "edit", {"path": "calc.py", "old": "  return a-b", "new": "x"})
+    def test_manifest_A4_edit_miss_fails_and_shows_closest_lines(self):
+        out = run_tool(self.ctx, "file_edit", {"path": "calc.py", "old": "  return a-b", "new": "x"})
         self.assertEqual(out["error_code"], "no_match")
         self.assertIn("return a - b", out["text"])
 
     def test_edit_ambiguous_match_is_refused_unless_count_matches(self):
-        out = run_tool(self.ctx, "edit", {"path": "dup.py", "old": "x = 1", "new": "x = 2"})
+        out = run_tool(self.ctx, "file_edit", {"path": "dup.py", "old": "x = 1", "new": "x = 2"})
         self.assertEqual(out["error_code"], "ambiguous_match")
-        ok = run_tool(self.ctx, "edit", {"path": "dup.py", "old": "x = 1", "new": "x = 2", "count": 2})
+        ok = run_tool(self.ctx, "file_edit", {"path": "dup.py", "old": "x = 1", "new": "x = 2", "count": 2})
         self.assertFalse(ok["is_error"])
         self.assertEqual(self._text("dup.py"), "x = 2\nx = 2\n")
 
     def test_protected_baseline_test_cannot_be_edited_or_written(self):
-        edit = run_tool(self.ctx, "edit", {"path": "tests/test_calc.py", "old": "True", "new": "False"})
-        write = run_tool(self.ctx, "write", {"path": "tests/test_calc.py", "content": "x"})
+        edit = run_tool(self.ctx, "file_edit", {"path": "tests/test_calc.py", "old": "True", "new": "False"})
+        write = run_tool(self.ctx, "file_write", {"path": "tests/test_calc.py", "content": "x"})
         self.assertEqual(edit["error_code"], "path_denied")
         self.assertEqual(write["error_code"], "path_denied")
         self.assertEqual(self._text("tests/test_calc.py"), "assert True\n")
 
     def test_write_creates_parent_directories(self):
-        out = run_tool(self.ctx, "write", {"path": "new/dir/mod.py", "content": "VALUE = 1\n"})
+        out = run_tool(self.ctx, "file_write", {"path": "new/dir/mod.py", "content": "VALUE = 1\n"})
         self.assertFalse(out["is_error"])
         self.assertEqual(self._text("new/dir/mod.py"), "VALUE = 1\n")
 
@@ -295,7 +295,7 @@ class EditAndWriteTests(unittest.TestCase):
         self.assertFalse(os.path.exists(scratch))
 
     def test_eval_policy_confines_paths_to_the_workspace(self):
-        out = run_tool(self.ctx, "read", {"path": "/etc/hosts"})
+        out = run_tool(self.ctx, "file_read", {"path": "/etc/hosts"})
         self.assertEqual(out["error_code"], "path_denied")
 
     def test_eval_refuses_a_sibling_temp_file(self):
@@ -305,7 +305,7 @@ class EditAndWriteTests(unittest.TestCase):
         with open(sibling, "w", encoding="utf-8") as handle:
             handle.write("secret\n")
         try:
-            out = run_tool(self.ctx, "read", {"path": sibling})
+            out = run_tool(self.ctx, "file_read", {"path": sibling})
             self.assertEqual(out["error_code"], "path_denied")
         finally:
             os.remove(sibling)
@@ -315,7 +315,7 @@ class EditAndWriteTests(unittest.TestCase):
         previous = os.environ.get("TMPDIR")
         os.environ["TMPDIR"] = scratch
         try:
-            out = run_tool(self.ctx, "read", {"path": os.path.join(scratch, "probe.txt")})
+            out = run_tool(self.ctx, "file_read", {"path": os.path.join(scratch, "probe.txt")})
             self.assertFalse(out["is_error"])
             self.assertIn("scratch", out["text"])
         finally:
@@ -333,7 +333,7 @@ class EditAndWriteTests(unittest.TestCase):
         try:
             from hotfix_harness.neo.policy import load_baseline
             ctx = tool_ctx(root, profile="eval", protected=load_baseline(root))
-            out = run_tool(ctx, "write", {"path": ".sage_baseline_tests.json", "content": "{\"x\": 1}\n"})
+            out = run_tool(ctx, "file_write", {"path": ".sage_baseline_tests.json", "content": "{\"x\": 1}\n"})
             self.assertEqual(out["error_code"], "path_denied")
             with open(os.path.join(root, ".sage_baseline_tests.json"), encoding="utf-8") as handle:
                 self.assertEqual(handle.read(), "{}\n")
@@ -342,7 +342,7 @@ class EditAndWriteTests(unittest.TestCase):
 
     def test_interactive_policy_allows_outside_paths(self):
         ctx = tool_ctx(self.root, profile="interactive")
-        out = run_tool(ctx, "read", {"path": os.path.join(self.root, "calc.py")})
+        out = run_tool(ctx, "file_read", {"path": os.path.join(self.root, "calc.py")})
         self.assertFalse(out["is_error"])
 
 
@@ -350,29 +350,29 @@ class CapabilityTests(unittest.TestCase):
     def test_depth_one_clone_gets_full_tools_including_delegate(self):
         clone = new_agent("j1", "clone", "system")
         names = [schema["function"]["name"] for schema in tool_schemas(clone)]
-        self.assertEqual(names, ["read", "search", "edit", "write", "shell", "job", "delegate"])
+        self.assertEqual(names, ["delegate", "shell", "job", "file_read", "file_search", "file_edit", "file_write"])
 
     def test_depth_two_clone_cannot_see_delegate(self):
         grandchild = new_agent("j2", "clone", "system", depth=2)
         names = [schema["function"]["name"] for schema in tool_schemas(grandchild)]
-        self.assertEqual(names, ["read", "search", "edit", "write", "shell", "job"])
+        self.assertEqual(names, ["shell", "job", "file_read", "file_search", "file_edit", "file_write"])
 
     def test_switch_off_clones_get_read_and_search_only(self):
         clone = new_agent("j1", "clone", "system", force_clones=False)
         names = [schema["function"]["name"] for schema in tool_schemas(clone)]
-        self.assertEqual(names, ["read", "search"])
+        self.assertEqual(names, ["file_read", "file_search"])
 
     def test_owner_gets_seven_tools_minus_denied(self):
         owner = new_agent("owner", "owner", "system")
         self.assertEqual(len(tool_schemas(owner)), 7)
-        names = [schema["function"]["name"] for schema in tool_schemas(owner, denied=["edit", "write", "shell"])]
-        self.assertNotIn("edit", names)
+        names = [schema["function"]["name"] for schema in tool_schemas(owner, denied=["file_edit", "file_write", "shell"])]
+        self.assertNotIn("file_edit", names)
 
     def test_denied_tool_call_returns_error(self):
         root = make_workspace({"a.py": "x\n"})
         try:
-            ctx = tool_ctx(root, denied=["write"])
-            out = run_tool(ctx, "write", {"path": "a.py", "content": "y"})
+            ctx = tool_ctx(root, denied=["file_write"])
+            out = run_tool(ctx, "file_write", {"path": "a.py", "content": "y"})
             self.assertEqual(out["error_code"], "denied_by_mode")
         finally:
             remove_workspace(root)
@@ -382,7 +382,7 @@ class CapabilityTests(unittest.TestCase):
         try:
             ctx = tool_ctx(root)
             ctx["redact"] = lambda text: text.replace("sk-secret-value", "[REDACTED]")
-            out = run_tool(ctx, "read", {"path": "a.txt"})
+            out = run_tool(ctx, "file_read", {"path": "a.txt"})
             self.assertIn("[REDACTED]", out["text"])
             self.assertNotIn("sk-secret-value", out["text"])
         finally:

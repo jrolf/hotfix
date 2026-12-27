@@ -53,11 +53,13 @@ conversation.
 
 import json
 import os
+import re
 import sys
 import threading
 import time
 
 from hotfix_harness.config import (
+    HOME_FOLDER_CHOICE,
     assert_policy_safe_provider,
     is_local_provider,
     list_tfc_harnesses,
@@ -72,11 +74,14 @@ from hotfix_harness.conversation.modes import (
 )
 from hotfix_harness.conversation.turns import (
     MODES,
+    MODE_SWITCH_ID,
+    MODE_STAY_ID,
     PLAN_APPROVAL_KIND,
     PLAN_BUILD_CHOICE,
-    PLAN_BUILD_LEGACY,
+    PLAN_BUILD_ID,
     add_control_record,
     normalize_mode,
+    plan_message_approves,
     rewind_memory,
     session_title,
     visible_messages,
@@ -88,6 +93,7 @@ from hotfix_harness.llm_factory import (
     load_models_catalog,
     provider_base_url,
     providers_available_to_session,
+    resolve_model_spec,
 )
 from hotfix_harness.conversation.themes import THEMES, next_theme, normalize_theme, theme_ids
 
@@ -102,9 +108,6 @@ HELP_TEXT = "\n".join([
     "  /breaker              Challenge and strengthen.",
     "  /build                approve the proposed plan and build it in Executor mode",
     "  /mode [name]          list all modes or switch to a named mode",
-    "  /fast                 warm spine only; do not escalate to Scout, Critic, or Debugger",
-    "  /deep                 upfront Scout on a large workspace; Debugger on the first failed check",
-    "  /auto                 restore the default posture: warm spine, escalate only on friction",
     "  /cd [path]            show or switch the working directory; the conversation carries over",
     "  /pwd                  print the working directory",
     "  /model [id]           pick or switch the active model (e.g. /model claude-sonnet-5-5)",
@@ -116,9 +119,11 @@ HELP_TEXT = "\n".join([
     "  /sessions             list saved sessions for this workspace",
     "  /resume [id]          resume a saved session (latest other one when no id)",
     "  /new                  start a fresh session",
+    "  /rename [name]        name this session, or clear the name",
     "  /abort                stop the running turn",
     "  /quit                 leave",
-    "Anything else is sent to the Strategist (including skill commands such as /review).",
+    "Skill and agent commands such as /review go to Hotfix; other slash words are not sent.",
+    "Anything else is sent to Hotfix.",
 ])
 
 
@@ -152,6 +157,10 @@ def _runtime_identity():
     except Exception:  # pragma: no cover - defensive
         facts["thoughtflow_version"] = ""
     return facts
+
+
+# A slash word that looks like a command, so pasted paths such as /usr/lib still reach the model.
+_COMMAND_RE = re.compile(r"^/[a-z][a-z0-9_-]*$")
 
 
 class SessionEngine:
@@ -205,6 +214,8 @@ class SessionEngine:
             session.reset_conversation(store.new_session_id(), memory=session.memory)
 
         session.set_event_emitter(self._dispatch, stream_events=True)
+        session.on_background_done = self._wake
+        self.session_name = ""
 
     # ------------------------------------------------------------------ events
 
@@ -255,6 +266,11 @@ class SessionEngine:
         older name, and giving it a second stamp would make one moment look like two.
         """
         stamped = self._identity(event)
+        if getattr(self.session, "profile", "") == "interactive":
+            from hotfix_harness.sovereignty import vault
+
+            # Replace any vault value in every listener-bound and logged event.
+            stamped = vault.mask_object(stamped)
         self._fanout_event(stamped)
         typ = stamped.get("type")
         if (
@@ -373,8 +389,12 @@ class SessionEngine:
         message = str(text or "").strip()
         if not message:
             raise ValueError("Empty message.")
+        if getattr(self.session, "profile", "") == "interactive" and not self._pending_secret_input():
+            # Mask before the text reaches memory, the event log, or any listener.
+            message = self.mask_secrets(message)
         message = self._apply_plan_approval(message)
         message = self._apply_mode_switch_approval(message)
+        self._apply_home_consent(message)
         with self._lock:
             if self._running:
                 if getattr(self.session, "profile", "") == "interactive" and hasattr(self.session, "push_steering"):
@@ -400,6 +420,41 @@ class SessionEngine:
         worker.start()
         return {"accepted": True}
 
+    def _pending_secret_input(self):
+        """Return True when the open card is a masked key prompt (its value is saved straight to the secrets file)."""
+        memory = self.session.memory
+        if not memory.is_suspended():
+            return False
+        pending = (memory.get_suspension() or {}).get("pending") or {}
+        return pending.get("kind") == "secret_input"
+
+    def mask_secrets(self, text):
+        """Replace pasted keys in ``text`` with ``hfx-secret-XXXX`` references and return the safe text.
+
+        The value stays in the harness vault. One control line names each reference and its
+        likely service. A client calls this on paste so the screen never shows the key.
+        """
+        from hotfix_harness.sovereignty import vault
+
+        masked, items = vault.mask_text(str(text or ""), self.session.config.get("secret_patterns"))
+        if items:
+            masked = masked + "\n" + vault.control_line(items)
+        return masked
+
+    def _wake(self, notice):
+        """Start a follow-up turn for clones that finished after the reply, when idle.
+
+        When a turn is already running, its owner receives the receipts as
+        notices, so there is nothing to start.
+        """
+        with self._lock:
+            if self._running:
+                return
+            self._running = True
+            self._idle.clear()
+        worker = threading.Thread(target=self._worker, args=(notice, True), daemon=True)
+        worker.start()
+
     def run_turn_sync(self, text):
         """Run one turn on the calling thread and return its result dict.
 
@@ -412,7 +467,10 @@ class SessionEngine:
             self._running = True
             self._idle.clear()
         try:
-            return self._run_one(str(text or "").strip())
+            message = str(text or "").strip()
+            if getattr(self.session, "profile", "") == "interactive":
+                message = self.mask_secrets(message)
+            return self._run_one(message)
         finally:
             with self._lock:
                 self._running = False
@@ -422,11 +480,12 @@ class SessionEngine:
         """Block until no turn is running (or ``timeout`` seconds pass); return True when idle."""
         return self._idle.wait(timeout)
 
-    def _worker(self, message):
+    def _worker(self, message, wake=False):
         """Run ``message`` and then every queued follow-up, unless the turn was aborted."""
         current = message
         while current is not None:
-            self._run_one(current)
+            self._run_one(current, wake=wake)
+            wake = False
             with self._lock:
                 aborted = self.session.cancel_event.is_set()
                 if not aborted and hasattr(self.session, "drain_steering"):
@@ -440,34 +499,46 @@ class SessionEngine:
                     self._running = False
                     self._idle.set()
 
-    def _run_one(self, message):
-        """Run exactly one Strategist turn, persist it, and emit ``tfc_turn_result``."""
+    def _run_one(self, message, wake=False):
+        """Run exactly one Strategist turn, persist it, and emit ``tfc_turn_result``.
+
+        A ``wake`` turn is started by the harness, not the person: it announces
+        itself with ``hotfix_wake`` and does not count as a person turn.
+        """
         self.session.cancel_event.clear()
-        if hasattr(self.session, "intercept_pending_answer"):
+        if hasattr(self.session, "intercept_pending_answer") and not wake:
             message = self.session.intercept_pending_answer(message)
         cost_before = self.session.aggregate_metrics()["total_cost_usd"]
         started_at = time.monotonic()
         # Every event of this turn reports the same 1-based ``turn_index``, from the person's
         # message through the turn result, so one number identifies the turn in the log.
-        self._turn_index = self.turns + 1
+        self._turn_index = self.turns if wake else self.turns + 1
         self._reasoning = []
-        self._dispatch({"type": "hotfix_user_message", "text": message})
+        kind = "hotfix_wake" if wake else "hotfix_user_message"
+        self._dispatch({"type": kind, "text": message})
 
         error = ""
         try:
-            result = self.session.run_turn(message)
+            if wake:
+                result = self.session.run_turn(message, internal=True)
+            else:
+                result = self.session.run_turn(message)
         except Exception as exc:
             error = str(exc)
             result = {"reply": "", "suspended": False, "metrics": {}, "changed_files": []}
 
-        self.turns += 1
+        if not wake:
+            self.turns += 1
         cost_after = self.session.aggregate_metrics()["total_cost_usd"]
         result = dict(result)
         result["error"] = error
         result["aborted"] = bool(self.session.cancel_event.is_set())
         result["turn_cost_usd"] = max(0.0, float(cost_after) - float(cost_before))
+        result["session_cost_known"] = self.session_cost_known()
+        result["turn_cost_known"] = result["session_cost_known"]
         self.last_result = result
         self.save()
+        self._finish_approved_plan(result)
         # The thinking record lands before the turn result so a log read top to bottom
         # shows what the strategist considered, then what it concluded.
         self._flush_reasoning()
@@ -482,6 +553,9 @@ class SessionEngine:
             "changed_files": list(result.get("changed_files") or []),
             "metrics": result.get("metrics") or {},
             "turn_cost_usd": result["turn_cost_usd"],
+            "turn_cost_known": result["turn_cost_known"],
+            "session_cost_known": result["session_cost_known"],
+            "wake": wake,
             # Wall time for the turn. Carried on the event so a redrawn session can print the
             # same elapsed figure the live footer showed, without storing a second place.
             "elapsed_s": int(time.monotonic() - started_at),
@@ -491,6 +565,41 @@ class SessionEngine:
         # takes over. Only an idle engine reaches a boundary mid-queue.
         self._apply_pending_workspace()
         return result
+
+    # ------------------------------------------------------------------ file checkpoints
+
+    def list_capabilities(self):
+        """Return the skills, rules, tools, agents, and MCP servers in use, with their sources."""
+        listing = getattr(self.session, "list_capabilities", None)
+        return listing() if listing is not None else {}
+
+    def list_checkpoints(self):
+        """Return ``[{id, created, label}]`` for this conversation and folder, newest first."""
+        store = getattr(self.session, "checkpoints", None)
+        return store.listing() if store is not None else []
+
+    def preview_restore(self, checkpoint_id):
+        """Return the files a restore would change, with a warning about later edits."""
+        store = getattr(self.session, "checkpoints", None)
+        if store is None:
+            raise ValueError("This session keeps no file checkpoints.")
+        return store.preview(str(checkpoint_id or ""))
+
+    def restore_files(self, checkpoint_id):
+        """Put the files back to a checkpoint. Messages are not undone; that is a different action."""
+        store = getattr(self.session, "checkpoints", None)
+        if store is None:
+            raise ValueError("This session keeps no file checkpoints.")
+        if self.is_running():
+            raise RuntimeError("Wait for the running turn to finish, or stop it, before restoring files.")
+        done = store.restore(str(checkpoint_id or ""))
+        paths = ", ".join(row["path"] for row in done["restored"]) or "nothing"
+        add_control_record(
+            self.session.memory,
+            "The person restored files to an earlier checkpoint. Changed: %s. Read them again before relying on them." % paths,
+            "files_restored",
+        )
+        return done
 
     def plan_pending(self):
         """Return the pending plan approval's path, or ``""`` when no plan awaits approval."""
@@ -510,11 +619,14 @@ class SessionEngine:
         mean the same thing everywhere. Only an idle engine can hold a pending plan, so
         the mode switch never lands mid-turn.
         """
-        approves = message.lower() in (PLAN_BUILD_CHOICE.lower(), PLAN_BUILD_LEGACY.lower(), "/build")
+        approves = plan_message_approves(message)
         plan_path = self.plan_pending()
         if not approves or not plan_path or self.is_running():
             return message
         self.set_mode("executor")
+        # Remember that this Executor stretch is an approved plan, so the turn
+        # that finishes the plan can hand the session back to Coder.
+        self.session._plan_build_active = True
         add_control_record(
             self.session.memory,
             "The user approved the plan at %s. Treat it as the implementation brief: "
@@ -523,6 +635,20 @@ class SessionEngine:
             "plan_approved",
         )
         return PLAN_BUILD_CHOICE
+
+    def _apply_home_consent(self, message):
+        """Allow loose home-folder files when ``message`` picks that choice on an open card.
+
+        Only the answer to a question that offered the choice counts, so the same words
+        typed out of nowhere change nothing.
+        """
+        memory = self.session.memory
+        if message != HOME_FOLDER_CHOICE or not memory.is_suspended():
+            return
+        pending = (memory.get_suspension() or {}).get("pending") or {}
+        offered = [row.get("label") for row in pending.get("choices") or [] if isinstance(row, dict)]
+        if HOME_FOLDER_CHOICE in offered:
+            self.session.config["home_writes_ok"] = True
 
     def _apply_mode_switch_approval(self, message):
         """Switch mode when ``message`` accepts a pending ``offer_mode_switch`` card."""
@@ -533,14 +659,60 @@ class SessionEngine:
         if pending.get("kind") != "mode_switch":
             return message
         switch_choice = str(pending.get("switch_choice") or "")
+        stay_choice = str(pending.get("stay_choice") or "")
         target_mode = str(pending.get("target_mode") or "")
-        if target_mode and switch_choice and message.strip().lower() == switch_choice.strip().lower():
+        text = message.strip()
+        accepted = text.lower() in (MODE_SWITCH_ID, switch_choice.strip().lower())
+        if target_mode and accepted:
             self.set_mode(target_mode)
+            prompting = str(pending.get("prompting_request") or "").strip()
+            # The person accepted the switch so the request that prompted the
+            # offer can be carried out, not so the agent waits for a new task.
+            carry = "The user accepted switching to %s." % target_mode
+            if prompting:
+                carry += " Carry out the request that prompted this offer: %s" % prompting
+            add_control_record(self.session.memory, carry, "mode_switch_accepted")
+            return switch_choice or message
+        # Stay, Esc, and any new typed message all count as declining this target.
+        declined = list(self.session.config.get("_declined_mode_targets") or [])
+        if target_mode and target_mode not in declined:
+            declined.append(target_mode)
+            self.session.config["_declined_mode_targets"] = declined
+        add_control_record(
+            self.session.memory,
+            "The user stayed in the current mode. Do the work here as well as this mode allows, "
+            "and do not offer %s again in this session." % (target_mode or "that switch"),
+            "mode_switch_declined",
+        )
+        # A typed stay keeps the stay label. A new message stays itself, so the
+        # agent reads what the person actually asked.
+        if text.lower() in (MODE_STAY_ID, stay_choice.strip().lower()):
+            return stay_choice or message
         return message
 
+    def _finish_approved_plan(self, result):
+        """Switch Executor back to Coder when an approved plan's turn has finished."""
+        if getattr(self.session, "profile", "") != "interactive":
+            return
+        if not getattr(self.session, "_plan_build_active", False):
+            return
+        if result.get("suspended") or result.get("aborted") or result.get("error"):
+            return
+        if self.session.mode != "executor":
+            self.session._plan_build_active = False
+            return
+        self.session._plan_build_active = False
+        self.set_mode("coder")
+        self._dispatch({
+            "type": "hotfix_notice",
+            "text": "Plan finished. Switched to Coder.",
+        })
+
     def abort(self):
-        """Stop the running turn at the next safe point and drop queued follow-ups."""
+        """Stop the running turn and any background clones, and drop queued follow-ups."""
         self.session.cancel_event.set()
+        if hasattr(self.session, "stop_background"):
+            self.session.stop_background("aborted by the person")
         with self._lock:
             self._queue.clear()
         self._dispatch({"type": "queue_update", "steering": [], "followUp": []})
@@ -565,7 +737,23 @@ class SessionEngine:
             if self.session.memory.is_suspended():
                 self.session.memory.resolve_suspension(decision=value)
             return self.submit("User answered dialog: %s" % text)
+        # A click sends the choice id. Resolve it to the card's label.
+        text = self._label_for_choice(text)
         return self.submit(text)
+
+    def _label_for_choice(self, value):
+        """Return the pending choice label for ``value`` when ``value`` is a choice id."""
+        memory = self.session.memory
+        if not memory.is_suspended():
+            return value
+        pending = (memory.get_suspension() or {}).get("pending") or {}
+        wanted = str(value or "").strip()
+        for choice in pending.get("choices") or []:
+            if isinstance(choice, dict) and str(choice.get("id") or "") == wanted:
+                return str(choice.get("label") or wanted)
+        if wanted == PLAN_BUILD_ID:
+            return PLAN_BUILD_CHOICE
+        return value
 
     # ------------------------------------------------------------------ modes and sessions
 
@@ -931,7 +1119,9 @@ class SessionEngine:
         except Exception as exc:  # pragma: no cover - defensive
             aggregate = {"error": "%s: %s" % (type(exc).__name__, exc)}
         state = self.state()
-        return {
+        from hotfix_harness.sovereignty import vault
+
+        bundle = {
             "format": store.METADATA_EXPORT_FORMAT,
             "exported_at": store.local_time(),
             "exported_at_unix": time.time(),
@@ -955,6 +1145,7 @@ class SessionEngine:
             "memory": memory,
             "events": self.log_events(),
         }
+        return vault.mask_object(bundle)
 
     def export_metadata_json(self, indent=2, client_versions=None):
         """Return :meth:`export_metadata_bundle` as a JSON string ready for a clipboard."""
@@ -1070,6 +1261,8 @@ class SessionEngine:
         fresh.client_capabilities = set(getattr(previous, "client_capabilities", None) or ())
         fresh.language = getattr(previous, "language", None)
         fresh._bound_engine = self
+        fresh.on_background_done = self._wake
+        previous.stop_background("workspace changed")
         self.session = fresh
 
         # The old wiring owns live MCP connections and a background connect thread. The
@@ -1131,11 +1324,40 @@ class SessionEngine:
         except Exception as exc:  # pragma: no cover - defensive
             self._dispatch({"type": "workspace_changed", "cwd": self.session.cwd, "error": str(exc)})
 
+    def set_name(self, name):
+        """Save the session name (up to 60 characters) and emit ``session_changed``.
+
+        An empty name clears it, and the header goes back to showing the date.
+        """
+        self.session_name = store._clean_name(name)
+        saved = self.save()
+        # A rename before the first message still has to land on disk.
+        if saved is None and self.sessions_dir:
+            store.save_session(
+                self.sessions_dir,
+                self.session.cwd,
+                self.session.session_id,
+                self.session.memory,
+                title=session_title(self.session.memory),
+                mode=self.session.mode,
+                turns=self.turns,
+                created_at=self.created_at,
+                name=self.session_name,
+            )
+        self._dispatch({
+            "type": "session_changed",
+            "sessionId": self.session.session_id,
+            "title": session_title(self.session.memory),
+            "name": self.session_name,
+        })
+        return self.session_name
+
     def new_session(self):
         """Start a fresh conversation (same workspace, same mode) and return its id."""
         self._require_idle()
         session_id = store.new_session_id()
         self.session.reset_conversation(session_id)
+        self.session_name = ""
         self.turns = 0
         self.created_at = time.time()
         self._dispatch({"type": "session_changed", "sessionId": session_id, "title": ""})
@@ -1149,6 +1371,7 @@ class SessionEngine:
         meta, memory = store.load_session(self.sessions_dir, self.session.cwd, session_id)
         self.session.reset_conversation(meta["session_id"], memory=memory, mode=meta["mode"])
         self.turns = meta["turns"]
+        self.session_name = meta.get("name") or ""
         self.created_at = meta["created_at"] or time.time()
         self._dispatch({"type": "session_changed", "sessionId": meta["session_id"], "title": meta["title"]})
         spec = get_mode_spec(self.session.mode)
@@ -1278,6 +1501,31 @@ class SessionEngine:
         })
         return {"session_id": fork_id, "turns": target, "title": title}
 
+    def close(self):
+        """End the session: stop jobs and clones and drop every unsaved key reference."""
+        if getattr(self.session, "profile", "") == "interactive":
+            from hotfix_harness.sovereignty.vault import clear_vault
+
+            clear_vault()
+        self.session.close()
+
+    def session_cost_known(self):
+        """True when every call so far had a known price.
+
+        Before the first call this follows the active model's price table, so an
+        unpriced custom connection does not open on ``$0.0000``.
+        """
+        totals = getattr(self.session, "totals", {})
+        if totals.get("unknown_price_calls"):
+            return False
+        if totals.get("calls"):
+            return True
+        try:
+            spec = resolve_model_spec(self.session.config, cwd=getattr(self.session, "cwd", None))
+        except Exception:
+            return False
+        return bool(spec.get("cost"))
+
     def state(self):
         """Return a small status dict for clients (ids, mode, profile, busy flags)."""
         with self._lock:
@@ -1294,7 +1542,20 @@ class SessionEngine:
             "turns": self.turns,
             "suspended": bool(self.session.memory.is_suspended()),
             "planPending": self.plan_pending(),
+            "suspension": self._pending_suspension(),
+            "name": self.session_name,
         }
+
+    def _pending_suspension(self):
+        """Return ``{id, reason, pending}`` for the open question card, or ``None``.
+
+        A resumed session reads this to redraw the card.
+        """
+        memory = self.session.memory
+        if not memory.is_suspended():
+            return None
+        suspension = memory.get_suspension() or {}
+        return {key: suspension.get(key) for key in ("id", "reason", "pending")}
 
     # ------------------------------------------------------------------ slash commands
 
@@ -1318,14 +1579,9 @@ class SessionEngine:
         if name == "status" and hasattr(self.session, "status_text"):
             # NEO-01A seam: the job table answers /status at once, with no model call.
             return {"output": self.session.status_text(), "quit": False}
-        if name in ("fast", "deep"):
-            posture = self.set_escalation_posture(name)
-            return {"output": "Escalation posture: %s" % posture, "quit": False}
-        if name in MODES or name in LEGACY_MODES:
-            # ``/auto`` remains the coder-mode alias. It also restores the default
-            # escalation posture so a previous ``/fast`` or ``/deep`` does not stick.
-            if name == "auto":
-                self.set_escalation_posture("auto")
+        if name == "rename":
+            return {"output": self._rename_command(stripped[len("/rename"):].strip()), "quit": False}
+        if name != "auto" and (name in MODES or name in LEGACY_MODES):
             return {"output": self._format_mode_switch(self.set_mode(name)), "quit": False}
         if name == "mode":
             if arg:
@@ -1362,7 +1618,22 @@ class SessionEngine:
                 return {"output": str(exc), "quit": False}
         if name == "resume":
             return {"output": self._resume_command(arg), "quit": False}
+        if self._is_unknown_command(parts[0].lower()):
+            return {"output": "Unknown command. Type /help.", "quit": False}
         return None
+
+    def _is_unknown_command(self, word):
+        """Return True when ``word`` is a slash command nothing will understand.
+
+        Only an interactive session refuses, so a typo never costs a model call.
+        Skills, agents, and ``/build`` still pass through.
+        """
+        if getattr(self.session, "profile", "") != "interactive" or not _COMMAND_RE.match(word):
+            return False
+        if word == "/build":
+            return False
+        knows = getattr(self.session, "extras", {}).get("knows_command")
+        return knows is None or not knows(word[1:])
 
     def _format_mode_switch(self, mode_id):
         """Format the confirmation line for a mode switch."""
@@ -1464,6 +1735,13 @@ class SessionEngine:
         from hotfix_harness.sovereignty.credentials import credentials_help_text
 
         return credentials_help_text(cwd=self.session.cwd)
+
+    def _rename_command(self, name):
+        """Handle ``/rename``: save ``name``, or clear it when ``name`` is empty."""
+        saved = self.set_name(name)
+        if saved:
+            return "Session named %s" % saved
+        return "Session name cleared."
 
     def _theme_command(self, arg):
         """Handle ``/theme``: list themes when bare, or switch to ``arg`` (an id or ``next``)."""

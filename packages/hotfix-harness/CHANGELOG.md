@@ -1,5 +1,13 @@
 # Changelog (`hotfix-harness`)
 
+## [0.18.0] - 2026-12-27
+
+### Changed
+
+- **Speech blacklist**: switched off by `speech.ACTIVE`; the related repo checks are skipped.
+- **`neo-04a`**: implements the capabilities manifest through a new `extras/` package and a small seam in the kernel. Tools are renamed and `delegate` is listed first.
+- **Generations**: a generation may name the client features it needs, and forked versions can be launched.
+
 ## [0.17.0] - 2026-12-26
 
 ### Added

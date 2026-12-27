@@ -57,14 +57,25 @@ Seam edits are changes to adopted files that let the shell run on the NEO kernel
 - NEO kernel, after the DeepSeek slope look: a slash token whose first component is not a real host root, such as `/dk`, is not treated as a path.
 - NEO kernel, after the DeepSeek scan.py look: eval shell on macOS runs under `sandbox-exec`, so a workspace script cannot open host answer keys. `bandwidth ~ 6` is not treated as a home path. Quoted `..` is refused.
 
+## NEO-04A: the capabilities manifest upgrade
+
+NEO-04A adds every capability in [`docs/HARNESS_MANIFEST.md`](../../../../../../docs/HARNESS_MANIFEST.md) on top of the kernel. Everything a person can reach beyond the loop lives in `extras/` (see `extras/README.md`). The kernel never imports it, and eval and bare sessions get none of it except the skills shipped with the harness.
+
+Ported from the installed harness (`packages/hotfix-harness`), verbatim: `speech.py`, `sovereignty/vault.py`, and `data/secret_patterns.json`. Ported and adapted: `tools/web.py`, `tools/mcp_router.py`, `prompt/rules.py`, `prompt/identity_router.py`, `prompt/identity/`, `prompt/skills.py`, `prompt/skills_builtin/`, `extras/importer.py`, and the behavior (rewritten against the seam) of the question, plan, next-step, mode-offer, workspace, key, MCP, git tree, and home-folder tools. Written new for NEO: `extras/build.py`, `toolkit.py`, `interact.py`, `agents.py`, `capabilities.py`, `custom_tools.py`, `import_tool.py`, `identity.py`, `steer.py`, `restore.py`, `worktrees.py`, `selftools.py`, and `web_tools.py`.
+
+Kernel and shell edits:
+
+- `neo/tools.py` and `neo/prompt.md`: tools renamed and reordered with `delegate` first, and the delegation and server rules sharpened. These are the eval-visible changes.
+- `neo/session.py`: the `extras` seam, suspension and resume, wake after background clones, and lane events.
+- `neo/agent.py`: extra tools, write guard, checkpoint hook, isolated clone folders, collect-before-reply, and ending the turn when a call marked `rides_reply` came with the reply (the installed harness does the same for its next-step buttons).
+- `neo/context.py` and `neo/policy.py`: the instruction-file cap and the outlive-reply switch.
+- `conversation/`: engine members for keys, answers, capabilities, restore, and wake.
+
+Two choices differ from the plan of record: file checkpoints are kept under `<hotfix home>/checkpoints/`, and the capability list is the engine member `list_capabilities`. Launching with `--coder`, and the Coder check on a forked version, rely on the installed harness.
+
 ## Written new for the Coder seam
 
 - `tools/introspect.py` (about 55 lines): only the identity block of the V8F `build_self_introspection_report`, which the Coder's `/self` line reads (`harness_version`, `git_state`).
-
-## Known gaps
-
-- Scripted Coder playtests (`hotfix_coder/playtest/session.py`, agent mode `scripted`) construct the V8F `StrategistSession` and do not run on NEO-01A. Live playtests use `build_session` and do.
-- `hotfix generation use` pinning assumes `hfx-` ids; run NEO-01A from its forged folder.
 
 ## Not adopted
 

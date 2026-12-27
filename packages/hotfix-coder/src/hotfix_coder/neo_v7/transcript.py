@@ -197,7 +197,19 @@ class UserMessage(Vertical):
 
 
 # A closing "Next steps" line (heading marks and a colon allowed) and one list item.
-_NEXT_STEPS_HEAD = re.compile(r"^\s*#*\s*\**\s*(?:optional\s+)?next\s+steps\s*\**\s*:?\s*\**\s*$", re.IGNORECASE)
+# The heading in each language the interface speaks, with or without "optional".
+_NEXT_STEPS_NAMES = (
+    r"(?:optional\s+)?next\s+steps",
+    r"(?:optionale\s+)?n\u00e4chste\s+schritte",
+    r"pr\u00f3ximos\s+pasos(?:\s+opcionales)?",
+    r"pr\u00f3ximos\s+passos(?:\s+opcionais)?",
+    r"prochaines\s+\u00e9tapes(?:\s+facultatives)?",
+    r"(?:\u53ef\u9009\u7684)?(?:\u540e\u7eed\u6b65\u9aa4|\u4e0b\u4e00\u6b65)",
+    r"\u6b21\u306e\u30b9\u30c6\u30c3\u30d7(?:\s*[(\uff08]\u4efb\u610f[)\uff09])?",
+)
+_NEXT_STEPS_HEAD = re.compile(
+    r"^\s*#*\s*\**\s*(?:%s)\s*\**\s*[:\uff1a]?\s*\**\s*$" % "|".join(_NEXT_STEPS_NAMES), re.IGNORECASE
+)
 _LIST_ITEM = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s+(\S.*)$")
 
 
@@ -1228,9 +1240,12 @@ class TurnFooter(Horizontal):
         allow_fork=False,
         turn_cost_known=True,
         session_cost_known=True,
+        checkpoint_id="",
         **kwargs
     ):
         super().__init__(classes="neo-turn-footer", **kwargs)
+        # Set when this turn changed files, so they can be put back.
+        self._checkpoint_id = str(checkpoint_id or "")
         self._allow_fork = bool(allow_fork)
         self._status = status
         self._duration = int(duration)
@@ -1250,6 +1265,8 @@ class TurnFooter(Horizontal):
         if self._trace_id:
             yield Button("Trace: " + self._trace_id[:4] + "...", classes="neo-footer-trace")
         yield Button(t("Copy Msg"), classes="neo-footer-link neo-rec-copy")
+        if self._checkpoint_id:
+            yield Button(t("Restore files"), classes="neo-footer-link neo-footer-restore")
         if self._allow_fork:
             fork = Button(GLYPHS["fork"], classes="neo-footer-link neo-footer-fork")
             fork.tooltip = t("Fork chat from here")
@@ -1286,9 +1303,37 @@ class TurnFooter(Horizontal):
         elif btn.has_class("neo-rec-copy"):
             event.stop()
             self.app.copy_turn_reply(self.turn_id)
+        elif btn.has_class("neo-footer-restore"):
+            event.stop()
+            self.app.restore_files_dialog(self._checkpoint_id)
         elif btn.has_class("neo-footer-fork"):
             event.stop()
             self.app.fork_from(self.turn_id)
+
+
+class LaunchOfferCard(Vertical):
+    """The command that opens a custom version Hotfix just made, with Copy and Open buttons."""
+
+    def __init__(self, command, turn_id=0, **kwargs):
+        super().__init__(classes="neo-question-card neo-launch-card", **kwargs)
+        self._command = str(command or "")
+        self.turn_id = turn_id
+
+    def compose(self):
+        """Compose the sentence, the command, and the two buttons."""
+        yield Static(t("Your custom version is ready. Open it with:"), classes="neo-question-prompt")
+        yield Static(Text(self._command), classes="neo-question-prompt neo-launch-command")
+        with Horizontal(classes="neo-mode-switch-actions"):
+            yield Button(t("Copy command"), classes="neo-mode-switch-yes neo-launch-copy")
+            yield Button(t("Open in new window"), classes="neo-mode-switch-no neo-launch-open")
+
+    def on_button_pressed(self, event):
+        """Copy the command or open it in a new terminal window."""
+        event.stop()
+        if event.button.has_class("neo-launch-copy"):
+            self.app.copy_text_with_toast(self._command, t("Copied"))
+        else:
+            self.app.open_launch_command(self._command)
 
 
 class NextStepChips(Vertical):

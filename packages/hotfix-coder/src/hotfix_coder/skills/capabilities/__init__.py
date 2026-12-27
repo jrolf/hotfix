@@ -28,9 +28,18 @@ def load_services():
     return data
 
 
+# The installed Coder's source folder; ``manage_version`` copies it.
+CODER_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
 def client_skill_dirs():
     """Return the skill roots the coder adds to an interactive session."""
     return [SKILLS_ROOT]
+
+
+def client_identity_dirs():
+    """Return the identity layers the coder adds to an interactive session."""
+    return [os.path.join(CODER_ROOT, "identity")]
 
 
 def client_credential_slots():
@@ -61,6 +70,8 @@ def client_session_settings():
     """Return the session config keys the coder passes when it builds a session."""
     return {
         "skill_dirs": client_skill_dirs(),
+        "identity_dirs": client_identity_dirs(),
+        "coder_root": CODER_ROOT,
         "credential_slots": client_credential_slots(),
         "services": load_services(),
         "secret_patterns": [
