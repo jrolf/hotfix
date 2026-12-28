@@ -24,7 +24,7 @@ The pins live in:
 
 ## 2. How each situation is covered
 
-- **New install.** The pins are in the package metadata, so the install script, `uv tool`, Homebrew, `pipx`, and `pip` all resolve the same twelve versions. The release gate installs the built wheels into a fresh Python 3.12 environment and refuses a release whose installed set differs from the pins. After publishing, the same check runs against PyPI.
+- **New install.** The pins are in the package metadata, so the install script, `uv tool`, Homebrew, `pipx`, and `pip` all resolve the same twelve versions. The release gate installs the built wheels into a fresh Python 3.12 environment and refuses a release whose installed set differs from the pins. After publishing, the release tags and the GitHub release are created, and then the same check runs against PyPI. The Homebrew formula is written only after that check passes.
 - **Update.** The four packages pin each other exactly. The release gate rehearses an update from the published release with both `uv tool upgrade` and `pip install --upgrade`. `hotfix doctor` reports any install whose libraries differ.
 - **Playtest.** A playtest session refuses to start unless the running Python is 3.12 and its libraries match the pins. The Docker image is rebuilt when any pin changes. Scripted clicks name the widget under the pointer, as a mouse does. Every session record names its libraries.
 - **Release.** The gate builds its own Python 3.12 environment from the pins and runs the unit batteries and the scripted probes on it, whatever Python started the script.

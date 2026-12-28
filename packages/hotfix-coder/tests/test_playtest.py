@@ -750,6 +750,7 @@ class ScreenTests(unittest.TestCase):
         """A click names words. The cell is the first match on one line."""
         viewport = "hello\n  Briefly   In detail\n"
         self.assertEqual(find_text(viewport, "briefly"), (2, 1))
+        self.assertEqual(find_text("🔥 Hotfix", "hotfix"), (3, 0))
         self.assertIsNone(find_text(viewport, "missing"))
         self.assertEqual(parse_cell("12,4"), (12, 4))
         self.assertIsNone(parse_cell("Briefly"))

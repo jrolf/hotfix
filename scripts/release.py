@@ -594,6 +594,17 @@ def _pack_frozen_generation(tree, gen_id, commit, version_str, doc, out_dir):
     }
 
 
+def _push_release_tags(root, tags):
+    """Push the release tag and the generation tags to ``origin``.
+
+    ``gh release create`` refuses a tag that exists only on this machine.
+    """
+    names = [tag for tag in tags if tag]
+    if not names:
+        return
+    _git(root, "push", "origin", *names)
+
+
 def _tag_generation_commits(root, version_str, bundles):
     """Create ``gen/<id>/v<version>`` on the release commit; return the tag names."""
     release_commit = _git(root, "rev-parse", "HEAD")
@@ -692,7 +703,7 @@ def _create_git_tag_and_github_release(root, version_str, dist_dir, create_gh_re
             "--title",
             "Hotfix %s" % tag_name,
             "--notes",
-            "Release %s of hotfix-harness, hotfix-coder, and hotfix-studio. See CHANGELOG.md for details." % tag_name,
+            "Release %s of hotfix-harness, hotfix-coder, hotfix-studio, and hotfix-lite. See CHANGELOG.md for details." % tag_name,
         ] + assets
         subprocess.run(cmd, cwd=str(root), check=True, timeout=GH_RELEASE_TIMEOUT_S)
     return tag_name
@@ -703,7 +714,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Zero-YAML release verification and publishing driver for jrolf/hotfix."
     )
-    parser.add_argument("--set-version", default="", help="Synchronize a new PEP 440 version across all 3 packages.")
+    parser.add_argument("--set-version", default="", help="Synchronize a new PEP 440 version across all four packages.")
     parser.add_argument("--bump", action="store_true", help="Set the workspace to the smallest version step after the latest release tag.")
     parser.add_argument("--allow-version-jump", action="store_true", help="Allow a version that is not the smallest step after the latest release.")
     parser.add_argument("--skip-tests", action="store_true", help="Skip full unittest suite when re-verifying built wheels.")
@@ -726,7 +737,19 @@ def main(argv=None):
     root = repo_root()
     python_bin = Path(sys.executable)
     durations = {}
-    gate_dir = ""
+    holder = {"gate_dir": ""}
+    try:
+        return _run_release(args, root, python_bin, durations, holder)
+    finally:
+        if holder["gate_dir"]:
+            shutil.rmtree(holder["gate_dir"], ignore_errors=True)
+
+
+def _run_release(args, root, python_bin, durations, holder):
+    """Run the release gate and return the process exit code.
+
+    ``holder["gate_dir"]`` is the temporary environment ``main`` removes on every exit.
+    """
 
     if args.bump and args.set_version.strip():
         sys.stderr.write("Use either --bump or --set-version, not both.\n")
@@ -772,6 +795,7 @@ def main(argv=None):
     dependencies = {}
     if not args.skip_tests and not args.reserve_pypi:
         gate_dir = tempfile.mkdtemp(prefix="hotfix-gate-")
+        holder["gate_dir"] = gate_dir
         started = time.monotonic()
         try:
             gate_python = dependency_env.build_env(
@@ -847,78 +871,131 @@ def main(argv=None):
     durations["wheel_build_and_smoke"] = round(time.monotonic() - started, 3)
     sys.stderr.write("wheel_build_and_smoke: %.1fs\n" % durations["wheel_build_and_smoke"])
     if rc != 0:
-        if gate_dir:
-            shutil.rmtree(gate_dir, ignore_errors=True)
         return rc
 
     if not args.skip_tests and not args.reserve_pypi:
         try:
             rehearse_update(out_dir, active_version, durations)
         except Exception as exc:
-            if gate_dir:
-                shutil.rmtree(gate_dir, ignore_errors=True)
             sys.stderr.write("Update rehearsal FAILED:\n  - %s\n" % exc)
             return 1
 
+    finished = finish_publish(
+        root,
+        active_version,
+        out_dir,
+        bundles,
+        publish=bool(args.publish),
+        testpypi=bool(args.testpypi),
+        reserve=bool(args.reserve_pypi),
+        tag=bool(args.tag),
+        github_release=bool(args.github_release),
+        tap_dir=args.homebrew_tap_dir.strip(),
+        dotenv=args.dotenv or None,
+        durations=durations,
+    )
+    if finished.get("exit") == 2:
+        return 2
+
+    report = {
+        "ok": finished["ok"],
+        "version": active_version,
+        "test_counts": test_counts,
+        "out_dir": str(out_dir),
+        "published_files": finished["published"],
+        "git_tag": finished["git_tag"],
+        "generation_bundles": bundles,
+        "generation_tags": finished["generation_tags"],
+        "dependencies": dependencies,
+        "published_install_ok": finished["published_install_ok"],
+        "publish_problem": finished["publish_problem"],
+        "formula_command": finished["formula_command"],
+        "durations": durations,
+    }
+    print(json.dumps(report, indent=2))
+    return finished["exit"]
+
+
+def finish_publish(
+    root,
+    version,
+    out_dir,
+    bundles,
+    publish=False,
+    testpypi=False,
+    reserve=False,
+    tag=False,
+    github_release=False,
+    tap_dir="",
+    dotenv=None,
+    durations=None,
+):
+    """Upload, tag, check the published install, and write Homebrew only after that check.
+
+    Returns a dict with ``exit``, ``ok``, and the publish fields of the release report.
+    A missing token returns ``exit`` 2. A failed PyPI check still leaves the tags and
+    the GitHub release in place, holds the formula back, and returns ``exit`` 1.
+    """
+    durations = durations if durations is not None else {}
     published = []
     published_install_ok = None
-    if args.reserve_pypi or args.publish or args.testpypi:
-        token = _resolve_publish_token(args.dotenv or None)
+    created_tag = None
+    generation_tags = []
+    publish_problem = ""
+    formula_command = ""
+    if reserve or publish or testpypi:
+        token = _resolve_publish_token(dotenv)
         if not token:
             sys.stderr.write(
                 "PyPI token not found in UV_PUBLISH_TOKEN / PYPI_API_TOKEN or .env. "
                 "Artifacts are verified at %s\n" % out_dir
             )
-            return 2
+            return {"exit": 2, "ok": False}
         started = time.monotonic()
-        published = _publish_distributions(out_dir, token, testpypi=bool(args.testpypi))
+        published = _publish_distributions(out_dir, token, testpypi=bool(testpypi))
         durations["publish"] = round(time.monotonic() - started, 3)
         sys.stderr.write("publish: %.1fs\n" % durations["publish"])
-        if args.publish and not args.reserve_pypi:
-            try:
-                verify_published(root, active_version)
-                published_install_ok = True
-            except Exception as exc:
-                if gate_dir:
-                    shutil.rmtree(gate_dir, ignore_errors=True)
-                sys.stderr.write("Published install check FAILED:\n  - %s\n" % exc)
-                return 1
 
-    if args.homebrew_tap_dir.strip():
-        import update_homebrew_formula
-
-        formula_path = update_homebrew_formula.write_formula(args.homebrew_tap_dir.strip(), active_version)
-        print("Updated Homebrew formula: %s" % formula_path)
-
-    created_tag = None
-    if args.tag or args.github_release:
+    # Tags and the GitHub release come before the PyPI install check, so a slow
+    # index cannot leave the upload without its tags. Homebrew waits for that check.
+    if tag or github_release:
         created_tag = _create_git_tag_and_github_release(
             root,
-            active_version,
+            version,
             out_dir,
-            create_gh_release=bool(args.github_release),
+            create_gh_release=bool(github_release),
         )
-        generation_tags = _tag_generation_commits(root, active_version, bundles)
-    else:
-        generation_tags = []
+        generation_tags = _tag_generation_commits(root, version, bundles)
+        _push_release_tags(root, [created_tag] + generation_tags)
 
-    report = {
-        "ok": True,
-        "version": active_version,
-        "test_counts": test_counts,
-        "out_dir": str(out_dir),
-        "published_files": published,
+    if publish and not reserve:
+        try:
+            verify_published(root, version)
+            published_install_ok = True
+        except Exception as exc:
+            published_install_ok = False
+            publish_problem = str(exc)
+            sys.stderr.write("Published install check FAILED:\n  - %s\n" % exc)
+
+    if tap_dir and published_install_ok is not False:
+        import update_homebrew_formula
+
+        formula_path = update_homebrew_formula.write_formula(tap_dir, version)
+        print("Updated Homebrew formula: %s" % formula_path)
+    elif tap_dir and published_install_ok is False:
+        formula_command = "python3 scripts/update_homebrew_formula.py --version %s --tap-dir %s" % (version, tap_dir)
+        sys.stderr.write("Homebrew formula held back. After PyPI matches the pins, run:\n  %s\n" % formula_command)
+
+    return {
+        "exit": 1 if published_install_ok is False else 0,
+        "ok": published_install_ok is not False,
+        "published": published,
         "git_tag": created_tag,
-        "generation_bundles": bundles,
         "generation_tags": generation_tags,
-        "dependencies": dependencies,
         "published_install_ok": published_install_ok,
-        "durations": durations,
+        "publish_problem": publish_problem,
+        "formula_command": formula_command,
     }
-    if gate_dir:
-        shutil.rmtree(gate_dir, ignore_errors=True)
-    print(json.dumps(report, indent=2))
-    return 0
 
 
 if __name__ == "__main__":

@@ -1162,6 +1162,15 @@ class RemovalTests(unittest.TestCase):
         self.assertFalse(os.path.isdir(self.home_dir))
         self.assertTrue(os.path.isdir(self.sibling))
 
+    def test_pip_uninstall_removes_lite_with_the_other_packages(self):
+        """A pip install removes hotfix-lite together with coder, harness, and studio."""
+        rc, out, called = self._run("uninstall", yes=True, method="pip", which=self._which({}))
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(called), 1)
+        self.assertEqual(called[0][-4:], ["hotfix-coder", "hotfix-harness", "hotfix-studio", "hotfix-lite"])
+        self._assert_secrets_unprinted(out)
+        self._assert_data_kept()
+
     def test_editable_checkout_is_not_pip_uninstalled(self):
         checkout = os.path.join(self._root.name, "checkout")
         os.makedirs(checkout)

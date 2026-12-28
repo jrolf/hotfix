@@ -178,6 +178,7 @@ def _probes():
         {"id": "icon-tooltips", "sizes": SIZES, "scenario": _icon_tooltip(), "check": _check_icon_tooltip},
         {"id": "new-chat-menu", "sizes": SIZES, "scenario": _new_chat_menu(), "check": _check_new_chat_menu},
         {"id": "history-icon", "sizes": SIZES, "scenario": _history_icon(), "check": _check_history_icon},
+        {"id": "history-click", "sizes": ("default",), "scenario": _history_click(), "check": _check_history_click},
         {"id": "review-icon", "sizes": SIZES, "scenario": _review_icon(), "check": _check_review_icon},
         {"id": "save-chat-menu", "sizes": SIZES, "scenario": _save_chat_menu(), "check": _check_save_chat_menu},
         {"id": "key-card-composer", "sizes": ("default",), "scenario": _key_card(), "check": _check_key_card},
@@ -422,6 +423,25 @@ def _history_icon():
         {"action": "click", "match": "\u25f7"},
         {"action": "stop", "reason": "goal_met"},
     ])
+
+
+def _history_click():
+    """Save one chat, start another, then reopen the first by clicking its History row."""
+    agent = _replies(
+        ("first chat", [{"text": "First chat reply."}]),
+        ("second chat", [{"text": "Second chat reply."}]),
+    )
+    return _script([
+        {"action": "say", "text": "first chat"},
+        {"action": "click", "match": "+"},
+        {"action": "click", "match": "In this window"},
+        {"action": "say", "text": "second chat"},
+        {"action": "click", "match": "\u25f7"},
+        # The earlier chat's title is still the hidden environment note, so that
+        # row is the one click. The check then looks for the earlier reply.
+        {"action": "click", "match": "[Hotfix environment]"},
+        {"action": "stop", "reason": "goal_met"},
+    ], agent=agent)
 
 
 def _review_icon():
@@ -844,6 +864,17 @@ def _check_history_icon(record_dir, size):
     if not clicks or clicks[0].get("settle") != "modal":
         return False, "Clicking the History icon did not open a dialog."
     return True, "The History icon opened the past-chats dialog."
+
+
+def _check_history_click(record_dir, size):
+    """One click on the earlier chat should bring that chat back."""
+    del size
+    text = _screen(record_dir)
+    if "First chat reply." not in text:
+        return False, "Clicking the earlier chat did not bring its reply back."
+    if "Resume Session" in text:
+        return False, "After one click, the History dialog was still open."
+    return True, "One click reopened the earlier chat."
 
 
 def _check_review_icon(record_dir, size):

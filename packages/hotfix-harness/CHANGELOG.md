@@ -2,6 +2,10 @@
 
 ## [0.18.2] - 2026-12-28
 
+### Fixed
+
+- Searching a connected MCP service works on the default harness, `neo-04b`. The frozen `neo-04a` folder still has that crash.
+
 ### Changed
 
 - ThoughtFlow is pinned to 0.3.3, and NumPy is pinned to 2.5.5.

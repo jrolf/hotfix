@@ -860,7 +860,7 @@ def run_cli_doctor(config=None, cwd=None, home_dir=None, out=None, current_versi
 # sessions. ``nuke`` does the uninstall and then deletes the directory.
 _REMOVAL_MODES = ("uninstall", "nuke")
 _SHIM_NAMES = ("hotfix", "hfx", "hotfix.exe", "hfx.exe")
-_PIP_DISTRIBUTIONS = ("hotfix-coder", "hotfix-harness", "hotfix-studio")
+_PIP_DISTRIBUTIONS = ("hotfix-coder", "hotfix-harness", "hotfix-studio", "hotfix-lite")
 _LEFT_IN_PLACE = "Left in place: uv, the Python runtime, shell startup files, and any source checkout."
 
 

@@ -5,6 +5,7 @@
 ### Fixed
 
 - One click on a Mode, History, or Harness row no longer shows an error.
+- `hotfix uninstall` on a pip install also removes `hotfix-lite`.
 
 ### Changed
 
