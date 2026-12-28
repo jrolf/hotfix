@@ -80,7 +80,7 @@ def load_registry():
 
 
 def default_generation_id():
-    """Return the id of the generation a new install runs (``neo-04a``)."""
+    """Return the id of the generation a new install runs (``neo-04b``)."""
     return load_registry()["default"]
 
 

@@ -56,7 +56,7 @@ Constant-model multi-language benchmark runs (`SAGE-50-V1` and `SAGE-100-V1`) li
 
 - `main` is production. Every PyPI release is cut from `main`.
 - `develop` is staging. Work for the next release lands on `develop` first, is tested there, and reaches `main` in one merge when the release is ready.
-- Harness generations are not branches. A fresh install runs `neo-04a`. The picker also offers five other frozen folders: `neo-01c`, `neo-01f`, `neo-03a`, `neo-03c`, and `neo-03d`. Pin or launch one from Hotfix Coder, or `hotfix generation forge neo-01c`, then `hotfix generation test neo-01c`, then `hotfix --harness neo-01c`. See [`docs/HARNESS_VERSIONING.md`](docs/HARNESS_VERSIONING.md).
+- Harness generations are not branches. A fresh install runs `neo-04b`. The picker also offers the frozen folders `neo-01c`, `neo-01f`, `neo-03a`, `neo-03c`, `neo-03d`, and `neo-04a`. Pin or launch one from Hotfix Coder, or `hotfix generation forge neo-01c`, then `hotfix generation test neo-01c`, then `hotfix --harness neo-01c`. See [`docs/HARNESS_VERSIONING.md`](docs/HARNESS_VERSIONING.md).
 
 ## License
 
