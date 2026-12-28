@@ -19,7 +19,7 @@ from hotfix_coder.playtest.world import PlaytestError, default_cache_dir, defaul
 
 
 SIZES = ("narrow", "default", "wide")
-NEO_GENERATION = "neo-04a"
+NEO_GENERATION = "neo-04b"
 
 
 def run_probes(cache_dir="", vault_dir=""):

@@ -13,10 +13,9 @@
     "commit": "",
     "dirty": false,
     "kind": "folder",
-    "note": "neo-03a plus the skill loader. A working folder under active change: re-stamped, not frozen, never scored.",
+    "note": "NEO-03A plus every capability in docs/HARNESS_MANIFEST.md, as shipped in Hotfix 0.18.0.",
     "ref": ""
   },
   "source_hash": "2703388c1ec49a03b08482e285c9b4f61300fc741954e8148b67acf583486057",
-  "version": "0.1.0",
-  "working": true
+  "version": "0.1.0"
 }
