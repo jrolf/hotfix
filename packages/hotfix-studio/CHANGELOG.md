@@ -1,5 +1,11 @@
 # Changelog (`hotfix-studio`)
 
+## [0.18.2] - 2026-12-28
+
+### Changed
+
+- `hotfix-harness` is pinned to this release, so an update moves Studio with the other packages.
+
 ## [0.18.1] - 2026-12-28
 
 ### Changed

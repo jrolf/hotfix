@@ -5,11 +5,24 @@ Hotfix is a unified three-package Python monorepo for local-first, context-engin
 ## Installation
 
 ```bash
+curl -fsSL https://hotfixcoder.com/install.sh | sh
+irm https://hotfixcoder.com/install.ps1 | iex
+brew install jrolf/tap/hotfix
+uv tool install --python 3.12 hotfix-coder
+```
+
+Each of those gives Hotfix its own Python 3.12 environment holding exactly the library versions that release was tested with. `hotfix update` upgrades that environment.
+
+### Inside your own environment
+
+```bash
 pip install hotfix-coder              # terminal TUI, Rich REPL, and hotfix / hfx CLI
 pip install "hotfix-coder[studio]"    # terminal client + browser IDE (hotfix studio)
 pip install hotfix-studio             # browser IDE + multi-harness Arena standalone
 pip install hotfix-harness            # pure-Python embeddable kernel (thoughtflow + numpy only)
 ```
+
+Hotfix pins exact versions, so `pip` reports a conflict when another package needs a different one. `hotfix doctor` shows whether the libraries match the tested set.
 
 Developers working in this repository use [uv](https://github.com/astral-sh/uv) against the workspace root [`pyproject.toml`](pyproject.toml), which wires `hotfix-harness`, `hotfix-coder`, and `hotfix-studio` together as synchronized editable workspace members.
 
@@ -47,8 +60,9 @@ Constant-model multi-language benchmark runs (`SAGE-50-V1` and `SAGE-100-V1`) li
 
 - [`docs/HARNESS_VERSIONING.md`](docs/HARNESS_VERSIONING.md) - Governing rule for harness generations: every preserved generation is a folder that can be summoned, tested, and switched from Hotfix Coder. Git branches are not generation homes.
 - [`docs/TESTING.md`](docs/TESTING.md) - Governing rule for Hotfix unit tests: the official `unittest discover` battery must finish in under 4 minutes, default-gate tests are `unittest.TestCase` methods, and Textual pilots, scripted RPC conversations, and performance benchmarks stay out of that battery.
+- [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) - Governing rule for library versions: every requirement is an exact pin, and a new install, an update, a playtest, and the release gate all check that set.
 - [`docs/MODEL_CERTIFICATION.md`](docs/MODEL_CERTIFICATION.md) - A provider is connected only after a model answers and its thinking levels are certified by live calls.
-- [`docs/README.md`](docs/README.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/HARNESS_VERSIONING.md`](docs/HARNESS_VERSIONING.md), [`docs/TESTING.md`](docs/TESTING.md), [`docs/MODES.md`](docs/MODES.md), [`docs/LOCAL_MODELS_AND_QWEN.md`](docs/LOCAL_MODELS_AND_QWEN.md), [`docs/MODEL_CERTIFICATION.md`](docs/MODEL_CERTIFICATION.md), and [`docs/NEO_FAMILY.md`](docs/NEO_FAMILY.md) - Current architecture, generation rules, unit-test doctrine, modes, local models, model certification, and the NEO family.
+- [`docs/README.md`](docs/README.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/HARNESS_VERSIONING.md`](docs/HARNESS_VERSIONING.md), [`docs/TESTING.md`](docs/TESTING.md), [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md), [`docs/MODES.md`](docs/MODES.md), [`docs/LOCAL_MODELS_AND_QWEN.md`](docs/LOCAL_MODELS_AND_QWEN.md), [`docs/MODEL_CERTIFICATION.md`](docs/MODEL_CERTIFICATION.md), and [`docs/NEO_FAMILY.md`](docs/NEO_FAMILY.md) - Current architecture, generation rules, unit-test doctrine, library pins, modes, local models, model certification, and the NEO family.
 - Historical plans and certification readouts are kept outside this repository.
 - [`CHANGELOG.md`](CHANGELOG.md) and [`scripts/README.md`](scripts/README.md) - Release history and pure-Python PyPI verification / publishing automation.
 

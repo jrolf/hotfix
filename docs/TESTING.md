@@ -53,7 +53,7 @@ These are different evaluation layers. They have their own commands, their own t
 | --- | --- | --- | --- |
 | Unit battery | Cheap contracts of the live packages | `packages/*/tests` | Yes. Must finish under 4 minutes. |
 | Generation self-check | A forged or bundled generation can import, declare identity, and pass its own unit tests | `hotfix generation test <id>` | No. Run when a generation folder is built or shipped. |
-| Release gate | Sanitization, changelogs, the three unit batteries, frozen-folder hash packing, wheel build, isolated CLI smoke | `python3 scripts/release.py` | The unit portion is the battery above. Frozen generation folders are proved by `GENERATION.json` and `source_hash`, then packed. Their historical suites are not re-run. Wheel smokes are not unit tests. |
+| Release gate | Sanitization, changelogs, exact pins, the four unit batteries in an environment built from those pins, the scripted probes, frozen-folder hash packing, wheel build, a real install of those wheels, and an update rehearsal | `python3 scripts/release.py` | The unit portion is the battery above, run on the pinned libraries. The probes follow. Frozen generation folders are proved by `GENERATION.json` and `source_hash`, then packed. Their historical suites are not re-run. Wheel smokes are not unit tests. |
 | Playtest | A simulated person in a closed world, with a written debrief | `packages/hotfix-coder/playtests` | No. |
 | Live onboarding | A real OpenRouter key can complete setup | `HOTFIX_LIVE_ONBOARDING` | No. Skipped unless that variable is set. |
 | Slow / perf | Turn-count scaling, DOM query cost, long synthetic sessions | `HFX_SLOW` or a dedicated perf command | No. |
@@ -179,8 +179,10 @@ Official default battery, matching `scripts/release.py`:
 # Isolate HOTFIX_HOME so a developer's personal agents cannot change scripted-role prompts.
 HOTFIX_HOME=$(mktemp -d) \
 PYTHONPATH=src:../hotfix-harness/src:../hotfix-coder/src:../hotfix-studio/src \
-  python -m unittest discover -s tests -p 'test_*.py'
+  ../../.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 ```
+
+Run the batteries with `.venv/bin/python` from the checkout, so they use the pinned libraries. Bare `python3` may have other versions.
 
 Adjust `PYTHONPATH` to the packages that the suite actually imports. Studio needs harness `src`. Coder needs harness `src`. Harness needs only its own `src` plus stdlib, ThoughtFlow, and NumPy.
 
@@ -243,5 +245,6 @@ A green official gate is not permission to copy the remaining Textual pilots.
 - [`docs/README.md`](README.md) indexes this doctrine with the other governing Hotfix documents.
 - [`packages/hotfix-harness/tests/README.md`](../packages/hotfix-harness/tests/README.md), [`packages/hotfix-coder/tests/README.md`](../packages/hotfix-coder/tests/README.md), and [`packages/hotfix-studio/tests/README.md`](../packages/hotfix-studio/tests/README.md) inventory the live suites.
 - [`scripts/README.md`](../scripts/README.md) documents the release gate that runs the three unit batteries.
+- [`docs/DEPENDENCIES.md`](DEPENDENCIES.md) governs the exact library pins the release gate installs before it runs this battery.
 - [`docs/HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md) governs generation folders. Generation tests run a generation's own battery. They do not relax this doctrine for the live trees.
 - [`packages/hotfix-coder/playtests/README.md`](../packages/hotfix-coder/playtests/README.md) is the playtest layer.

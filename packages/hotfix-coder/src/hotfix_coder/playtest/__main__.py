@@ -184,10 +184,18 @@ def main(argv=None):
             print("check passed")
             return 0
         if args.command == "probes":
-            from hotfix_coder.playtest.probes import run_probes
+            from hotfix_coder.playtest.probes import probe_rows, unexpected_misses, write_findings
 
-            path = run_probes(cache_dir=args.cache or "", vault_dir=args.vault or "")
+            rows = probe_rows(cache_dir=args.cache or "", vault_dir=args.vault or "")
+            path = write_findings(rows, vault_dir=args.vault or "")
             print(path)
+            unexpected = unexpected_misses(rows)
+            for row in unexpected:
+                sys.stderr.write(
+                    "%s [%s]: %s\n" % (row.get("id"), row.get("size"), row.get("detail"))
+                )
+            if unexpected:
+                return 1
             return 0
         if args.command == "tour":
             from hotfix_coder.playtest.tour import run_tour

@@ -568,11 +568,30 @@ async def apply_action(pilot, app, action):
         if kind == "hover":
             await pilot.hover(offset=cell)
         else:
-            landed = await pilot.click(offset=cell)
+            widget, inner = _widget_under(app, cell)
+            landed = await pilot.click(widget, offset=inner)
             if not landed:
                 raise PlaytestError("Click missed %s." % (action.get("match") or action.get("cell")))
         return {"method": ""}
     raise PlaytestError("Cannot apply action %r." % kind)
+
+
+def _widget_under(app, cell):
+    """Return the widget painted at ``cell`` and the cell's offset inside that widget.
+
+    A terminal mouse click names the widget under the pointer. The pilot names the
+    whole screen when it is given only an offset, and a dialog then reads every
+    click inside it as a click on its dimmed backdrop. Naming the widget keeps a
+    scripted click the same as a real one.
+    """
+    from textual.errors import NoWidget
+
+    try:
+        widget, _region = app.get_widget_at(cell[0], cell[1])
+    except NoWidget:
+        raise PlaytestError("Nothing is painted at %s,%s." % (cell[0], cell[1]))
+    origin = widget.region.offset
+    return widget, (cell[0] - origin.x, cell[1] - origin.y)
 
 
 async def _focus_composer(pilot, app):
