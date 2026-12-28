@@ -1,5 +1,12 @@
 # Changelog (`hotfix-studio`)
 
+## [0.18.1] - 2026-12-28
+
+### Changed
+
+- **Default harness**: `neo-04b`. Eval sessions get the NEO-03A prompt, tool names, tool order, and clone rule back; interactive sessions keep every NEO-04A capability. `neo-04b` stays a working folder.
+- **Reasoning log**: secrets are redacted before the model's thinking is written to the session log.
+
 ## [0.18.0] - 2026-12-27
 
 ### Changed

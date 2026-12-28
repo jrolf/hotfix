@@ -1,5 +1,5 @@
 {
-  "default": "neo-04a",
+  "default": "neo-04b",
   "generations": [
     {
       "id": "neo-01c",
@@ -54,7 +54,7 @@
     {
       "id": "neo-04a",
       "label": "NEO-04A",
-      "status": "default",
+      "status": "experimental",
       "summary": "NEO-03A plus the skill loader, so a client such as Hotfix Coder can layer its own skills onto a session.",
       "host_modes": [
         "rpc",
@@ -64,7 +64,7 @@
     {
       "id": "neo-04b",
       "label": "NEO-04B",
-      "status": "experimental",
+      "status": "default",
       "summary": "NEO-04A with the eval request frame and clone rule of NEO-03A; the interactive frame is unchanged.",
       "host_modes": [
         "rpc",
