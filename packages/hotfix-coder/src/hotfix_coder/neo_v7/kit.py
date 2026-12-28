@@ -12,6 +12,7 @@ from datetime import datetime
 from rich.text import Text
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.coordinate import Coordinate
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Input, OptionList, Static, TabbedContent, TabPane, TextArea
@@ -1696,17 +1697,25 @@ class PickerTable(DataTable):
 
     Textual's ``DataTable`` moves the cursor on the first click and posts a
     selection only when the clicked row is already the cursor row. A picker
-    should treat that first click as the choice, so this subclass selects
-    after a click that only moved the cursor.
+    should treat that first click as the choice, so this subclass puts the
+    cursor on the clicked row before the table's own handler runs.
     """
 
     async def _on_click(self, event):
-        """Move the cursor to the clicked row, then select it if the click only moved it."""
-        before = self.cursor_coordinate
-        await super()._on_click(event)
-        row_index = event.style.meta.get("row", -1)
-        if row_index >= 0 and self.cursor_coordinate != before:
-            self.action_select_cursor()
+        """Put the cursor on the clicked row so the table's own handler selects it once.
+
+        Textual calls a message handler on every class in the MRO that defines it,
+        so ``DataTable._on_click`` runs right after this method. Do not call it from
+        here: that ran it twice, and one click then chose the row twice. With the
+        cursor already on the clicked row, the base handler posts exactly one
+        selection, whether it selects on every click or only on the cursor row.
+        """
+        meta = event.style.meta
+        row_index = meta.get("row", -1)
+        column_index = meta.get("column", -1)
+        if row_index < 0 or column_index < 0 or meta.get("out_of_bounds", False):
+            return
+        self.cursor_coordinate = Coordinate(row_index, column_index)
 
 
 class TablePickerModal(CenteredModal):

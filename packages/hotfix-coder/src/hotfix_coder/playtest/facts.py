@@ -227,6 +227,7 @@ def write_record(record, facts, record_dir):
         "generation_id": record.get("generation_id") or "",
         "source_hash": record.get("source_hash") or "",
         "image_id": record.get("image_id") or "",
+        "libraries": record.get("libraries") or {},
         "surface": record.get("surface") or "",
         "ui_errors": int(record.get("ui_errors") or 0),
         "engine": record.get("engine") or {},

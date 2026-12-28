@@ -756,6 +756,19 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(size_of({"world": {"size": "narrow"}}), (80, 24))
         self.assertEqual(size_of({}), (130, 46))
 
+    def test_unexpected_misses_keep_only_unlisted_failures(self):
+        """A listed miss is known. A new miss, or a listed row that held, is not hidden."""
+        from hotfix_coder.playtest.probes import unexpected_misses
+
+        rows = [
+            {"id": "mode-click", "size": "default", "ok": False, "detail": "the screen contained 1 interface errors."},
+            {"id": "stop", "size": "default", "ok": False, "detail": "Escape did not stop the delayed reply."},
+            {"id": "dialogs", "size": "narrow", "ok": True, "detail": "Each dialog opened and Escape closed it."},
+        ]
+        unexpected = unexpected_misses(rows)
+        self.assertEqual(len(unexpected), 1)
+        self.assertEqual(unexpected[0]["id"], "mode-click")
+
     def test_inventory_includes_a_mode_and_a_binding(self):
         """The coverage map is read from the product registries."""
         ids = [item["id"] for item in inventory()]
