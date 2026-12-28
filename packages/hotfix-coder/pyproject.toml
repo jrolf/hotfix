@@ -1,10 +1,10 @@
 [build-system]
-requires = ["hatchling>=1.24"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
 name = "hotfix-coder"
-version = "0.18.1"
+version = "0.18.2"
 description = "Terminal coding agent, Slate & Warm Paper Textual TUI, and Rich REPL powered by hotfix-harness."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -33,22 +33,30 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development",
     "Topic :: Terminals",
 ]
+# Exact versions on purpose. See docs/DEPENDENCIES.md before changing one.
 dependencies = [
-    "hotfix-harness[embed]>=0.18.1",
-    "hotfix-lite>=0.18.1",
-    "hotfix-studio>=0.18.1",
-    "textual>=0.85",
-    "rich>=13.7",
-    "tzdata>=2024.1",
+    "hotfix-harness[embed]==0.18.2",
+    "hotfix-lite==0.18.2",
+    "hotfix-studio==0.18.2",
+    "textual==8.2.8",
+    "rich==15.0.0",
+    "tzdata==2026.6",
+    # Installed by Textual and Rich. Pinned here so they cannot move on their own.
+    "markdown-it-py==4.4.0",
+    "mdit-py-plugins==0.8.0",
+    "linkify-it-py==2.2.3",
+    "mdurl==0.1.2",
+    "platformdirs==4.16.0",
+    "pygments==2.21.1",
+    "typing-extensions==4.16.0",
 ]
 
 [project.optional-dependencies]
-studio = ["hotfix-studio>=0.18.1"]
+studio = ["hotfix-studio==0.18.2"]
 
 [project.urls]
 Homepage = "https://hotfixcoder.com"

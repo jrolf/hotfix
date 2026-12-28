@@ -1,5 +1,12 @@
 # Changelog (`hotfix-harness`)
 
+## [0.18.2] - 2026-12-28
+
+### Changed
+
+- ThoughtFlow is pinned to 0.3.3, and NumPy is pinned to 2.5.5.
+- The release gate builds its own Python 3.12 environment and checks those pins.
+
 ## [0.18.1] - 2026-12-28
 
 ### Changed

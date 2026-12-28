@@ -69,19 +69,6 @@ def set_workspace_version(root, new_version):
     """Synchronize `new_version` across every package, their pins on each other, and the site."""
     builder._apply_version_override(root, new_version)
 
-    # The builder stages three packages. Lite is published too, and Coder pins both
-    # Lite and the harness with an extra (``hotfix-harness[embed]>=``). A missed pin
-    # would let an upgrade keep an older package that the new Coder cannot import.
-    for package in ("hotfix-harness", "hotfix-coder", "hotfix-studio", "hotfix-lite"):
-        pyproject = root / "packages" / package / "pyproject.toml"
-        text = pyproject.read_text(encoding="utf-8")
-        text = re.sub(r"(hotfix-(?:harness|studio|lite)(?:\[[^\]]*\])?>=)[0-9A-Za-z._-]+", r"\g<1>%s" % new_version, text)
-        text = re.sub(r'(?m)^version\s*=\s*"[^"]+"', 'version = "%s"' % new_version, text, count=1)
-        pyproject.write_text(text, encoding="utf-8")
-    lite_init = root / "packages" / "hotfix-lite" / "src" / "hotfix_lite" / "__init__.py"
-    text = lite_init.read_text(encoding="utf-8")
-    lite_init.write_text(re.sub(r'__version__\s*=\s*"[^"]+"', '__version__ = "%s"' % new_version, text), encoding="utf-8")
-
     version_json = root / "site" / "version.json"
     if version_json.is_file():
         payload = json.loads(version_json.read_text(encoding="utf-8"))
@@ -97,6 +84,7 @@ def check_changelogs_for_version(root, version_str):
         root / "packages" / "hotfix-harness" / "CHANGELOG.md",
         root / "packages" / "hotfix-coder" / "CHANGELOG.md",
         root / "packages" / "hotfix-studio" / "CHANGELOG.md",
+        root / "packages" / "hotfix-lite" / "CHANGELOG.md",
     ]
     needle = "[%s]" % version_str
     for path in targets:
@@ -221,6 +209,233 @@ def run_all_unit_tests(root, python_bin, durations=None):
     finally:
         shutil.rmtree(home, ignore_errors=True)
     return results
+
+
+def next_version(current):
+    """Return the smallest allowed version step after ``current``.
+
+    The last number goes up by one. It never passes 9: after ``x.y.9`` the
+    middle number goes up by one and the last number returns to 0.
+
+    Example: ``0.18.1`` gives ``0.18.2``, and ``0.18.9`` gives ``0.19.0``.
+    """
+    parts = [int(piece) for piece in str(current).split(".")]
+    if len(parts) != 3:
+        raise ValueError("Expected a version like 0.18.1, got %r" % current)
+    major, minor, patch = parts
+    if patch < 9:
+        return "%d.%d.%d" % (major, minor, patch + 1)
+    return "%d.%d.0" % (major, minor + 1)
+
+
+def latest_released_version(root):
+    """Return the highest ``vX.Y.Z`` tag, or an empty string when none exists."""
+    listed = _git(root, "tag", "-l", "v[0-9]*")
+    found = []
+    for line in listed.splitlines():
+        match = re.match(r"^v(\d+)\.(\d+)\.(\d+)$", line.strip())
+        if match:
+            found.append(tuple(int(part) for part in match.groups()))
+    if not found:
+        return ""
+    major, minor, patch = max(found)
+    return "%d.%d.%d" % (major, minor, patch)
+
+
+def version_step_problems(root, active_version, allow_jump):
+    """Return a problem unless ``active_version`` is the released version or the next step."""
+    if allow_jump:
+        return []
+    released = latest_released_version(root)
+    if not released:
+        return []
+    allowed = next_version(released)
+    if active_version in (released, allowed):
+        return []
+    return [
+        "Version %s is not the smallest step after %s. The allowed version is %s."
+        % (active_version, released, allowed)
+    ]
+
+
+def run_probes_gate(root, python_bin, durations):
+    """Run the scripted probes on ``python_bin`` and fail when any miss is unexpected."""
+    cache = tempfile.mkdtemp(prefix="hotfix-probe-cache-")
+    vault = tempfile.mkdtemp(prefix="hotfix-probe-vault-")
+    home = tempfile.mkdtemp(prefix="hotfix-probe-home-")
+    env = dict(os.environ)
+    src_paths = [
+        str(root / "packages" / "hotfix-harness" / "src"),
+        str(root / "packages" / "hotfix-coder" / "src"),
+        str(root / "packages" / "hotfix-studio" / "src"),
+        str(root / "packages" / "hotfix-lite" / "src"),
+    ]
+    env["PYTHONPATH"] = os.pathsep.join(src_paths)
+    env["HOTFIX_HOME"] = home
+    try:
+        proc = run_timed(
+            "probes",
+            [
+                str(python_bin),
+                "-m",
+                "hotfix_coder.playtest",
+                "probes",
+                "--cache",
+                cache,
+                "--vault",
+                vault,
+            ],
+            1200,
+            durations,
+            cwd=str(root / "packages" / "hotfix-coder"),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError("Scripted probes failed:\n%s\n%s" % (proc.stdout, proc.stderr))
+    finally:
+        shutil.rmtree(cache, ignore_errors=True)
+        shutil.rmtree(vault, ignore_errors=True)
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def _published_coder_version():
+    """Return the hotfix-coder version currently published on PyPI, or an empty string."""
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen("https://pypi.org/pypi/hotfix-coder/json", timeout=30) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except Exception:
+        return ""
+    return str((payload.get("info") or {}).get("version") or "")
+
+
+def rehearse_update(out_dir, version, durations):
+    """Install the published release, upgrade to the built wheels, and compare with the pins.
+
+    Both the uv tool path and the pip path are rehearsed. The rehearsal is
+    skipped when PyPI already has ``version``.
+    """
+    import dependency_env
+
+    published = _published_coder_version()
+    if published == version:
+        sys.stderr.write("Update rehearsal skipped: PyPI already has %s.\n" % version)
+        return
+    root = repo_root()
+    declared = dependency_env.declared_pins(root)
+    started = time.monotonic()
+    uv_bin = shutil.which("uv")
+    if not uv_bin:
+        raise RuntimeError("uv executable not found on PATH.")
+
+    tool_root = tempfile.mkdtemp(prefix="hotfix-rehearse-uv-")
+    pip_root = tempfile.mkdtemp(prefix="hotfix-rehearse-pip-")
+    try:
+        tool_env = dict(os.environ)
+        tool_env["UV_TOOL_DIR"] = str(Path(tool_root) / "tools")
+        tool_env["UV_TOOL_BIN_DIR"] = str(Path(tool_root) / "bin")
+        _run_checked([uv_bin, "tool", "install", "--python", "3.12", "hotfix-coder"], env=tool_env, timeout=300)
+        _run_checked(
+            [uv_bin, "tool", "upgrade", "--find-links", str(out_dir), "hotfix-coder"],
+            env=tool_env,
+            timeout=300,
+        )
+        tool_python = Path(tool_root) / "tools" / "hotfix-coder" / "bin" / "python"
+        _check_rehearsal(dependency_env, declared, tool_python, version, Path(tool_root) / "bin" / "hotfix")
+
+        subprocess.run(
+            [uv_bin, "venv", "--seed", "--python", "3.12", str(Path(pip_root) / "venv")],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        pip_python = Path(pip_root) / "venv" / "bin" / "python"
+        _run_checked([str(pip_python), "-m", "pip", "install", "hotfix-coder"], timeout=300)
+        _run_checked(
+            [str(pip_python), "-m", "pip", "install", "--upgrade", "--find-links", str(out_dir), "hotfix-coder"],
+            timeout=300,
+        )
+        _check_rehearsal(dependency_env, declared, pip_python, version, Path(pip_root) / "venv" / "bin" / "hotfix")
+    finally:
+        shutil.rmtree(tool_root, ignore_errors=True)
+        shutil.rmtree(pip_root, ignore_errors=True)
+    durations["update_rehearsal"] = round(time.monotonic() - started, 3)
+    sys.stderr.write("update_rehearsal: %.1fs\n" % durations["update_rehearsal"])
+
+
+def _check_rehearsal(dependency_env, declared, venv_python, version, hotfix_bin):
+    """Fail when an upgraded environment does not match the pins or cannot print its version."""
+    resolved = dependency_env.resolved_versions(venv_python)
+    problems = dependency_env.env_problems(declared, resolved, hotfix_version=version)
+    if problems:
+        raise RuntimeError("Upgraded environment does not match the pins:\n%s" % "\n".join(problems))
+    home = tempfile.mkdtemp(prefix="hotfix-rehearse-home-")
+    try:
+        env = dict(os.environ)
+        env["HOTFIX_HOME"] = home
+        proc = subprocess.run(
+            [str(hotfix_bin), "--version"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+    if proc.returncode != 0 or version not in (proc.stdout or ""):
+        raise RuntimeError("hotfix --version did not report %s:\n%s\n%s" % (version, proc.stdout, proc.stderr))
+
+
+def verify_published(root, version):
+    """Install ``hotfix-coder==version`` from PyPI and compare it with the pins."""
+    import dependency_env
+
+    declared = dependency_env.declared_pins(root)
+    deadline = time.monotonic() + 300
+    last_error = ""
+    while time.monotonic() < deadline:
+        tmp = tempfile.mkdtemp(prefix="hotfix-published-")
+        try:
+            venv_dir = Path(tmp) / "venv"
+            uv_bin = shutil.which("uv")
+            subprocess.run(
+                [uv_bin, "venv", "--python", "3.12", str(venv_dir)],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            venv_python = venv_dir / "bin" / "python"
+            installed = subprocess.run(
+                [uv_bin, "pip", "install", "--python", str(venv_python), "--refresh", "hotfix-coder==%s" % version],
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+            if installed.returncode != 0:
+                last_error = installed.stderr or installed.stdout
+                time.sleep(20)
+                continue
+            resolved = dependency_env.resolved_versions(venv_python)
+            problems = dependency_env.env_problems(declared, resolved, hotfix_version=version)
+            if problems:
+                raise RuntimeError("Published install does not match the pins:\n%s" % "\n".join(problems))
+            return
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    raise RuntimeError("PyPI did not offer hotfix-coder==%s within 5 minutes.\n%s" % (version, last_error))
+
+
+def _run_checked(command, env=None, timeout=120):
+    """Run ``command`` and raise with its output when it fails."""
+    completed = subprocess.run(command, env=env, capture_output=True, text=True, timeout=timeout)
+    if completed.returncode != 0:
+        raise RuntimeError("%s failed:\n%s\n%s" % (command, completed.stdout, completed.stderr))
+    return completed
 
 
 def _git(root, *args):
@@ -489,9 +704,11 @@ def main(argv=None):
         description="Zero-YAML release verification and publishing driver for jrolf/hotfix."
     )
     parser.add_argument("--set-version", default="", help="Synchronize a new PEP 440 version across all 3 packages.")
+    parser.add_argument("--bump", action="store_true", help="Set the workspace to the smallest version step after the latest release tag.")
+    parser.add_argument("--allow-version-jump", action="store_true", help="Allow a version that is not the smallest step after the latest release.")
     parser.add_argument("--skip-tests", action="store_true", help="Skip full unittest suite when re-verifying built wheels.")
     parser.add_argument("--out-dir", default="", help="Output directory for built distributions.")
-    parser.add_argument("--base-python", default="", help="Python interpreter used for tests and offline wheel smoke checks.")
+    parser.add_argument("--base-python", default="", help="Accepted for older callers. The gate builds its own Python 3.12 environment.")
     parser.add_argument("--dotenv", default="", help="Optional path to .env holding UV_PUBLISH_TOKEN.")
     parser.add_argument("--reserve-pypi", action="store_true", help="Build and publish 0.0.1a0 namespace reservations to PyPI.")
     parser.add_argument("--testpypi", action="store_true", help="Publish built distributions to TestPyPI.")
@@ -507,24 +724,78 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     root = repo_root()
-    python_bin = Path(os.path.abspath(os.path.expanduser(args.base_python))) if args.base_python else Path(sys.executable)
+    python_bin = Path(sys.executable)
     durations = {}
+    gate_dir = ""
 
-    if args.set_version.strip():
-        set_workspace_version(root, args.set_version.strip())
+    if args.bump and args.set_version.strip():
+        sys.stderr.write("Use either --bump or --set-version, not both.\n")
+        return 1
+    if args.bump:
+        released = latest_released_version(root)
+        if not released:
+            sys.stderr.write("No vX.Y.Z release tag is available to bump from.\n")
+            return 1
+        set_workspace_version(root, next_version(released))
+    elif args.set_version.strip():
+        wanted = args.set_version.strip()
+        step_issues = version_step_problems(root, wanted, args.allow_version_jump)
+        if step_issues:
+            sys.stderr.write("Version step FAILED:\n")
+            for item in step_issues:
+                sys.stderr.write("  - %s\n" % item)
+            return 1
+        set_workspace_version(root, wanted)
 
     active_version = "0.0.1a0" if args.reserve_pypi else read_workspace_version(root)
     started = time.monotonic()
     sanitization_issues = run_sanitization_audit(root)
     changelog_issues = check_changelogs_for_version(root, active_version)
+    import dependency_env
+
+    pin_issues = dependency_env.declared_pins(root)["problems"]
+    step_issues = []
+    if not args.reserve_pypi:
+        step_issues = version_step_problems(root, active_version, args.allow_version_jump)
     durations["sanitization_and_changelog"] = round(time.monotonic() - started, 3)
     sys.stderr.write("sanitization_and_changelog: %.1fs\n" % durations["sanitization_and_changelog"])
-    gate_issues = sanitization_issues + changelog_issues
+    gate_issues = sanitization_issues + changelog_issues + pin_issues + step_issues
+    if (args.publish or args.testpypi) and args.skip_tests:
+        sys.stderr.write("Refusing to publish with --skip-tests.\n")
+        return 1
     if gate_issues:
         sys.stderr.write("Pre-release gate FAILED:\n")
         for item in gate_issues:
             sys.stderr.write("  - %s\n" % item)
         return 1
+
+    dependencies = {}
+    if not args.skip_tests and not args.reserve_pypi:
+        gate_dir = tempfile.mkdtemp(prefix="hotfix-gate-")
+        started = time.monotonic()
+        try:
+            gate_python = dependency_env.build_env(
+                ["./packages/%s" % package for package in dependency_env.PACKAGES],
+                Path(gate_dir) / "venv",
+                cwd=root,
+            )
+            declared = dependency_env.declared_pins(root)
+            resolved = dependency_env.resolved_versions(gate_python)
+            env_issues = dependency_env.env_problems(declared, resolved)
+        except Exception as exc:
+            shutil.rmtree(gate_dir, ignore_errors=True)
+            sys.stderr.write("Dependency environment FAILED:\n  - %s\n" % exc)
+            return 1
+        durations["dependency_environment"] = round(time.monotonic() - started, 3)
+        sys.stderr.write("dependency_environment: %.1fs\n" % durations["dependency_environment"])
+        if env_issues:
+            shutil.rmtree(gate_dir, ignore_errors=True)
+            sys.stderr.write("Dependency environment FAILED:\n")
+            for item in env_issues:
+                sys.stderr.write("  - %s\n" % item)
+            return 1
+        python_bin = Path(gate_python)
+        dependencies = resolved
 
     # A generation the manifest governs ships only with a complete record and passing proofs.
     sys.path.insert(0, str(root / "packages" / "hotfix-harness" / "src"))
@@ -545,6 +816,8 @@ def main(argv=None):
     test_counts = {}
     if not args.skip_tests:
         test_counts = run_all_unit_tests(root, python_bin, durations=durations)
+        if not args.reserve_pypi:
+            run_probes_gate(root, python_bin, durations)
 
     bundles = []
     if args.skip_generations:
@@ -574,9 +847,21 @@ def main(argv=None):
     durations["wheel_build_and_smoke"] = round(time.monotonic() - started, 3)
     sys.stderr.write("wheel_build_and_smoke: %.1fs\n" % durations["wheel_build_and_smoke"])
     if rc != 0:
+        if gate_dir:
+            shutil.rmtree(gate_dir, ignore_errors=True)
         return rc
 
+    if not args.skip_tests and not args.reserve_pypi:
+        try:
+            rehearse_update(out_dir, active_version, durations)
+        except Exception as exc:
+            if gate_dir:
+                shutil.rmtree(gate_dir, ignore_errors=True)
+            sys.stderr.write("Update rehearsal FAILED:\n  - %s\n" % exc)
+            return 1
+
     published = []
+    published_install_ok = None
     if args.reserve_pypi or args.publish or args.testpypi:
         token = _resolve_publish_token(args.dotenv or None)
         if not token:
@@ -589,6 +874,15 @@ def main(argv=None):
         published = _publish_distributions(out_dir, token, testpypi=bool(args.testpypi))
         durations["publish"] = round(time.monotonic() - started, 3)
         sys.stderr.write("publish: %.1fs\n" % durations["publish"])
+        if args.publish and not args.reserve_pypi:
+            try:
+                verify_published(root, active_version)
+                published_install_ok = True
+            except Exception as exc:
+                if gate_dir:
+                    shutil.rmtree(gate_dir, ignore_errors=True)
+                sys.stderr.write("Published install check FAILED:\n  - %s\n" % exc)
+                return 1
 
     if args.homebrew_tap_dir.strip():
         import update_homebrew_formula
@@ -617,8 +911,12 @@ def main(argv=None):
         "git_tag": created_tag,
         "generation_bundles": bundles,
         "generation_tags": generation_tags,
+        "dependencies": dependencies,
+        "published_install_ok": published_install_ok,
         "durations": durations,
     }
+    if gate_dir:
+        shutil.rmtree(gate_dir, ignore_errors=True)
     print(json.dumps(report, indent=2))
     return 0
 

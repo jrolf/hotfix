@@ -3,14 +3,19 @@
 Terminal coding agent and full-screen TUI powered by `hotfix-harness`.
 
 ```bash
-pip install hotfix-coder
+curl -fsSL https://hotfixcoder.com/install.sh | sh
+irm https://hotfixcoder.com/install.ps1 | iex
+brew install jrolf/tap/hotfix
+uv tool install --python 3.12 hotfix-coder
 hotfix          # launches the full-screen TUI (opens guided Step-0 model setup when unconfigured)
 hotfix setup    # interactive wizard: OpenRouter, Anthropic, Gemini, OpenAI, Cerebras, Groq, DeepSeek, a custom API, or a local server
-hotfix doctor   # verify Python >=3.12, PATH, secrets.json permissions, and model connection
+hotfix doctor   # check Python, the libraries, PATH, secrets.json permissions, and the model connection
 hotfix update   # upgrade hotfix-coder using the installer that owns this environment
 hfx --repl      # scrolling terminal REPL (/setup re-opens model & credential onboarding anytime)
-hotfix studio   # requires pip install "hotfix-coder[studio]" when hotfix-studio is published
+hotfix studio   # included by the isolated install; pip users need hotfix-coder[studio]
 ```
+
+Each isolated install gives Hotfix its own Python 3.12 environment with the library versions that release was tested with. To install into an environment you already manage, use `pip install hotfix-coder`. Hotfix pins exact versions, so `pip` reports a conflict when another package needs a different one. `hotfix doctor` shows whether the libraries match the tested set.
 
 ## Model & API Credential Onboarding
 

@@ -1,5 +1,18 @@
 # Changelog (`hotfix-coder`)
 
+## [0.18.2] - 2026-12-28
+
+### Fixed
+
+- One click on a Mode, History, or Harness row no longer shows an error.
+
+### Changed
+
+- Every library is pinned to the exact version this release was tested with, including ThoughtFlow 0.3.3.
+- `hotfix doctor` checks that the installed libraries match those versions.
+- The release gate builds its own Python 3.12 environment, runs the probes, installs the built wheels, and rehearses an update.
+- The installers no longer install `tzdata` separately. It is one of the pinned libraries.
+
 ## [0.18.1] - 2026-12-28
 
 ### Changed

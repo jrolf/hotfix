@@ -6,6 +6,8 @@ The governing rule for harness generations is [`HARNESS_VERSIONING.md`](HARNESS_
 
 The governing rule for unit tests is [`TESTING.md`](TESTING.md). Read that document before writing, converting, deleting, or claiming coverage from a Hotfix unit test. The live three-package `unittest discover` battery must finish in under 4 minutes.
 
+The governing rule for library versions is [`DEPENDENCIES.md`](DEPENDENCIES.md). Read that document before changing a pin, a Python version, or the way a release checks an install.
+
 ## Harness generations
 
 A generation is a complete Hotfix harness. `develop` is the development line. Short-lived feature branches are fine for active work and merge back into `develop`. Every preserved generation lives as a frozen folder under [`generations/<id>`](../generations/README.md) on `develop`. The registry, [`hotfix_harness/data/generations.json`](../packages/hotfix-harness/src/hotfix_harness/data/generations.json), lists every generation a release ships and names the default. The full rule, including why a generation is never a long-lived branch, is [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md).

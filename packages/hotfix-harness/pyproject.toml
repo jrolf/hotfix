@@ -1,10 +1,10 @@
 [build-system]
-requires = ["hatchling>=1.24"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
 name = "hotfix-harness"
-version = "0.18.1"
+version = "0.18.2"
 description = "Pure-Python context-engineered multi-agent coding harness built on ThoughtFlow."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -33,17 +33,17 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Code Generators",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
+# Exact versions on purpose. See docs/DEPENDENCIES.md before changing one.
 dependencies = [
-    "thoughtflow>=0.3.1",
+    "thoughtflow==0.3.3",
 ]
 
 [project.optional-dependencies]
-embed = ["numpy>=1.26"]
+embed = ["numpy==2.5.5"]
 
 [project.urls]
 Homepage = "https://hotfixcoder.com"

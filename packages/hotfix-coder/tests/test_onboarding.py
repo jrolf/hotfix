@@ -538,6 +538,7 @@ class OnboardingCoreTests(unittest.TestCase):
                 home_dir=self._home.name,
                 out=doc_out,
                 current_version="0.13.0",
+                library_drift_fn=lambda: [],
             )
         self.assertEqual(rc, 1)
         self.assertIn("[INFO] Ready to connect: anthropic/", doc_out.getvalue())
@@ -584,6 +585,7 @@ class OnboardingCoreTests(unittest.TestCase):
             home_dir=self._home.name,
             out=doc_out,
             current_version="0.13.0",
+            library_drift_fn=lambda: [],
         )
         self.assertEqual(rc_fail, 1)
         self.assertIn("[FAIL] Active model", doc_out.getvalue())
@@ -595,6 +597,7 @@ class OnboardingCoreTests(unittest.TestCase):
             home_dir=self._home.name,
             out=doc_ok_out,
             current_version="0.13.0",
+            library_drift_fn=lambda: [],
         )
         self.assertEqual(rc_ok, 0)
         self.assertIn("[OK] Active model", doc_ok_out.getvalue())

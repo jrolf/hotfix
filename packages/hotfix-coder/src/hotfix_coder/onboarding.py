@@ -764,11 +764,12 @@ def run_cli_update(out=None, run_cmd=None, current_version="", home_dir=None, us
     return 0
 
 
-def run_cli_doctor(config=None, cwd=None, home_dir=None, out=None, current_version=""):
+def run_cli_doctor(config=None, cwd=None, home_dir=None, out=None, current_version="", library_drift_fn=None):
     """Run local environment, PATH, secrets permissions, and model-connection diagnostics.
 
-    Prints a clear checklist and returns 0 when Python, PATH/install, and at least the
-    active model route (or a live local server) are healthy, else 1.
+    Prints a clear checklist and returns 0 when Python, the tested libraries,
+    PATH/install, and at least the active model route (or a live local server)
+    are healthy, else 1. ``library_drift_fn`` replaces the library check in tests.
     """
     stream = out or sys.stdout
 
@@ -777,11 +778,32 @@ def run_cli_doctor(config=None, cwd=None, home_dir=None, out=None, current_versi
         stream.flush()
 
     ok_overall = True
+    from hotfix_coder.libraries import TESTED_PYTHON, describe_drift, library_drift, tested_libraries
+
     py_ver = "%d.%d.%d" % (sys.version_info.major, sys.version_info.minor, sys.version_info.micro)
     py_ok = (sys.version_info.major, sys.version_info.minor) >= (3, 12)
     if not py_ok:
         ok_overall = False
-    _emit("[%s] Python: %s (%s)" % ("OK" if py_ok else "FAIL", py_ver, sys.executable))
+        _emit("[FAIL] Python: %s (%s)" % (py_ver, sys.executable))
+    elif "%d.%d" % (sys.version_info.major, sys.version_info.minor) != TESTED_PYTHON:
+        _emit("[WARN] Python: %s (%s) (Hotfix is tested on Python %s)" % (py_ver, sys.executable, TESTED_PYTHON))
+    else:
+        _emit("[OK] Python: %s (%s)" % (py_ver, sys.executable))
+
+
+    drift_fn = library_drift_fn or library_drift
+    drift = list(drift_fn() or [])
+    library_rows = [row for row in drift if row.get("name") not in ("python", "pins")]
+    pin_rows = [row for row in drift if row.get("name") == "pins"]
+    if library_rows or pin_rows:
+        ok_overall = False
+        _emit("[FAIL] Libraries: %s" % " ".join(describe_drift(library_rows + pin_rows)))
+        if detect_install_method() == "editable":
+            _emit("       Fix: run uv sync --all-packages")
+        else:
+            _emit("       Fix: run hotfix update")
+    else:
+        _emit("[OK] Libraries: %s match the tested versions" % len(tested_libraries()))
 
     method = detect_install_method()
     hotfix_bin = shutil.which("hotfix") or ""
