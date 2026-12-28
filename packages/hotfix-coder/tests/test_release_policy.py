@@ -109,6 +109,10 @@ class ReleasePolicyTests(unittest.TestCase):
         self.assertIn("verify", calls)
         self.assertNotIn("formula", calls)
         self.assertIn("update_homebrew_formula.py", finished["formula_command"])
+        # gh refuses a tag that is not on GitHub yet, so the push must come first.
+        pushed = calls.index(("push", ("v0.18.2", "gen/neo-04b/v0.18.2")))
+        self.assertLess(calls.index("tag"), pushed)
+        self.assertLess(pushed, calls.index("github"))
         self.assertLess(calls.index("github"), calls.index("verify"))
 
 

@@ -959,14 +959,12 @@ def finish_publish(
     # Tags and the GitHub release come before the PyPI install check, so a slow
     # index cannot leave the upload without its tags. Homebrew waits for that check.
     if tag or github_release:
-        created_tag = _create_git_tag_and_github_release(
-            root,
-            version,
-            out_dir,
-            create_gh_release=bool(github_release),
-        )
+        created_tag = _create_git_tag_and_github_release(root, version, out_dir, create_gh_release=False)
         generation_tags = _tag_generation_commits(root, version, bundles)
+        # The push comes first: gh refuses to release a tag that exists only locally.
         _push_release_tags(root, [created_tag] + generation_tags)
+        if github_release:
+            _create_git_tag_and_github_release(root, version, out_dir, create_gh_release=True)
 
     if publish and not reserve:
         try:
