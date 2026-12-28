@@ -1157,6 +1157,14 @@ class MCPConnectionManager:
         return matches[: max(1, int(limit or 20))]
 
 
+def _safe_tool_name(server_name, tool_name):
+    """Format ``<server>__<tool>`` sanitized to OpenAI's 64-character identifier limit."""
+    clean_srv = re.sub(r"[^A-Za-z0-9_-]", "_", str(server_name))
+    clean_tl = re.sub(r"[^A-Za-z0-9_-]", "_", str(tool_name))
+    combined = "%s__%s" % (clean_srv, clean_tl)
+    return combined[:64]
+
+
 def _call_server_tool(srv, tool_name, arguments, runtime_ctx):
     """Thread-safe invocation of one MCP tool with quarantined output shaping."""
     check_abort(runtime_ctx)

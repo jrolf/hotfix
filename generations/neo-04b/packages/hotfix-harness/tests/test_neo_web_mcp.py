@@ -135,6 +135,14 @@ class McpTests(_Base):
         rows = json.loads(self._call("mcp_status")["text"])["servers"]
         self.assertEqual([row["name"] for row in rows], ["docs"])
 
+    def test_manifest_B3_search_finds_a_connected_tool(self):
+        """Searching a connected server returns the tool and its qualified name."""
+        self._call("manage_mcp", action="add", name="docs", url="https://docs.example/mcp")
+        found = json.loads(self._call("mcp_search_tools", query="lookup")["text"])
+        self.assertEqual(found["count"], 1)
+        self.assertEqual(found["matches"][0]["tool"], "lookup_docs")
+        self.assertEqual(found["matches"][0]["qualified_name"], "docs__lookup_docs")
+
     def test_a_missing_server_key_is_asked_for_and_the_add_then_finishes(self):
         asked = self._call(
             "manage_mcp",
