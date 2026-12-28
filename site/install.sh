@@ -115,12 +115,7 @@ fi
 
 say "Installing ${PACKAGE_NAME} into an isolated Python ${PYTHON_VERSION} environment..."
 uv tool install --python "${PYTHON_VERSION}" --upgrade "${PACKAGE_NAME}"
-# Standalone CPython from uv does not ship the system zoneinfo database.
-# thoughtflow imports America/Bogota at startup, so tzdata must live in the tool env.
 tool_python="$HOME/.local/share/uv/tools/${PACKAGE_NAME}/bin/python"
-if [ -x "${tool_python}" ]; then
-    uv pip install --python "${tool_python}" tzdata
-fi
 if [ "$WITHOUT_STUDIO" -eq 1 ]; then
     # Studio is a normal dependency, so the tool install above includes it.
     # Remove it from this environment and remember the choice outside the tool

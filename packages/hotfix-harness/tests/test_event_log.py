@@ -21,6 +21,8 @@ import sys
 import tempfile
 import unittest
 
+import thoughtflow
+
 sys.path.insert(0, os.path.dirname(__file__))
 
 from conversation_fixtures import CONVERSATION_SCRIPT, ScriptedConversationLLM, _make_repo, _make_session
@@ -293,7 +295,7 @@ class ExportBundleTests(unittest.TestCase):
         self.assertEqual(versions["harness_version"], harness_version)
         self.assertEqual(versions["harness_generation"], HARNESS_GENERATION)
         self.assertEqual(versions["coder_version"], "9.9.9")
-        self.assertEqual(versions["thoughtflow_version"], "0.3.1")
+        self.assertEqual(versions["thoughtflow_version"], thoughtflow.__version__)
         self.assertIn("python", versions)
         session = bundle["session"]
         self.assertEqual(session["session_id"], self.engine.session.session_id)

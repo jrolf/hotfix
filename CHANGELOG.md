@@ -2,6 +2,22 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [0.18.2] - 2026-12-28
+
+### Fixed
+
+- One click on a Mode, History, or Harness row no longer shows an error.
+- Searching a connected MCP service works on the default harness, `neo-04b`. The frozen `neo-04a` folder still has that crash, because a frozen folder is not edited in place.
+- `hotfix uninstall` on a pip install also removes `hotfix-lite`.
+
+### Changed
+
+- Every library is pinned to the exact version this release was tested with, including ThoughtFlow 0.3.3.
+- `hotfix doctor` checks that the installed libraries match those versions.
+- The release gate builds its own Python 3.12 environment, runs the probes, installs the built wheels, and rehearses an update. `hotfix-lite` is built with the other three packages.
+- After a publish, the release tags and the GitHub release are created before the PyPI install check. The Homebrew formula is written only after that check passes.
+- The installers no longer install `tzdata` separately. It is one of the pinned libraries.
+
 ## [0.18.1] - 2026-12-28
 
 ### Changed

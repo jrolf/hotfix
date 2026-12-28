@@ -1,10 +1,10 @@
 [build-system]
-requires = ["hatchling>=1.24"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
 name = "hotfix-studio"
-version = "0.18.1"
+version = "0.18.2"
 description = "Zero-Electron browser IDE, 4-Zone Context MMU inspector, and multi-harness scratch worktree Arena powered by hotfix-harness."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -32,12 +32,12 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Text Editors :: Integrated Development Environments (IDE)",
 ]
+# Exact versions on purpose. See docs/DEPENDENCIES.md before changing one.
 dependencies = [
-    "hotfix-harness>=0.18.1",
+    "hotfix-harness==0.18.2",
 ]
 
 [project.urls]

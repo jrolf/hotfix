@@ -20,6 +20,7 @@ Top-level exports: `__version__`, `HARNESS_GENERATION`, `HARNESS_ID`, `DEFAULT_C
 
 ```bash
 pip install hotfix-harness
+# ThoughtFlow and NumPy are pinned to exact versions.
 hotfix-harness --self-check --bare
 hotfix-harness -p "summarize AGENTS.md" --profile eval
 hotfix-harness --mode rpc

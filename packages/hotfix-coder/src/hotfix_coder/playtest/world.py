@@ -63,6 +63,42 @@ def generation_source_hash(generation_id):
     return str(data.get("source_hash") or "")
 
 
+def require_tested_libraries():
+    """Refuse a playtest whose Python or libraries are not the tested set.
+
+    There is no override. A session on another Textual, or on another Python,
+    would record a screen that users of this release do not get.
+    """
+    from hotfix_coder.libraries import describe_drift, library_drift
+
+    drift = library_drift()
+    if not drift:
+        return
+    sentences = describe_drift(drift)
+    raise PlaytestError(
+        "This playtest is not running the tested libraries. %s From the checkout, run uv sync --all-packages and use .venv/bin/python."
+        % " ".join(sentences)
+    )
+
+
+def library_versions():
+    """Return the Python and library versions this process is running.
+
+    A session record keeps these so a later reader can tell which libraries
+    painted the screen. Missing packages are left blank.
+    """
+    import sys
+    from importlib.metadata import PackageNotFoundError, version
+
+    versions = {"python": sys.version.split()[0]}
+    for name in ("textual", "rich", "thoughtflow"):
+        try:
+            versions[name] = version(name)
+        except PackageNotFoundError:
+            versions[name] = ""
+    return versions
+
+
 def tree_hash():
     """Return a short hash of the trees the playtest image copies.
 
@@ -73,6 +109,12 @@ def tree_hash():
     roots = [
         os.path.join(repo_root(), "packages", "hotfix-harness", "src"),
         os.path.join(repo_root(), "packages", "hotfix-coder", "src"),
+        os.path.join(repo_root(), "packages", "hotfix-lite", "src"),
+        os.path.join(repo_root(), "packages", "hotfix-studio", "src"),
+        os.path.join(repo_root(), "packages", "hotfix-harness", "pyproject.toml"),
+        os.path.join(repo_root(), "packages", "hotfix-coder", "pyproject.toml"),
+        os.path.join(repo_root(), "packages", "hotfix-lite", "pyproject.toml"),
+        os.path.join(repo_root(), "packages", "hotfix-studio", "pyproject.toml"),
         os.path.join(playtests_dir(), "Dockerfile"),
     ]
     for root in roots:

@@ -110,6 +110,8 @@ def find_text(viewport, needle):
     found, because a click has to land on one row. ``None`` means the words
     are not on this screen.
     """
+    from rich.cells import cell_len
+
     wanted = str(needle or "").strip()
     if not wanted:
         return None
@@ -117,7 +119,9 @@ def find_text(viewport, needle):
     for y, line in enumerate(str(viewport or "").splitlines()):
         x = line.lower().find(folded)
         if x >= 0:
-            return (x, y)
+            # A click names a terminal column. The flame and other wide
+            # characters take two columns and only one character.
+            return (cell_len(line[:x]), y)
     return None
 
 

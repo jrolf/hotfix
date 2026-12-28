@@ -14,7 +14,7 @@ Hotfix uses three different versioning axes. Collapsing any two of them is how t
 
 | Axis | What it names | Example | Where it lives | What it is allowed to move |
 | --- | --- | --- | --- | --- |
-| Package version | The release of the three Python packages | `0.15.1` | `pyproject.toml` and `__version__` | Every release |
+| Package version | The release of the three Python packages | `0.15.1` | `pyproject.toml` and `__version__` | By the smallest step. `0.18.1` becomes `0.18.2`, and `0.18.9` becomes `0.19.0`. |
 | Harness generation | The complete agent design a person or an eval is running | `hfx-v7a`, `HFX-V7A` | `HARNESS_ID` / `HARNESS_GENERATION` in `hotfix_harness/__init__.py` | Only when that generation's own tree changes |
 | Git ref | A commit, tag, or short-lived branch used while work is in flight | `develop`, `feat/hfx-v8b` | Git | Continuously, until the work lands |
 

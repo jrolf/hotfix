@@ -538,6 +538,7 @@ class OnboardingCoreTests(unittest.TestCase):
                 home_dir=self._home.name,
                 out=doc_out,
                 current_version="0.13.0",
+                library_drift_fn=lambda: [],
             )
         self.assertEqual(rc, 1)
         self.assertIn("[INFO] Ready to connect: anthropic/", doc_out.getvalue())
@@ -584,6 +585,7 @@ class OnboardingCoreTests(unittest.TestCase):
             home_dir=self._home.name,
             out=doc_out,
             current_version="0.13.0",
+            library_drift_fn=lambda: [],
         )
         self.assertEqual(rc_fail, 1)
         self.assertIn("[FAIL] Active model", doc_out.getvalue())
@@ -595,6 +597,7 @@ class OnboardingCoreTests(unittest.TestCase):
             home_dir=self._home.name,
             out=doc_ok_out,
             current_version="0.13.0",
+            library_drift_fn=lambda: [],
         )
         self.assertEqual(rc_ok, 0)
         self.assertIn("[OK] Active model", doc_ok_out.getvalue())
@@ -1158,6 +1161,15 @@ class RemovalTests(unittest.TestCase):
         self._assert_secrets_unprinted(pipx_out)
         self.assertFalse(os.path.isdir(self.home_dir))
         self.assertTrue(os.path.isdir(self.sibling))
+
+    def test_pip_uninstall_removes_lite_with_the_other_packages(self):
+        """A pip install removes hotfix-lite together with coder, harness, and studio."""
+        rc, out, called = self._run("uninstall", yes=True, method="pip", which=self._which({}))
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(called), 1)
+        self.assertEqual(called[0][-4:], ["hotfix-coder", "hotfix-harness", "hotfix-studio", "hotfix-lite"])
+        self._assert_secrets_unprinted(out)
+        self._assert_data_kept()
 
     def test_editable_checkout_is_not_pip_uninstalled(self):
         checkout = os.path.join(self._root.name, "checkout")

@@ -58,6 +58,15 @@ PACKAGE_SPECS = [
             "hotfix_studio/web/reducer.js",
         ],
     },
+    {
+        "dir_name": "hotfix-lite",
+        "dist_prefix": "hotfix_lite",
+        "import_name": "hotfix_lite",
+        "required_wheel_members": [
+            "hotfix_lite/__init__.py",
+            "hotfix_lite/handler.py",
+        ],
+    },
 ]
 
 FORBIDDEN_CONTENT_PATTERNS = (
@@ -72,6 +81,15 @@ FORBIDDEN_MEMBER_FILENAMES = (".env", "secrets.json")
 def repo_root():
     """Return the absolute Path to the hotfix monorepo root."""
     return Path(__file__).resolve().parent.parent
+
+
+def _workspace_version(root):
+    """Return the hotfix-coder version from its pyproject."""
+    text = (Path(root) / "packages" / "hotfix-coder" / "pyproject.toml").read_text(encoding="utf-8")
+    match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', text)
+    if not match:
+        raise RuntimeError("Could not read the hotfix-coder version.")
+    return match.group(1)
 
 
 def _copy_workspace_to_staging(src_root, dst_root):
@@ -125,13 +143,8 @@ def _apply_version_override(staged_root, version_str):
             count=1,
         )
         text = re.sub(
-            r'hotfix-harness>=([0-9A-Za-z._-]+)',
-            'hotfix-harness>=%s' % version_str,
-            text,
-        )
-        text = re.sub(
-            r'hotfix-studio>=([0-9A-Za-z._-]+)',
-            'hotfix-studio>=%s' % version_str,
+            r"(hotfix-(?:harness|studio|lite)(?:\[[^\]]*\])?==)[0-9A-Za-z._-]+",
+            r"\g<1>%s" % version_str,
             text,
         )
         pyproject_path.write_text(text, encoding="utf-8")
@@ -262,74 +275,31 @@ def _audit_sdist(sdist_path):
     return problems
 
 
-def _smoke_verify_wheels_with_base_env(wheels, base_python):
-    """Create an ephemeral venv inheriting base third-party deps, install built wheels, and test CLIs."""
+def _smoke_verify_wheels(out_dir, version):
+    """Install the built wheels into a fresh Python 3.12 environment and run the CLIs.
+
+    The install resolves libraries the way a new user's installer does. The
+    installed set must match the pins, and every Hotfix package must be
+    ``version``.
+    """
+    import dependency_env
+
+    root = repo_root()
+    declared = dependency_env.declared_pins(root)
+    if declared["problems"]:
+        raise RuntimeError("Pins are not exact:\n%s" % "\n".join(declared["problems"]))
     with tempfile.TemporaryDirectory(prefix="hotfix_wheel_smoke_") as tmp_dir:
         tmp_path = Path(tmp_dir)
+        venv_python = dependency_env.build_env(
+            ["hotfix-coder==%s" % version],
+            tmp_path / "venv",
+            find_links=str(out_dir),
+        )
+        resolved = dependency_env.resolved_versions(venv_python)
+        problems = dependency_env.env_problems(declared, resolved, hotfix_version=version)
+        if problems:
+            raise RuntimeError("Wheel install does not match the pins:\n%s" % "\n".join(problems))
         venv_dir = tmp_path / "venv"
-        subprocess.run(
-            [str(base_python), "-m", "venv", "--system-site-packages", str(venv_dir)],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        # Expose base_python's site-packages via a .pth file, then install our 3 wheels on top
-        # with --no-deps so we verify the exact built wheel contents and entry points offline.
-        site_probe = subprocess.run(
-            [
-                str(base_python),
-                "-c",
-                "import site, sys; print('\\n'.join(p for p in sys.path if 'site-packages' in p))",
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        venv_python = venv_dir / "bin" / "python"
-        venv_site_probe = subprocess.run(
-            [
-                str(venv_python),
-                "-c",
-                "import site; print(site.getsitepackages()[0])",
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        venv_site = Path(venv_site_probe.stdout.strip())
-        base_sites = [
-            line.strip()
-            for line in site_probe.stdout.splitlines()
-            if line.strip() and os.path.isdir(line.strip())
-        ]
-        # Only inherit third-party deps (thoughtflow, numpy, textual, rich), NOT editable hotfix_*.pth!
-        filtered_deps_dir = tmp_path / "deps"
-        filtered_deps_dir.mkdir(parents=True, exist_ok=True)
-        for bsite in base_sites:
-            for entry in os.listdir(bsite):
-                low = entry.lower()
-                if low.startswith(("hotfix", "_editable_impl_hotfix", "__editable___hotfix")):
-                    continue
-                if entry.endswith(".pth"):
-                    continue
-                src_entry = os.path.join(bsite, entry)
-                dst_entry = filtered_deps_dir / entry
-                if not dst_entry.exists():
-                    os.symlink(src_entry, dst_entry)
-        (venv_site / "zz_base_deps.pth").write_text(str(filtered_deps_dir) + "\n", encoding="utf-8")
-
-        uv_bin = shutil.which("uv")
-        install_cmd = [
-            uv_bin,
-            "pip",
-            "install",
-            "--python",
-            str(venv_python),
-            "--no-deps",
-        ] + [str(w) for w in wheels]
-        subprocess.run(install_cmd, check=True, capture_output=True, text=True, timeout=120)
-
         checks = [
             [str(venv_dir / "bin" / "hotfix-harness"), "--self-check", "--bare"],
             [str(venv_dir / "bin" / "hotfix"), "--self-check", "--bare"],
@@ -379,7 +349,7 @@ def main(argv=None):
     parser.add_argument(
         "--base-python",
         default="",
-        help="Python interpreter whose third-party deps (thoughtflow, numpy, textual, rich) back offline wheel smoke tests.",
+        help="Accepted for older callers. The wheel smoke builds its own Python 3.12 environment.",
     )
     parser.add_argument(
         "--publish",
@@ -401,10 +371,11 @@ def main(argv=None):
 
     wheels = [p for p in built_files if p.name.endswith(".whl")]
     sdists = [p for p in built_files if p.name.endswith(".tar.gz")]
-    if len(wheels) != 3 or len(sdists) != 3:
+    expected = len(PACKAGE_SPECS)
+    if len(wheels) != expected or len(sdists) != expected:
         raise RuntimeError(
-            "Expected 3 wheels and 3 sdists, got %d wheels and %d sdists: %s"
-            % (len(wheels), len(sdists), [p.name for p in built_files])
+            "Expected %d wheels and %d sdists, got %d wheels and %d sdists: %s"
+            % (expected, expected, len(wheels), len(sdists), [p.name for p in built_files])
         )
 
     audit_errors = []
@@ -425,8 +396,8 @@ def main(argv=None):
         return 1
 
     smoke_summary = {}
-    base_py = args.base_python.strip() or sys.executable
-    smoke_summary = _smoke_verify_wheels_with_base_env(wheels, Path(base_py))
+    smoke_version = args.version_override.strip() or _workspace_version(root)
+    smoke_summary = _smoke_verify_wheels(out_dir, smoke_version)
 
     summary = {
         "ok": True,

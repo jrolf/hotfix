@@ -1,10 +1,10 @@
 [build-system]
-requires = ["hatchling>=1.24"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
 name = "hotfix-lite"
-version = "0.18.1"
+version = "0.18.2"
 description = "Lean single-generation Hotfix harness for serverless and other small installs."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -12,8 +12,9 @@ requires-python = ">=3.12"
 authors = [
     { name = "James A. Rolfsen", email = "james@think.dev" }
 ]
+# Exact versions on purpose. See docs/DEPENDENCIES.md before changing one.
 dependencies = [
-    "hotfix-harness>=0.18.1",
+    "hotfix-harness==0.18.2",
 ]
 
 [project.urls]

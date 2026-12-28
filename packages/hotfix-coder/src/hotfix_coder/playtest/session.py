@@ -88,6 +88,9 @@ def run_scenario(
     them from the model pins.
     """
     path = os.path.abspath(scenario_path)
+    from hotfix_coder.playtest.world import require_tested_libraries
+
+    require_tested_libraries()
     if scenario is None:
         scenario = load_scenario(path)
     scenario_id = str(scenario.get("id") or os.path.splitext(os.path.basename(path))[0])
@@ -157,6 +160,9 @@ def run_scenario(
         session_record["generation_id"] = world.get("generation_id") or _generation_of(scenario)
         session_record["source_hash"] = world.get("source_hash") or ""
         session_record["image_id"] = world["image_id"]
+        from hotfix_coder.playtest.world import library_versions
+
+        session_record["libraries"] = library_versions()
         session_record["probes"] = run_probes(world, scenario.get("probes") or [])
         facts = build_facts(session_record)
         write_record(session_record, facts, record)
