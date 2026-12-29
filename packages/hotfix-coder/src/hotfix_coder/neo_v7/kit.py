@@ -1281,6 +1281,13 @@ class NeoComposer(TextArea):
             event.stop()
             self.insert("\n")
             return
+        if self._command_list_open():
+            if key in ("up", "down", "tab", "escape", "enter"):
+                event.prevent_default()
+                event.stop()
+                handler = getattr(self.app, "handle_command_list_key", None)
+                if callable(handler) and handler(key):
+                    return
         if key == "enter":
             event.prevent_default()
             event.stop()
@@ -1306,6 +1313,11 @@ class NeoComposer(TextArea):
             self._recall(1)
             return
         await super()._on_key(event)
+
+    def _command_list_open(self):
+        """Return True when the slash command list is showing."""
+        checker = getattr(self.app, "command_list_open", None)
+        return bool(callable(checker) and checker())
 
     def on_focus(self):
         """Highlight the outer composer box on focus."""
@@ -1397,7 +1409,14 @@ class CenteredModal(ModalScreen):
         self._motion = motion
 
     def on_mount(self):
-        """Fade in gently in ``full`` motion."""
+        """Mark a narrow window, then fade in gently in ``full`` motion.
+
+        A pushed modal is its own screen, so the main screen's ``narrow`` class
+        does not reach it. Copy the class here so 80-column rules still apply.
+        """
+        width = int(getattr(self.app.size, "width", 120) or 120)
+        if width < 120:
+            self.add_class("narrow")
         if self._motion == "full":
             for shell in self.query(".modal-shell-picker, .modal-shell-models, .modal-shell-shortcuts, .modal-shell-settings, .modal-shell-logs"):
                 fade_in(shell)
@@ -1410,6 +1429,197 @@ class CenteredModal(ModalScreen):
     def action_close_modal(self):
         """Close the modal."""
         self.dismiss(None)
+
+
+def filter_app_commands(prefix, actions=None, modes=None):
+    """Return command rows whose slash spelling starts with ``prefix``.
+
+    ``prefix`` is the composer text, including the leading ``/``. A space means
+    the person is typing a value, so the list stays closed. Mode commands are
+    appended after the registry.
+
+    Example::
+
+        filter_app_commands("/mo")  # rows for /model and /mode
+    """
+    text = str(prefix or "")
+    if not text.startswith("/") or " " in text:
+        return []
+    needle = text.lower()
+    if actions is None:
+        from hotfix_coder.neo_v7.tokens import APP_ACTIONS
+
+        actions = APP_ACTIONS
+    rows = []
+    for row in actions:
+        for command in row.get("slash") or []:
+            if command.startswith(needle):
+                rows.append(
+                    {
+                        "command": command,
+                        "label": row.get("label") or command,
+                        "hint": row.get("hint") or "",
+                        "id": row.get("id") or "",
+                    }
+                )
+    for mode in modes or []:
+        command = "/" + str(mode.get("id") or "")
+        if command.startswith(needle):
+            rows.append(
+                {
+                    "command": command,
+                    "label": mode.get("label") or command,
+                    "hint": mode.get("hint") or "",
+                    "id": "mode:" + str(mode.get("id") or ""),
+                }
+            )
+    return rows
+
+
+def unknown_command_text(typed, commands):
+    """Return the unknown-command line, with a close match when one exists."""
+    import difflib
+
+    word = str(typed or "").split()[0] if str(typed or "").strip() else "/"
+    matches = difflib.get_close_matches(word, list(commands or []), n=1, cutoff=0.5)
+    if matches:
+        return t("Unknown command %(typed)s. Did you mean %(match)s? Type / to see every command.", typed=word, match=matches[0])
+    return t("Unknown command %(typed)s. Type / to see every command.", typed=word)
+
+
+def format_help_text(actions=None):
+    """Return ``/help`` grouped by task, with shortcuts, from the action registry."""
+    rows = list(actions or [])
+    lines = [t("Open the Menu, or type / to see every command.")]
+    groups = []
+    for row in rows:
+        group = row.get("group") or "Help"
+        if group not in groups:
+            groups.append(group)
+    for group in groups:
+        lines.append("")
+        headings = {
+            "Chats": t("Chats"),
+            "Model and mode": t("Model and mode"),
+            "Your work": t("Your work"),
+            "Look and feel": t("Look and feel"),
+            "Keys and tools": t("Keys and tools"),
+            "Help": t("Help"),
+        }
+        lines.append(headings.get(group) or group)
+        for row in rows:
+            if (row.get("group") or "Help") != group:
+                continue
+            slash = (row.get("slash") or [""])[0]
+            keys = row.get("keys") or ""
+            label = t(row.get("label") or "")
+            hint = t(row.get("hint") or "")
+            piece = label
+            if slash:
+                piece += "  " + slash
+            if keys:
+                piece += "  " + keys
+            if hint:
+                piece += "  " + hint
+            lines.append(piece)
+    return "\n".join(lines)
+
+
+def format_info_report(facts):
+    """Return the ``/info`` lines from a plain facts dict.
+
+    The dict is gathered by the app so this formatter can be tested with a fake.
+    """
+    facts = facts or {}
+    lines = [
+        t("Hotfix Coder %(version)s", version=facts.get("coder_version") or "?"),
+        t("Harness %(label)s (%(id)s)", label=facts.get("harness_label") or "?", id=facts.get("harness_id") or "?"),
+        t("Model %(provider)s / %(model)s", provider=facts.get("provider") or "?", model=facts.get("model") or "?"),
+        t("Thinking %(level)s", level=facts.get("thinking") or "?"),
+        t("Mode %(mode)s", mode=facts.get("mode") or "?"),
+        t("Workspace %(path)s", path=facts.get("workspace") or "?"),
+        t("Hotfix home %(path)s", path=facts.get("home") or "?"),
+        t("Settings %(path)s", path=facts.get("settings") or "?"),
+        t("Chats saved in %(path)s", path=facts.get("chats") or "?"),
+        t("Language %(language)s, theme %(theme)s", language=facts.get("language") or "?", theme=facts.get("theme") or "?"),
+        t("Python %(python)s, Textual %(textual)s", python=facts.get("python") or "?", textual=facts.get("textual") or "?"),
+        t("Web search key: %(state)s", state=facts.get("search_key") or t("not saved")),
+        t("MCP servers %(mcp)s, skills %(skills)s", mcp=facts.get("mcp") or "0", skills=facts.get("skills") or "0"),
+    ]
+    return "\n".join(lines)
+
+
+class CommandList(Vertical):
+    """Small list of matching slash commands shown above the composer."""
+
+    def __init__(self, **kwargs):
+        super().__init__(id="neo-command-list", **kwargs)
+        self._rows = []
+        self._index = 0
+        self.display = False
+
+    def compose(self):
+        """Compose the highlighted command rows."""
+        yield Static("", id="neo-command-rows")
+
+    def set_rows(self, rows):
+        """Replace the visible rows and reset the highlight to the first one."""
+        self._rows = list(rows or [])
+        self._index = 0
+        self.display = bool(self._rows)
+        self._paint()
+
+    def move(self, step):
+        """Move the highlight by ``step`` rows, wrapping at the ends."""
+        if not self._rows:
+            return
+        self._index = (self._index + int(step)) % len(self._rows)
+        self._paint()
+
+    def current(self):
+        """Return the highlighted row, or ``None`` when the list is empty."""
+        if not self._rows:
+            return None
+        return self._rows[self._index]
+
+    def _paint(self):
+        """Draw each command and its one-line hint."""
+        lines = []
+        for idx, row in enumerate(self._rows):
+            mark = ">" if idx == self._index else " "
+            hint = t(row.get("hint") or "") if row.get("hint") else ""
+            lines.append("%s %s  %s" % (mark, row.get("command") or "", hint))
+        for widget in self.query("#neo-command-rows"):
+            widget.update("\n".join(lines))
+
+
+class NewChatConfirmModal(CenteredModal):
+    """Ask before starting a new chat. Dismisses ``here``, ``window``, or ``None``."""
+
+    def compose(self):
+        """Compose the question, the saved-chat line, and the three buttons."""
+        with Vertical(classes="modal-shell-shortcuts"):
+            yield Static(t("Start a new chat?"), classes="modal-title")
+            yield Static(t("Your current chat is saved and stays in History."))
+            with Horizontal(classes="modal-footer"):
+                yield Button(t("Yes, start new chat"), id="new-chat-yes", classes="modal-close-btn")
+                yield Button(t("Open in a new window"), id="new-chat-window", classes="modal-close-btn")
+                yield Button(t("Cancel"), id="new-chat-cancel", classes="modal-close-btn")
+
+    def on_mount(self):
+        """Focus Yes, so Enter starts the new chat."""
+        super().on_mount()
+        self.query_one("#new-chat-yes", Button).focus()
+
+    def on_button_pressed(self, event):
+        """Return the chosen action."""
+        bid = event.button.id or ""
+        if bid == "new-chat-yes":
+            self.dismiss("here")
+        elif bid == "new-chat-window":
+            self.dismiss("window")
+        else:
+            self.dismiss(None)
 
 
 class OptionPickerModal(CenteredModal):

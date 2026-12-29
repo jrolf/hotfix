@@ -70,7 +70,7 @@ class NeoRail(VerticalScroll):
         """Compose the tight ``height: auto`` rail sections."""
         with Vertical(classes="rail-section"):
             yield localized(Static("", classes="rail-heading"), "SESSION")
-            yield _RailLink("", "_new_session", id="rail-new-link")
+            yield _RailLink("", "confirm_new_chat", id="rail-new-link")
             yield _RailLink("", "open_resume_modal", id="rail-resume-link")
 
         with Vertical(classes="rail-section"):

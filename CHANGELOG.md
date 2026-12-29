@@ -18,6 +18,12 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 - Save Chat says where a file will be written.
 - Done, Stopped, Session, Thinking, and the key card are translated.
 
+### Added
+
+- The three-line icon opens a Menu of every action. Logs stays on Ctrl+L and at the bottom of that Menu.
+- Typing / shows matching commands. /help, /info, /theme, /copy, /keys, and a few common guesses now work.
+- New Chat asks first when the current chat has messages.
+
 ## [0.18.2] - 2026-12-28
 
 ### Fixed

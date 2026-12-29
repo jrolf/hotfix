@@ -410,11 +410,13 @@ def _icon_tooltip():
 
 def _new_chat_menu():
     """Open the New Chat menu and ask for another window (playtests open none)."""
+    agent = _replies(("hello", [{"text": "Hello."}]))
     return _script([
+        {"action": "say", "text": "hello"},
         {"action": "click", "match": "+"},
-        {"action": "click", "match": "In a new window"},
+        {"action": "click", "match": "Open in a new window"},
         {"action": "stop", "reason": "goal_met"},
-    ], world={"fixture": "calc", "notifications": True})
+    ], agent=agent, world={"fixture": "calc", "notifications": True})
 
 
 def _history_icon():
@@ -434,7 +436,7 @@ def _history_click():
     return _script([
         {"action": "say", "text": "first chat"},
         {"action": "click", "match": "+"},
-        {"action": "click", "match": "In this window"},
+        {"action": "click", "match": "Yes, start new chat"},
         {"action": "say", "text": "second chat"},
         {"action": "click", "match": "\u25f7"},
         # The earlier chat has no name, so History shows Untitled chat. The
@@ -850,8 +852,8 @@ def _check_new_chat_menu(record_dir, size):
     """The menu should offer both places, and a window that cannot open copies its command."""
     del size
     seen = _seen(record_dir)
-    if "In this window" not in seen or "In a new window" not in seen:
-        return False, "The New Chat menu did not offer both places."
+    if "Yes, start new chat" not in seen or "Open in a new window" not in seen:
+        return False, "The New Chat dialog did not offer both places."
     if "No terminal opened" not in seen:
         return False, "Asking for a new window did not report the copied command."
     return True, "Both choices showed, and the unopened window copied its command."

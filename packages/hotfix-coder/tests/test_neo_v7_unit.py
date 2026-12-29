@@ -1030,6 +1030,79 @@ class RouteCardLayoutTests(unittest.TestCase):
             "Paste your BRAVE_API_KEY key. Search the web.",
         )
 
+    def test_slash_list_filters_registry_and_modes(self):
+        """Typing /mo offers model and mode; a space closes the list."""
+        from hotfix_coder.neo_v7.kit import filter_app_commands
+        from hotfix_coder.neo_v7.tokens import APP_ACTIONS, MODES
+
+        commands = [row["command"] for row in filter_app_commands("/mo", APP_ACTIONS, MODES)]
+        self.assertIn("/model", commands)
+        self.assertIn("/mode", commands)
+        self.assertEqual(filter_app_commands("/model deepseek", APP_ACTIONS, MODES), [])
+        self.assertEqual(filter_app_commands("hello", APP_ACTIONS, MODES), [])
+
+    def test_help_and_info_and_unknown_command_text(self):
+        """Help is grouped, info is a short report, and an unknown command suggests a match."""
+        from hotfix_coder.neo_v7 import i18n
+        from hotfix_coder.neo_v7.kit import format_help_text, format_info_report, unknown_command_text
+        from hotfix_coder.neo_v7.tokens import APP_ACTIONS, slash_commands
+
+        previous = i18n.current_language()
+        self.addCleanup(i18n.set_language, previous)
+        i18n.set_language("en")
+        help_text = format_help_text(APP_ACTIONS)
+        self.assertIn("Menu", help_text)
+        self.assertIn("/help", help_text)
+        self.assertIn("Chats", help_text)
+        info = format_info_report(
+            {
+                "coder_version": "0.18.2",
+                "harness_label": "NEO-04B",
+                "harness_id": "neo-04b",
+                "provider": "openrouter",
+                "model": "demo",
+                "thinking": "off",
+                "mode": "coder",
+                "workspace": "/work",
+                "home": "/tmp/hotfix",
+                "settings": "/tmp/hotfix/settings.json",
+                "chats": "/tmp/Downloads",
+                "language": "en",
+                "theme": "crimson",
+                "python": "3.12.11",
+                "textual": "8.2.8",
+                "search_key": "not saved",
+                "mcp": "0",
+                "skills": "1",
+            }
+        )
+        self.assertIn("Hotfix Coder 0.18.2", info)
+        self.assertIn("neo-04b", info)
+        self.assertGreaterEqual(len(info.splitlines()), 8)
+        self.assertLessEqual(len(info.splitlines()), 14)
+        unknown = unknown_command_text("/exprot", slash_commands())
+        self.assertIn("/export", unknown)
+
+    def test_header_icons_collapse_only_when_the_row_cannot_hold_them(self):
+        """A wide window keeps every icon; a very narrow one keeps only the Menu."""
+        from hotfix_coder.neo_v7.app import header_icons_collapsed
+        from hotfix_coder.neo_v7.tokens import GLYPHS
+
+        icons = [
+            GLYPHS["bolt"],
+            GLYPHS["new_chat"],
+            GLYPHS["history"],
+            GLYPHS["review"],
+            GLYPHS["routines"],
+            GLYPHS["save"],
+            GLYPHS["logs"],
+            GLYPHS["gear"],
+        ]
+        self.assertFalse(header_icons_collapsed(130, "NEO-04B", icons))
+        self.assertFalse(header_icons_collapsed(80, "NEO-04B", icons))
+        self.assertTrue(header_icons_collapsed(60, "NEO-04B", icons))
+        self.assertTrue(header_icons_collapsed(40, "NEO-04B", icons))
+
 
 if __name__ == "__main__":
     unittest.main()
