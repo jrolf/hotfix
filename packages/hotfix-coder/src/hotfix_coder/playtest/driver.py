@@ -62,10 +62,9 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
         from hotfix_harness.config import save_user_settings
 
         # Production passes save_user_settings, which is what opens first-run
-        # when no language is saved. Motion stays off so a screenshot is stable.
-        # A scenario may name a language; otherwise the saved language, or the
-        # first-run choice, decides.
-        launch = {"motion": "off"}
+        # when no language is saved. A scenario may name a language; otherwise
+        # the saved language, or the first-run choice, decides.
+        launch = {"motion": _motion_of(scenario, live_person)}
         named = str((scenario.get("world") or {}).get("language") or "").strip()
         if named:
             launch["language"] = named
@@ -366,8 +365,18 @@ def observe(app, engine, events, started, record, profile, workspace_digest, bud
     surface, modal_name = screen.current_surface(app)
     rows = screen.transcript_rows(engine)
     tail = []
-    for turn in rows[-6:]:
-        tail.append({"role": turn["role"], "text": _clip(turn["text"], 500)})
+    latest_agent = None
+    for index, turn in enumerate(rows):
+        if turn.get("role") == "agent":
+            latest_agent = index
+    start = 0
+    if len(rows) > 6:
+        start = len(rows) - 6
+    for index, turn in enumerate(rows[start:], start=start):
+        limit = 500
+        if index == latest_agent and turn.get("role") == "agent":
+            limit = 6000
+        tail.append({"role": turn["role"], "text": _clip_marked(turn["text"], limit)})
     recent = []
     for event in events[-8:]:
         recent.append({
@@ -388,7 +397,12 @@ def observe(app, engine, events, started, record, profile, workspace_digest, bud
         "budget_remaining": budget,
         "running": bool(engine.is_running()),
         "reply_streaming": _reply_streaming(app, engine),
+        "recent_actions": reduce_actions(record.get("actions") or [], limit=12),
+        "your_actions": reduce_actions(record.get("actions") or [], limit=0),
     }
+    warning = repeat_warning(record.get("actions") or [])
+    if warning:
+        observation["repeat_warning"] = warning
     if observation["reply_streaming"]:
         observation["screen_note"] = (
             "The reply is still being written. A sentence that stops mid-way is not finished yet."
@@ -421,9 +435,18 @@ def resolve_action(action, observation, app=None):
 
 
 def screen_signature(app):
-    """Return a fingerprint of what the person can currently see."""
+    """Return a fingerprint of what the person can currently see.
+
+    Animation on the waiting line is folded out, and the header clock is
+    dropped, so a scramble glyph or a ticking second is not treated as a
+    changed screen.
+    """
     surface, modal_name = screen.current_surface(app)
-    return (surface, modal_name, screen.viewport_text(app), screen.composer_text(app))
+    view = screen.stable_text(screen.viewport_text(app))
+    lines = view.splitlines()
+    if lines:
+        lines[0] = ""
+    return (surface, modal_name, "\n".join(lines), screen.composer_text(app))
 
 
 def action_went_nowhere(before, after, kind):
@@ -449,7 +472,7 @@ async def settle(pilot, app, engine, timeout, seen=None, allow_tick=False):
     await pilot.pause(0.05)
     idle_since = None
     tick_since = time.monotonic()
-    start_view = screen.viewport_text(app)
+    start_view = screen.stable_text(screen.viewport_text(app))
     current = engine
     while time.monotonic() < deadline:
         surface, _modal = screen.current_surface(app)
@@ -465,7 +488,7 @@ async def settle(pilot, app, engine, timeout, seen=None, allow_tick=False):
         if current.is_running():
             idle_since = None
             if allow_tick:
-                changed = screen.viewport_text(app) != start_view
+                changed = screen.stable_text(screen.viewport_text(app)) != start_view
                 if changed or time.monotonic() - tick_since >= TICK_S:
                     return "tick"
         elif _question_pending(current):
@@ -546,11 +569,85 @@ async def _wait_until_changed(pilot, app, engine):
 
 
 def _noticeable(viewport):
-    """Drop the header clock so a ticking second is not a screen change."""
-    lines = str(viewport or "").splitlines()
+    """Drop the header clock and animation so a ticking second is not a screen change."""
+    lines = screen.stable_text(viewport).splitlines()
     if lines:
         lines[0] = ""
     return "\n".join(lines)
+
+
+def _motion_of(scenario, live_person):
+    """Return the motion setting for this session.
+
+    A named ``world.motion`` wins. Otherwise a persona or hybrid session
+    runs with full animation, and a script keeps motion off so exact
+    screens stay comparable.
+    """
+    named = str(((scenario or {}).get("world") or {}).get("motion") or "").strip()
+    if named in ("off", "subtle", "full"):
+        return named
+    if live_person:
+        return "full"
+    return "off"
+
+
+def reduce_actions(actions, limit=12):
+    """Return a short memory of earlier actions, oldest first.
+
+    Each row keeps the action, a short ``what``, and a ``result``. Notes
+    keep their text clipped to 80 characters. ``limit`` of 0 means every
+    action, which is what the interview receives.
+    """
+    rows = list(actions or [])
+    if limit and len(rows) > limit:
+        rows = rows[-limit:]
+    reduced = []
+    for row in rows:
+        reduced.append(_reduce_action(row))
+    return reduced
+
+
+def _reduce_action(row):
+    """Reduce one action row to the fields the persona is allowed to remember."""
+    row = row or {}
+    kind = str(row.get("action") or "")
+    if kind == "note":
+        text = str(row.get("text") or "")
+        if len(text) > 80:
+            text = text[:80]
+        return {"action": "note", "what": text, "result": ""}
+    what = str(row.get("match") or row.get("key") or row.get("text") or row.get("target") or "")
+    if len(what) > 60:
+        what = what[:60]
+    if row.get("invalid"):
+        result = "not on screen"
+    elif row.get("dead_end"):
+        result = "nothing changed"
+    else:
+        result = "screen changed"
+    return {"action": kind, "what": what, "result": result}
+
+
+def repeat_warning(actions):
+    """Warn when the last three product actions were the same and changed nothing."""
+    product = []
+    for row in actions or []:
+        kind = str((row or {}).get("action") or "")
+        if kind in ("note", "stop", "wait"):
+            continue
+        product.append(row)
+    if len(product) < 3:
+        return ""
+    last = product[-3:]
+    keys = []
+    for row in last:
+        target = row.get("match") or row.get("key") or row.get("text") or row.get("target") or ""
+        keys.append((row.get("action"), target))
+        if not row.get("dead_end"):
+            return ""
+    if keys[0] == keys[1] == keys[2]:
+        return "You have done this three times and nothing changed. Try something else, or stop."
+    return ""
 
 
 def _save_step(app, step_dir, index):
@@ -780,10 +877,20 @@ def _model_label(pin):
 
 def _clip(text, limit):
     """Shorten observation text so the persona prompt stays bounded."""
+    return _clip_marked(text, limit)
+
+
+def _clip_marked(text, limit):
+    """Clip ``text`` and name how many characters were left out.
+
+    The marker is exact so a person can tell a clipped record from a reply
+    that the product itself cut off.
+    """
     body = str(text or "")
     if len(body) <= limit:
         return body
-    return body[:limit] + "..."
+    extra = len(body) - limit
+    return body[:limit] + "[clipped by the playtest: %d more characters]" % extra
 
 
 def _clip_tail(text, limit):

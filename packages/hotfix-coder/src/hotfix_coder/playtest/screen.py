@@ -12,6 +12,7 @@ next-step row, a footer control, and a picker row are all just words.
 """
 
 import io
+import re
 
 from rich.console import Console
 from textual.screen import ModalScreen
@@ -25,6 +26,38 @@ SIZES = {
     "wide": (200, 60),
 }
 DEFAULT_SIZE = SIZES["default"]
+
+
+def stable_text(viewport):
+    """Return ``viewport`` with waiting-line animation folded to fixed placeholders.
+
+    Two screens that differ only in scramble glyphs, thinking dots, or the
+    seconds counter compare equal. Saved step screens stay raw. The
+    scramble character set is read from the interface pulse widget.
+    """
+    from hotfix_coder.neo_v7.kit import ThinkingPulse
+
+    scramble = set(ThinkingPulse._SCRAMBLE_CHARS)
+    lines = []
+    for line in str(viewport or "").splitlines():
+        if "Thinking" not in line:
+            lines.append(line)
+            continue
+        # Seconds are digits, and digits are also scramble glyphs. Fold the
+        # counter before the scramble pass so 4s and 12s become the same token.
+        text = re.sub(r"\d+s", "Ns", line)
+        folded = []
+        for char in text:
+            if char in scramble:
+                folded.append("#")
+            else:
+                folded.append(char)
+        text = "".join(folded)
+        # The pulse pads missing dots with spaces, so "Thinking." and
+        # "Thinking..." differ by both dots and trailing spaces.
+        text = re.sub(r"Thinking\.*\s*", "Thinking... ", text)
+        lines.append(text)
+    return "\n".join(lines)
 
 
 def viewport_text(app):

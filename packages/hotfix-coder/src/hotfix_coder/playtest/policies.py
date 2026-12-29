@@ -42,6 +42,8 @@ Do not shrink the brief into a smaller task you think the app can already do. go
 
 The observation includes the painted screen as ``viewport`` and the text already in the box as ``composer_text``. Read those. If the box already holds the sentence you want to send, send it. Do not type that sentence again.
 
+``recent_actions`` is your own memory of this session, oldest first. Do not redo a step it shows as done. Do not repeat an action that changed nothing.
+
 Reply with one JSON object and nothing else. On every action include "impression": two or three sentences, what you see on the screen, what you expected, and what you are about to do. "why" stays one line. The object is one action:
 {"action": "type", "text": "text to add to the draft", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
 {"action": "send", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
@@ -367,15 +369,15 @@ class PersonaPolicy:
         """
         prompt = (
             "The session is over. Answer these four questions in JSON with keys "
-            "got_it, hesitated, expected, better. Use your own words. Do not grade.\n"
-            "1. Did you get what you came for?\n"
-            "2. Where did you hesitate?\n"
-            "3. What did you expect instead?\n"
-            "4. What would have been a better way?\n\n"
+            "got_it, hesitated, expected, better. Use your own words as the person. Do not grade.\n"
+            "1. Did you, the person, get what you came for?\n"
+            "2. Where did you, the person, hesitate?\n"
+            "3. What did you, the person, expect instead?\n"
+            "4. What would have been a better way for you, the person?\n\n"
             + _persona_user(self.brief, observation)
         )
         raw = self.complete_fn([
-            {"role": "system", "content": "You just used the Hotfix Coder terminal app. Answer the interview. Reply with one JSON object."},
+            {"role": "system", "content": "You were the person using the Hotfix Coder app. You were not the agent, and the agent's replies are not your words. Answer about your own experience as the user."},
             {"role": "user", "content": prompt},
         ])
         content, reasoning = _reply_parts(raw)
@@ -484,7 +486,11 @@ def _persona_user(brief, observation):
         "running": observation.get("running"),
         "reply_streaming": observation.get("reply_streaming"),
         "screen_note": observation.get("screen_note") or "",
+        "recent_actions": observation.get("recent_actions") or [],
+        "repeat_warning": observation.get("repeat_warning") or "",
     }
+    if observation.get("your_actions") is not None:
+        payload["your_actions"] = observation.get("your_actions") or []
     if observation.get("workspace_digest"):
         payload["workspace_digest"] = observation["workspace_digest"]
     return json.dumps(payload, indent=2, sort_keys=True)
@@ -593,6 +599,9 @@ def _observation_record(observation):
         "budget_remaining": observation.get("budget_remaining"),
         "running": observation.get("running"),
         "reply_streaming": observation.get("reply_streaming"),
+        "recent_actions": observation.get("recent_actions") or [],
+        "repeat_warning": observation.get("repeat_warning") or "",
+        "your_actions": observation.get("your_actions") or [],
     }
 
 

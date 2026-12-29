@@ -88,6 +88,12 @@ def _false_cutoff(text, record):
     for action in (record or {}).get("actions") or []:
         if action.get("reply_streaming") and action.get("action") == "note":
             return True
+    marker = "[clipped by the playtest:"
+    for trace in (record or {}).get("persona_turns") or []:
+        observation = (trace or {}).get("observation") or {}
+        blob = json.dumps(observation)
+        if marker in blob:
+            return True
     return False
 
 
