@@ -72,6 +72,10 @@ class NeoV7UnitTests(unittest.TestCase):
         self.assertIn("  c", lines)
         self.assertIn("...", lines)
         self.assertEqual(stub.logs, [])
+        changed = [ev for ev in stub.events if ev["type"] == "file_changed"]
+        self.assertEqual(len(changed), 1)
+        self.assertEqual(changed[0]["lines"], lines)
+        self.assertFalse(changed[0]["replaced"])
 
     def test_openrouter_key_problem_catches_copy_mistakes_before_any_network_call(self):
         """Empty, shortened, wrong-prefix, and short keys each get their own plain explanation."""
@@ -286,7 +290,12 @@ class NeoV7UnitTests(unittest.TestCase):
 
         def offered(engine):
             shown = []
-            app = SimpleNamespace(_engine=engine, _settings={"motion": "off"}, push_screen=shown.append)
+            app = SimpleNamespace(
+                _engine=engine,
+                _settings={"motion": "off"},
+                push_screen=shown.append,
+                _export_folder=lambda: "/tmp/Downloads",
+            )
             NeoV7App.open_save_chat_menu(app)
             return [item["id"] for item in shown[0]._items]
 
@@ -925,6 +934,101 @@ class RouteCardLayoutTests(unittest.TestCase):
         )
         self.assertEqual(model_row_label("Qwen", False, True), "  Qwen")
         self.assertEqual(model_row_label("GLM", False, False), "  GLM  (not tested)")
+
+    def test_merge_file_change_keeps_both_edits_and_a_write_replaces(self):
+        """Review shows every edit in order; a later write replaces the file's lines."""
+        from hotfix_coder.neo_v7.kit import merge_file_change, write_review_lines
+
+        rows = merge_file_change([], "calc.py", 1, 1, ["- RATE = 1", "+ RATE = 2"])
+        rows = merge_file_change(rows, "calc.py", 1, 1, ["- RATE = 2", "+ RATE = 3"])
+        self.assertEqual(rows[0]["hunks"], ["- RATE = 1", "+ RATE = 2", "...", "- RATE = 2", "+ RATE = 3"])
+        self.assertEqual((rows[0]["added"], rows[0]["removed"]), (2, 2))
+
+        written = merge_file_change([], "notes.txt", 2, 0, write_review_lines("alpha\nsecond\n"))
+        self.assertEqual(written[0]["hunks"], ["+ alpha", "+ second"])
+
+        replaced = merge_file_change(written, "notes.txt", 1, 0, write_review_lines("beta\n"), replaced=True)
+        self.assertEqual(replaced[0]["hunks"], ["+ beta"])
+        self.assertEqual(replaced[0]["added"], 1)
+
+    def test_friendly_time_and_history_hide_the_environment_notice(self):
+        """History shows a short local time, and a notice title becomes the chat name."""
+        from datetime import datetime
+
+        from hotfix_coder.environment_notice import NOTICE_HEADER
+        from hotfix_coder.neo_v7 import i18n
+        from hotfix_coder.neo_v7.kit import friendly_time
+        from hotfix_coder.neo_v7.onboarding import ResumeSessionModal
+
+        previous = i18n.current_language()
+        self.addCleanup(i18n.set_language, previous)
+        i18n.set_language("en")
+        now = datetime(2026, 12, 28, 18, 0)
+        today = datetime(2026, 12, 28, 9, 14).timestamp()
+        yesterday = datetime(2026, 12, 27, 18, 2).timestamp()
+        older = datetime(2026, 12, 24, 9, 14).timestamp()
+        self.assertEqual(friendly_time(today, now), "Today 09:14")
+        self.assertEqual(friendly_time(str(yesterday), now), "Yesterday 18:02")
+        self.assertEqual(friendly_time(older, now), "Dec 24 09:14")
+        self.assertEqual(friendly_time("already readable", now), "already readable")
+
+        modal = ResumeSessionModal(
+            [
+                {
+                    "session_id": "abc",
+                    "updated_at": today,
+                    "name": "Invoices",
+                    "title": NOTICE_HEADER + " hidden",
+                    "turns": 1,
+                },
+                {
+                    "session_id": "def",
+                    "updated_at": today,
+                    "name": "",
+                    "title": NOTICE_HEADER,
+                    "turns": 1,
+                },
+            ],
+            on_select=lambda sid: None,
+        )
+        self.assertEqual(modal._rows[0]["cells"][1], "Invoices")
+        self.assertEqual(modal._rows[0]["cells"][2], "Invoices")
+        self.assertEqual(modal._rows[1]["cells"][2], "Untitled chat")
+
+    def test_restore_labels_name_the_files(self):
+        """The footer names one file or a count, and the notice names each action."""
+        from hotfix_coder.neo_v7 import i18n
+        from hotfix_coder.neo_v7.kit import restore_button_label, restore_result_text
+
+        previous = i18n.current_language()
+        self.addCleanup(i18n.set_language, previous)
+        i18n.set_language("en")
+        self.assertEqual(restore_button_label(["notes.txt"]), "Restore notes.txt")
+        self.assertEqual(restore_button_label(["a.py", "b.py", "c.py"]), "Restore 3 files")
+        text = restore_result_text(
+            [
+                {"action": "remove", "path": "notes.txt"},
+                {"action": "restore", "path": "config.py"},
+            ]
+        )
+        self.assertEqual(text, "Removed notes.txt. Restored config.py. Your messages were not undone.")
+
+    def test_secret_card_prompt_leads_with_the_key_name(self):
+        """The key card starts with a translated sentence, then the agent's purpose."""
+        from hotfix_coder.neo_v7 import i18n
+        from hotfix_coder.neo_v7.kit import secret_card_prompt
+
+        previous = i18n.current_language()
+        self.addCleanup(i18n.set_language, previous)
+        i18n.set_language("en")
+        self.assertEqual(
+            secret_card_prompt("BRAVE_API_KEY", "Search the web."),
+            "Paste your BRAVE_API_KEY key. Search the web.",
+        )
+        self.assertEqual(
+            secret_card_prompt("BRAVE_API_KEY", "Paste your BRAVE_API_KEY key. Search the web."),
+            "Paste your BRAVE_API_KEY key. Search the web.",
+        )
 
 
 if __name__ == "__main__":

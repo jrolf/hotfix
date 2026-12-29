@@ -157,18 +157,19 @@ The welcome card is the transcript's crown (`TranscriptScroll.mount_crown`). Whe
 
 ## Top bar, turn footer, and setup cards
 
-The top bar ends in eight icons: Shortcuts, New Chat, History, Review Changes, Routines, Save Chat, Logs, and Settings. Each is three cells (the Button's own line padding and no margin), and `HEADER_TOOLTIPS` names them on hover. `header_fit` shows the clock whole or not at all; the empty clock stays in the row as the spacer that holds the icons to the right.
+The top bar ends in eight icons: Shortcuts, New Chat, History, Review Changes, Routines, Save Chat, Logs, and Settings. Each is three cells (the Button's own line padding and no margin), and `HEADER_TOOLTIPS` names them on hover. `header_fixed_cells` counts the rest of the row so `header_fit` can keep a 16-character chat name whole at 80 columns. `header_fit` shows the clock whole or not at all; the empty clock stays in the row as the spacer that holds the icons to the right.
 
 - **New Chat** (`open_new_chat_menu`) starts in this window (`new_chat_here`, refused while a turn runs) or in a new one (`new_chat_in_window`). The new window runs `neo-v7 --harness <running id> --session <new id>` in the same folder; without its own id it would share the session named `default`. `terminal_window_commands(size=...)` asks Terminal.app, iTerm2, WezTerm, kitty, Windows Terminal, GNOME Terminal, Konsole, and xterm for this window's columns and rows. When nothing opens, the command is copied.
 - **History** opens the same dialog as Resume a session.
-- **Review Changes** is dim until `_state["files"]` has an entry (`_sync_review_icon`). The list belongs to one session id, so New Chat and History start it over while a rename or harness switch keeps it. A resumed chat lists only edits made after it was resumed. A file edited twice keeps the hunks of its first edit.
-- **Save Chat** (`open_save_chat_menu`) copies (`copy_full_chat`, also Ctrl+Y), saves Markdown with the same text, or saves `engine.export_metadata_json` as JSON on a worker thread. The JSON row is offered only when the harness has the export. `write_export` puts files in Downloads, or the home folder without one, and never overwrites.
+- **Review Changes** is dim until `_state["files"]` has an entry (`_sync_review_icon`). The list belongs to one session id, so New Chat and History start it over while a rename or harness switch keeps it. History rebuilds the list from the session event log. A file edited twice shows both edits in order, separated by `...`. A write lists the new file as added lines. A later write replaces that file's lines.
+- **Save Chat** (`open_save_chat_menu`) copies (`copy_full_chat`, also Ctrl+Y), saves Markdown with the same text, or saves `engine.export_metadata_json` as JSON on a worker thread. Each row names the destination folder. The JSON row is offered only when the harness has the export. `write_export` puts files in Downloads, or the home folder without one, and never overwrites.
+- **Restore** on a turn footer names the file when the turn changed one, or the count when it changed several. The notice after a restore names what was removed or put back.
 
 The Cloud and Local cards in setup are as tall as their content: `_match_route_card_heights` gives both copy blocks the taller one's rows instead of stretching the cards.
 
 ## Key prompt
 
-A `secret_input` question has no choices, so `QuestionCard(secret=True)` draws one masked field (`Paste the key and press Enter`) and the transcript records only `Key entered`. A message typed in the composer closes the open card. The harness decides what arrived (`StrategistSession._checked_key`): a chat sentence is passed to the agent and nothing is saved, a key the service rejects is not saved, and a key is checked before it is stored.
+A `secret_input` question has no choices, so `QuestionCard(secret=True)` draws one masked field (`Paste the key and press Enter`) and the transcript records only `Key entered`. The card opens with `Paste your %(name)s key.` from the event's `secret_name`, then the agent's purpose. A message typed in the composer closes the open card. The harness decides what arrived (`StrategistSession._checked_key`): a chat sentence is passed to the agent and nothing is saved, a key the service rejects is not saved, and a key is checked before it is stored.
 
 ## Harness badge and live switch
 

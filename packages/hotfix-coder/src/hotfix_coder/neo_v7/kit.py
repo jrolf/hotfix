@@ -7,7 +7,7 @@ import os
 import random
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from rich.text import Text
 from textual.binding import Binding
@@ -604,6 +604,9 @@ class ThinkingPulse(Static):
         tick = PULSE_TICK_SECONDS.get(self._motion)
         if tick is not None and not self._stopped and self.is_attached:
             self._timer = self.set_interval(tick, self._paint)
+        elif self._motion == "off" and not self._stopped and self.is_attached:
+            # Motion off still has to move the seconds, or the wait looks frozen.
+            self._timer = self.set_interval(1.0, self._paint)
 
     def stop(self):
         """Stop the animation timer immediately."""
@@ -635,7 +638,7 @@ class ThinkingPulse(Static):
         seconds = "  %ds" % int(elapsed)
         out = Text(no_wrap=True)
         if self._motion not in PULSE_TICK_SECONDS:
-            out.append(t("Thinking..."), style=pal["muted"])
+            out.append(t("Thinking") + "...", style=pal["muted"])
             out.append(seconds, style=pal["faint"])
             self.update(out)
             return
@@ -647,7 +650,7 @@ class ThinkingPulse(Static):
             else:
                 out.append(" ")
         dots = int(elapsed * 2.0) % 4
-        out.append(" Thinking" + "." * dots + " " * (3 - dots), style=pal["body"])
+        out.append(" " + t("Thinking") + "." * dots + " " * (3 - dots), style=pal["body"])
         out.append(seconds, style=pal["faint"])
         self.update(out)
 
@@ -1902,6 +1905,170 @@ MODEL_PICKER_CLOUD_ORDER = (
     "groq",
     "deepseek",
 )
+
+
+def friendly_time(timestamp, now=None):
+    """Return a short local time for History: ``Today 09:14``, ``Yesterday 18:02``, or ``Dec 24 09:14``.
+
+    ``timestamp`` may be a Unix float, a numeric string, or text that is already
+    readable. Unreadable values come back unchanged so a missing stamp still shows.
+
+    Example::
+
+        friendly_time(datetime(2026, 12, 28, 9, 14).timestamp(), datetime(2026, 12, 28, 18, 0))
+        # "Today 09:14"
+    """
+    clock_now = now if isinstance(now, datetime) else datetime.now()
+    stamp = None
+    if isinstance(timestamp, (int, float)):
+        stamp = float(timestamp)
+    else:
+        text = str(timestamp or "").strip()
+        if not text or text == "-":
+            return text or "-"
+        try:
+            stamp = float(text)
+        except ValueError:
+            return text
+    try:
+        when = datetime.fromtimestamp(stamp)
+    except (OverflowError, OSError, ValueError):
+        return str(timestamp)
+    clock = when.strftime("%H:%M")
+    if when.date() == clock_now.date():
+        return t("Today %(time)s", time=clock)
+    yesterday = clock_now.date() - timedelta(days=1)
+    if when.date() == yesterday:
+        return t("Yesterday %(time)s", time=clock)
+    return when.strftime("%b ") + str(when.day) + " " + clock
+
+
+def merge_file_change(files, path, added, removed, lines, replaced=False):
+    """Return a new Review Changes list with one file change merged in.
+
+    The first sighting of ``path`` stores ``lines``. A later edit appends a
+    ``...`` gap and the new lines, and adds to the counts, so Review shows
+    every edit in order. A later write replaces the lines and counts, because
+    the whole file was rewritten.
+
+    Example::
+
+        rows = merge_file_change([], "a.py", 1, 1, ["- x", "+ y"])
+        rows = merge_file_change(rows, "a.py", 1, 1, ["- y", "+ z"])
+        # rows[0]["hunks"] holds both edits, separated by "..."
+    """
+    rows = []
+    for row in files or []:
+        rows.append(
+            {
+                "path": row.get("path"),
+                "added": int(row.get("added") or 0),
+                "removed": int(row.get("removed") or 0),
+                "hunks": list(row.get("hunks") or []),
+            }
+        )
+    path = str(path or "")
+    incoming = list(lines or [])
+    added = int(added or 0)
+    removed = int(removed or 0)
+    existing = None
+    for row in rows:
+        if row.get("path") == path:
+            existing = row
+            break
+    if existing is None:
+        rows.append({"path": path, "added": added, "removed": removed, "hunks": incoming})
+        return rows
+    if replaced:
+        existing["added"] = added
+        existing["removed"] = removed
+        existing["hunks"] = incoming
+        return rows
+    hunks = list(existing.get("hunks") or [])
+    if hunks and incoming:
+        hunks.append("...")
+    hunks.extend(incoming)
+    existing["hunks"] = hunks
+    existing["added"] = int(existing.get("added") or 0) + added
+    existing["removed"] = int(existing.get("removed") or 0) + removed
+    return rows
+
+
+def write_review_lines(content, cap=200):
+    """Return Review lines for a newly written file: ``+ `` plus each line, capped.
+
+    Example::
+
+        write_review_lines("one\\ntwo\\n")  # ["+ one", "+ two"]
+    """
+    lines = str(content or "").splitlines()
+    shown = ["+ " + line for line in lines[: int(cap)]]
+    extra = len(lines) - int(cap)
+    if extra > 0:
+        shown.append("... %d more lines" % extra)
+    return shown
+
+
+def restore_button_label(paths):
+    """Return the footer Restore label for the files this turn changed.
+
+    One file names it. Several files use a count. An empty list keeps the
+    old ``Restore files`` wording so a checkpoint with no recorded names still
+    has a button.
+    """
+    names = []
+    for path in paths or []:
+        name = os.path.basename(str(path or "").rstrip("/"))
+        if name:
+            names.append(name)
+    if len(names) == 1:
+        return t("Restore %(name)s", name=names[0])
+    if len(names) > 1:
+        return t("Restore %(count)d files", count=len(names))
+    return t("Restore files")
+
+
+def restore_result_text(preview_rows):
+    """Build the notice after a restore from the preview rows' actions.
+
+    Example: ``Removed notes.txt. Restored config.py. Your messages were not undone.``
+    At most three names are listed; the rest become ``and N more``.
+    """
+    verbs = {
+        "remove": t("Removed %(name)s."),
+        "restore": t("Restored %(name)s."),
+        "recreate": t("Brought back %(name)s."),
+    }
+    parts = []
+    rows = list(preview_rows or [])
+    shown = rows[:3]
+    extra = len(rows) - len(shown)
+    for row in shown:
+        name = os.path.basename(str(row.get("path") or "").rstrip("/")) or str(row.get("path") or "")
+        action = str(row.get("action") or "restore")
+        template = verbs.get(action) or t("Restored %(name)s.")
+        parts.append(template % {"name": name})
+    if extra > 0:
+        parts.append(t("and %(count)d more.", count=extra))
+    parts.append(t("Your messages were not undone."))
+    return " ".join(parts)
+
+
+def secret_card_prompt(secret_name, purpose):
+    """Return the key-card text: a translated first sentence, then the agent's purpose."""
+    name = str(secret_name or "").strip() or t("API")
+    lead = t("Paste your %(name)s key.", name=name)
+    extra = str(purpose or "").strip()
+    # The harness already writes the English first sentence onto the card.
+    # Drop it so the translated lead is not repeated.
+    english = "Paste your %s key." % name
+    if extra.startswith(english):
+        extra = extra[len(english):].strip()
+    elif extra.lower().startswith("paste your ") and ". " in extra:
+        extra = extra.split(". ", 1)[1].strip()
+    if extra:
+        return lead + " " + extra
+    return lead
 
 
 def model_row_label(name, is_current, certified):

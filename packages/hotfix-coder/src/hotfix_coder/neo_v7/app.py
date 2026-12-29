@@ -59,17 +59,22 @@ from hotfix_coder.neo_v7.kit import (
     ambient_awake,
     copy_native_clipboard,
     flash_press,
+    merge_file_change,
     open_terminal_window,
     carried_model,
+    restore_result_text,
     running_harness,
+    secret_card_prompt,
     export_folder,
     write_export,
+    write_review_lines,
 )
 from hotfix_coder.neo_v7.onboarding import (
     OnboardingScreen,
     ResumeSessionModal,
     ReviewModal,
     WelcomeForge,
+    _shorten_home,
 )
 from hotfix_coder.neo_v7.rail import NeoRail
 from hotfix_coder.neo_v7.routines_ui import RoutineCard, RoutinesMixin
@@ -194,6 +199,29 @@ def header_fit(room, label, clock):
     if len(label) > 11 and cell_len(label) > longest:
         shown = label[: max(8, longest - 3)] + "..."
     return shown, clock
+
+
+def header_fixed_cells(badge_label, icon_labels):
+    """Return the header cells that are not the chat name or the clock.
+
+    Measured on a painted Neo V7 row: edge padding, the rail button and its
+    margin, the brand, the harness badge, the name button's two margins, and
+    each icon. The name button is at least 16 cells wide, so a 16-character
+    name does not need extra padding counted against the label. The earlier
+    formula reserved six cells for that padding and cut ``reset-hour-proof``
+    at 80 columns while the button still had room.
+
+    Example::
+
+        header_fixed_cells("NEO-04B", ["+", "☰"])  # a small integer
+    """
+    icons = 0
+    for label in icon_labels or []:
+        icons += max(3, cell_len(str(label)) + 2)
+    badge = cell_len(str(badge_label or "")) + 5
+    # Edge padding 2, rail 6, brand 16, badge, name margins 2. Room is for the
+    # label itself; the name button is 18 cells so those 16 characters paint.
+    return 2 + 6 + 16 + badge + 2 + icons
 
 
 def header_tooltip(entry):
@@ -500,6 +528,7 @@ class NeoV7App(RoutinesMixin, App):
         self._active_diffs = {}
         self._active_tools = {}
         self._turn_diffs = []
+        self._turn_file_paths = []
         self._turn_widgets = {}
         self._turn_replies = {}
         self._turn_prompts = {}
@@ -878,6 +907,7 @@ class NeoV7App(RoutinesMixin, App):
         self._turn_counter = tid
         self._state["turns"] = tid
         self._seen_checkpoints = {row.get("id") for row in self._checkpoint_rows()}
+        self._rebuild_review_files()
         self.call_after_refresh(self._resume_follow)
         self.call_after_refresh(self._remount_suspension)
 
@@ -945,7 +975,7 @@ class NeoV7App(RoutinesMixin, App):
                 self.notify(str(exc), severity="error")
                 return
             self._seen_checkpoints = {row.get("id") for row in self._checkpoint_rows()}
-            text = t("Files restored: %(count)d. Your messages were not undone.", count=len(done.get("restored") or []))
+            text = restore_result_text(preview.get("files") or [])
             line = NoticeLine(text)
             self._bind_segment(line, self._record_segment("notice", {"text": text}, turn=0))
             self._mount_to_stage(line)
@@ -1130,16 +1160,9 @@ class NeoV7App(RoutinesMixin, App):
             return
         label = self._header_label()
         width = int(self.size.width or 80)
-        # Everything else on the row, in cells. A Textual button adds one cell of
-        # line padding on each side, on top of the padding neo.tcss gives it.
-        # Edge padding 4, rail button and margin 6, brand 16, the harness badge
-        # (label, two cells each side, a margin), and the name's own 6.
-        badge = len(running_harness(self._engine)["label"]) + 5
-        fixed = 4 + 6 + 16 + badge + 6
-        # The icons have only that line padding.
         base = self._screen_stack[0]
-        for icon in base.query(".neo-hdr-btn"):
-            fixed += cell_len(str(icon.label)) + 2
+        icons = [str(icon.label) for icon in base.query(".neo-hdr-btn")]
+        fixed = header_fixed_cells(running_harness(self._engine)["label"], icons)
         shown, shown_clock = header_fit(width - fixed, label, _format_header_time())
         # A custom Coder from ``hotfix launch --coder`` says which one is on screen.
         coder = os.environ.get("HOTFIX_CODER_NAME", "")
@@ -1639,6 +1662,104 @@ class NeoV7App(RoutinesMixin, App):
             return
         for button in stack[0].query("#neo-review-btn"):
             button.set_class(not self._state["files"], "idle")
+
+    def _note_file_change(self, path, added, removed, lines, replaced=False, track_turn=True):
+        """Merge one file change into ``self._state["files"]`` for Review Changes."""
+        self._state["files"] = merge_file_change(
+            self._state.get("files") or [],
+            path,
+            added,
+            removed,
+            lines,
+            replaced=replaced,
+        )
+        paths = getattr(self, "_turn_file_paths", None)
+        if track_turn and paths is not None and path and path not in paths:
+            paths.append(path)
+        self._sync_rail()
+
+    def _rebuild_review_files(self):
+        """Fill Review Changes from the resumed chat's event log, then from segments.
+
+        History used to leave the list empty, so Review said nothing had changed.
+        The event log has every edit and write. When the harness has no log, the
+        segments already on screen still fill what they can.
+        """
+        self._state["files"] = []
+        filled = self._review_files_from_log()
+        if not filled:
+            self._review_files_from_segments()
+        self._sync_rail()
+
+    def _review_files_from_log(self):
+        """Replay edit and write tool ends from ``engine.log_events``. Return True when any landed."""
+        reader = getattr(self._engine, "log_events", None)
+        if not callable(reader):
+            return False
+        try:
+            events = list(reader() or [])
+        except Exception:
+            return False
+        from hotfix_coder.rich_repl import edit_diff_lines, interface_tool
+
+        pending = {}
+        landed = False
+        for event in events:
+            etype = str(event.get("type") or "")
+            tcid = str(event.get("toolCallId") or "")
+            if etype == "tool_execution_start" and tcid:
+                pending[tcid] = event
+                continue
+            if etype != "tool_execution_end" or event.get("isError"):
+                continue
+            start = pending.get(tcid) or event
+            name, args = interface_tool(str(start.get("toolName") or event.get("toolName") or ""), start.get("args") or event.get("args"))
+            if name not in ("edit", "write") or not isinstance(args, dict):
+                continue
+            path = str(args.get("path") or "")
+            if not path:
+                continue
+            if name == "edit":
+                diff_lines = list(edit_diff_lines(args))
+                lines = [text for _kind, text in diff_lines]
+                added = sum(1 for kind, _text in diff_lines if kind == "add")
+                removed = sum(1 for kind, _text in diff_lines if kind == "remove")
+                self._note_file_change(path, added, removed, lines, replaced=False, track_turn=False)
+            else:
+                content = str(args.get("content") or "")
+                lines = write_review_lines(content)
+                self._note_file_change(path, len(content.splitlines()), 0, lines, replaced=True, track_turn=False)
+            landed = True
+        return landed
+
+    def _review_files_from_segments(self):
+        """Fill Review Changes from diff and code segments already recorded."""
+        for segment in self._segments:
+            kind = segment.get("kind")
+            data = segment.get("data") or {}
+            if kind == "diff":
+                path = str(data.get("path") or "")
+                if path:
+                    self._note_file_change(
+                        path,
+                        data.get("added") or 0,
+                        data.get("removed") or 0,
+                        list(data.get("lines") or []),
+                        replaced=False,
+                        track_turn=False,
+                    )
+            elif kind == "code":
+                path = str(data.get("path") or data.get("title") or "")
+                text = str(data.get("text") or "")
+                if path and text:
+                    self._note_file_change(
+                        path,
+                        len(text.splitlines()),
+                        0,
+                        write_review_lines(text),
+                        replaced=True,
+                        track_turn=False,
+                    )
 
     def _sync_responsive(self):
         """Mark the screen narrow below 120 columns so the panel can shrink.
@@ -2237,6 +2358,20 @@ class NeoV7App(RoutinesMixin, App):
                 card = CodeBlockCard(data.get("lang") or "text", data.get("text") or "", turn_id=tid)
                 card.segment_id = segment["id"]
                 ensure_pipe().mount_block(card)
+                # Window remounts must not merge again: files are already filled live
+                # or by ``_rebuild_review_files``. An empty list means History left it blank.
+                if not self._state.get("files"):
+                    path = str(data.get("path") or data.get("title") or "")
+                    text = str(data.get("text") or "")
+                    if path and text:
+                        self._note_file_change(
+                            path,
+                            len(text.splitlines()),
+                            0,
+                            write_review_lines(text),
+                            replaced=True,
+                            track_turn=False,
+                        )
             elif kind == "diff":
                 card = DiffCard(
                     data.get("path"),
@@ -2250,6 +2385,17 @@ class NeoV7App(RoutinesMixin, App):
                 if segment.get("expanded"):
                     card._expanded = True
                 ensure_pipe().mount_block(card)
+                if not self._state.get("files"):
+                    path = str(data.get("path") or "")
+                    if path:
+                        self._note_file_change(
+                            path,
+                            data.get("added") or 0,
+                            data.get("removed") or 0,
+                            list(data.get("lines") or []),
+                            replaced=False,
+                            track_turn=False,
+                        )
             elif kind == "notice":
                 notice = NoticeLine(data.get("text") or "")
                 notice.segment_id = segment["id"]
@@ -2269,8 +2415,11 @@ class NeoV7App(RoutinesMixin, App):
             elif kind == "question":
                 options = data.get("choices") or data.get("options") or []
                 secret = data.get("kind") == "secret_input"
+                prompt = data.get("prompt")
+                if secret:
+                    prompt = secret_card_prompt(data.get("secret_name"), prompt)
                 card = QuestionCard(
-                    data.get("prompt"),
+                    prompt,
                     options,
                     lambda ans, rid=data.get("request_id"), hidden=secret: self._on_question_answered(ans, rid, secret=hidden),
                     turn_id=tid,
@@ -2323,6 +2472,7 @@ class NeoV7App(RoutinesMixin, App):
             if isinstance(footer, dict):
                 tail = TurnFooter(
                     checkpoint_id=footer.get("checkpoint_id") or "",
+                    files=footer.get("files") or [],
                     status=footer.get("status") or "Done",
                     duration=int(footer.get("duration") or 0),
                     turn_cost=float(footer.get("turn_cost") or 0.0),
@@ -3397,6 +3547,7 @@ class NeoV7App(RoutinesMixin, App):
             self._active_diffs = {}
             self._active_tools = {}
             self._turn_diffs = []
+            self._turn_file_paths = []
             self._steer_cards = []
             self._turn_replies[tid] = ""
             self._turn_prompts[tid] = str(ev.get("text") or "")
@@ -3689,7 +3840,11 @@ class NeoV7App(RoutinesMixin, App):
                 self._active_prose = None
             self._active_prose_id = None
             card = CodeBlockCard(ev["lang"], "", turn_id=tid)
-            recorded = self._record_segment("code", {"id": ev["id"], "lang": ev["lang"], "text": ""}, turn=tid)
+            recorded = self._record_segment(
+                "code",
+                {"id": ev["id"], "lang": ev["lang"], "text": "", "path": ev.get("title") or ev.get("path") or ""},
+                turn=tid,
+            )
             self._code_segment_ids[ev["id"]] = recorded["id"]
             self._bind_segment(card, recorded)
             self._active_codes[ev["id"]] = card
@@ -3733,16 +3888,16 @@ class NeoV7App(RoutinesMixin, App):
             if pair is not None:
                 pair[0].finish()
         elif kind == "file_changed":
-            existing = next((f for f in self._state["files"] if f["path"] == ev["path"]), None)
-            if existing is None:
-                hunks = next((d["hunks"] for d in self._turn_diffs if d["path"] == ev["path"]), [])
-                self._state["files"].append(
-                    {"path": ev["path"], "added": ev["added"], "removed": ev["removed"], "hunks": list(hunks)}
-                )
-            else:
-                existing["added"] = ev["added"]
-                existing["removed"] = ev["removed"]
-            self._sync_rail()
+            lines = list(ev.get("lines") or [])
+            if not lines:
+                lines = next((d["hunks"] for d in self._turn_diffs if d["path"] == ev["path"]), [])
+            self._note_file_change(
+                ev["path"],
+                ev["added"],
+                ev["removed"],
+                lines,
+                replaced=bool(ev.get("replaced")),
+            )
         elif kind == "usage":
             self._state["tokens_used"] = int(ev.get("context_used", self._state["tokens_used"]))
             if ev.get("context_limit"):
@@ -3794,8 +3949,11 @@ class NeoV7App(RoutinesMixin, App):
             else:
                 options = choices or ev["options"]
                 secret = qkind == "secret_input"
+                prompt = ev["prompt"]
+                if secret:
+                    prompt = secret_card_prompt(ev.get("secret_name"), prompt)
                 card = QuestionCard(
-                    ev["prompt"],
+                    prompt,
                     options,
                     lambda ans, rid=req_id, hidden=secret: self._on_question_answered(ans, rid, secret=hidden),
                     turn_id=tid,
@@ -3805,7 +3963,14 @@ class NeoV7App(RoutinesMixin, App):
                 self._open_question_card = card
                 recorded = self._record_segment(
                     "question",
-                    {"prompt": ev["prompt"], "kind": qkind, "choices": choices, "options": ev.get("options"), "request_id": req_id},
+                    {
+                        "prompt": ev["prompt"],
+                        "kind": qkind,
+                        "choices": choices,
+                        "options": ev.get("options"),
+                        "request_id": req_id,
+                        "secret_name": ev.get("secret_name") or "",
+                    },
                     turn=tid,
                 )
                 self._bind_segment(card, recorded)
@@ -3976,6 +4141,7 @@ class NeoV7App(RoutinesMixin, App):
             checkpoint_id = self._turn_checkpoint()
             footer = TurnFooter(
                 checkpoint_id=checkpoint_id,
+                files=list(getattr(self, "_turn_file_paths", []) or []),
                 status=ev["status"],
                 duration=ev["duration"],
                 turn_cost=turn_cost or (self._state["cost_history"][-1] if self._state["cost_history"] else 0.0),
@@ -4004,6 +4170,7 @@ class NeoV7App(RoutinesMixin, App):
                         "turn_cost_known": bool(ev.get("turn_cost_known", True)),
                         "session_cost_known": bool(ev.get("session_cost_known", self._state.get("session_cost_known", True))),
                         "checkpoint_id": checkpoint_id,
+                        "files": list(getattr(self, "_turn_file_paths", []) or []),
                     },
                     turn=tid,
                 ),
@@ -4347,17 +4514,18 @@ class NeoV7App(RoutinesMixin, App):
 
         The full record is offered only when the running harness can export it.
         """
+        folder = _shorten_home(self._export_folder())
         items = [
             {
                 "id": "copy",
                 "label": t("Copy to clipboard"),
-                "hint": t("The conversation as Markdown."),
+                "hint": t("The whole chat, as Markdown."),
                 "on_select": lambda item: self.copy_full_chat(),
             },
             {
                 "id": "markdown",
                 "label": t("Save as Markdown"),
-                "hint": t("A readable file of the conversation."),
+                "hint": t("A readable file in %(folder)s.", folder=folder),
                 "on_select": lambda item: self.save_chat_markdown(),
             },
         ]
@@ -4366,7 +4534,7 @@ class NeoV7App(RoutinesMixin, App):
                 {
                     "id": "json",
                     "label": t("Save full record (JSON)"),
-                    "hint": t("Includes tool output. Check it before sharing."),
+                    "hint": t("Everything, including tool output, in %(folder)s. Check it before sharing.", folder=folder),
                     "on_select": lambda item: self.save_chat_record(),
                 }
             )
