@@ -76,6 +76,10 @@ A Docker session runs `scenario.json` from the record mount. That file is the sc
 
 Run `evidence` on every quoted string and every command you blame, and cite the sessions it lists. A sentence whose words were never on a saved screen is not a screen finding.
 
+## The Lantern fixture
+
+`fixtures/lantern_app` is a small command-line task app. Two things are planted for a session to find, and they are named only here. One test fails: `test_a_task_due_today_is_not_overdue`, because `overdue` uses `<=` and treats a task due today as overdue. The README documents `python -m lantern archive`, and that command is not implemented.
+
 ## Adding a scenario
 
 Copy `scenarios/question_card.json` or `scenarios/edit_rate.json`. Put small fixtures under `fixtures/<name>/`. Keep media and other heavy files out of git; generate them from a service or point a probe at a path the world creates. Do not put secrets, personal paths, or YAML in this tree.
