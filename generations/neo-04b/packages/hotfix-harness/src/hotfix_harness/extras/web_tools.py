@@ -1,8 +1,8 @@
 """``web_search`` and ``web_fetch`` for an interactive session.
 
 The tools themselves are ported in ``hotfix_harness.tools.web``. This module
-builds their runtime context and turns a missing search key into the masked
-key prompt.
+builds their runtime context. Interactive search with no key returns fetch
+guidance instead of a masked key prompt.
 """
 
 from hotfix_harness.extras.interact import adapt_asking

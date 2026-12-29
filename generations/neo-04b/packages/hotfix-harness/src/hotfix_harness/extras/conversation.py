@@ -14,6 +14,7 @@ from hotfix_harness.conversation.turns import (
     MODE_SWITCH_KIND,
     PLAN_APPROVAL_KIND,
     PLAN_BUILD_CHOICE,
+    PLAN_CANCEL_CHOICE,
     PLAN_REVISE_CHOICE,
     normalize_mode,
     render_plan_markdown,
@@ -56,9 +57,17 @@ def _propose_plan(session, home_dir, ctx, args):
     shown = path if unscoped else os.path.relpath(path, session.cwd)
     title = scrub(str(args.get("title") or "").strip() or "Untitled plan")
     session.emit_event({"type": "hotfix_plan", "path": shown, "title": title, "markdown": scrub(markdown)})
-    question = "Plan ready: %s (saved to %s). Build it, or keep planning?" % (title, shown)
+    # Keep the button labels out of the question so a click on the words
+    # "Approve and build" lands on the choice, not on the prompt.
+    question = "Plan ready: %s (saved to %s). Choose what to do next." % (title, shown)
     extra = {"kind": PLAN_APPROVAL_KIND, "plan_path": shown}
-    return suspend(session, question, [PLAN_BUILD_CHOICE, PLAN_REVISE_CHOICE], extra, ctx=ctx)
+    return suspend(
+        session,
+        question,
+        [PLAN_BUILD_CHOICE, PLAN_REVISE_CHOICE, PLAN_CANCEL_CHOICE],
+        extra,
+        ctx=ctx,
+    )
 
 
 def _suggest(session, args):

@@ -11,6 +11,7 @@ from hotfix_harness.conversation.turns import (
     MODE_SWITCH_KIND,
     PLAN_APPROVAL_KIND,
     PLAN_BUILD_ID,
+    PLAN_CANCEL_ID,
     PLAN_REVISE_ID,
 )
 from hotfix_harness.extras.toolkit import adapt, outcome
@@ -21,7 +22,10 @@ NOBODY_TEXT = "No person is available to answer. State what you need and stop."
 
 def _choice_rows(choices, kind):
     """Return ``[{id, label}]``, with stable ids for plan and mode cards."""
-    fixed = {PLAN_APPROVAL_KIND: (PLAN_BUILD_ID, PLAN_REVISE_ID), MODE_SWITCH_KIND: (MODE_SWITCH_ID, MODE_STAY_ID)}
+    fixed = {
+        PLAN_APPROVAL_KIND: (PLAN_BUILD_ID, PLAN_REVISE_ID, PLAN_CANCEL_ID),
+        MODE_SWITCH_KIND: (MODE_SWITCH_ID, MODE_STAY_ID),
+    }
     ids = fixed.get(kind) or ()
     rows = []
     for index, label in enumerate(choices or []):
