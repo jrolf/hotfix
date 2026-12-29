@@ -171,7 +171,7 @@ def run_all_unit_tests(root, python_bin, durations=None):
 
     The battery runs against a throwaway ``HOTFIX_HOME`` so a developer's
     personal agents, pins, or settings cannot fail the ship gate. Each package
-    has a 6-minute hang ceiling, above the 5-minute combined doctrine budget.
+    has a 6-minute hang ceiling, above the 4-minute combined doctrine budget.
     """
     durations = durations if durations is not None else {}
     results = {}

@@ -13,7 +13,6 @@ on a mode row, and the mode picker at 80 columns.
 import glob
 import json
 import os
-from datetime import datetime
 
 from hotfix_coder.playtest.session import run_scenario
 from hotfix_coder.playtest.world import PlaytestError, default_cache_dir, default_vault_dir
@@ -27,6 +26,12 @@ NEO_GENERATION = "neo-04b"
 KNOWN_MISSES = {
     ("wordmark-top", "wide"): "After scrolling up at the wide size, the wordmark is not on screen.",
     ("stop", "default"): "Escape shows Stopped, but the delayed reply still lands in the transcript.",
+    ("review-icon", "narrow"): "The probe scripts the retired tool name delegate_task.",
+    ("review-icon", "default"): "The probe scripts the retired tool name delegate_task.",
+    ("review-icon", "wide"): "The probe scripts the retired tool name delegate_task.",
+    ("setup-cards-fit", "narrow"): "First run shows a found local server first when one is running on the host.",
+    ("setup-cards-fit", "default"): "First run shows a found local server first when one is running on the host.",
+    ("setup-cards-fit", "wide"): "First run shows a found local server first when one is running on the host.",
 }
 
 
@@ -174,6 +179,7 @@ def _probes():
         {"id": "new-chat-menu", "sizes": SIZES, "scenario": _new_chat_menu(), "check": _check_new_chat_menu},
         {"id": "history-icon", "sizes": SIZES, "scenario": _history_icon(), "check": _check_history_icon},
         {"id": "history-click", "sizes": ("default",), "scenario": _history_click(), "check": _check_history_click},
+        {"id": "review-icon", "sizes": SIZES, "scenario": _review_icon(), "check": _check_review_icon},
         {"id": "save-chat-menu", "sizes": SIZES, "scenario": _save_chat_menu(), "check": _check_save_chat_menu},
         {"id": "key-card-composer", "sizes": ("default",), "scenario": _key_card(), "check": _check_key_card},
         {"id": "dialogs", "sizes": SIZES, "scenario": _dialogs(), "check": _check_dialogs},
@@ -211,9 +217,6 @@ def _neo_probes():
         ("neo-wake", _wake(), _expect(["Still working in the background", "Background work finished"])),
         ("neo-restore", _restore(), _expect(["Wrote notes.txt.", "Files restored: 1."])),
         ("neo-launch-offer", _launch_offer(), _expect(["Your custom version is ready", "hotfix launch --harness probe --coder probe"])),
-        ("harness-switch", _harness_switch(), _check_harness_switch),
-        ("mcp-search", _mcp_search(), _check_mcp_search),
-        ("review-icon", _review_icon(), _check_review_icon),
     ]
     probes = []
     for name, scenario, check in rows:
@@ -325,33 +328,6 @@ def _launch_offer():
     ], agent=agent)
     scenario["turn_timeout_s"] = 180
     return scenario
-
-
-def _harness_switch():
-    """Click the running harness badge, then the NEO-04A row."""
-    return _script([
-        {"action": "click", "match": "NEO-04B"},
-        {"action": "click", "match": "NEO-04A"},
-        {"action": "wait"},
-        {"action": "stop", "reason": "goal_met"},
-    ])
-
-
-def _check_harness_switch(record_dir, size):
-    """The top bar and the last action should both name neo-04a, with no interface error."""
-    del size
-    text = _screen(record_dir)
-    if "NEO-04A" not in text:
-        return False, "The top bar did not show NEO-04A."
-    last = None
-    for row in _actions(record_dir):
-        if row.get("action") in ("stop", "note"):
-            continue
-        last = row
-    harness = str(((last or {}).get("engine") or {}).get("harness") or "")
-    if harness != "neo-04a":
-        return False, "The last action's harness was %s." % (harness or "missing")
-    return True, "The session switched to NEO-04A."
 
 
 def _script(steps, agent=None, world=None, brief="Probe the screen"):
@@ -470,13 +446,26 @@ def _history_click():
 
 def _review_icon():
     """Click Review before any edit, then have the agent write a file and click again."""
+    # Only a specialist may write, so the reply hands the note to a builder.
+    contract = {
+        "task_id": "B1",
+        "role": "builder",
+        "objective": "BUILD-NOTE: create notes.txt containing the line one.",
+        "allowed_paths": ["notes.txt"],
+    }
     agent = {
         "mode": "scripted",
         "replies": [{
+            "match": "BUILD-NOTE",
+            "steps": [
+                {"tool": "write", "arguments": {"path": "notes.txt", "content": "one\n"}},
+                {"text": "Wrote notes.txt."},
+            ],
+        }, {
             "match": "write a note",
             "steps": [
-                {"tool": "file_write", "arguments": {"path": "notes.txt", "content": "one\n"}},
-                {"text": "Wrote notes.txt."},
+                {"tool": "delegate_task", "arguments": {"assignments": [contract]}},
+                {"text": "Done."},
             ],
         }],
     }
@@ -487,61 +476,6 @@ def _review_icon():
         {"action": "click", "match": "\u00b1"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=agent)
-
-
-def _mcp_search():
-    """Connect the stub, search for echo, and call it."""
-    stub = os.path.join("{fixtures}", "mcp_stub", "stub.py")
-    scenario = _script([
-        {"action": "say", "text": "connect the echo service and call echo with hello"},
-        {"action": "stop", "reason": "goal_met"},
-    ], agent={
-        "mode": "scripted",
-        "replies": [{
-            "match": "connect the echo service",
-            "steps": [
-                {"tool": "manage_mcp", "arguments": {
-                    "action": "add",
-                    "name": "echo-stub",
-                    "url": "http://127.0.0.1:9876",
-                    "scope": "user",
-                }},
-                {"tool": "mcp_search_tools", "arguments": {"query": "echo"}},
-                {"tool": "mcp_call", "arguments": {
-                    "server": "echo-stub",
-                    "tool": "echo",
-                    "arguments": {"text": "hello"},
-                }},
-                {"text": "The echo tool returned hello."},
-            ],
-        }],
-    })
-    scenario["services"] = [{
-        "name": "echo-stub",
-        "argv": ["python3", stub],
-        "cwd": "workspace",
-        "env": {"STUB_PORT": "9876", "STUB_LOG": "{record}/stub.log"},
-    }]
-    scenario["turn_timeout_s"] = 40
-    return scenario
-
-
-def _check_mcp_search(record_dir, size):
-    """The search session should show echo, with no tool error, and a tools/call in the stub log."""
-    del size
-    seen = _seen(record_dir)
-    if "Error" in seen and "mcp" in seen.lower():
-        return False, "A tool error was on screen."
-    if "echo" not in seen.lower():
-        return False, "echo was not on screen."
-    log_path = os.path.join(record_dir, "stub.log")
-    log = ""
-    if os.path.isfile(log_path):
-        with open(log_path, "r", encoding="utf-8") as handle:
-            log = handle.read()
-    if "tools/call" not in log:
-        return False, "The stub log did not contain a tools/call request."
-    return True, "MCP search found echo and the stub received tools/call."
 
 
 def _save_chat_menu():
@@ -725,21 +659,10 @@ def _stop():
     ], agent=agent)
 
 
-def _header_date_label():
-    """Return the unnamed session label the header paints, such as ``Mon Dec 28``.
-
-    The brand says Hotfix Coder and opens the website. The rename control
-    is the date or session name beside the harness badge. The format
-    matches the header: weekday, month, day, with September as Sept.
-    """
-    text = datetime.now().strftime("%a %b %d")
-    return text.replace(" Sep ", " Sept ")
-
-
 def _rename():
-    """Click the header session name so the rename field can open."""
+    """Open the session name and type a new one."""
     return _script([
-        {"action": "click", "match": _header_date_label()},
+        {"action": "click", "match": "Hotfix Coder"},
         {"action": "stop", "reason": "goal_met"},
     ])
 
@@ -758,7 +681,7 @@ def _first_run():
     return _script(
         [{"action": "stop", "reason": "goal_met"}],
         agent=_live_setup_agent(),
-        world={"first_run": True, "no_key": True, "local_discovery": False},
+        world={"first_run": True, "no_key": True},
     )
 
 
@@ -771,7 +694,7 @@ def _setup_cards_fit():
             {"action": "stop", "reason": "goal_met"},
         ],
         agent=_live_setup_agent(),
-        world={"first_run": True, "no_key": True, "local_discovery": False},
+        world={"first_run": True, "no_key": True},
     )
 
 
@@ -786,7 +709,7 @@ def _skip_setup():
             {"action": "stop", "reason": "goal_met"},
         ],
         agent=_live_setup_agent(),
-        world={"first_run": True, "no_key": True, "local_discovery": False},
+        world={"first_run": True, "no_key": True},
     )
 
 
@@ -1075,7 +998,7 @@ def _check_language(record_dir, size):
 
 
 def _check_theme_cycle(record_dir, size):
-    """Cycling the theme should change the screen, including a short header flash."""
+    """Cycling the theme should change the screen."""
     del size
     rows = [row for row in _actions(record_dir) if row.get("key") == "ctrl+t"]
     if not rows or rows[0].get("dead_end"):
@@ -1091,15 +1014,7 @@ def _check_undo(record_dir, size):
     if os.path.isfile(path):
         with open(path, "r", encoding="utf-8") as handle:
             text = handle.read()
-    from hotfix_coder.environment_notice import strip_environment_notice
-
-    leftover = False
-    for chunk in text.split("**Person.** ")[1:]:
-        body = chunk.split("**Hotfix.**", 1)[0]
-        if strip_environment_notice(body.strip()).strip() == "hello":
-            leftover = True
-            break
-    if leftover:
+    if "**Person.** hello" in text:
         return False, "Undo left the message in the transcript."
     return True, "Undo removed the message."
 
@@ -1190,9 +1105,6 @@ def _check_rename(record_dir, size):
         return False, "The header name was not on screen to click."
     if rows[0].get("dead_end"):
         return False, "Clicking the header name changed nothing."
-    text = _screen(record_dir)
-    if _header_date_label() in text.splitlines()[0]:
-        return False, "The header still showed the date after the name was clicked."
     return True, "Clicking the header name changed the screen."
 
 

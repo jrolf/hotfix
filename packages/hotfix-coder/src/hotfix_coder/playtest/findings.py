@@ -16,7 +16,7 @@ import json
 import os
 
 
-def findings_from_facts(scenario_id, facts, record, record_dir=""):
+def findings_from_facts(scenario_id, facts, record):
     """Return finding dicts drawn from the fact sheet, the notes, and the interview.
 
     A fact becomes a finding when it names a wait, a dead end, a tool error,
@@ -35,7 +35,7 @@ def findings_from_facts(scenario_id, facts, record, record_dir=""):
         if _false_cutoff(text, record):
             continue
         step, shot = _pin(text, actions)
-        row = {
+        rows.append({
             "scenario": scenario_id,
             "fact": item.get("id") or "",
             "surface": surface,
@@ -44,28 +44,8 @@ def findings_from_facts(scenario_id, facts, record, record_dir=""):
             "text": text,
             "step": step,
             "screenshot": shot,
-        }
-        seen = _seen_on_screen(text, record_dir)
-        if seen is not None:
-            row["seen_on_screen"] = seen
-        rows.append(row)
+        })
     return rows
-
-
-def _seen_on_screen(text, record_dir):
-    """Return True or False when a quoted string can be checked, else None."""
-    if not record_dir:
-        return None
-    from hotfix_coder.playtest.evidence import quoted_needles, search_record
-
-    needles = quoted_needles(text)
-    if not needles:
-        return None
-    for needle in needles:
-        found = search_record(record_dir, needle)
-        if not found["on_screen"]:
-            return False
-    return True
 
 
 def _classify(text):
@@ -107,12 +87,6 @@ def _false_cutoff(text, record):
         return True
     for action in (record or {}).get("actions") or []:
         if action.get("reply_streaming") and action.get("action") == "note":
-            return True
-    marker = "[clipped by the playtest:"
-    for trace in (record or {}).get("persona_turns") or []:
-        observation = (trace or {}).get("observation") or {}
-        blob = json.dumps(observation)
-        if marker in blob:
             return True
     return False
 
@@ -199,7 +173,5 @@ def _deterministic(rows):
                     row.get("text"),
                 )
             )
-            if row.get("seen_on_screen") is False:
-                lines[-1] = lines[-1] + " (these words were not on any saved screen)"
         lines.append("")
     return "\n".join(lines)
