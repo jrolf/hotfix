@@ -80,25 +80,26 @@ async def _crawl_one(size_name, size, cache):
             await pilot.pause()
             targets = _header_targets(app) + _dock_targets(app)
             for target in targets:
-                await _wait_until_composer(pilot, app, engine)
+                await _restore_resting(pilot, app, engine)
+                live = _refresh_target(app, target)
                 before = viewport_text(app)
-                action = {"action": "click", "match": target["match"], "cell": target["cell"]}
+                action = {"action": "click", "match": live["match"], "cell": live["cell"]}
                 resolved = resolve_action(action, {"viewport": before}, app)
                 if resolved is None:
-                    findings.append("%s: %s was not on screen to click." % (size_name, target["name"]))
+                    findings.append("%s: %s was not on screen to click." % (size_name, live["name"]))
                     continue
                 await apply_action(pilot, app, resolved)
                 await settle(pilot, app, engine, 8)
                 after = viewport_text(app)
                 surface, _modal = current_surface(app)
-                if after == before and surface == "composer":
-                    findings.append("%s: clicking %s opened nothing." % (size_name, target["name"]))
-                await apply_action(pilot, app, {"action": "press", "key": "escape"})
-                await settle(pilot, app, engine, 8)
-                await _wait_until_composer(pilot, app, engine)
+                # Send with an empty draft is a no-op. Every other crawled
+                # control is supposed to open a dialog, a panel, or a picker.
+                if live["name"] != "neo-primary-btn" and after == before and surface == "composer":
+                    findings.append("%s: clicking %s opened nothing." % (size_name, live["name"]))
+                await _restore_resting(pilot, app, engine)
                 surface, _modal = current_surface(app)
                 if surface != "composer":
-                    findings.append("%s: Escape did not close what %s opened." % (size_name, target["name"]))
+                    findings.append("%s: Escape did not close what %s opened." % (size_name, live["name"]))
             findings.extend(_clipped_findings(app, size_name))
     finally:
         closer = getattr(engine, "close", None)
@@ -106,6 +107,61 @@ async def _crawl_one(size_name, size, cache):
             closer()
         destroy_world(world)
     return findings
+
+
+def _refresh_target(app, target):
+    """Return ``target`` with the control's current painted cell.
+
+    A rail click shifts the dock. The cell recorded at the start of the
+    crawl would then miss the mode, model, and Think chips.
+    """
+    live = dict(target)
+    ident = str(target.get("name") or "")
+    if not ident:
+        return live
+    found = app.query("#" + ident)
+    if not found:
+        return live
+    region = found.first().region
+    if region.width <= 0 or region.height <= 0:
+        return live
+    live["cell"] = "%s,%s" % (region.x, region.y)
+    label = str(getattr(found.first(), "label", "") or "")
+    if label.strip():
+        live["match"] = label
+    return live
+
+
+def _rail_is_open(app):
+    """Return True when the side panel is showing."""
+    screen = getattr(app, "screen", None)
+    if screen is not None and hasattr(screen, "has_class") and screen.has_class("rail-hidden"):
+        return False
+    found = app.query("#neo-rail")
+    if not found:
+        return False
+    region = found.first().region
+    return region.width > 0 and found.first().display
+
+
+async def _restore_resting(pilot, app, engine):
+    """Close a dialog with Escape, then hide the rail if it stayed open.
+
+    Escape dismisses a modal. It does not hide the side panel, so a rail
+    click would otherwise leave the dock shifted for every later click.
+    """
+    await apply_action(pilot, app, {"action": "press", "key": "escape"})
+    await settle(pilot, app, engine, 8)
+    if _rail_is_open(app):
+        found = app.query("#neo-rail-btn")
+        if found:
+            region = found.first().region
+            await apply_action(pilot, app, {
+                "action": "click",
+                "cell": "%s,%s" % (region.x, region.y),
+            })
+            await settle(pilot, app, engine, 8)
+    await _wait_until_composer(pilot, app, engine)
 
 
 def _header_targets(app):
