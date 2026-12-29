@@ -26,8 +26,10 @@ from hotfix_coder.playtest.world import (
     destroy_world,
     ignore_dropbox,
     inside_container,
+    key_state,
     launch_docker,
     prepare_world,
+    product_hides_key,
     run_probes,
     session_deadline_s,
 )
@@ -108,7 +110,7 @@ def run_scenario(
     # Docker is started, so the lookup can still see the real secrets file.
     inserted_key = _lend_openrouter_key(scenario)
     world = None
-    keyless = bool((scenario.get("world") or {}).get("no_key"))
+    keyless = product_hides_key(scenario)
     hidden_key = ""
     if keyless:
         # The persona still needs the key. The product must not see it, or a
@@ -127,6 +129,7 @@ def run_scenario(
                 deadline_s=session_deadline_s(scenario),
                 generation_id=_generation_of(scenario),
                 no_key=keyless,
+                key=key_state(scenario),
             )
             if keyless:
                 if hidden_key:
@@ -450,7 +453,7 @@ def _lend_openrouter_key(scenario):
     the keychain. The scenario file is never given the key. A missing key is
     a ``PlaytestError`` that names the model and not the secret.
     """
-    if (scenario.get("world") or {}).get("no_key") and not _persona_needs_key(scenario):
+    if product_hides_key(scenario) and not _persona_needs_key(scenario):
         return False
     if not _uses_openrouter(scenario):
         return False
@@ -459,7 +462,7 @@ def _lend_openrouter_key(scenario):
     # A keyless container receives the persona key under the playtest name,
     # because the product must not see OPENROUTER_API_KEY. The real secrets
     # file is not mounted, so this name is the only place the key can be.
-    if (scenario.get("world") or {}).get("no_key") and os.environ.get("HOTFIX_PLAYTEST_PERSONA_KEY"):
+    if product_hides_key(scenario) and os.environ.get("HOTFIX_PLAYTEST_PERSONA_KEY"):
         return False
     from hotfix_harness.sovereignty.secrets import resolve_secret_with_source
 

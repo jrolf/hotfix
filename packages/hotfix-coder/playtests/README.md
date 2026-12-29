@@ -48,6 +48,7 @@ A scenario is JSON.
 - `brief`. What the person is trying to do, in one sentence. The debrief opens with it.
 - `world.kind`. `host` or `docker`. A docker scenario is not replayed on the host when the daemon is down.
 - `world.fixture`. A bare name is `playtests/fixtures/<name>`. The files are copied into a fresh workspace, which is its own git repo.
+- `world.key`. `ready` (the key is already on the machine), `in_hand` (the app starts without it and the person can paste it with `paste_key`), or `none`. The old `world.no_key: true` is `none`. A missing field is `ready`. First-launch draws use 40% `ready`, 40% `in_hand`, and 20% `none`, so about 80% of those sessions have a key. The persona never sees the key, and no record stores it.
 - `services`. Processes started inside the world before the app. `{workspace}`, `{home}`, `{record}`, and `{fixtures}` are replaced in argv and env.
 - `probes`. Commands run inside the world after the session. Their output is a fact. A probe that exits 0 does not end the debrief.
 - `agent`. `mode: scripted` plus `replies` for an offline proof, or `provider`, `model`, and `base_url` for a live session. Live model changes are not written back to the real settings file.

@@ -162,6 +162,28 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                     _refresh_transcript(engine, app, record, started)
                     _save_step(app, step_dir, len(record["actions"]))
                     continue
+                if kind == "paste_key":
+                    seen = screen_signature(app)
+                    refused = await _paste_key(pilot, app, scenario)
+                    after = screen_signature(app)
+                    _remember_action(record, record_dir, {
+                        "action": "paste_key",
+                        "text": "[key]",
+                        "why": action.get("why") or "",
+                        "impression": action.get("impression") or "",
+                        "refused": bool(refused),
+                        "settle": "idle",
+                        "settle_s": 0,
+                        "keystroke_s": 0,
+                        "dead_end": (not refused) and action_went_nowhere(seen, after, "paste_key"),
+                        "composer_after": screen.composer_text(app),
+                        "viewport": _clip_tail(screen.viewport_text(app), 8000),
+                        "engine": screen.engine_state(engine),
+                        "reply_streaming": _reply_streaming(app, engine),
+                    })
+                    _refresh_transcript(engine, app, record, started)
+                    _save_step(app, step_dir, len(record["actions"]))
+                    continue
                 resolved = resolve_action(action, observation, app)
                 if resolved is None:
                     record["invalid_action"] = "Nothing on screen matched %s." % (
@@ -451,7 +473,7 @@ def screen_signature(app):
 
 def action_went_nowhere(before, after, kind):
     """Return True when a product action did not change the screen fingerprint."""
-    if kind not in ("click", "press", "say", "type", "send", "scroll", "hover"):
+    if kind not in ("click", "press", "say", "type", "send", "scroll", "hover", "paste_key"):
         return False
     return before == after
 
@@ -677,6 +699,56 @@ def _question_pending(engine):
                 return False
         return False
     return bool(is_suspended())
+
+
+def paste_key_allowed(scenario, widget):
+    """Return True when ``paste_key`` may type into ``widget``.
+
+    The scenario must be ``in_hand``, and the focused widget must be an
+    input field. Any other case is refused and the session continues.
+    """
+    from hotfix_coder.playtest.world import key_state
+
+    if key_state(scenario) != "in_hand":
+        return False
+    return _is_input_field(widget)
+
+
+def _is_input_field(widget):
+    """Return True when ``widget`` is a field a person can type into."""
+    if widget is None:
+        return False
+    try:
+        from textual.widgets import Input, TextArea
+    except Exception:
+        Input = tuple()
+        TextArea = tuple()
+    if isinstance(widget, (Input, TextArea)):
+        return True
+    name = type(widget).__name__
+    return name in ("Input", "TextArea", "NeoComposer", "NeoInput")
+
+
+async def _paste_key(pilot, app, scenario):
+    """Type the persona key into the focused field. Return True when refused.
+
+    The key is read from ``HOTFIX_PLAYTEST_PERSONA_KEY``. Nothing else is
+    pressed. The value is not returned.
+    """
+    focused = getattr(app, "focused", None)
+    if not paste_key_allowed(scenario, focused):
+        return True
+    secret = os.environ.get("HOTFIX_PLAYTEST_PERSONA_KEY") or ""
+    if not secret:
+        return True
+    if hasattr(focused, "load_text") and hasattr(focused, "text"):
+        focused.load_text(str(focused.text or "") + secret)
+    elif hasattr(focused, "value"):
+        focused.value = str(focused.value or "") + secret
+    else:
+        await pilot.press(*list(secret))
+    await pilot.pause(0.05)
+    return False
 
 
 async def apply_action(pilot, app, action):

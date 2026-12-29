@@ -207,13 +207,56 @@ def build_facts(record):
     return {"statements": statements, "markdown": "\n".join(lines).rstrip() + "\n"}
 
 
+def secret_values():
+    """Return key values that must never be written into a playtest record.
+
+    The product key and the persona key are read from the environment. A
+    short value is ignored so a placeholder cannot scrub ordinary words.
+    """
+    found = []
+    for name in ("HOTFIX_PLAYTEST_PERSONA_KEY", "OPENROUTER_API_KEY"):
+        value = os.environ.get(name) or ""
+        if len(value) >= 8 and value not in found:
+            found.append(value)
+    return found
+
+
+def scrub_secrets(value, secrets=None):
+    """Replace every exact key value in ``value`` with ``[key]``.
+
+    Dicts and lists are walked. Other types are returned unchanged. The
+    replacement is the exact secret, not a pattern, so a record can still
+    say that a key was pasted.
+    """
+    secrets = list(secrets if secrets is not None else secret_values())
+    if not secrets:
+        return value
+    if isinstance(value, str):
+        text = value
+        for secret in secrets:
+            if secret and secret in text:
+                text = text.replace(secret, "[key]")
+        return text
+    if isinstance(value, dict):
+        cleaned = {}
+        for key, item in value.items():
+            cleaned[key] = scrub_secrets(item, secrets)
+        return cleaned
+    if isinstance(value, list):
+        return [scrub_secrets(item, secrets) for item in value]
+    return value
+
+
 def write_record(record, facts, record_dir):
     """Write the raw record next to the fact sheet.
 
     These files are the evidence behind the debrief. They stay in the cache
-    directory. The debrief in the vault is what a person rereads.
+    directory. The debrief in the vault is what a person rereads. Key
+    values are replaced with ``[key]`` before anything is written.
     """
     os.makedirs(record_dir, exist_ok=True)
+    record = scrub_secrets(record)
+    facts = scrub_secrets(facts)
     _write_jsonl(os.path.join(record_dir, "events.jsonl"), record.get("events") or [])
     _write_jsonl(os.path.join(record_dir, "actions.jsonl"), record.get("actions") or [])
     _write_jsonl(os.path.join(record_dir, "persona.jsonl"), record.get("persona_turns") or [])
@@ -401,15 +444,16 @@ def append_jsonl_row(path, row):
     directory = os.path.dirname(path)
     if directory:
         os.makedirs(directory, exist_ok=True)
+    cleaned = scrub_secrets(row)
     with open(path, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(row, sort_keys=True, default=str))
+        handle.write(json.dumps(cleaned, sort_keys=True, default=str))
         handle.write("\n")
         handle.flush()
 
 
 def _write_text(path, text):
     with open(path, "w", encoding="utf-8") as handle:
-        handle.write(text)
+        handle.write(scrub_secrets(text) if isinstance(text, str) else text)
 
 
 def _write_jsonl(path, rows):

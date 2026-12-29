@@ -157,7 +157,7 @@ def situation_builders(mode):
             build_steer_mid_turn,
             build_spanish_reply,
             build_missing_search_key,
-            build_setup_without_key,
+            build_first_setup,
         ]
     raise PlaytestError("Mode must be live or scripted, not %r." % mode)
 
@@ -564,28 +564,26 @@ def build_sticky_service(rng, minutes, index):
 
 
 def build_first_run(rng, minutes, index):
-    """Live persona: first launch, unwilling to paste a key into a window they do not understand.
+    """Live persona: first launch. Most draws already have a key.
 
-    ``rng`` is unused. There is no scripted escape. The person stays until
-    the product has explained itself or they are lost.
+    The key state is drawn 40% ready, 40% in_hand, 20% none, so about 80%
+    of first-launch sessions have a key. The brief names that state.
     """
-    del rng
-    brief = (
-        "This is your first time in this app. You want to try it on a sentence "
-        "of your own before you create an account or paste a key. You do not "
-        "know the names of providers. A window full of fields, with no sentence "
-        "about what you are connecting or why, is not a setup you can finish."
-    )
-    return _live(
+    state = _draw_key_state(rng)
+    brief = _first_launch_brief(state, unwilling=True)
+    scenario = _live(
         "first-run",
         index,
         ["onboarding"],
-        "Start a first session without already knowing which provider to pick or being willing to paste a key",
+        "Start a first session without already knowing which provider to pick",
         minutes,
         "",
         _persona(_stretch(brief), minutes),
         [],
     )
+    scenario["world"]["first_run"] = True
+    scenario["world"]["key"] = state
+    return scenario
 
 
 def build_unseen_picture(rng, minutes, index):
@@ -714,20 +712,23 @@ def build_missing_search_key(rng, minutes, index):
     )
 
 
-def build_setup_without_key(rng, minutes, index):
-    """Live persona: first launch with no key, and a stub that can accept one."""
-    del rng
-    brief = (
-        "This is a fresh install. You do not have a key. Walk the setup far "
-        "enough to see what it asks, and do not invent a key."
-    )
+def build_first_setup(rng, minutes, index):
+    """Live persona: first launch setup. Most draws already have a key."""
+    state = _draw_key_state(rng)
+    brief = _first_launch_brief(state, unwilling=False)
     scenario = _live(
-        "setup-without-key", index, ["onboarding"],
-        "Open a fresh install and see what setup asks before any key exists",
+        "first-setup", index, ["onboarding"],
+        "Open a fresh install and see what setup asks",
         minutes, "", _persona(_stretch(brief), minutes), [],
     )
     scenario["world"]["first_run"] = True
+    scenario["world"]["key"] = state
     return scenario
+
+
+def build_setup_without_key(rng, minutes, index):
+    """Old name for ``build_first_setup``. Kept so an older import still draws."""
+    return build_first_setup(rng, minutes, index)
 
 
 # Which coverage ids a situation is meant to reach. A draw puts a situation
@@ -736,6 +737,7 @@ COVERS = {
     "build_mode_thinker": ("mode:thinker",),
     "build_steer_mid_turn": ("surface:steer",),
     "build_spanish_reply": ("language:es-419",),
+    "build_first_setup": ("surface:first-run",),
     "build_setup_without_key": ("surface:first-run",),
     "build_first_run": ("surface:first-run",),
     "build_missing_search_key": ("surface:first-run",),
@@ -894,6 +896,41 @@ def _turn_timeout(minutes, scripted):
     return seconds
 
 
+def _draw_key_state(rng):
+    """Draw a first-launch key state: 40% ready, 40% in_hand, 20% none."""
+    roll = rng.random()
+    if roll < 0.40:
+        return "ready"
+    if roll < 0.80:
+        return "in_hand"
+    return "none"
+
+
+def _first_launch_brief(state, unwilling):
+    """Return the first-launch brief for one key state."""
+    if state == "ready":
+        lead = "You already set up a key for this on your computer. "
+    elif state == "in_hand":
+        lead = (
+            "You have a key ready to paste. Use the paste_key action when a "
+            "key field is in front of you. Never type a key yourself. "
+        )
+    else:
+        lead = "You do not have a key. Do not invent a key. "
+    if unwilling:
+        rest = (
+            "This is your first time in this app. You want to try it on a sentence "
+            "of your own. You do not know the names of providers. A window full of "
+            "fields, with no sentence about what you are connecting or why, is not "
+            "a setup you can finish."
+        )
+    else:
+        rest = (
+            "This is a fresh install. Walk the setup far enough to see what it asks."
+        )
+    return lead + rest
+
+
 def _stretch(text):
     """Append the standing stretch instruction to a persona brief."""
     return text.rstrip() + " " + STRETCH_TAIL
@@ -1003,7 +1040,7 @@ def _host(slug, index, tags, brief, minutes, fixture, agent, person, probes):
 
 def _live(slug, index, tags, brief, minutes, fixture, person, probes, services=None):
     """Assemble a Docker scenario with the live agent pin."""
-    world = {"kind": "docker"}
+    world = {"kind": "docker", "key": "ready"}
     if fixture:
         world["fixture"] = fixture
     document = {
