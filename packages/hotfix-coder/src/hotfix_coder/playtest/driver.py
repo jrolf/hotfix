@@ -16,9 +16,11 @@ time the app itself stayed busy.
 
 import asyncio
 import os
+import re
 import time
 
 from hotfix_coder.playtest import screen
+from hotfix_coder.playtest.facts import append_jsonl_row
 from hotfix_coder.playtest.policies import take_persona_traces
 from hotfix_coder.playtest.world import PlaytestError, changed_paths, capture_tree
 
@@ -49,6 +51,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
     opening = capture_tree(workspace) if workspace else {}
     live_person = str((scenario.get("person") or {}).get("policy") or "script") in ("persona", "hybrid")
     first_run = bool((scenario.get("world") or {}).get("first_run"))
+    restore_discovery = _disable_local_discovery(scenario)
     during_turn = bool((scenario.get("person") or {}).get("during_turn"))
     step_dir = os.path.join(record_dir, "steps") if record_dir else ""
     if step_dir:
@@ -56,14 +59,14 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
 
     async def main():
         """Open Neo V7, walk the person's actions, and fill ``record``."""
+        nonlocal engine
         from hotfix_coder.neo_v7.app import NeoV7App
         from hotfix_harness.config import save_user_settings
 
         # Production passes save_user_settings, which is what opens first-run
-        # when no language is saved. Motion stays off so a screenshot is stable.
-        # A scenario may name a language; otherwise the saved language, or the
-        # first-run choice, decides.
-        launch = {"motion": "off"}
+        # when no language is saved. A scenario may name a language; otherwise
+        # the saved language, or the first-run choice, decides.
+        launch = {"motion": _motion_of(scenario, live_person)}
         named = str((scenario.get("world") or {}).get("language") or "").strip()
         if named:
             launch["language"] = named
@@ -83,14 +86,17 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
         if home:
             app._export_folder = lambda: home
         events = []
+        started = time.monotonic()
 
         def collect(event):
             # The engine calls listeners from the turn thread. The driver
             # reads the list after each settle, and append is safe for one dict.
-            events.append(dict(event))
+            row = dict(event)
+            row["elapsed_s"] = round(time.monotonic() - started, 3)
+            events.append(row)
+            _append_live_row(record_dir, "events.jsonl", row)
 
         engine.add_listener(collect)
-        started = time.monotonic()
         # A headless run shows no hover cards or toasts unless the scenario asks.
         world = scenario.get("world") or {}
         popups = {
@@ -102,6 +108,14 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
             record["opening_screen"] = screen.viewport_text(app)
             _save_step(app, step_dir, 0)
             while True:
+                live = _live_engine(app, engine)
+                if live is not engine:
+                    # A harness switch replaced the engine. Listen to the new
+                    # one so later turns still land in the event list.
+                    adder = getattr(live, "add_listener", None)
+                    if callable(adder):
+                        adder(collect)
+                    engine = live
                 observation = observe(
                     app, engine, events, started, record, profile, workspace_digest, _budget(policy),
                 )
@@ -115,7 +129,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                     text = str(action.get("text") or "").strip()
                     if text:
                         record["notes"].append(text)
-                    record["actions"].append({
+                    _remember_action(record, record_dir, {
                         "action": "note",
                         "text": text,
                         "why": action.get("why") or "",
@@ -124,7 +138,9 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                     continue
                 if kind == "stop":
                     record["stop_reason"] = str(action.get("reason") or "goal_met")
-                    record["actions"].append({
+                    if record["stop_reason"] in ("time_cap", "turn_cap"):
+                        record["stop_detail"] = _stop_detail(record.get("actions") or [])
+                    _remember_action(record, record_dir, {
                         "action": "stop",
                         "reason": record["stop_reason"],
                         "why": action.get("why") or "",
@@ -134,7 +150,8 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                 if kind == "wait":
                     t_wait = time.monotonic()
                     await _wait_until_changed(pilot, app, engine)
-                    record["actions"].append({
+                    engine = _live_engine(app, engine)
+                    _remember_action(record, record_dir, {
                         "action": "wait",
                         "why": action.get("why") or "",
                         "impression": action.get("impression") or "",
@@ -150,13 +167,35 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                     _refresh_transcript(engine, app, record, started)
                     _save_step(app, step_dir, len(record["actions"]))
                     continue
-                resolved = resolve_action(action, observation)
+                if kind == "paste_key":
+                    seen = screen_signature(app)
+                    refused = await _paste_key(pilot, app, scenario)
+                    after = screen_signature(app)
+                    _remember_action(record, record_dir, {
+                        "action": "paste_key",
+                        "text": "[key]",
+                        "why": action.get("why") or "",
+                        "impression": action.get("impression") or "",
+                        "refused": bool(refused),
+                        "settle": "idle",
+                        "settle_s": 0,
+                        "keystroke_s": 0,
+                        "dead_end": (not refused) and action_went_nowhere(seen, after, "paste_key"),
+                        "composer_after": screen.composer_text(app),
+                        "viewport": _clip_tail(screen.viewport_text(app), 8000),
+                        "engine": screen.engine_state(engine),
+                        "reply_streaming": _reply_streaming(app, engine),
+                    })
+                    _refresh_transcript(engine, app, record, started)
+                    _save_step(app, step_dir, len(record["actions"]))
+                    continue
+                resolved = resolve_action(action, observation, app)
                 if resolved is None:
                     record["invalid_action"] = "Nothing on screen matched %s." % (
                         action.get("match") or action.get("target") or action.get("cell") or kind
                     )
                     record["stop_reason"] = "invalid_action"
-                    record["actions"].append({
+                    _remember_action(record, record_dir, {
                         "action": kind,
                         "why": action.get("why") or "",
                         "impression": action.get("impression") or "",
@@ -167,15 +206,22 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                 t_keys = time.monotonic()
                 extra = await apply_action(pilot, app, resolved)
                 keystroke_s = time.monotonic() - t_keys
+                # A theme cycle paints its name for about as long as settle
+                # waits. Snapshot once the paint has landed, before that
+                # flash can expire, so a real change is not recorded as a
+                # dead end just because settle outlived it.
+                await pilot.pause(0.15)
+                painted = screen_signature(app)
                 allow_tick = live_person or during_turn or bool(action.get("during"))
                 t_settle = time.monotonic()
                 settle_state = await settle(
                     pilot, app, engine, timeout, seen=seen, allow_tick=allow_tick,
                 )
+                engine = _live_engine(app, engine)
                 settle_s = time.monotonic() - t_settle
                 after = screen_signature(app)
-                dead = action_went_nowhere(seen, after, kind)
-                record["actions"].append({
+                dead = action_went_nowhere(seen, painted, kind) and action_went_nowhere(seen, after, kind)
+                row = {
                     "action": kind,
                     "target": resolved.get("target") or "",
                     "match": resolved.get("match") or "",
@@ -195,7 +241,10 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                     "engine": screen.engine_state(engine),
                     "screen_class": type(app.screen).__name__,
                     "reply_streaming": _reply_streaming(app, engine),
-                })
+                }
+                if kind in ("click", "hover"):
+                    row["control"] = _clicked_control(app, resolved)
+                _remember_action(record, record_dir, row)
                 _refresh_transcript(engine, app, record, started)
                 _note_file_change(record, opening, workspace, started)
                 _save_step(app, step_dir, len(record["actions"]))
@@ -213,6 +262,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
             record["notices"] = screen.notices(app)
             record["recovery"] = screen.recovery_visible(app)
             record["ui_errors"] = screen.ui_errors(app)
+            record["ui_error_texts"] = screen.ui_error_texts(app)
             record["elapsed_s"] = round(time.monotonic() - started, 3)
             record["turns"] = sum(
                 1 for turn in record["transcript"] if turn.get("role") == "user"
@@ -220,11 +270,17 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
             record["secrets_found"] = _secrets_leaked(home, record["transcript"])
             record["engine"] = screen.engine_state(engine)
             record["reply_streaming"] = _reply_streaming(app, engine)
+            engine = _live_engine(app, engine)
             interviewer = getattr(policy, "interview", None)
             if live_person and callable(interviewer):
                 record["interview"] = interviewer(observe(
                     app, engine, events, started, record, profile, workspace_digest, _budget(policy),
                 ))
+            # The session closer in ``run_scenario`` still closes the engine
+            # this function was given. After a switch that object is already
+            # closed, and the app's current engine is the one that must stop.
+            if engine is not None:
+                record["_live_engine"] = engine
             screenshot = str((scenario.get("world") or {}).get("screenshot") or "")
             if screenshot:
                 try:
@@ -232,34 +288,90 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                 except Exception:
                     record["screenshot_error"] = "The screen capture did not write."
 
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    finally:
+        if restore_discovery is not None:
+            restore_discovery()
     return record
 
 
-def _opener(scenario, workspace):
-    """Return the function Neo V7 calls to open another harness, or None.
+def _disable_local_discovery(scenario):
+    """Hide host model servers for this session when the scenario asks.
 
-    A scripted session has no live engine to switch to. A live session uses
-    the same opener the installed interface uses.
+    Returns a restore callable, or None when discovery stays as it is.
+    """
+    world = (scenario or {}).get("world") or {}
+    if world.get("local_discovery", True):
+        return None
+    from hotfix_harness import onboarding
+
+    original = onboarding.discover_ready_routes
+
+    def hidden(*args, **kwargs):
+        """Return no found routes."""
+        return []
+
+    onboarding.discover_ready_routes = hidden
+
+    def restore():
+        """Put the real discovery function back."""
+        onboarding.discover_ready_routes = original
+
+    return restore
+
+
+def _opener(scenario, workspace):
+    """Return the function Neo V7 calls to open another harness.
+
+    The app calls ``open_engine(generation_id, resume=..., workspace=...,
+    carry=..., session_id=...)``. A scripted session opens the new
+    generation with the same scripted model. A live session uses the same
+    opener the installed interface uses.
     """
     agent = (scenario or {}).get("agent") or {}
-    if agent.get("mode") == "scripted":
-        return None
+    scripted = agent.get("mode") == "scripted"
+    home_workspace = workspace
 
-    def opener(generation_id, resume="", workspace_override="", carry=None, session_id="default"):
+    def opener(generation_id, resume="", workspace="", carry=None, session_id="default"):
         """Open ``generation_id`` in this playtest workspace."""
+        chosen = workspace or home_workspace
+        if scripted:
+            from hotfix_coder.playtest.session import hosted_scripted_engine
+
+            return hosted_scripted_engine(
+                scenario,
+                generation_id,
+                chosen,
+                resume=resume,
+                session_id=session_id or "playtest",
+                carry=carry,
+            )
         from hotfix_coder.engine_client import open_engine
 
         overrides = dict(carry or {})
         return open_engine(
             generation_id,
-            workspace_override or workspace,
+            chosen,
             overrides=overrides,
             resume=resume,
             session_id=session_id or "playtest",
         )
 
     return opener
+
+
+def _live_engine(app, engine):
+    """Return the engine the app is using now, or ``engine`` when the app has none.
+
+    After an in-session harness switch the app holds a different engine.
+    The driver captured the first one. Reading ``app.engine`` keeps later
+    observations, settles, and transcript refreshes on the live engine.
+    """
+    current = getattr(app, "engine", None)
+    if current is not None:
+        return current
+    return engine
 
 
 def _note_file_change(record, before, workspace, started):
@@ -315,8 +427,18 @@ def observe(app, engine, events, started, record, profile, workspace_digest, bud
     surface, modal_name = screen.current_surface(app)
     rows = screen.transcript_rows(engine)
     tail = []
-    for turn in rows[-6:]:
-        tail.append({"role": turn["role"], "text": _clip(turn["text"], 500)})
+    latest_agent = None
+    for index, turn in enumerate(rows):
+        if turn.get("role") == "agent":
+            latest_agent = index
+    start = 0
+    if len(rows) > 6:
+        start = len(rows) - 6
+    for index, turn in enumerate(rows[start:], start=start):
+        limit = 500
+        if index == latest_agent and turn.get("role") == "agent":
+            limit = 6000
+        tail.append({"role": turn["role"], "text": _clip_marked(turn["text"], limit)})
     recent = []
     for event in events[-8:]:
         recent.append({
@@ -337,7 +459,12 @@ def observe(app, engine, events, started, record, profile, workspace_digest, bud
         "budget_remaining": budget,
         "running": bool(engine.is_running()),
         "reply_streaming": _reply_streaming(app, engine),
+        "recent_actions": reduce_actions(record.get("actions") or [], limit=12),
+        "your_actions": reduce_actions(record.get("actions") or [], limit=0),
     }
+    warning = repeat_warning(record.get("actions") or [])
+    if warning:
+        observation["repeat_warning"] = warning
     if observation["reply_streaming"]:
         observation["screen_note"] = (
             "The reply is still being written. A sentence that stops mid-way is not finished yet."
@@ -347,17 +474,21 @@ def observe(app, engine, events, started, record, profile, workspace_digest, bud
     return observation
 
 
-def resolve_action(action, observation):
+def resolve_action(action, observation, app=None):
     """Accept a click or hover when its words or cell are on the painted screen.
 
     Say, type, send, press, scroll, and wait pass through. A click whose
-    words are not on the viewport is refused.
+    words are not on the viewport is refused. When ``app`` is given, the
+    cell prefers a control over the same words in plain text.
     """
     kind = action.get("action")
     if kind not in ("click", "hover"):
         return action
     viewport = observation.get("viewport") or ""
-    cell = screen.click_cell(action, viewport)
+    if app is not None:
+        cell = screen.click_target(app, action, viewport)
+    else:
+        cell = screen.click_cell(action, viewport)
     if cell is None:
         return None
     resolved = dict(action)
@@ -366,14 +497,29 @@ def resolve_action(action, observation):
 
 
 def screen_signature(app):
-    """Return a fingerprint of what the person can currently see."""
+    """Return a fingerprint of what the person can currently see.
+
+    Animation on the waiting line is folded out, and the header clock is
+    replaced with a fixed time, so a scramble glyph or a ticking second is
+    not treated as a changed screen. The rest of the header stays, so a
+    rename or a theme change on that line still counts.
+    """
     surface, modal_name = screen.current_surface(app)
-    return (surface, modal_name, screen.viewport_text(app), screen.composer_text(app))
+    view = screen.stable_text(screen.viewport_text(app))
+    lines = view.splitlines()
+    if lines:
+        lines[0] = re.sub(r"\d{2}:\d{2}:\d{2}", "00:00:00", lines[0])
+    return (surface, modal_name, "\n".join(lines), screen.composer_text(app))
 
 
 def action_went_nowhere(before, after, kind):
-    """Return True when a product action did not change the screen fingerprint."""
-    if kind not in ("click", "press", "say", "type", "send", "scroll", "hover"):
+    """Return True when a product action did not change the screen fingerprint.
+
+    The driver compares the fingerprint from before the action with the
+    paint right after it and with the screen after settle. A dead end is
+    when both of those later fingerprints still match the first.
+    """
+    if kind not in ("click", "press", "say", "type", "send", "scroll", "hover", "paste_key"):
         return False
     return before == after
 
@@ -394,7 +540,8 @@ async def settle(pilot, app, engine, timeout, seen=None, allow_tick=False):
     await pilot.pause(0.05)
     idle_since = None
     tick_since = time.monotonic()
-    start_view = screen.viewport_text(app)
+    start_view = screen.stable_text(screen.viewport_text(app))
+    current = engine
     while time.monotonic() < deadline:
         surface, _modal = screen.current_surface(app)
         if surface == "question" and seen is not None and screen_signature(app) == seen:
@@ -405,13 +552,14 @@ async def settle(pilot, app, engine, timeout, seen=None, allow_tick=False):
             # Hand the screen over only once the paint has stopped moving.
             await _wait_for_stable_view(pilot, app, deadline)
             return surface
-        if engine.is_running():
+        current = _live_engine(app, current)
+        if current.is_running():
             idle_since = None
             if allow_tick:
-                changed = screen.viewport_text(app) != start_view
+                changed = screen.stable_text(screen.viewport_text(app)) != start_view
                 if changed or time.monotonic() - tick_since >= TICK_S:
                     return "tick"
-        elif _question_pending(engine):
+        elif _question_pending(current):
             idle_since = None
         else:
             if idle_since is None:
@@ -472,13 +620,15 @@ async def _wait_until_changed(pilot, app, engine):
     start_surface = screen.current_surface(app)[0]
     was_running = bool(engine.is_running())
     deadline = time.monotonic() + WAIT_CAP_S
+    current = engine
     while time.monotonic() < deadline:
         await pilot.pause(0.25)
+        current = _live_engine(app, current)
         view = _noticeable(screen.viewport_text(app))
         surface = screen.current_surface(app)[0]
         if surface != start_surface:
             return
-        if was_running and not engine.is_running():
+        if was_running and not current.is_running():
             return
         if view != start and abs(len(view) - len(start)) > 8:
             return
@@ -487,11 +637,110 @@ async def _wait_until_changed(pilot, app, engine):
 
 
 def _noticeable(viewport):
-    """Drop the header clock so a ticking second is not a screen change."""
-    lines = str(viewport or "").splitlines()
+    """Drop the header clock and animation so a ticking second is not a screen change.
+
+    The rest of the header stays, so a rename or a theme flash on that
+    line still counts as a change a wait should notice.
+    """
+    lines = screen.stable_text(viewport).splitlines()
     if lines:
-        lines[0] = ""
+        lines[0] = re.sub(r"\d{2}:\d{2}:\d{2}", "00:00:00", lines[0])
     return "\n".join(lines)
+
+
+def _motion_of(scenario, live_person):
+    """Return the motion setting for this session.
+
+    A named ``world.motion`` wins. Otherwise a persona or hybrid session
+    runs with full animation, and a script keeps motion off so exact
+    screens stay comparable.
+    """
+    named = str(((scenario or {}).get("world") or {}).get("motion") or "").strip()
+    if named in ("off", "subtle", "full"):
+        return named
+    if live_person:
+        return "full"
+    return "off"
+
+
+def reduce_actions(actions, limit=12):
+    """Return a short memory of earlier actions, oldest first.
+
+    Each row keeps the action, a short ``what``, and a ``result``. Notes
+    keep their text clipped to 80 characters. ``limit`` of 0 means every
+    action, which is what the interview receives.
+    """
+    rows = list(actions or [])
+    if limit and len(rows) > limit:
+        rows = rows[-limit:]
+    reduced = []
+    for row in rows:
+        reduced.append(_reduce_action(row))
+    return reduced
+
+
+def _reduce_action(row):
+    """Reduce one action row to the fields the persona is allowed to remember."""
+    row = row or {}
+    kind = str(row.get("action") or "")
+    if kind == "note":
+        text = str(row.get("text") or "")
+        if len(text) > 80:
+            text = text[:80]
+        return {"action": "note", "what": text, "result": ""}
+    what = str(row.get("match") or row.get("key") or row.get("text") or row.get("target") or "")
+    if len(what) > 60:
+        what = what[:60]
+    if row.get("invalid"):
+        result = "not on screen"
+    elif row.get("dead_end"):
+        result = "nothing changed"
+    else:
+        result = "screen changed"
+    return {"action": kind, "what": what, "result": result}
+
+
+def _stop_detail(actions):
+    """Return ``progressing`` or ``stalled`` for a session that hit a cap.
+
+    Progressing means at least one of the last five product actions changed
+    the screen, and the repeat warning is not active.
+    """
+    if repeat_warning(actions):
+        return "stalled"
+    product = []
+    for row in actions or []:
+        kind = str((row or {}).get("action") or "")
+        if kind in ("note", "stop", "wait"):
+            continue
+        product.append(row)
+    recent = product[-5:]
+    for row in recent:
+        if not row.get("dead_end") and not row.get("invalid"):
+            return "progressing"
+    return "stalled"
+
+
+def repeat_warning(actions):
+    """Warn when the last three product actions were the same and changed nothing."""
+    product = []
+    for row in actions or []:
+        kind = str((row or {}).get("action") or "")
+        if kind in ("note", "stop", "wait"):
+            continue
+        product.append(row)
+    if len(product) < 3:
+        return ""
+    last = product[-3:]
+    keys = []
+    for row in last:
+        target = row.get("match") or row.get("key") or row.get("text") or row.get("target") or ""
+        keys.append((row.get("action"), target))
+        if not row.get("dead_end"):
+            return ""
+    if keys[0] == keys[1] == keys[2]:
+        return "You have done this three times and nothing changed. Try something else, or stop."
+    return ""
 
 
 def _save_step(app, step_dir, index):
@@ -521,6 +770,56 @@ def _question_pending(engine):
                 return False
         return False
     return bool(is_suspended())
+
+
+def paste_key_allowed(scenario, widget):
+    """Return True when ``paste_key`` may type into ``widget``.
+
+    The scenario must be ``in_hand``, and the focused widget must be an
+    input field. Any other case is refused and the session continues.
+    """
+    from hotfix_coder.playtest.world import key_state
+
+    if key_state(scenario) != "in_hand":
+        return False
+    return _is_input_field(widget)
+
+
+def _is_input_field(widget):
+    """Return True when ``widget`` is a field a person can type into."""
+    if widget is None:
+        return False
+    try:
+        from textual.widgets import Input, TextArea
+    except Exception:
+        Input = tuple()
+        TextArea = tuple()
+    if isinstance(widget, (Input, TextArea)):
+        return True
+    name = type(widget).__name__
+    return name in ("Input", "TextArea", "NeoComposer", "NeoInput")
+
+
+async def _paste_key(pilot, app, scenario):
+    """Type the persona key into the focused field. Return True when refused.
+
+    The key is read from ``HOTFIX_PLAYTEST_PERSONA_KEY``. Nothing else is
+    pressed. The value is not returned.
+    """
+    focused = getattr(app, "focused", None)
+    if not paste_key_allowed(scenario, focused):
+        return True
+    secret = os.environ.get("HOTFIX_PLAYTEST_PERSONA_KEY") or ""
+    if not secret:
+        return True
+    if hasattr(focused, "load_text") and hasattr(focused, "text"):
+        focused.load_text(str(focused.text or "") + secret)
+    elif hasattr(focused, "value"):
+        focused.value = str(focused.value or "") + secret
+    else:
+        await pilot.press(*list(secret))
+    await pilot.pause(0.05)
+    return False
 
 
 async def apply_action(pilot, app, action):
@@ -574,6 +873,36 @@ async def apply_action(pilot, app, action):
                 raise PlaytestError("Click missed %s." % (action.get("match") or action.get("cell")))
         return {"method": ""}
     raise PlaytestError("Cannot apply action %r." % kind)
+
+
+def _remember_action(record, record_dir, row):
+    """Append one action to the in-memory record and to ``actions.jsonl``.
+
+    Writing as the action happens is what lets a later crash debrief see
+    the steps that already ran. The finished session still rewrites the
+    file from the complete record.
+    """
+    record["actions"].append(row)
+    _append_live_row(record_dir, "actions.jsonl", row)
+
+
+def _append_live_row(record_dir, name, row):
+    """Append one row to a live record file when a record directory exists."""
+    if not record_dir:
+        return
+    append_jsonl_row(os.path.join(record_dir, name), row)
+
+
+def _clicked_control(app, action):
+    """Return the control name under a resolved click or hover cell."""
+    cell = screen.parse_cell((action or {}).get("cell") or "")
+    if cell is None:
+        return ""
+    try:
+        widget, _region = app.get_widget_at(cell[0], cell[1])
+    except Exception:
+        return ""
+    return screen.control_name(widget)
 
 
 def _widget_under(app, cell):
@@ -657,6 +986,7 @@ def _empty_record(scenario):
         "notices": [],
         "recovery": False,
         "ui_errors": 0,
+        "ui_error_texts": [],
         "secrets_found": False,
         "invalid_action": "",
         "size": [],
@@ -690,10 +1020,20 @@ def _model_label(pin):
 
 def _clip(text, limit):
     """Shorten observation text so the persona prompt stays bounded."""
+    return _clip_marked(text, limit)
+
+
+def _clip_marked(text, limit):
+    """Clip ``text`` and name how many characters were left out.
+
+    The marker is exact so a person can tell a clipped record from a reply
+    that the product itself cut off.
+    """
     body = str(text or "")
     if len(body) <= limit:
         return body
-    return body[:limit] + "..."
+    extra = len(body) - limit
+    return body[:limit] + "[clipped by the playtest: %d more characters]" % extra
 
 
 def _clip_tail(text, limit):

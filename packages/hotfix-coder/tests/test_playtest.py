@@ -416,7 +416,7 @@ class FactTests(unittest.TestCase):
         """Facts stay sentences: a wait, a click that did nothing, a file that was claimed."""
         facts = build_facts(_note_record())
         text = facts["markdown"]
-        self.assertIn("The first agent text arrived after 74 seconds.", text)
+        self.assertIn("The first agent text appeared 74 seconds after the session started.", text)
         self.assertIn("This action left the screen unchanged: click choice:0.", text)
         self.assertIn("The reply says it wrote missing.py, and that path is not in the workspace.", text)
         self.assertIn("The person noted:", text)

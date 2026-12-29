@@ -56,7 +56,7 @@ def _check_draft(cache, vault):
     if not sent or sent[0].get("composer_after"):
         failures.append("Send did not clear the composer.")
     transcript = _read(os.path.join(record, "transcript.md"))
-    if transcript.count("**Person.** hello") != 1:
+    if _person_said(transcript, "hello") != 1:
         failures.append("The sent draft did not become exactly one message.")
     if "world" not in transcript:
         failures.append("Say did not replace the second draft with world.")
@@ -65,6 +65,7 @@ def _check_draft(cache, vault):
             failures.append("A type action recorded a negative keystroke time.")
         if row.get("settle") == "timeout":
             failures.append("A type action waited out the turn timeout.")
+    failures.extend(_ui_error_failures(record, "draft_visible"))
     return failures
 
 
@@ -88,7 +89,7 @@ def _check_question(cache, vault):
     transcript = _read(os.path.join(record, "transcript.md"))
     if "Briefly" not in transcript or "missing.py" not in transcript:
         return ["The reply after the choice is missing from the transcript."]
-    return []
+    return _ui_error_failures(record, "question_card")
 
 
 def _check_wait(cache, vault):
@@ -108,7 +109,7 @@ def _check_wait(cache, vault):
     transcript = _read(os.path.join(record, "transcript.md"))
     if "Ready when you are." not in transcript:
         return ["The wait ended without the delayed reply."]
-    return []
+    return _ui_error_failures(record, "wait_for_reply")
 
 
 def _check_steps(cache):
@@ -117,6 +118,41 @@ def _check_steps(cache):
     text = os.path.join(cache, "check-draft", "draft_visible", "steps", "000.txt")
     if not os.path.isfile(step) or not os.path.isfile(text):
         return ["The opening step did not save a text screen and an SVG."]
+    return []
+
+
+def _person_said(transcript, words):
+    """Count person turns whose own words, after the hidden notice, equal ``words``.
+
+    The first person message now carries a hidden environment notice in the
+    stored transcript. The person's sentence is the text after that notice.
+    """
+    from hotfix_coder.environment_notice import strip_environment_notice
+
+    count = 0
+    chunks = str(transcript or "").split("**Person.** ")
+    for chunk in chunks[1:]:
+        body = chunk.split("**Hotfix.**", 1)[0]
+        spoken = strip_environment_notice(body.strip())
+        if spoken.strip() == words:
+            count += 1
+    return count
+
+
+def _ui_error_failures(record_dir, name):
+    """Return a failure sentence when the session manifest records an interface error."""
+    path = os.path.join(record_dir, "manifest.json")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return []
+    try:
+        count = int(data.get("ui_errors") or 0)
+    except (TypeError, ValueError):
+        count = 0
+    if count > 0:
+        return ["%s contained %s interface errors." % (name, count)]
     return []
 
 

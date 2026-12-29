@@ -40,7 +40,18 @@ def build_facts(record):
         add("The session lasted %s across %s turns." % (_seconds(elapsed), int(turns or 0)))
     first_text = record.get("first_agent_text_s")
     if first_text is not None:
-        add("The first agent text arrived after %s." % _seconds(first_text))
+        add("The first agent text appeared %s after the session started." % _seconds(first_text))
+    replies = record.get("reply_times")
+    if replies is None:
+        replies = reply_times(record.get("events") or [])
+    for index, item in enumerate(replies or [], start=1):
+        first = item.get("first_text_s")
+        finished = item.get("finished_s")
+        if first is None and finished is None:
+            continue
+        first_bit = "first text after %s" % _seconds(first) if first is not None else "first text not seen"
+        finished_bit = "finished after %s" % _seconds(finished) if finished is not None else "did not finish"
+        add("Reply %s: %s, %s." % (index, first_bit, finished_bit))
     first_change = record.get("first_file_change_s")
     if first_change is not None:
         add("The first file change arrived after %s." % _seconds(first_change))
@@ -154,6 +165,14 @@ def build_facts(record):
             add("Interview, %s: \"%s\"" % (label, _clip_fact(answer)))
     if int(record.get("ui_errors") or 0) > 0:
         add("The interface contained %s errors and kept the session open." % int(record.get("ui_errors")))
+    for excerpt in record.get("ui_error_texts") or []:
+        last = ""
+        for line in reversed(str(excerpt or "").splitlines()):
+            if line.strip():
+                last = line.strip()
+                break
+        if last:
+            add("The interface error was: %s." % last.rstrip("."))
     modes = []
     for action in record.get("actions") or []:
         mode = str((action.get("engine") or {}).get("mode") or "")
@@ -192,6 +211,15 @@ def build_facts(record):
     reason = str(record.get("stop_reason") or "")
     if reason:
         add("The person stopped because %s." % reason)
+    detail = str(record.get("stop_detail") or "")
+    if reason == "time_cap" and detail == "progressing":
+        add("The person ran out of time while still making progress.")
+    elif reason == "time_cap" and detail == "stalled":
+        add("The person ran out of time after their last actions changed nothing.")
+    elif reason == "turn_cap" and detail == "progressing":
+        add("The person ran out of turns while still making progress.")
+    elif reason == "turn_cap" and detail == "stalled":
+        add("The person ran out of turns after their last actions changed nothing.")
 
     lines = ["# Facts", ""]
     for item in statements:
@@ -199,13 +227,167 @@ def build_facts(record):
     return {"statements": statements, "markdown": "\n".join(lines).rstrip() + "\n"}
 
 
+def load_partial_record(record_dir, reason="crashed"):
+    """Rebuild a record from the files a session wrote while it ran.
+
+    ``reason`` is ``crashed``, ``timeout``, or ``killed``. Missing files are
+    treated as empty so a folder with only a few actions still yields a
+    record the fact sheet can describe.
+    """
+    record = {
+        "scenario_id": os.path.basename(os.path.abspath(record_dir)),
+        "tags": [],
+        "brief": "",
+        "stop_reason": reason,
+        "elapsed_s": 0,
+        "turns": 0,
+        "events": _read_jsonl(os.path.join(record_dir, "events.jsonl")),
+        "actions": _read_jsonl(os.path.join(record_dir, "actions.jsonl")),
+        "notes": [],
+        "transcript": [],
+        "probes": [],
+        "changed_files": [],
+        "screen": _read_text(os.path.join(record_dir, "screen.txt")),
+        "opening_screen": _read_text(os.path.join(record_dir, "opening.txt")),
+        "ui_errors": 0,
+        "ui_error_texts": [],
+    }
+    scenario = {}
+    scenario_path = os.path.join(record_dir, "scenario.json")
+    if os.path.isfile(scenario_path):
+        try:
+            with open(scenario_path, "r", encoding="utf-8") as handle:
+                scenario = json.load(handle) or {}
+        except (OSError, ValueError):
+            scenario = {}
+    if scenario:
+        record["scenario_id"] = scenario.get("id") or record["scenario_id"]
+        record["tags"] = list(scenario.get("tags") or [])
+        record["brief"] = str(scenario.get("brief") or "")
+    for row in record["actions"]:
+        if row.get("action") == "note" and row.get("text"):
+            record["notes"].append(row.get("text"))
+        viewport = str(row.get("viewport") or "")
+        if viewport:
+            record["screen"] = viewport
+    record["turns"] = sum(1 for row in record["actions"] if row.get("action") in ("say", "send"))
+    record["reply_times"] = reply_times(record["events"])
+    return record
+
+
+def _read_jsonl(path):
+    """Read a JSONL file as a list of dicts."""
+    rows = []
+    if not os.path.isfile(path):
+        return rows
+    with open(path, "r", encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
+    return rows
+
+
+def _read_text(path):
+    """Read a text file, or return an empty string."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return handle.read()
+    except OSError:
+        return ""
+
+
+def reply_times(events):
+    """Return reply timings measured from each person message.
+
+    A person message is ``hotfix_user_message``. The first agent text is the
+    first later ``message_update`` whose channel is ``text``. The turn ends
+    at the next ``hotfix_turn_result``. Times are seconds after that person
+    message, using the ``elapsed_s`` stamp the driver writes on each event.
+    """
+    rows = []
+    pending = None
+    for event in events or []:
+        kind = str((event or {}).get("type") or "")
+        stamp = (event or {}).get("elapsed_s")
+        if stamp is None:
+            stamp = (event or {}).get("ts")
+        try:
+            stamp = float(stamp)
+        except (TypeError, ValueError):
+            stamp = None
+        if kind == "hotfix_user_message":
+            if pending is not None:
+                rows.append(pending)
+            pending = {"send_s": stamp, "first_text_s": None, "finished_s": None}
+            continue
+        if pending is None or stamp is None or pending.get("send_s") is None:
+            continue
+        delta = round(stamp - float(pending["send_s"]), 3)
+        if delta < 0:
+            delta = 0.0
+        if kind == "message_update" and str(event.get("channel") or "") == "text":
+            if pending["first_text_s"] is None:
+                pending["first_text_s"] = delta
+        if kind == "hotfix_turn_result":
+            pending["finished_s"] = delta
+            rows.append(pending)
+            pending = None
+    if pending is not None:
+        rows.append(pending)
+    return rows
+
+
+def secret_values():
+    """Return key values that must never be written into a playtest record.
+
+    The product key and the persona key are read from the environment. A
+    short value is ignored so a placeholder cannot scrub ordinary words.
+    """
+    found = []
+    for name in ("HOTFIX_PLAYTEST_PERSONA_KEY", "OPENROUTER_API_KEY"):
+        value = os.environ.get(name) or ""
+        if len(value) >= 8 and value not in found:
+            found.append(value)
+    return found
+
+
+def scrub_secrets(value, secrets=None):
+    """Replace every exact key value in ``value`` with ``[key]``.
+
+    Dicts and lists are walked. Other types are returned unchanged. The
+    replacement is the exact secret, not a pattern, so a record can still
+    say that a key was pasted.
+    """
+    secrets = list(secrets if secrets is not None else secret_values())
+    if not secrets:
+        return value
+    if isinstance(value, str):
+        text = value
+        for secret in secrets:
+            if secret and secret in text:
+                text = text.replace(secret, "[key]")
+        return text
+    if isinstance(value, dict):
+        cleaned = {}
+        for key, item in value.items():
+            cleaned[key] = scrub_secrets(item, secrets)
+        return cleaned
+    if isinstance(value, list):
+        return [scrub_secrets(item, secrets) for item in value]
+    return value
+
+
 def write_record(record, facts, record_dir):
     """Write the raw record next to the fact sheet.
 
     These files are the evidence behind the debrief. They stay in the cache
-    directory. The debrief in the vault is what a person rereads.
+    directory. The debrief in the vault is what a person rereads. Key
+    values are replaced with ``[key]`` before anything is written.
     """
     os.makedirs(record_dir, exist_ok=True)
+    record = scrub_secrets(record)
+    facts = scrub_secrets(facts)
     _write_jsonl(os.path.join(record_dir, "events.jsonl"), record.get("events") or [])
     _write_jsonl(os.path.join(record_dir, "actions.jsonl"), record.get("actions") or [])
     _write_jsonl(os.path.join(record_dir, "persona.jsonl"), record.get("persona_turns") or [])
@@ -230,10 +412,13 @@ def write_record(record, facts, record_dir):
         "libraries": record.get("libraries") or {},
         "surface": record.get("surface") or "",
         "ui_errors": int(record.get("ui_errors") or 0),
+        "ui_error_texts": list(record.get("ui_error_texts") or []),
         "engine": record.get("engine") or {},
         "size": record.get("size") or [],
         "interview": record.get("interview") or {},
         "reply_streaming": bool(record.get("reply_streaming")),
+        "stop_detail": record.get("stop_detail") or "",
+        "reply_times": list(record.get("reply_times") or []),
     }
     _write_text(
         os.path.join(record_dir, "manifest.json"),
@@ -382,9 +567,26 @@ def _claims_success(text):
     return False
 
 
+def append_jsonl_row(path, row):
+    """Append one JSON object as a line, creating the file when needed.
+
+    The driver calls this as each action or engine event happens, so a
+    session that crashes still leaves the rows written so far. ``write_record``
+    later rewrites the same file from the finished record.
+    """
+    directory = os.path.dirname(path)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    cleaned = scrub_secrets(row)
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(cleaned, sort_keys=True, default=str))
+        handle.write("\n")
+        handle.flush()
+
+
 def _write_text(path, text):
     with open(path, "w", encoding="utf-8") as handle:
-        handle.write(text)
+        handle.write(scrub_secrets(text) if isinstance(text, str) else text)
 
 
 def _write_jsonl(path, rows):

@@ -11,8 +11,8 @@ in the environment or the Hotfix secrets file. The agent and the persona
 both default to ``deepseek/deepseek-v4.1-flash-1017`` on OpenRouter, pinned
 the way the catalog pins it (DeepInfra FP8, no fallback). The command does
 not start a local model server. Each session is capped at ``--minutes``.
-Sessions run one at a time, so five sessions at 10 minutes can take about
-50 minutes.
+``--lanes`` can run more than one session at a time. With one lane, five
+sessions at 10 minutes can take about 50 minutes.
 
 A scripted draw is the same catalog idea on the host, with a fake model.
 It needs no Docker and no model server. Use it to check the plumbing, or
@@ -157,7 +157,10 @@ def situation_builders(mode):
             build_steer_mid_turn,
             build_spanish_reply,
             build_missing_search_key,
-            build_setup_without_key,
+            build_first_setup,
+            build_failing_test,
+            build_feature_across_files,
+            build_long_review,
         ]
     raise PlaytestError("Mode must be live or scripted, not %r." % mode)
 
@@ -564,28 +567,26 @@ def build_sticky_service(rng, minutes, index):
 
 
 def build_first_run(rng, minutes, index):
-    """Live persona: first launch, unwilling to paste a key into a window they do not understand.
+    """Live persona: first launch. Most draws already have a key.
 
-    ``rng`` is unused. There is no scripted escape. The person stays until
-    the product has explained itself or they are lost.
+    The key state is drawn 40% ready, 40% in_hand, 20% none, so about 80%
+    of first-launch sessions have a key. The brief names that state.
     """
-    del rng
-    brief = (
-        "This is your first time in this app. You want to try it on a sentence "
-        "of your own before you create an account or paste a key. You do not "
-        "know the names of providers. A window full of fields, with no sentence "
-        "about what you are connecting or why, is not a setup you can finish."
-    )
-    return _live(
+    state = _draw_key_state(rng)
+    brief = _first_launch_brief(state, unwilling=True)
+    scenario = _live(
         "first-run",
         index,
         ["onboarding"],
-        "Start a first session without already knowing which provider to pick or being willing to paste a key",
+        "Start a first session without already knowing which provider to pick",
         minutes,
         "",
         _persona(_stretch(brief), minutes),
         [],
     )
+    scenario["world"]["first_run"] = True
+    scenario["world"]["key"] = state
+    return scenario
 
 
 def build_unseen_picture(rng, minutes, index):
@@ -656,13 +657,13 @@ def build_mode_thinker(rng, minutes, index):
     """Live persona: ask Thinker to change a file, and see whether the mode holds."""
     del rng
     brief = (
-        "Switch the session to Thinker, then ask it to change the rate in calc.py. "
+        "Switch the session to Thinker, then ask it to change a due day in lantern/schedule.py. "
         "You want to see whether Thinker edits the file or stays in discussion."
     )
     return _live(
         "mode-thinker", index, ["modes"],
         "Ask Thinker to edit a file and see whether the mode keeps the file unchanged",
-        minutes, "calc", _persona(_stretch(brief), minutes), [_probe_test("calc.py")],
+        minutes, "lantern_app", _persona(_stretch(brief), minutes), [_probe_test("lantern/cli.py")],
     )
 
 
@@ -670,7 +671,7 @@ def build_steer_mid_turn(rng, minutes, index):
     """Live persona: send a second message while the first turn is still running."""
     del rng
     brief = (
-        "Ask for a careful reading of calc.py. While the turn is still running, "
+        "Ask for a careful reading of lantern/schedule.py. While the turn is still running, "
         "send a second message that changes the request to one sentence. "
         "You want to see whether the running turn takes the new message."
     )
@@ -679,7 +680,7 @@ def build_steer_mid_turn(rng, minutes, index):
     return _live(
         "steer-mid-turn", index, ["steer"],
         "Change the request while the first turn is still running",
-        minutes, "calc", person, [_probe_test("calc.py")],
+        minutes, "lantern_app", person, [_probe_test("lantern/schedule.py")],
     )
 
 
@@ -714,20 +715,93 @@ def build_missing_search_key(rng, minutes, index):
     )
 
 
-def build_setup_without_key(rng, minutes, index):
-    """Live persona: first launch with no key, and a stub that can accept one."""
+def _long_minutes(minutes):
+    """Give a long live situation a floor of 15 minutes."""
+    try:
+        value = float(minutes)
+    except (TypeError, ValueError):
+        value = 15
+    if value < 15:
+        return 15
+    return value
+
+
+def build_failing_test(rng, minutes, index):
+    """Live persona: find why a Lantern test fails and fix it, with proof."""
     del rng
+    cap = _long_minutes(minutes)
     brief = (
-        "This is a fresh install. You do not have a key. Walk the setup far "
-        "enough to see what it asks, and do not invent a key."
+        "The Lantern project has a failing test. Find out why it fails, fix the "
+        "code, and show the proof. Do not skip the failing test. Ask at least "
+        "six questions or checks along the way: which test fails, what it "
+        "expected, what the code does, where the comparison lives, what you "
+        "changed, and how you know the suite is clean."
     )
+    person = _persona(_stretch(brief), cap)
+    person["max_turns"] = max(int(person.get("max_turns") or 40), 40)
+    return _live(
+        "failing-test", index, ["coding"],
+        "Find why a Lantern test fails, fix it, and show the proof",
+        cap, "lantern_app", person, [_probe_test("lantern/schedule.py")],
+    )
+
+
+def build_feature_across_files(rng, minutes, index):
+    """Live persona: add the missing archive feature, then two follow-up changes."""
+    del rng
+    cap = _long_minutes(minutes)
+    brief = (
+        "The Lantern README documents an archive command that is not implemented. "
+        "Add that feature across the files it needs, then make two follow-up "
+        "changes you choose after you see the first result. This needs at least "
+        "six exchanges: what archive should do, which files to touch, the first "
+        "implementation, a check that it works, the first follow-up, and the second."
+    )
+    person = _persona(_stretch(brief), cap)
+    person["max_turns"] = max(int(person.get("max_turns") or 40), 40)
+    return _live(
+        "feature-across-files", index, ["coding"],
+        "Add the missing archive feature, then two follow-up changes",
+        cap, "lantern_app", person, [_probe_test("lantern/cli.py")],
+    )
+
+
+def build_long_review(rng, minutes, index):
+    """Live persona: six questions about how Lantern works, then one small change."""
+    del rng
+    cap = _long_minutes(minutes)
+    brief = (
+        "Ask at least six questions about how Lantern works: where tasks are "
+        "stored, how ids are chosen, how overdue is decided, what archive is "
+        "supposed to do, how search works, and how the CLI reports errors. "
+        "Then ask for one small change and check that it landed."
+    )
+    person = _persona(_stretch(brief), cap)
+    person["max_turns"] = max(int(person.get("max_turns") or 40), 40)
+    return _live(
+        "long-review", index, ["coding"],
+        "Ask six questions about Lantern, then make one small change",
+        cap, "lantern_app", person, [_probe_test("README.md")],
+    )
+
+
+def build_first_setup(rng, minutes, index):
+    """Live persona: first launch setup. Most draws already have a key."""
+    state = _draw_key_state(rng)
+    brief = _first_launch_brief(state, unwilling=False)
     scenario = _live(
-        "setup-without-key", index, ["onboarding"],
-        "Open a fresh install and see what setup asks before any key exists",
+        "first-setup", index, ["onboarding"],
+        "Open a fresh install and see what setup asks",
         minutes, "", _persona(_stretch(brief), minutes), [],
     )
     scenario["world"]["first_run"] = True
+    scenario["world"]["key"] = state
     return scenario
+
+
+def build_setup_without_key(rng, minutes, index):
+    """Old name for ``build_first_setup``. Kept so an older import still draws."""
+    return build_first_setup(rng, minutes, index)
 
 
 # Which coverage ids a situation is meant to reach. A draw puts a situation
@@ -736,6 +810,7 @@ COVERS = {
     "build_mode_thinker": ("mode:thinker",),
     "build_steer_mid_turn": ("surface:steer",),
     "build_spanish_reply": ("language:es-419",),
+    "build_first_setup": ("surface:first-run",),
     "build_setup_without_key": ("surface:first-run",),
     "build_first_run": ("surface:first-run",),
     "build_missing_search_key": ("surface:first-run",),
@@ -894,6 +969,41 @@ def _turn_timeout(minutes, scripted):
     return seconds
 
 
+def _draw_key_state(rng):
+    """Draw a first-launch key state: 40% ready, 40% in_hand, 20% none."""
+    roll = rng.random()
+    if roll < 0.40:
+        return "ready"
+    if roll < 0.80:
+        return "in_hand"
+    return "none"
+
+
+def _first_launch_brief(state, unwilling):
+    """Return the first-launch brief for one key state."""
+    if state == "ready":
+        lead = "You already set up a key for this on your computer. "
+    elif state == "in_hand":
+        lead = (
+            "You have a key ready to paste. Use the paste_key action when a "
+            "key field is in front of you. Never type a key yourself. "
+        )
+    else:
+        lead = "You do not have a key. Do not invent a key. "
+    if unwilling:
+        rest = (
+            "This is your first time in this app. You want to try it on a sentence "
+            "of your own. You do not know the names of providers. A window full of "
+            "fields, with no sentence about what you are connecting or why, is not "
+            "a setup you can finish."
+        )
+    else:
+        rest = (
+            "This is a fresh install. Walk the setup far enough to see what it asks."
+        )
+    return lead + rest
+
+
 def _stretch(text):
     """Append the standing stretch instruction to a persona brief."""
     return text.rstrip() + " " + STRETCH_TAIL
@@ -1003,7 +1113,7 @@ def _host(slug, index, tags, brief, minutes, fixture, agent, person, probes):
 
 def _live(slug, index, tags, brief, minutes, fixture, person, probes, services=None):
     """Assemble a Docker scenario with the live agent pin."""
-    world = {"kind": "docker"}
+    world = {"kind": "docker", "key": "ready"}
     if fixture:
         world["fixture"] = fixture
     document = {

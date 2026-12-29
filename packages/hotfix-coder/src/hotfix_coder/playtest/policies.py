@@ -42,6 +42,8 @@ Do not shrink the brief into a smaller task you think the app can already do. go
 
 The observation includes the painted screen as ``viewport`` and the text already in the box as ``composer_text``. Read those. If the box already holds the sentence you want to send, send it. Do not type that sentence again.
 
+``recent_actions`` is your own memory of this session, oldest first. Do not redo a step it shows as done. Do not repeat an action that changed nothing.
+
 Reply with one JSON object and nothing else. On every action include "impression": two or three sentences, what you see on the screen, what you expected, and what you are about to do. "why" stays one line. The object is one action:
 {"action": "type", "text": "text to add to the draft", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
 {"action": "send", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
@@ -50,10 +52,11 @@ Reply with one JSON object and nothing else. On every action include "impression
 {"action": "scroll", "direction": "up", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
 {"action": "press", "key": "escape", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
 {"action": "wait", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
+{"action": "paste_key", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
 {"action": "note", "text": "what felt slow, confusing, or harder than it needed to be", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
 {"action": "stop", "reason": "goal_met", "why": "one line", "impression": "what I see, what I expected, what I am about to do"}
 
-``type`` adds to the draft and does not send. ``send`` presses Enter on the draft that is already in the box. ``scroll`` direction is ``up`` or ``down`` and moves the transcript. ``say`` is accepted and means replace the box with ``text``, then send. Prefer ``send`` when the draft is already what you want. ``wait`` sits until the screen changes or about 15 seconds pass. A wait does not use up an action. While a turn is running you may steer by typing and sending, or stop with escape. If ``reply_streaming`` is true, the reply is still being written. Do not call a partial sentence cut off.
+``type`` adds to the draft and does not send. ``send`` presses Enter on the draft that is already in the box. ``scroll`` direction is ``up`` or ``down`` and moves the transcript. ``say`` is accepted and means replace the box with ``text``, then send. Prefer ``send`` when the draft is already what you want. ``wait`` sits until the screen changes or about 15 seconds pass. A wait does not use up an action. ``paste_key`` puts the key you already have into the field that has focus. Use it only when a key field is in front of you. Never type a key yourself. While a turn is running you may steer by typing and sending, or stop with escape. If ``reply_streaming`` is true, the reply is still being written. Do not call a partial sentence cut off.
 
 Stop reasons you may choose: goal_met, stuck, confused, unsafe.
 Click or hover only words that are painted in ``viewport``.
@@ -292,17 +295,17 @@ class PersonaPolicy:
         return {"turns": turns_left, "seconds": round(seconds_left, 1)}
 
     def next(self, observation):
-        """Return one action. Budgets stop the session with ``budget_exhausted``."""
+        """Return one action. Budgets stop the session with ``turn_cap`` or ``time_cap``."""
         if self.product_turns >= self.max_turns or self.notes >= self.max_turns:
             return {
                 "action": "stop",
-                "reason": "budget_exhausted",
+                "reason": "turn_cap",
                 "why": "The turn budget was used up.",
             }
         if time.monotonic() - self.started >= self.max_seconds:
             return {
                 "action": "stop",
-                "reason": "budget_exhausted",
+                "reason": "time_cap",
                 "why": "The wall-clock budget was used up.",
             }
         messages = [
@@ -334,7 +337,7 @@ class PersonaPolicy:
                 }
         self._remember(observation, content, reasoning, action, repair=len(messages) > 2)
         # A wait is the person watching. It spends time, not an action.
-        if action["action"] in ("say", "type", "send", "click", "press", "scroll", "hover"):
+        if action["action"] in ("say", "type", "send", "click", "press", "scroll", "hover", "paste_key"):
             self.product_turns += 1
         elif action["action"] == "note":
             self.notes += 1
@@ -367,15 +370,15 @@ class PersonaPolicy:
         """
         prompt = (
             "The session is over. Answer these four questions in JSON with keys "
-            "got_it, hesitated, expected, better. Use your own words. Do not grade.\n"
-            "1. Did you get what you came for?\n"
-            "2. Where did you hesitate?\n"
-            "3. What did you expect instead?\n"
-            "4. What would have been a better way?\n\n"
+            "got_it, hesitated, expected, better. Use your own words as the person. Do not grade.\n"
+            "1. Did you, the person, get what you came for?\n"
+            "2. Where did you, the person, hesitate?\n"
+            "3. What did you, the person, expect instead?\n"
+            "4. What would have been a better way for you, the person?\n\n"
             + _persona_user(self.brief, observation)
         )
         raw = self.complete_fn([
-            {"role": "system", "content": "You just used the Hotfix Coder terminal app. Answer the interview. Reply with one JSON object."},
+            {"role": "system", "content": "You were the person using the Hotfix Coder app. You were not the agent, and the agent's replies are not your words. Answer about your own experience as the user."},
             {"role": "user", "content": prompt},
         ])
         content, reasoning = _reply_parts(raw)
@@ -456,7 +459,7 @@ def _normalize_step(step):
         result["target"] = str(step.get("target") or "")
         result["match"] = str(step.get("match") or "")
         result["cell"] = str(step.get("cell") or "")
-    elif action == "wait":
+    elif action == "wait" or action == "paste_key":
         result["text"] = ""
     elif action == "stop":
         result["reason"] = str(step.get("reason") or "goal_met")
@@ -484,7 +487,11 @@ def _persona_user(brief, observation):
         "running": observation.get("running"),
         "reply_streaming": observation.get("reply_streaming"),
         "screen_note": observation.get("screen_note") or "",
+        "recent_actions": observation.get("recent_actions") or [],
+        "repeat_warning": observation.get("repeat_warning") or "",
     }
+    if observation.get("your_actions") is not None:
+        payload["your_actions"] = observation.get("your_actions") or []
     if observation.get("workspace_digest"):
         payload["workspace_digest"] = observation["workspace_digest"]
     return json.dumps(payload, indent=2, sort_keys=True)
@@ -510,7 +517,7 @@ def _parse_action(raw):
     if not isinstance(data, dict):
         raise ValueError("not an object")
     action = str(data.get("action") or "")
-    if action not in ("say", "type", "send", "click", "hover", "press", "scroll", "wait", "note", "stop"):
+    if action not in ("say", "type", "send", "click", "hover", "press", "scroll", "wait", "note", "stop", "paste_key"):
         raise ValueError("unknown action %r" % action)
     data["action"] = action
     data["why"] = str(data.get("why") or "")
@@ -593,6 +600,9 @@ def _observation_record(observation):
         "budget_remaining": observation.get("budget_remaining"),
         "running": observation.get("running"),
         "reply_streaming": observation.get("reply_streaming"),
+        "recent_actions": observation.get("recent_actions") or [],
+        "repeat_warning": observation.get("repeat_warning") or "",
+        "your_actions": observation.get("your_actions") or [],
     }
 
 
