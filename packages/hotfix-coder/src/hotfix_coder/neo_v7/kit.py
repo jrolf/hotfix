@@ -2344,17 +2344,60 @@ def model_row_label(name, is_current, certified):
     """Build the model picker name cell.
 
     The current model gets the done bullet. Every other row is indented by
-    two spaces so the names line up. An uncertified model also carries
-    ``(not tested)`` so the mark stays visible when later columns are clipped.
+    two spaces so the names line up. A leading check means the model passed
+    its check; a leading ``x`` means it has not been checked yet. The mark
+    stays visible when later columns are clipped.
     """
     label = str(name or "")
+    mark_cell = GLYPHS["check"] if certified else "x"
     if is_current:
-        text = GLYPHS["bullet_done"] + " " + label
+        text = GLYPHS["bullet_done"] + " " + mark_cell + " " + label
     else:
-        text = "  " + label
-    if not certified:
-        text = text + "  " + t("(not tested)")
+        text = "  " + mark_cell + " " + label
     return text
+
+
+def model_mark_text(name, is_current, certified, palette_name="crimson"):
+    """Return the picker name cell with a green check or a muted ``x``.
+
+    The words stay the same as ``model_row_label``. Only the mark is colored:
+    palette ``ok`` for a model that passed, palette ``faint`` otherwise.
+    """
+    pal = get_palette(palette_name)
+    mark_cell = GLYPHS["check"] if certified else "x"
+    mark_style = pal["ok"] if certified else pal["faint"]
+    text = Text()
+    if is_current:
+        text.append(GLYPHS["bullet_done"] + " ")
+    else:
+        text.append("  ")
+    text.append(mark_cell, style=mark_style)
+    text.append(" " + str(name or ""))
+    return text
+
+
+def secret_service_entry(secret_name):
+    """Return the capabilities registry row for ``secret_name``, or ``None``.
+
+    Matching is against each entry's ``secrets`` list, then its ``id`` and
+    display ``name``. Unknown names, including a model-provider key that is
+    not in the registry, return ``None`` so the key card can omit Get a key.
+    """
+    needle = str(secret_name or "").strip()
+    if not needle:
+        return None
+    from hotfix_coder.skills.capabilities import load_services
+
+    lowered = needle.lower()
+    for entry in load_services():
+        secrets = [str(item or "").strip() for item in (entry.get("secrets") or [])]
+        if needle in secrets:
+            return entry
+        if lowered == str(entry.get("id") or "").strip().lower():
+            return entry
+        if lowered == str(entry.get("name") or "").strip().lower():
+            return entry
+    return None
 
 
 class ModelPickerModal(CenteredModal):
@@ -2416,6 +2459,7 @@ class ModelPickerModal(CenteredModal):
         self._visible_rows = []
         self._filter = ""
         self._status = ""
+        self._checking = ""
 
     def compose(self):
         """Compose title, filter, provider list, model table, status, and footer."""
@@ -2426,6 +2470,11 @@ class ModelPickerModal(CenteredModal):
                 yield OptionList(id="mdl-providers", classes="model-picker-left")
                 yield PickerTable(id="mdl-models", classes="model-picker-right", cursor_type="row")
             yield Static("", id="mdl-status", classes="modal-hints")
+            yield Static(
+                GLYPHS["check"] + " = " + t("checked and working") + ", x = " + t("not checked yet"),
+                id="mdl-legend",
+                classes="modal-hints",
+            )
             yield Static(
                 t("Left/Right switch") + "  " + GLYPHS["dot"] + "  " + t("Enter or click select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
                 classes="modal-hints",
@@ -2480,11 +2529,25 @@ class ModelPickerModal(CenteredModal):
             self._paint_providers()
             self._paint_models()
 
-    def set_status(self, message):
-        """Show ``message`` under the panes (probe errors, refresh notes)."""
+    def set_status(self, message, checking=False):
+        """Show ``message`` under the panes (probe errors, refresh notes).
+
+        ``checking`` keeps the in-flight row lock. Any other status ends that
+        lock so a failed check can be tried again.
+        """
         self._status = str(message or "")
+        if not checking:
+            self._checking = ""
         for node in self.query("#mdl-status"):
             node.update(self._status)
+
+    def mark_certified(self, provider_id, model_id):
+        """Flip one row to the green check after a successful probe."""
+        self._checking = ""
+        for row in self._models.get(provider_id) or []:
+            if str(row.get("model") or "") == str(model_id):
+                row["certified"] = True
+        self._paint_models()
 
     def reload(self, providers, models_by_provider):
         """Replace the provider and model maps after a refresh."""
@@ -2533,9 +2596,14 @@ class ModelPickerModal(CenteredModal):
         highlight = 0
         for index, item in enumerate(self._providers):
             label = str(item.get("shortName") or item.get("id") or "")
+            certified = bool(item.get("certified"))
+            pal = get_palette(getattr(self.app, "_settings", {}).get("palette") or "crimson")
+            painted = Text()
+            painted.append(GLYPHS["check"] if certified else "x", style=pal["ok"] if certified else pal["faint"])
+            painted.append(" " + label)
             if needle:
-                label = "%s  %d" % (label, self._match_count(item["id"], needle))
-            listing.add_option(Option(label, id="p:" + str(item["id"])))
+                painted.append("  %d" % self._match_count(item["id"], needle))
+            listing.add_option(Option(painted, id="p:" + str(item["id"])))
             if item["id"] == self._provider_id:
                 highlight = index
         listing.add_option(Option(t("Refresh"), id="__refresh__"))
@@ -2571,7 +2639,7 @@ class ModelPickerModal(CenteredModal):
                 "price_in": "",
                 "price_out": "",
                 "context": "",
-                "thinking": t("not certified"),
+                "thinking": "-",
                 "certified": False,
                 "probe": True,
             })
@@ -2589,7 +2657,8 @@ class ModelPickerModal(CenteredModal):
             is_current = row_id == current_id
             if is_current:
                 active_row = index
-            name = model_row_label(name, is_current, bool(row.get("certified")))
+            pal_name = getattr(self.app, "_settings", {}).get("palette") or "crimson"
+            name = model_mark_text(name, is_current, bool(row.get("certified")), pal_name)
             if want_cursor and row_id == want_cursor:
                 cursor_row = index
             if narrow:
@@ -2607,7 +2676,7 @@ class ModelPickerModal(CenteredModal):
                     name,
                     str(row.get("price_in") or ""),
                     str(row.get("price_out") or ""),
-                    str(row.get("thinking") or t("not certified")),
+                    str(row.get("thinking") or "-") if row.get("certified") else "-",
                     str(row.get("context") or ""),
                     str(row.get("model") or ""),
                     key=row_id,
@@ -2623,6 +2692,14 @@ class ModelPickerModal(CenteredModal):
     def _pick_visible(self, row):
         """Select a model row, or certify a typed id or an uncertified row first."""
         if row.get("probe") or not row.get("certified"):
+            key = "%s::%s" % (row.get("provider"), row.get("model"))
+            if self._checking:
+                return
+            self._checking = key
+            self.set_status(
+                t("Checking %(model)s...", model=row.get("name") or row.get("model") or ""),
+                checking=True,
+            )
             if callable(self._on_probe):
                 self._on_probe(row["provider"], row["model"], self)
             return

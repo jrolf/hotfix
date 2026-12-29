@@ -693,6 +693,9 @@ def _setup_cards_fit():
         [
             {"action": "click", "match": "Get Started"},
             {"action": "click", "match": "Continue"},
+            {"action": "click", "match": "Continue"},
+            {"action": "click", "match": "Continue"},
+            {"action": "click", "match": "I Understand"},
             {"action": "stop", "reason": "goal_met"},
         ],
         agent=_live_setup_agent(),
@@ -706,6 +709,9 @@ def _skip_setup():
         [
             {"action": "click", "match": "Get Started"},
             {"action": "click", "match": "Continue"},
+            {"action": "click", "match": "Continue"},
+            {"action": "click", "match": "Continue"},
+            {"action": "click", "match": "I Understand"},
             {"action": "click", "match": "Skip for now"},
             {"action": "say", "text": "hello"},
             {"action": "stop", "reason": "goal_met"},

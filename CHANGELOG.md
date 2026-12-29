@@ -29,6 +29,16 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 - The live row always names the current step. Sending a message during a reply stops that reply and sends the new one.
 - A stopped or interrupted reply is saved as the text that was on screen.
 
+### Added
+
+- First launch walks a short tour and asks once before YOLO mode. How do I get a key? walks through OpenRouter.
+- A question typed before a model is connected stays in the box and is sent after a connection succeeds.
+
+### Changed
+
+- The model chip says No model until a connection is ready. The model picker marks checked models with a green check.
+- Checking a model says Checking, then that the model is ready. A key card has Skip and, when the service is known, Get a key.
+
 ## [0.18.2] - 2026-12-28
 
 ### Fixed
