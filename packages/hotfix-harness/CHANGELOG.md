@@ -1,5 +1,12 @@
 # Changelog (`hotfix-harness`)
 
+## [Unreleased]
+
+### Fixed
+
+- A stopped or interrupted interactive turn stores the reply the person saw, plus one marker line.
+- A chat title skips the hidden environment notice and uses the person's first line.
+
 ## [0.18.2] - 2026-12-28
 
 ### Fixed

@@ -1103,6 +1103,26 @@ class RouteCardLayoutTests(unittest.TestCase):
         self.assertTrue(header_icons_collapsed(60, "NEO-04B", icons))
         self.assertTrue(header_icons_collapsed(40, "NEO-04B", icons))
 
+    def test_activity_label_names_the_running_step(self):
+        """The live row turns a tool event into a short present-tense phrase."""
+        from hotfix_coder.neo_v7 import i18n
+        from hotfix_coder.neo_v7.kit import activity_label
+
+        previous = i18n.current_language()
+        self.addCleanup(i18n.set_language, previous)
+        i18n.set_language("en")
+        self.assertEqual(activity_label("file_read", "tasks.py"), "Reading tasks.py")
+        self.assertEqual(activity_label("read", "src/tasks.py"), "Reading tasks.py")
+        self.assertEqual(activity_label("grep", "RESET_HOUR"), "Searching for RESET_HOUR")
+        self.assertEqual(activity_label("file_edit", "config.py"), "Editing config.py")
+        self.assertEqual(activity_label("write", "notes.txt"), "Writing notes.txt")
+        self.assertEqual(activity_label("bash_scoped", "pytest -q --tb=short"), "Running: pytest -q --tb=short")
+        self.assertEqual(activity_label("web_search", "hotfix coder"), "Searching the web: hotfix coder")
+        self.assertEqual(activity_label("web_fetch", "https://example.com/docs"), "Reading example.com")
+        self.assertEqual(activity_label("delegate_task", "check the tests"), "Starting a helper: check the tests")
+        self.assertEqual(activity_label("job_wait", ""), "Waiting for a running command")
+        self.assertEqual(activity_label("mystery", "x"), "Working: mystery")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -590,6 +590,7 @@ class ThinkingPulse(Static):
         self._started = time.monotonic()
         self._timer = None
         self._stopped = False
+        self._label = ""
 
     def on_mount(self):
         """Paint once and start the animation timer when motion is enabled."""
@@ -629,6 +630,18 @@ class ThinkingPulse(Static):
         self._restart_timer()
         self._paint()
 
+    def set_label(self, text):
+        """Show ``text`` on the live row and restart the seconds for this step.
+
+        The seconds count from the moment the label changed, so a long command
+        reads ``Running: pytest -q  42s``.
+        """
+        label = str(text or "").strip() or t("Thinking")
+        if label != self._label:
+            self._label = label
+            self._started = time.monotonic()
+        self._paint()
+
     def _paint(self):
         """Render the scramble cells, the label, and elapsed seconds for this moment."""
         if not self.is_attached:
@@ -636,9 +649,12 @@ class ThinkingPulse(Static):
         pal = get_palette(self._palette_name)
         elapsed = max(time.monotonic() - self._started, 0.0)
         seconds = "  %ds" % int(elapsed)
+        label = self._label or t("Thinking")
         out = Text(no_wrap=True)
         if self._motion not in PULSE_TICK_SECONDS:
-            out.append(t("Thinking") + "...", style=pal["muted"])
+            out.append(label, style=pal["muted"])
+            if label == t("Thinking"):
+                out.append("...", style=pal["muted"])
             out.append(seconds, style=pal["faint"])
             self.update(out)
             return
@@ -649,8 +665,11 @@ class ThinkingPulse(Static):
                 out.append(random.choice(self._SCRAMBLE_CHARS), style=color)
             else:
                 out.append(" ")
-        dots = int(elapsed * 2.0) % 4
-        out.append(" " + t("Thinking") + "." * dots + " " * (3 - dots), style=pal["body"])
+        if label == t("Thinking"):
+            dots = int(elapsed * 2.0) % 4
+            out.append(" " + label + "." * dots + " " * (3 - dots), style=pal["body"])
+        else:
+            out.append(" " + label, style=pal["body"])
         out.append(seconds, style=pal["faint"])
         self.update(out)
 
@@ -1547,6 +1566,46 @@ def format_info_report(facts):
         t("MCP servers %(mcp)s, skills %(skills)s", mcp=facts.get("mcp") or "0", skills=facts.get("skills") or "0"),
     ]
     return "\n".join(lines)
+
+
+def activity_label(name, detail=""):
+    """Return a short present-tense phrase for a running tool.
+
+    ``name`` is the tool name from either family (``read`` or ``file_read``).
+    ``detail`` is the short argument text the interface already has.
+
+    Example::
+
+        activity_label("file_read", "tasks.py")  # "Reading tasks.py"
+    """
+    tool = str(name or "").strip().lower()
+    text = str(detail or "").strip()
+    first = text.split()[0] if text else ""
+    base = os.path.basename(first) if first else ""
+    short = text[:50]
+    if tool in ("read", "file_read", "read_file"):
+        return t("Reading %(name)s", name=base or text or tool)
+    if tool in ("search", "grep", "find", "file_search", "search_files"):
+        return t("Searching for %(detail)s", detail=short or tool)
+    if tool in ("edit", "file_edit"):
+        return t("Editing %(name)s", name=base or text or tool)
+    if tool in ("write", "file_write", "write_file"):
+        return t("Writing %(name)s", name=base or text or tool)
+    if tool in ("shell", "bash", "bash_scoped", "run", "run_command"):
+        return t("Running: %(detail)s", detail=short or tool)
+    if tool in ("web_search", "search_web"):
+        return t("Searching the web: %(detail)s", detail=short or tool)
+    if tool in ("web_fetch", "fetch"):
+        host = text
+        if "://" in text:
+            host = text.split("://", 1)[1]
+        host = host.split("/", 1)[0] or text or tool
+        return t("Reading %(name)s", name=host)
+    if tool in ("delegate", "delegate_task"):
+        return t("Starting a helper: %(detail)s", detail=short or tool)
+    if tool in ("job", "wait", "job_wait"):
+        return t("Waiting for a running command")
+    return t("Working: %(name)s", name=tool or "tool")
 
 
 class CommandList(Vertical):

@@ -1081,7 +1081,11 @@ def _stop(agent, rt, reply, reason, step):
     # budget death: sage_tbench_001 edited the mirror and then hit token_budget.
     if agent["depth"] == 0:
         maybe_emit_delivery(rt)
-    if reason not in ("done", "suspended"):
+    session = rt.get("session")
+    interrupted = getattr(session, "interrupted_reply", None) if session is not None else None
+    # A person interrupt already has the shown text. Do not append the generic stop line.
+    skip_notice = reason == "cancelled" and interrupted is not None
+    if reason not in ("done", "suspended") and not skip_notice:
         notice = "Stopped before finishing (%s)." % reason.replace("_", " ")
         if reply.strip():
             if notice not in reply:

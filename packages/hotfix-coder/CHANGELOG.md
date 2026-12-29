@@ -22,6 +22,10 @@
 - Typing / shows matching commands. /help, /info, /theme, /copy, /keys, and a few common guesses now work.
 - New Chat asks first when the current chat has messages.
 
+### Changed
+
+- The live row always names the current step. Sending a message during a reply stops that reply and sends the new one.
+
 ## [0.18.2] - 2026-12-28
 
 ### Fixed

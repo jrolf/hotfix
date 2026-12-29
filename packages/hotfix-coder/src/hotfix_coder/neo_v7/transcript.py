@@ -1225,6 +1225,7 @@ def turn_status_label(status):
     labels = {
         "Done": t("Done"),
         "Stopped": t("Stopped"),
+        "Interrupted": t("Interrupted"),
         "Error": t("Error"),
         "Restored": t("Restored"),
     }
