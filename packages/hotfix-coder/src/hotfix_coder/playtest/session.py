@@ -173,6 +173,9 @@ def run_scenario(
 
         session_record["libraries"] = library_versions()
         session_record["probes"] = run_probes(world, scenario.get("probes") or [])
+        from hotfix_coder.playtest.facts import reply_times
+
+        session_record["reply_times"] = reply_times(session_record.get("events") or [])
         facts = build_facts(session_record)
         write_record(session_record, facts, record)
         from hotfix_coder.playtest.findings import append_findings, findings_from_facts

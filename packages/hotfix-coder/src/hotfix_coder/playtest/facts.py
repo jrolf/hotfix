@@ -40,7 +40,18 @@ def build_facts(record):
         add("The session lasted %s across %s turns." % (_seconds(elapsed), int(turns or 0)))
     first_text = record.get("first_agent_text_s")
     if first_text is not None:
-        add("The first agent text arrived after %s." % _seconds(first_text))
+        add("The first agent text appeared %s after the session started." % _seconds(first_text))
+    replies = record.get("reply_times")
+    if replies is None:
+        replies = reply_times(record.get("events") or [])
+    for index, item in enumerate(replies or [], start=1):
+        first = item.get("first_text_s")
+        finished = item.get("finished_s")
+        if first is None and finished is None:
+            continue
+        first_bit = "first text after %s" % _seconds(first) if first is not None else "first text not seen"
+        finished_bit = "finished after %s" % _seconds(finished) if finished is not None else "did not finish"
+        add("Reply %s: %s, %s." % (index, first_bit, finished_bit))
     first_change = record.get("first_file_change_s")
     if first_change is not None:
         add("The first file change arrived after %s." % _seconds(first_change))
@@ -200,11 +211,61 @@ def build_facts(record):
     reason = str(record.get("stop_reason") or "")
     if reason:
         add("The person stopped because %s." % reason)
+    detail = str(record.get("stop_detail") or "")
+    if reason == "time_cap" and detail == "progressing":
+        add("The person ran out of time while still making progress.")
+    elif reason == "time_cap" and detail == "stalled":
+        add("The person ran out of time after their last actions changed nothing.")
+    elif reason == "turn_cap" and detail == "progressing":
+        add("The person ran out of turns while still making progress.")
+    elif reason == "turn_cap" and detail == "stalled":
+        add("The person ran out of turns after their last actions changed nothing.")
 
     lines = ["# Facts", ""]
     for item in statements:
         lines.append("%s. %s" % (item["id"], item["text"]))
     return {"statements": statements, "markdown": "\n".join(lines).rstrip() + "\n"}
+
+
+def reply_times(events):
+    """Return reply timings measured from each person message.
+
+    A person message is ``hotfix_user_message``. The first agent text is the
+    first later ``message_update`` whose channel is ``text``. The turn ends
+    at the next ``hotfix_turn_result``. Times are seconds after that person
+    message, using the ``elapsed_s`` stamp the driver writes on each event.
+    """
+    rows = []
+    pending = None
+    for event in events or []:
+        kind = str((event or {}).get("type") or "")
+        stamp = (event or {}).get("elapsed_s")
+        if stamp is None:
+            stamp = (event or {}).get("ts")
+        try:
+            stamp = float(stamp)
+        except (TypeError, ValueError):
+            stamp = None
+        if kind == "hotfix_user_message":
+            if pending is not None:
+                rows.append(pending)
+            pending = {"send_s": stamp, "first_text_s": None, "finished_s": None}
+            continue
+        if pending is None or stamp is None or pending.get("send_s") is None:
+            continue
+        delta = round(stamp - float(pending["send_s"]), 3)
+        if delta < 0:
+            delta = 0.0
+        if kind == "message_update" and str(event.get("channel") or "") == "text":
+            if pending["first_text_s"] is None:
+                pending["first_text_s"] = delta
+        if kind == "hotfix_turn_result":
+            pending["finished_s"] = delta
+            rows.append(pending)
+            pending = None
+    if pending is not None:
+        rows.append(pending)
+    return rows
 
 
 def secret_values():
@@ -286,6 +347,8 @@ def write_record(record, facts, record_dir):
         "size": record.get("size") or [],
         "interview": record.get("interview") or {},
         "reply_streaming": bool(record.get("reply_streaming")),
+        "stop_detail": record.get("stop_detail") or "",
+        "reply_times": list(record.get("reply_times") or []),
     }
     _write_text(
         os.path.join(record_dir, "manifest.json"),

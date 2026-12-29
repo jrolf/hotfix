@@ -295,17 +295,17 @@ class PersonaPolicy:
         return {"turns": turns_left, "seconds": round(seconds_left, 1)}
 
     def next(self, observation):
-        """Return one action. Budgets stop the session with ``budget_exhausted``."""
+        """Return one action. Budgets stop the session with ``turn_cap`` or ``time_cap``."""
         if self.product_turns >= self.max_turns or self.notes >= self.max_turns:
             return {
                 "action": "stop",
-                "reason": "budget_exhausted",
+                "reason": "turn_cap",
                 "why": "The turn budget was used up.",
             }
         if time.monotonic() - self.started >= self.max_seconds:
             return {
                 "action": "stop",
-                "reason": "budget_exhausted",
+                "reason": "time_cap",
                 "why": "The wall-clock budget was used up.",
             }
         messages = [

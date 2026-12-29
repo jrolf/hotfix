@@ -84,16 +84,17 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
         if home:
             app._export_folder = lambda: home
         events = []
+        started = time.monotonic()
 
         def collect(event):
             # The engine calls listeners from the turn thread. The driver
             # reads the list after each settle, and append is safe for one dict.
             row = dict(event)
+            row["elapsed_s"] = round(time.monotonic() - started, 3)
             events.append(row)
             _append_live_row(record_dir, "events.jsonl", row)
 
         engine.add_listener(collect)
-        started = time.monotonic()
         # A headless run shows no hover cards or toasts unless the scenario asks.
         world = scenario.get("world") or {}
         popups = {
@@ -135,6 +136,8 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                     continue
                 if kind == "stop":
                     record["stop_reason"] = str(action.get("reason") or "goal_met")
+                    if record["stop_reason"] in ("time_cap", "turn_cap"):
+                        record["stop_detail"] = _stop_detail(record.get("actions") or [])
                     _remember_action(record, record_dir, {
                         "action": "stop",
                         "reason": record["stop_reason"],
@@ -648,6 +651,27 @@ def _reduce_action(row):
     else:
         result = "screen changed"
     return {"action": kind, "what": what, "result": result}
+
+
+def _stop_detail(actions):
+    """Return ``progressing`` or ``stalled`` for a session that hit a cap.
+
+    Progressing means at least one of the last five product actions changed
+    the screen, and the repeat warning is not active.
+    """
+    if repeat_warning(actions):
+        return "stalled"
+    product = []
+    for row in actions or []:
+        kind = str((row or {}).get("action") or "")
+        if kind in ("note", "stop", "wait"):
+            continue
+        product.append(row)
+    recent = product[-5:]
+    for row in recent:
+        if not row.get("dead_end") and not row.get("invalid"):
+            return "progressing"
+    return "stalled"
 
 
 def repeat_warning(actions):
