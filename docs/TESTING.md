@@ -4,7 +4,7 @@ Status: governing rule for every Hotfix unit test, fixture, and default test gat
 Scope: `packages/hotfix-harness/tests`, `packages/hotfix-coder/tests`, `packages/hotfix-studio/tests`, `scripts/release.py`, and any later agent that adds, edits, or deletes a test in those trees.
 Read this before writing a test, converting a test, adding a fixture, or claiming that a change is covered.
 
-A unit test in Hotfix is a cheap, hermetic, deterministic check that can be rerun after every small edit. The full default battery of the three live packages must finish in under 4 minutes. Anything that threatens that ceiling is not a unit test. It is a different kind of evaluation, and it does not belong in the default gate.
+A unit test in Hotfix is a cheap, hermetic, deterministic check that can be rerun after every small edit. The full default battery of the three live packages must finish in under 5 minutes. Anything that threatens that ceiling is not a unit test. It is a different kind of evaluation, and it does not belong in the default gate.
 
 This document exists because the live battery once failed that purpose. Historical Textual pilots, scripted RPC conversations, per-test forge copies, and accidental benchmarks accumulated until the official `unittest discover` gate took 365 seconds and the full packages battery hung past 20 minutes. The cuts of 2026-12-21 restored the ceiling on an earlier tree. Those cuts were then re-applied on current `develop` (V7C / 0.16.0) without deleting develop-only cheap suites. The anti-patterns that created the bloat are now forbidden.
 
@@ -18,7 +18,7 @@ The default Hotfix unit battery is the three package runs that `scripts/release.
 python -m unittest discover -s tests -p 'test_*.py'
 ```
 
-Run once in each of `packages/hotfix-harness`, `packages/hotfix-coder`, and `packages/hotfix-studio`, with `PYTHONPATH` set to the three package `src` trees. That combined wall time must stay under 4 minutes on this class of workstation, including ordinary machine load. `packages/hotfix-lite` has its own small battery and does not raise that ceiling.
+Run once in each of `packages/hotfix-harness`, `packages/hotfix-coder`, and `packages/hotfix-studio`, with `PYTHONPATH` set to the three package `src` trees. That combined wall time must stay under 5 minutes on this class of workstation, including ordinary machine load. `packages/hotfix-lite` has its own small battery and does not raise that ceiling.
 
 The ceiling is a product requirement. A battery that cannot finish in a few minutes cannot be applied ten times while a feature branch is being made ready for `develop`. Slow tests also hide hangs: a 45-second poll looks like progress until the suite is killed.
 
@@ -29,7 +29,7 @@ Individual tests have a second, stricter budget:
 - A unit test that takes more than 10 seconds does not belong in the default battery.
 - A wait, poll, or timeout inside a unit test is measured in tenths of a second, never in tens of seconds. A 45-second or 120-second settle deadline is a hang with a polite name.
 
-After adding or changing tests, time the official three-package `unittest discover` gate. If the combined wall time crosses 4 minutes, cut or reclassify before merging. Do not raise the ceiling to fit the new tests.
+After adding or changing tests, time the official three-package `unittest discover` gate. If the combined wall time crosses 5 minutes, cut or reclassify before merging. Do not raise the ceiling to fit the new tests. The owner raised it once, from 4 minutes to 5, on 2026-12-28, and 5 minutes is the maximum.
 
 ## 2. What a unit test is allowed to be
 
@@ -51,7 +51,7 @@ These are different evaluation layers. They have their own commands, their own t
 
 | Layer | What it proves | Where it lives | Default unit gate |
 | --- | --- | --- | --- |
-| Unit battery | Cheap contracts of the live packages | `packages/*/tests` | Yes. Must finish under 4 minutes. |
+| Unit battery | Cheap contracts of the live packages | `packages/*/tests` | Yes. Must finish under 5 minutes. |
 | Generation self-check | A forged or bundled generation can import, declare identity, and pass its own unit tests | `hotfix generation test <id>` | No. Run when a generation folder is built or shipped. |
 | Release gate | Sanitization, changelogs, exact pins, the four unit batteries in an environment built from those pins, the scripted probes, frozen-folder hash packing, wheel build, a real install of those wheels, and an update rehearsal | `python3 scripts/release.py` | The unit portion is the battery above, run on the pinned libraries. The probes follow. Frozen generation folders are proved by `GENERATION.json` and `source_hash`, then packed. Their historical suites are not re-run. Wheel smokes are not unit tests. |
 | Playtest | A simulated person in a closed world, with a written debrief | `packages/hotfix-coder/playtests` | No. |
@@ -150,7 +150,7 @@ Before writing the test, answer these questions in order. Stop at the first "no"
 1. Is the contract a cheap, deterministic property of live package code?
 2. Can it be proven without painting a Textual screen, starting an RPC child, playing a multi-turn conversation, copying a full package tree per method, calling a model, or waiting more than a few seconds?
 3. Will `unittest discover` collect it as a `TestCase` method?
-4. After it lands, will the three-package battery still finish under 4 minutes?
+4. After it lands, will the three-package battery still finish under 5 minutes?
 
 If all four answers are yes, write the smallest test that can fail for the right reason. Prefer one focused `TestCase` over a new suite. Reuse an existing fixture. Add a one-line entry to that package's `tests/README.md`. Time the official gate if the new test does anything heavier than a pure function call.
 
@@ -160,7 +160,7 @@ When a behavior change lands, update or delete the tests that named the old beha
 
 ## 8. How to change or delete a test
 
-A test that no longer names a live contract is deleted. A test that names a live contract but costs too much is rewritten as a cheap unit check, or moved out of the default battery. A test that is slow because the product is slow is a product bug or a misclassified evaluation, never a reason to raise the 4-minute ceiling.
+A test that no longer names a live contract is deleted. A test that names a live contract but costs too much is rewritten as a cheap unit check, or moved out of the default battery. A test that is slow because the product is slow is a product bug or a misclassified evaluation, never a reason to raise the 5-minute ceiling.
 
 When deleting a test file:
 
@@ -201,7 +201,7 @@ SAGE runs are governed by the sage-bench evaluation protocol. They are never par
 ## 10. Invariants an agent must keep
 
 1. Read this document before adding, editing, converting, or deleting a Hotfix unit test.
-2. Keep the live three-package `unittest discover` battery under 4 minutes.
+2. Keep the live three-package `unittest discover` battery under 5 minutes.
 3. Write default-gate tests as `unittest.TestCase` methods so the official runner collects them.
 4. Keep Textual pilots, scripted RPC conversations, child-process driver roundtrips, per-test full-tree forge copies, and performance benchmarks out of the default battery.
 5. Put shared helpers in fixture modules that `unittest discover` does not collect as tests.
