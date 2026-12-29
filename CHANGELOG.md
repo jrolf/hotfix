@@ -2,6 +2,12 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- The install and uninstall scripts live in `installers/`. The website and brand pages are maintained separately.
+
 ## [0.18.3] - 2026-12-29
 
 ### Added
@@ -27,10 +33,6 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 - Search without a key fetches a public page first, then mentions a Brave Search key once.
 - After a routine is saved, the card stays open with Run now, See schedule, See runs, and Done.
 - An empty Routines screen says to press n or ask in the chat.
-
-### Changed
-
-- The install and uninstall scripts live in `installers/`. The website and brand pages are maintained separately.
 
 ### Fixed
 
