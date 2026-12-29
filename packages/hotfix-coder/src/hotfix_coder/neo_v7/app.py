@@ -61,6 +61,7 @@ from hotfix_coder.neo_v7.kit import (
     ambient_awake,
     copy_native_clipboard,
     flash_press,
+    activity_label,
     filter_app_commands,
     format_help_text,
     format_info_report,
@@ -541,6 +542,8 @@ class NeoV7App(RoutinesMixin, App):
         self.scroll_sensitivity_y = WHEEL_LINES
         apply_one_row_scroll(self)
         self._last_stream_ts = 0.0
+        # Set when a new message is mounted before the engine echoes it.
+        self._pending_echo_text = ""
         self._active_lanes = {}
         self._active_groups = {}
         self._open_group_id = None
@@ -2588,6 +2591,17 @@ class NeoV7App(RoutinesMixin, App):
         self._ensure_live_row().set_pulse(pulse)
         self.call_after_refresh(self._scroll_bottom)
 
+    def _set_activity(self, label):
+        """Show the live row at once with ``label``, unless prose is streaming."""
+        if not self._state.get("running") or self._stopping_tid is not None:
+            return
+        if self._prose_pending():
+            return
+        self._show_thinking_pulse()
+        pulse = self._thinking_pulse
+        if pulse is not None:
+            pulse.set_label(label)
+
     def _hide_thinking_pulse(self):
         """Stop the active ``ThinkingPulse`` and take it out of the live row (the row stays)."""
         pulse = self._thinking_pulse
@@ -3025,11 +3039,10 @@ class NeoV7App(RoutinesMixin, App):
         self._close_work_group()
         self._scroll_bottom()
 
-    # The composer placeholder says what Enter does right now. During a run Enter steers
-    # the agent and Esc stops it (the Send button keeps meaning Send; Stop lives in the
-    # turn's live row), so the placeholder is the one place that explains both.
+    # The composer placeholder says what Enter does right now. During a run Enter
+    # interrupts and sends, and Esc still stops. Stop lives in the turn's live row.
     COMPOSER_PLACEHOLDER_IDLE = mark("Ask anything, / for commands  |  Enter send  |  Shift+Enter newline")
-    COMPOSER_PLACEHOLDER_RUNNING = mark("Steer the agent  |  Enter send  |  Esc stop")
+    COMPOSER_PLACEHOLDER_RUNNING = mark("Enter interrupts and sends  |  Esc stop")
 
     def _set_running(self, running):
         """Track run state: composer border and placeholder, HeatLine, and the rail."""
@@ -3253,6 +3266,14 @@ class NeoV7App(RoutinesMixin, App):
                 self._resend_edited(edit_tid, text)
             else:
                 self._begin_fixture_turn(text)
+            return
+
+        # A real message while a reply is running stops that reply at once.
+        # An open question or key card still takes the typed answer as today.
+        running = self._engine.is_running()
+        answering = self._open_question_card is not None
+        if running and not answering and not edit_tid:
+            self._interrupt_and_send(text)
             return
 
         try:
@@ -3552,6 +3573,11 @@ class NeoV7App(RoutinesMixin, App):
         mot = self._settings["motion"]
 
         if kind == "user_message":
+            echoed = str(ev.get("text") or "")
+            if self._pending_echo_text and echoed == self._pending_echo_text:
+                # The card is already on screen from the interrupt path.
+                self._pending_echo_text = ""
+                return
             self._flush_stream_queues()
             self._clear_next_steps()
             self._turn_counter += 1
@@ -3602,6 +3628,7 @@ class NeoV7App(RoutinesMixin, App):
 
         if kind == "thinking_delta":
             self._last_stream_ts = time.monotonic()
+            self._set_activity(t("Thinking"))
             hop = int(ev.get("hop") or 0)
             aid = str(ev.get("agent_id") or "")
             role = str(ev.get("role") or ("strategist" if hop == 0 else "specialist"))
@@ -3697,6 +3724,7 @@ class NeoV7App(RoutinesMixin, App):
 
         if kind == "tool_start":
             self._active_thought = None
+            self._set_activity(activity_label(ev.get("name"), ev.get("detail") or ""))
             row = ToolRow(ev["id"], ev["name"], ev.get("detail") or "", palette_name=pal, motion=self._settings["motion"])
             recorded = self._record_segment(
                 "tool",
@@ -3711,6 +3739,7 @@ class NeoV7App(RoutinesMixin, App):
             row = self._active_tools.pop(ev.get("id"), None)
             if row is not None:
                 row.finish(ev.get("summary") or "", ok=True)
+            self._set_activity(t("Thinking"))
             recorded = segment_by_id(self._segments, self._tool_segment_ids.get(ev.get("id")))
             if recorded is not None:
                 recorded["data"]["summary"] = str(ev.get("summary") or "")
@@ -3789,6 +3818,9 @@ class NeoV7App(RoutinesMixin, App):
             )
             self._sync_rail()
         elif kind == "lane_step":
+            step_text = str(ev.get("text") or "")
+            words = step_text.split(None, 1)
+            self._set_activity(activity_label(ev.get("toolName") or (words[0] if words else ""), ev.get("detail") or (words[1] if len(words) > 1 else step_text)))
             lane = self._active_lanes.get(ev["id"])
             if lane is not None:
                 step = {
@@ -6003,8 +6035,13 @@ class NeoV7App(RoutinesMixin, App):
                 return
             tid = self._active_turn_id
             self._stopping_tid = tid
-            self._engine.abort()
             self._flush_stream_queues()
+            shown = reply_text_for_turn(self._segments, tid)
+            try:
+                self._engine.abort(shown_text=shown)
+            except Exception:
+                # Older harness folders still abort with no shown text.
+                self._engine.abort()
             self._prose_queue = None
             self._thought_queues = {}
             self._hide_thinking_pulse()
@@ -6019,6 +6056,29 @@ class NeoV7App(RoutinesMixin, App):
             self._on_ui_event(
                 {"type": "turn_end", "status": "Stopped", "duration": 1, "turn_cost": 0.0, "trace_id": "", "ok": False}
             )
+
+    def _interrupt_and_send(self, text):
+        """Stop the running reply, mark it Interrupted, and send ``text`` when idle."""
+        self.stop_run()
+        tid = self._stopping_tid or self._active_turn_id
+        self._on_ui_event(
+            {
+                "type": "turn_end",
+                "status": "Interrupted",
+                "duration": 0,
+                "turn_cost": 0.0,
+                "trace_id": "",
+                "ok": False,
+            }
+        )
+        self._abandoned_tid = tid
+        self._pending_echo_text = str(text or "")
+        self._on_ui_event({"type": "user_message", "text": text, "stamp": ""})
+        self._when_engine_idle(
+            lambda: self._send_to_engine(text),
+            attempts=100,
+            on_timeout=lambda: self.notify(t("The engine is still busy; send again in a moment."), severity="error"),
+        )
 
     def _clear_stop_watch(self):
         """Forget the pending stop: the engine's turn end arrived in time."""

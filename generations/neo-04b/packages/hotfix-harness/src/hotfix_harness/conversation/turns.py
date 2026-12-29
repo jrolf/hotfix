@@ -300,10 +300,20 @@ def rewind_memory(memory, turn_index):
 
 
 def session_title(memory, max_chars=60):
-    """Return a short title: the first visible user message, trimmed to ``max_chars``."""
+    """Return a short title: the first visible user message, trimmed to ``max_chars``.
+
+    When the first message starts with the hidden environment notice, the title
+    is the first line after that notice block.
+    """
     for msg in visible_messages(memory):
         if msg["role"] == "user":
-            first_line = msg["content"].splitlines()[0].strip()
+            content = str(msg.get("content") or "")
+            if content.startswith("[Hotfix environment]"):
+                parts = content.split("\n\n", 1)
+                content = parts[1] if len(parts) == 2 else ""
+            first_line = content.splitlines()[0].strip() if content.strip() else ""
+            if not first_line:
+                continue
             if len(first_line) > max_chars:
                 return first_line[: max_chars - 3].rstrip() + "..."
             return first_line

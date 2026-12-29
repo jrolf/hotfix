@@ -133,6 +133,9 @@ class NeoSession:
         # The last answer already handled by the resume hook, so it is never handled twice.
         self._intercepted = None
         self._closed = False
+        # Set by ``SessionEngine.abort(shown_text=...)`` so a cancelled turn stores
+        # what the person saw, not the model's unseen remainder.
+        self.interrupted_reply = None
         self.home_dir = home_dir
         self.memory = MEMORY()
         self.policy = policy_for(config)
@@ -273,6 +276,8 @@ class NeoSession:
             reply = self.status_text()
             return {"reply": reply, "suspended": False, "metrics": {}, "changed_files": []}
 
+        if not self.cancel_event.is_set():
+            self.interrupted_reply = None
         self.policy = policy_for(self.config)
         self.profile = self.policy["name"]
         if self.memory.is_suspended():
@@ -347,6 +352,13 @@ class NeoSession:
         reply = result["reply"]
         suspended = result["stop_reason"] == "suspended"
         remembered = reply
+        if result["stop_reason"] == "cancelled" and self.interrupted_reply is not None:
+            # Keep exactly what the person saw, plus one marker line.
+            shown = str(self.interrupted_reply or "").rstrip()
+            marker = "[Interrupted by the person.]"
+            remembered = (shown + "\n" + marker) if shown else marker
+            reply = remembered
+            result = dict(result, reply=reply)
         if suspended and not remembered.strip():
             # The next turn carries only text, so the question must be part of it.
             remembered = "I asked: %s" % rt["suspended"]
@@ -542,6 +554,7 @@ class NeoSession:
             "custom_agents": self.extras["agents"]() if self.extras.get("agents") else {},
             "checkpoint": self.extras.get("checkpoint"),
             "isolation": self.extras.get("isolation"),
+            "session": self,
         }
 
     def close(self):
