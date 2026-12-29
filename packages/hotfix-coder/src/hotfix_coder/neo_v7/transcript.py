@@ -16,7 +16,7 @@ from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from hotfix_coder.neo_v7.i18n import localized, mark, t
-from hotfix_coder.neo_v7.kit import NeoInput
+from hotfix_coder.neo_v7.kit import NeoInput, restore_button_label
 from hotfix_coder.neo_v7.markdown import NeoMarkdown
 from hotfix_coder.neo_v7.model import (
     should_collapse_work,
@@ -633,7 +633,7 @@ class TurnPipe(PipeFrame):
         elif not self._has_tail():
             pal = get_palette(self._palette_name)
             line = Text(no_wrap=True)
-            line.append(t(str(status or "Done")), style=pal["ok"] if ok else pal["warn"])
+            line.append(turn_status_label(status), style=pal["ok"] if ok else pal["warn"])
             self.set_tail_text(line)
         self.close_pipe()
 
@@ -1216,6 +1216,21 @@ class ModeSwitchCard(Vertical):
             self._on_answer(choice_id)
 
 
+def turn_status_label(status):
+    """Return the translated footer word for a turn status.
+
+    The English status stays the stored value. Only the painted word changes.
+    """
+    word = str(status or "Done")
+    labels = {
+        "Done": t("Done"),
+        "Stopped": t("Stopped"),
+        "Error": t("Error"),
+        "Restored": t("Restored"),
+    }
+    return labels.get(word, word)
+
+
 class TurnFooter(Horizontal):
     """One-row, subdued turn summary that doubles as the strategist pipe's tail row.
 
@@ -1241,11 +1256,13 @@ class TurnFooter(Horizontal):
         turn_cost_known=True,
         session_cost_known=True,
         checkpoint_id="",
+        files=None,
         **kwargs
     ):
         super().__init__(classes="neo-turn-footer", **kwargs)
         # Set when this turn changed files, so they can be put back.
         self._checkpoint_id = str(checkpoint_id or "")
+        self._files = list(files or [])
         self._allow_fork = bool(allow_fork)
         self._status = status
         self._duration = int(duration)
@@ -1266,7 +1283,7 @@ class TurnFooter(Horizontal):
             yield Button("Trace: " + self._trace_id[:4] + "...", classes="neo-footer-trace")
         yield Button(t("Copy Msg"), classes="neo-footer-link neo-rec-copy")
         if self._checkpoint_id:
-            yield Button(t("Restore files"), classes="neo-footer-link neo-footer-restore")
+            yield Button(restore_button_label(self._files), classes="neo-footer-link neo-footer-restore")
         if self._allow_fork:
             fork = Button(GLYPHS["fork"], classes="neo-footer-link neo-footer-fork")
             fork.tooltip = t("Fork chat from here")
@@ -1285,11 +1302,11 @@ class TurnFooter(Horizontal):
         dot = " " + GLYPHS["dot"] + " "
         meta = Text(no_wrap=True, overflow="ellipsis")
         meta.append(glyph + " ", style=color)
-        meta.append("%s %ds" % (self._status, self._duration), style=pal["muted"])
+        meta.append("%s %ds" % (turn_status_label(self._status), self._duration), style=pal["muted"])
         if self._turn_cost_known:
             meta.append(dot + "$%.4f" % self._turn_cost, style=pal["faint"])
         if self._session_cost_known:
-            meta.append(dot + "Session $%.4f" % self._session_cost, style=pal["faint"])
+            meta.append(dot + t("Session") + " $%.4f" % self._session_cost, style=pal["faint"])
         meta.append(dot, style=pal["faint"])
         for m in self.query(".neo-footer-meta"):
             m.update(meta)

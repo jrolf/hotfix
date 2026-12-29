@@ -1,5 +1,21 @@
 # Changelog (`hotfix-coder`)
 
+## [Unreleased]
+
+### Fixed
+
+- Review Changes shows every edit to a file, and a new file's added lines.
+- History shows a short local time, and no longer uses the hidden environment note as a chat title.
+- The waiting counter keeps counting when motion is off.
+- View Logs keeps Esc close and Close on screen at 80 by 24.
+- At 80 columns a 16-character chat name stays whole.
+
+### Changed
+
+- Restore names the file, or the number of files, and the notice after a restore names what changed.
+- Save Chat says where a file will be written.
+- Done, Stopped, Session, Thinking, and the key card are translated.
+
 ## [0.18.2] - 2026-12-28
 
 ### Fixed

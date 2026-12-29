@@ -9,7 +9,8 @@ Screen {
 
 #neo-header {
     height: 1;
-    padding: 0 2;
+    /* One cell each side leaves room for a 16-character chat name at 80 columns. */
+    padding: 0 1;
     background: $neo-surface;
 }
 
@@ -60,9 +61,11 @@ Screen {
 
 #neo-header-name {
     width: auto;
+    /* 16 characters plus the Button line pad of one cell each side. */
+    min-width: 18;
     height: 1;
     margin: 0 1;
-    padding: 0 1;
+    padding: 0;
     border: none;
     background: $neo-surface;
     color: $neo-muted;
@@ -1483,6 +1486,34 @@ CenteredModal {
     max-height: 16;
     background: $neo-stage;
     border: round $neo-line;
+}
+
+/* Logs shares the tall shell with Review. The table takes leftover height so
+   the hint and Close stay on screen at 80x24. */
+LogsModal .modal-shell-logs {
+    height: 92%;
+    padding: 0 2;
+}
+
+#logs-table {
+    height: 1fr;
+    min-height: 3;
+    max-height: 100%;
+}
+
+#logs-detail {
+    height: 2;
+    max-height: 2;
+    margin-top: 0;
+    padding: 0 1;
+}
+
+LogsModal .modal-hints {
+    margin-top: 0;
+}
+
+LogsModal .modal-footer {
+    margin-top: 0;
 }
 
 .modal-hints {

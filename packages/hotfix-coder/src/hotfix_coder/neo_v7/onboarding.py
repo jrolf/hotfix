@@ -23,7 +23,8 @@ from hotfix_coder.neo_v7.i18n import (
     t,
 )
 
-from hotfix_coder.neo_v7.kit import CenteredModal, NeoInput, TablePickerModal, fade_in, refresh_text_backgrounds
+from hotfix_coder.environment_notice import NOTICE_HEADER
+from hotfix_coder.neo_v7.kit import CenteredModal, NeoInput, TablePickerModal, fade_in, friendly_time, refresh_text_backgrounds
 from hotfix_coder.neo_v7.syntax import diff_content
 from hotfix_coder.neo_v7.tokens import (
     API_PROVIDERS,
@@ -1938,9 +1939,12 @@ class ResumeSessionModal(TablePickerModal):
         rows = []
         for sess in sessions or []:
             sid = str(sess.get("session_id") or sess.get("id") or "")
-            when = str(sess.get("updated_at") or sess.get("created_at") or sess.get("local_time") or "-")[:19]
+            when = friendly_time(sess.get("updated_at") or sess.get("created_at") or sess.get("local_time") or "-")
             name = str(sess.get("name") or "")[:60]
-            title = str(sess.get("title") or sid or "Session")[:60]
+            title = str(sess.get("title") or sid or "Session")
+            if title.startswith(NOTICE_HEADER):
+                title = name or t("Untitled chat")
+            title = title[:60]
             turns = str(sess.get("turn_count") or sess.get("turns") or "-")
             rows.append({"id": sid, "cells": [when, name, title, turns], "search": sid})
         super().__init__(

@@ -215,7 +215,7 @@ def _neo_probes():
         ("neo-plan-approval", _plan_approval(), _expect(["Plan ready", "Building it now."])),
         ("neo-next-steps", _next_steps(), _check_next_steps),
         ("neo-wake", _wake(), _expect(["Still working in the background", "Background work finished"])),
-        ("neo-restore", _restore(), _expect(["Wrote notes.txt.", "Files restored: 1."])),
+        ("neo-restore", _restore(), _expect(["Wrote notes.txt.", "Removed notes.txt."])),
         ("neo-launch-offer", _launch_offer(), _expect(["Your custom version is ready", "hotfix launch --harness probe --coder probe"])),
     ]
     probes = []
@@ -306,7 +306,7 @@ def _restore():
     ]))
     return _script([
         {"action": "say", "text": "write a note"},
-        {"action": "click", "match": "Restore files"},
+        {"action": "click", "match": "Restore notes.txt"},
         # The two buttons together, so the match is the dialog row and its first cell is Restore.
         {"action": "click", "match": "Restore      Cancel"},
         {"action": "stop", "reason": "goal_met"},
@@ -437,9 +437,9 @@ def _history_click():
         {"action": "click", "match": "In this window"},
         {"action": "say", "text": "second chat"},
         {"action": "click", "match": "\u25f7"},
-        # The earlier chat's title is still the hidden environment note, so that
-        # row is the one click. The check then looks for the earlier reply.
-        {"action": "click", "match": "[Hotfix environment]"},
+        # The earlier chat has no name, so History shows Untitled chat. The
+        # check then looks for the earlier reply.
+        {"action": "click", "match": "Untitled chat"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=agent)
 
