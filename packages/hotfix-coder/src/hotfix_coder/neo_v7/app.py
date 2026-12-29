@@ -144,6 +144,7 @@ from hotfix_coder.neo_v7.transcript import (
     SteerCard,
     ThoughtBlock,
     ToolRow,
+    FileLinksLine,
     TurnFooter,
     WorkGroup,
     split_trailing_next_steps,
@@ -784,6 +785,7 @@ class NeoV7App(RoutinesMixin, App):
 
     def on_mount(self):
         """Register themes, attach bridge, rebuild history, and check readiness."""
+        self._ensure_scratch_folder()
         for name in PALETTES:
             self.register_theme(build_textual_theme(name))
         self._sync_model_ready(probe_local=True)
@@ -2595,7 +2597,13 @@ class NeoV7App(RoutinesMixin, App):
                     turn_cost_known=bool(footer.get("turn_cost_known", True)),
                     session_cost_known=bool(footer.get("session_cost_known", True)),
                 )
-                pipe.close_turn(footer.get("status") or "Done", ok=bool(footer.get("ok", True)), footer=tail)
+                self._close_turn_pipe(
+                    pipe,
+                    tail,
+                    footer.get("files") or [],
+                    footer.get("status") or "Done",
+                    bool(footer.get("ok", True)),
+                )
             else:
                 pipe.close_turn("Done", ok=True)
         if chips:
@@ -4319,7 +4327,13 @@ class NeoV7App(RoutinesMixin, App):
                     turn=tid,
                 ),
             )
-            pipe.close_turn(ev.get("status") or "Done", ok=bool(ev.get("ok", True)), footer=footer)
+            self._close_turn_pipe(
+                pipe,
+                footer,
+                list(getattr(self, "_turn_file_paths", []) or []),
+                ev.get("status") or "Done",
+                bool(ev.get("ok", True)),
+            )
             self._active_turn_pipe = None
             steps = self._pending_next_steps
             self._pending_next_steps = []
@@ -4852,6 +4866,29 @@ class NeoV7App(RoutinesMixin, App):
         """Open ``argv`` in a new terminal window the size of this one (tests override this)."""
         size = (self.size.width, self.size.height)
         return open_terminal_window(argv, cwd, size=size)
+
+    def _ensure_scratch_folder(self):
+        """Create ``<HOTFIX_HOME>/scratch/`` so the agent has a place for temporary files."""
+        from hotfix_harness.config import hotfix_home
+
+        try:
+            os.makedirs(os.path.join(hotfix_home(), "scratch"), exist_ok=True)
+        except OSError:
+            # A read-only home still lets the chat run. Scratch writes fail later.
+            return
+
+    def reveal_file(self, path):
+        """Show ``path`` in the system file manager (playtests override this)."""
+        from hotfix_coder.neo_v7.kit import full_file_path, reveal_in_file_manager
+
+        return reveal_in_file_manager(full_file_path(path, self._state.get("cwd")))
+
+    def _close_turn_pipe(self, pipe, footer, files, status, ok):
+        """Close ``pipe`` with ``footer``, and a Files line above it when the turn changed files."""
+        paths = [str(path) for path in (files or []) if str(path or "").strip()]
+        if paths:
+            pipe.mount_block(FileLinksLine(paths, cwd=self._state.get("cwd") or "."))
+        pipe.close_turn(status, ok=ok, footer=footer)
 
     def copy_turn_reply(self, turn_id):
         """Copy the agent prose for ``turn_id`` from the transcript model."""

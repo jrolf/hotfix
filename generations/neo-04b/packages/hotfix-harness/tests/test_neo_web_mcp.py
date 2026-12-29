@@ -78,9 +78,27 @@ class _Base(unittest.TestCase):
 
 class WebTests(_Base):
     def test_manifest_B4_missing_search_key_asks_in_the_masked_prompt(self):
+        """Interactive chat with no key gets fetch guidance and does not suspend."""
         outcome = self._call("web_search", query="latest release")
-        self.assertTrue(outcome["suspend"])
-        self.assertEqual(self.session.memory.get_suspension()["pending"]["secret_name"], "BRAVE_API_KEY")
+        self.assertFalse(outcome.get("suspend"))
+        self.assertFalse(self.session.memory.is_suspended())
+        self.assertIn("web_fetch", outcome["text"])
+        self.assertIn("Brave Search key", outcome["text"])
+        self.assertIn("Settings, Keys", outcome["text"])
+
+    def test_eval_missing_search_key_keeps_the_old_text(self):
+        """Eval and headless sessions still get the missing-key text, not fetch guidance."""
+        from hotfix_harness.tools.web import make_web_search_tool
+
+        tool = make_web_search_tool({
+            "config": {"profile": "eval"},
+            "home_dir": self.home,
+            "env": {},
+            "cancel": None,
+        })
+        text = tool.fn(query="latest release")
+        self.assertIn("MISSING_KEY", text)
+        self.assertNotIn("web_fetch", text)
 
     def test_manifest_B5_fetch_reads_pages_in_parts_and_can_ask_for_a_fresh_copy(self):
         seen = []

@@ -80,6 +80,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
         # A playtest never opens a real terminal window and never writes to the real
         # Downloads folder. Saved chats land in the world's private home.
         app._open_terminal = lambda argv, cwd: (False, "playtests open no terminal")
+        app.reveal_file = lambda path: False
         if home:
             app._export_folder = lambda: home
         events = []

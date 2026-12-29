@@ -763,7 +763,7 @@ class ScreenTests(unittest.TestCase):
 
         rows = [
             {"id": "mode-click", "size": "default", "ok": False, "detail": "the screen contained 1 interface errors."},
-            {"id": "stop", "size": "default", "ok": False, "detail": "Escape did not stop the delayed reply."},
+            {"id": "review-icon", "size": "default", "ok": False, "detail": "Review did not list the file the agent wrote."},
             {"id": "dialogs", "size": "narrow", "ok": True, "detail": "Each dialog opened and Escape closed it."},
         ]
         unexpected = unexpected_misses(rows)

@@ -1168,7 +1168,7 @@ RoutinesScreen {
 
 .routines-key {
     width: auto;
-    margin-right: 4;
+    margin-right: 2;
     color: $neo-muted;
 }
 
@@ -1223,6 +1223,23 @@ RoutinesScreen {
 
 .neo-footer-link:hover {
     color: $neo-paper;
+    text-style: underline;
+}
+
+.neo-file-links {
+    height: 1;
+    width: 1fr;
+    margin: 0 0 0 2;
+}
+
+.neo-file-links-label {
+    width: auto;
+    height: 1;
+    color: $neo-faint;
+    margin: 0 1 0 0;
+}
+
+.rail-file-row:hover {
     text-style: underline;
 }
 

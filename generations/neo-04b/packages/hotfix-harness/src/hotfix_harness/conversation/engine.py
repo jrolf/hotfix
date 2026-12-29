@@ -620,7 +620,7 @@ class SessionEngine:
         """Switch to executor mode when ``message`` approves a pending plan; return the message.
 
         Every client answers through ``submit`` (the REPL and TUI directly, RPC through
-        ``answer``), so this one check makes "Build this plan", "Build it", or ``/build``
+        ``answer``), so this one check makes "Approve and build", "Build this plan", "Build it", or ``/build``
         mean the same thing everywhere. Only an idle engine can hold a pending plan, so
         the mode switch never lands mid-turn.
         """

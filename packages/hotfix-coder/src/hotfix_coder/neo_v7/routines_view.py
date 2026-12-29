@@ -303,7 +303,7 @@ def overview_rows(data):
         for run in recent:
             rows.append(_recent_row(run, names, now))
     if not rows:
-        rows.append({"key": "", "state": "", "cells": [t("No routines yet. Press n and say what you want done.")]})
+        rows.append({"key": "", "state": "", "cells": [t("No routines yet. Press n, or just ask in the chat, for example: Every weekday at 8, check CI and write me a summary.")]})
     return rows
 
 
@@ -320,7 +320,7 @@ def routine_rows(data):
     now = data["now"]
     week_ago = (now - timedelta(days=7)).timestamp()
     if not data["routines"]:
-        return [{"key": "", "state": "", "cells": [t("No routines yet. Press n and say what you want done.")]}]
+        return [{"key": "", "state": "", "cells": [t("No routines yet. Press n, or just ask in the chat, for example: Every weekday at 8, check CI and write me a summary.")]}]
     rows = [{"heading": "", "cells": [t("NAME"), t("WHEN"), t("LAST"), t("NEXT"), t("7 DAYS")]}]
     for routine in data["routines"]:
         mine = [run for run in data["runs"] if run["routine_id"] == routine["id"]]
@@ -570,7 +570,13 @@ def key_line(page, tab="", live=False, paused=False, enabled=True):
     """Return ``[(key, label)]`` for one page. One action has one name and one key everywhere."""
     back = ("esc", t("Back"))
     if page == "overview":
-        return [("n", t("New")), ("s", t("Stop")), ("p", t("Resume All") if paused else t("Pause All")), back]
+        return [
+            ("n", t("New")),
+            ("s", t("Stop")),
+            ("p", t("Resume All") if paused else t("Pause All")),
+            ("left/right", t("Left/Right switch tabs")),
+            back,
+        ]
     if page == "routines":
         return [("n", t("New")), ("r", t("Run")), ("p", t("Pause")), back]
     if page == "runs":

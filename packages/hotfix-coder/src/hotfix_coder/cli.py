@@ -540,6 +540,11 @@ def main(argv=None):
 
         return routines_main(raw_args[1:])
 
+    if raw_args and raw_args[0] == "app":
+        from hotfix_coder.app_actions import run_app_cli
+
+        return run_app_cli(raw_args[1:])
+
     if raw_args and raw_args[0] in MANAGEMENT_SUBCOMMANDS:
         cfg = load_config(cwd=cwd)
         rc = handle_management_subcommand(raw_args, cwd=cwd, config=cfg)

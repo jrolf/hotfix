@@ -95,7 +95,9 @@ class PageTests(unittest.TestCase):
                 self.assertEqual(keys[-1][0], "esc")
                 self.assertEqual(len({key for key, _label in keys}), len(keys))
                 for key, label in keys:
-                    self.assertLessEqual(len(label.split()), 2)
+                    # The dashboard names Left/Right in full, which is three words.
+                    if label != "Left/Right switch tabs":
+                        self.assertLessEqual(len(label.split()), 2)
                     self.assertEqual(key, key.lower())
                     labels.setdefault(label, set()).add(key)
         self.assertTrue(all(len(keys) == 1 for keys in labels.values()), labels)

@@ -50,6 +50,34 @@ class CardTests(_Base):
         plan = [e for e in events if e["type"] == "hotfix_plan"][0]
         self.assertTrue(os.path.isfile(os.path.join(self.root, plan["path"])))
         self.assertIn("propose_plan", chat.requests[0]["tools"])
+        card = [e for e in events if e["type"] == "extension_ui_request"][0]
+        self.assertEqual(card["options"], ["Approve and build", "Change the plan", "Cancel"])
+
+    def test_plan_approval_still_switches_to_executor(self):
+        """Approve and build keeps the choice id and still hands the plan to Executor."""
+        from hotfix_harness.conversation.turns import plan_message_approves
+
+        self.assertTrue(plan_message_approves("Approve and build"))
+        self.assertTrue(plan_message_approves("build"))
+        self.assertFalse(plan_message_approves("Change the plan"))
+        self.assertFalse(plan_message_approves("Cancel"))
+        call = ("propose_plan", {"title": "Rename", "steps": ["Rename x"]})
+        session, chat, events = self._session(
+            [reply(calls=[call]), reply("Building.")],
+            session_mode="planner",
+        )
+        session.set_mode("planner")
+        engine = SessionEngine(session, sessions_dir=os.path.join(self.home, "sessions"))
+        engine.add_listener(events.append)
+        engine.submit("plan it")
+        self.assertTrue(engine.wait_idle(10))
+        engine.submit("Approve and build")
+        self.assertTrue(engine.wait_idle(10))
+        # Approval switches to Executor for the build. A finished plan then
+        # hands the session back to Coder, so the event is the proof.
+        modes = [e.get("mode") for e in events if e.get("type") == "mode_changed"]
+        self.assertIn("executor", modes)
+        self.assertEqual(session.mode, "coder")
 
     def test_manifest_D3_buttons_exist_only_where_a_client_draws_them(self):
         call = ("suggest_next_steps", {"steps": ["Run the tests", "Show the diff"]})

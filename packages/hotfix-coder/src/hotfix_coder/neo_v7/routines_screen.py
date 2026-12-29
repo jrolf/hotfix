@@ -488,6 +488,7 @@ class RoutinesScreen(Screen):
             "esc": self.action_back, "n": self._new, "r": self._run_now, "s": self._stop, "p": self._pause,
             "e": self._edit, "d": self._delete, "f": self._next_filter, "c": self._continue,
             "o": self._open_or_turn_on, "y": self._copy, "v": self._restore,
+            "left/right": lambda: self.action_step_tab(1),
         }
         try:
             actions[key]()

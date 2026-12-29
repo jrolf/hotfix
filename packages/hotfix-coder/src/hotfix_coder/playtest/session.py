@@ -516,6 +516,12 @@ def build_engine(scenario, world):
     same way ``hotfix --harness`` does, then sets the model without writing
     the world home's settings file.
     """
+    # Real launches put this install's ``hotfix`` first on the agent's PATH.
+    # Playtest sessions skipped that, so the overnight container's ``hotfix``
+    # had no ``routines`` command. Do it here, after the world home is set.
+    from hotfix_coder.routines.launcher import prepare_agent_shell
+
+    prepare_agent_shell("playtest")
     agent = scenario.get("agent") or {}
     if agent.get("mode") == "scripted" and _generation_of(scenario).startswith("neo-"):
         return _hosted_scripted_engine(scenario, world)

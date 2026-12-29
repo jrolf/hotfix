@@ -76,19 +76,22 @@ MUTATING_TOOLS = ("edit", "write", "file_edit", "file_write", "bash_scoped", "ru
 # The approval question ``propose_plan`` ends a planner-mode turn with. Answering with
 # the first choice (or typing ``/build``) switches the session to executor mode and builds.
 PLAN_APPROVAL_KIND = "plan_approval"
-PLAN_BUILD_CHOICE = "Build this plan"
+PLAN_BUILD_CHOICE = "Approve and build"
 PLAN_BUILD_LEGACY = "Build it"
-PLAN_REVISE_CHOICE = "Keep planning"
+PLAN_REVISE_CHOICE = "Change the plan"
+PLAN_CANCEL_CHOICE = "Cancel"
 
 # Stable choice ids. A click sends the id, so approval does not depend on the
 # language the card was drawn in.
 PLAN_BUILD_ID = "build"
 PLAN_REVISE_ID = "revise"
+PLAN_CANCEL_ID = "cancel"
 MODE_SWITCH_KIND = "mode_switch"
 MODE_SWITCH_ID = "switch"
 MODE_STAY_ID = "stay"
 # Short typed yeses that approve a pending plan. Anything else is a revision.
 PLAN_APPROVE_PHRASES = (
+    "approve and build",
     "build this plan",
     "build it",
     "/build",

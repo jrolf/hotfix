@@ -36,6 +36,16 @@
 - The model chip says No model until a connection is ready. The model picker marks checked models with a green check.
 - Checking a model says Checking, then that the model is ready. A key card has Skip and, when the service is known, Get a key.
 
+### Added
+
+- Hotfix Coder tells the agent what the app is and how to open Menu actions with `hotfix app`.
+- A finished turn that changed files shows those names as links. CHANGES rows do the same.
+
+### Changed
+
+- After a routine is saved, the card stays open with Run now, See schedule, See runs, and Done.
+- An empty Routines screen says to press n or ask in the chat.
+
 ## [0.18.2] - 2026-12-28
 
 ### Fixed

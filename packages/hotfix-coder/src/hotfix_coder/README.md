@@ -4,7 +4,9 @@ Terminal user interfaces and CLI entry points (`hotfix` and `hfx`) built as thin
 
 ## Modules
 
-- [`cli.py`](cli.py): Primary `hotfix` / `hfx` command-line dispatcher, `hotfix setup`, `hotfix update`, `hotfix doctor`, `hotfix uninstall`, and `hotfix nuke` subcommands, pre-flight readiness checks for headless `-p` runs, management subcommands, and `hotfix studio` plugin entry-point delegation.
+- [`cli.py`](cli.py): Primary `hotfix` / `hfx` command-line dispatcher, `hotfix setup`, `hotfix update`, `hotfix doctor`, `hotfix uninstall`, and `hotfix nuke` subcommands, pre-flight readiness checks for headless `-p` runs, management subcommands, `hotfix app` window actions, and `hotfix studio` plugin entry-point delegation.
+- [`app_actions.py`](app_actions.py): `hotfix app <action> [value]` writes one JSON request under `<HOTFIX_HOME>/app-actions/<client_id>/`. The open Neo V7 window reads and deletes those files on the routines poll, then runs the same dispatcher the Menu uses.
+- [`identity/CODER.md`](identity/CODER.md): The short interactive identity layer. It names Hotfix Coder, the Menu controls, `hotfix app` commands, full file paths, the scratch folder, and keyless search.
 - [`engine_client.py`](engine_client.py) and [`engine_host.py`](engine_host.py): How Neo V7 runs another harness generation. `open_engine` returns the installed `SessionEngine` or a `RemoteEngine` backed by `engine_host.py`, a child process that imports only that generation's folder and speaks JSON lines.
 - [`routines/`](routines/README.md): `hotfix routines` and the runner that carries out saved agent work.
 - [`onboarding.py`](onboarding.py): Pure-stdlib model readiness inspection, passive policy-respecting local server discovery, found-route choices in `hotfix setup` and `hotfix doctor`, live OpenRouter and OpenAI-compatible endpoint verification, OpenRouter OAuth PKCE 1-click sign-in, clipboard key detection, `update`/`doctor` diagnostics, shared program removal (`hotfix uninstall` keeps `~/.hotfix`, `hotfix nuke` deletes it), raw provider/tool error translation (`classify_turn_failure`), and the shared `run_cli_setup_wizard` flow.
