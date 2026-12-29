@@ -11,8 +11,8 @@ in the environment or the Hotfix secrets file. The agent and the persona
 both default to ``deepseek/deepseek-v4.1-flash-1017`` on OpenRouter, pinned
 the way the catalog pins it (DeepInfra FP8, no fallback). The command does
 not start a local model server. Each session is capped at ``--minutes``.
-Sessions run one at a time, so five sessions at 10 minutes can take about
-50 minutes.
+``--lanes`` can run more than one session at a time. With one lane, five
+sessions at 10 minutes can take about 50 minutes.
 
 A scripted draw is the same catalog idea on the host, with a fake model.
 It needs no Docker and no model server. Use it to check the plumbing, or

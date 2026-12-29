@@ -1,5 +1,15 @@
 # Changelog (`hotfix-coder`)
 
+## [Unreleased]
+
+- Playtests now keep actions as they happen, prefer a control when a click finds the same words twice, and can switch harness inside a session.
+- The simulated person remembers recent actions, sees the whole latest reply, and is interviewed as the user. Live sessions run with animation.
+- First-launch draws give most people a key. `paste_key` types it without writing the key into a record.
+- Stop reasons are `time_cap` and `turn_cap`, with a progressing or stalled detail, and each reply is timed from Send.
+- `evidence`, `replay`, and `crawl` are playtest commands. Batches can run in lanes with a budget, a deadline, and resume.
+- The outdated review and setup probes are repaired, the MCP stub speaks a real handshake, and `lantern_app` is a larger practice project.
+- Playtest screen comparison keeps header changes and short flashes, so a theme cycle or a rename is not treated as a dead end.
+
 ## [0.18.2] - 2026-12-28
 
 ### Fixed

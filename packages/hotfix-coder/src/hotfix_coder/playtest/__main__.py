@@ -9,6 +9,9 @@ Examples:
     python -m hotfix_coder.playtest image
     python -m hotfix_coder.playtest check
     python -m hotfix_coder.playtest tour
+    python -m hotfix_coder.playtest crawl
+    python -m hotfix_coder.playtest evidence "ScreenStackError" --cache /path/to/cache
+    python -m hotfix_coder.playtest replay /path/to/record --scripted --run
     python -m hotfix_coder.playtest compare BATCH --harness hfx-v7c --harness neo-03
 
 ``run`` and ``batch`` print the debrief paths. ``generate`` writes a new
@@ -176,7 +179,7 @@ def main(argv=None):
         "--minutes",
         type=float,
         default=10,
-        help="Wall-clock cap for each session, in minutes. Sessions run one at a time.",
+        help="Wall-clock cap for each session, in minutes. --lanes runs more than one at a time.",
     )
     gen_parser.add_argument(
         "--seed",
