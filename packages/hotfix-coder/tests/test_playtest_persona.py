@@ -10,7 +10,7 @@ import unittest
 from hotfix_coder.playtest.driver import _clip_marked, reduce_actions, repeat_warning
 from hotfix_coder.playtest.findings import _false_cutoff
 from hotfix_coder.playtest.policies import PERSONA_SYSTEM, PersonaPolicy
-from hotfix_coder.playtest.screen import stable_text
+from hotfix_coder.playtest.screen import comparable_text, stable_text
 
 
 class RecentActionTests(unittest.TestCase):
@@ -96,3 +96,10 @@ class StableTextTests(unittest.TestCase):
         right = "  0123abcdef Thinking... 12s"
         self.assertEqual(stable_text(left), stable_text(right))
         self.assertNotEqual(stable_text("Thinking about calc"), stable_text("Thinking about rate"))
+
+    def test_comparable_text_folds_the_header_clock(self):
+        """Two screens that differ only in painted clocks compare equal."""
+        left = "Hotfix Coder  21:13:35  NEO-04B\nYOU 2026-12-28 21:13:34"
+        right = "Hotfix Coder  21:13:38  NEO-04B\nYOU 2026-12-28 21:13:37"
+        self.assertEqual(comparable_text(left), comparable_text(right))
+        self.assertNotEqual(comparable_text(left), comparable_text("Hotfix Coder  21:13:35  NEO-04A\nYOU 2026-12-28 21:13:34"))

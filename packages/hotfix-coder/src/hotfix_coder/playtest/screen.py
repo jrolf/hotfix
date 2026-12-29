@@ -60,6 +60,20 @@ def stable_text(viewport):
     return "\n".join(lines)
 
 
+def comparable_text(viewport):
+    """Return ``viewport`` with animation and painted clocks folded out.
+
+    Replay uses this so two runs a few seconds apart still match when the
+    rest of the screen is the same. The header clock and a message stamp
+    such as ``21:14:02`` both change with the wall clock. Saved step
+    screens stay raw.
+    """
+    folded = []
+    for line in stable_text(viewport).splitlines():
+        folded.append(re.sub(r"\d{2}:\d{2}:\d{2}", "00:00:00", line))
+    return "\n".join(folded)
+
+
 def viewport_text(app):
     """Return the painted terminal as plain text.
 

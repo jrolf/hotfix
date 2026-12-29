@@ -92,7 +92,7 @@ def _run_replay(args):
     import tempfile
 
     from hotfix_coder.playtest.replay import scenario_from_record
-    from hotfix_coder.playtest.screen import stable_text
+    from hotfix_coder.playtest.screen import comparable_text
     from hotfix_coder.playtest.session import run_scenario
 
     scenario = scenario_from_record(args.record_dir, scripted=bool(args.scripted))
@@ -133,7 +133,7 @@ def _run_replay(args):
         screen = ""
         if os.path.isfile(screen_path):
             with open(screen_path, "r", encoding="utf-8") as handle:
-                screen = stable_text(handle.read())
+                screen = comparable_text(handle.read())
         if first_screen is None:
             first_screen = screen
             matched = True
