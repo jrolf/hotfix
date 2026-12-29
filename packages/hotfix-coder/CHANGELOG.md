@@ -1,6 +1,27 @@
 # Changelog (`hotfix-coder`)
 
-## [Unreleased]
+## [0.18.3] - 2026-12-29
+
+### Added
+
+- The three-line icon opens a Menu of every action. Logs stays on Ctrl+L and at the bottom of that Menu.
+- Typing / shows matching commands. /help, /info, /theme, /copy, /keys, and a few common guesses now work.
+- New Chat asks first when the current chat has messages.
+- First launch walks a short tour and asks once before YOLO mode. How do I get a key? walks through OpenRouter.
+- A question typed before a model is connected stays in the box and is sent after a connection succeeds.
+- Hotfix Coder tells the agent what the app is and how to open Menu actions with `hotfix app`.
+- A finished turn that changed files shows those names as links. CHANGES rows do the same.
+
+### Changed
+
+- Restore names the file, or the number of files, and the notice after a restore names what changed.
+- Save Chat says where a file will be written.
+- Done, Stopped, Session, Thinking, and the key card are translated.
+- The live row always names the current step. Sending a message during a reply stops that reply and sends the new one.
+- The model chip says No model until a connection is ready. The model picker marks checked models with a green check.
+- Checking a model says Checking, then that the model is ready. A key card has Skip and, when the service is known, Get a key.
+- After a routine is saved, the card stays open with Run now, See schedule, See runs, and Done.
+- An empty Routines screen says to press n or ask in the chat.
 
 ### Fixed
 
@@ -9,42 +30,6 @@
 - The waiting counter keeps counting when motion is off.
 - View Logs keeps Esc close and Close on screen at 80 by 24.
 - At 80 columns a 16-character chat name stays whole.
-
-### Changed
-
-- Restore names the file, or the number of files, and the notice after a restore names what changed.
-- Save Chat says where a file will be written.
-- Done, Stopped, Session, Thinking, and the key card are translated.
-
-### Added
-
-- The three-line icon opens a Menu of every action. Logs stays on Ctrl+L and at the bottom of that Menu.
-- Typing / shows matching commands. /help, /info, /theme, /copy, /keys, and a few common guesses now work.
-- New Chat asks first when the current chat has messages.
-
-### Changed
-
-- The live row always names the current step. Sending a message during a reply stops that reply and sends the new one.
-
-### Added
-
-- First launch walks a short tour and asks once before YOLO mode. How do I get a key? walks through OpenRouter.
-- A question typed before a model is connected stays in the box and is sent after a connection succeeds.
-
-### Changed
-
-- The model chip says No model until a connection is ready. The model picker marks checked models with a green check.
-- Checking a model says Checking, then that the model is ready. A key card has Skip and, when the service is known, Get a key.
-
-### Added
-
-- Hotfix Coder tells the agent what the app is and how to open Menu actions with `hotfix app`.
-- A finished turn that changed files shows those names as links. CHANGES rows do the same.
-
-### Changed
-
-- After a routine is saved, the card stays open with Run now, See schedule, See runs, and Done.
-- An empty Routines screen says to press n or ask in the chat.
 
 ### Playtests
 
