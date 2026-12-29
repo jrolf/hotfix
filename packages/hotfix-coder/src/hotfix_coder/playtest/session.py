@@ -233,7 +233,7 @@ def run_batch(batch_path, cache_dir=None, vault_dir=None, complete_fn=None, writ
             scenario = apply_defaults(load_scenario(scenario_path), defaults)
         except (OSError, ValueError, PlaytestError) as exc:
             scenario_id = os.path.splitext(os.path.basename(scenario_path))[0]
-            _record_failure(vault, batch_id, scenario_id, started, exc, failures)
+            _record_failure(vault, batch_id, scenario_id, started, exc, failures, cache=cache)
             continue
         scenario_id = str(scenario.get("id") or os.path.basename(scenario_path))
         try:
@@ -247,7 +247,7 @@ def run_batch(batch_path, cache_dir=None, vault_dir=None, complete_fn=None, writ
                 scenario=scenario,
             )
         except PlaytestError as exc:
-            _record_failure(vault, batch_id, scenario_id, started, exc, failures)
+            _record_failure(vault, batch_id, scenario_id, started, exc, failures, cache=cache)
             continue
         debrief_paths.append(debrief_path)
         scenario_ids.append(scenario_id)
@@ -320,23 +320,61 @@ def _finish_batch(cache, vault, batch_id, scenario_ids):
     write_insights(batch_dir)
 
 
-def _record_failure(vault, batch_id, scenario_id, started, exc, failures):
+def _record_failure(vault, batch_id, scenario_id, started, exc, failures, cache=""):
     """Remember one failed session, rewrite failures.md, and append batch.log.
 
     The error text is scrubbed before it is written. A secret that leaked
-    into an exception message must not land in the vault.
+    into an exception message must not land in the vault. When the record
+    folder already holds an action, a partial debrief is drafted from what
+    was saved as the session ran.
     """
     message = _public_error(exc)
     failures.append({"id": scenario_id, "error": message})
     _write_failures(vault, batch_id, failures)
+    debrief_path = ""
+    if cache:
+        debrief_path = _partial_debrief(cache, vault, batch_id, scenario_id, message)
     _append_batch_log(
         vault,
         batch_id,
         scenario_id,
         time.monotonic() - started,
         message,
-        "",
+        debrief_path,
     )
+
+
+def _partial_debrief(cache, vault, batch_id, scenario_id, reason):
+    """Write a drafted debrief for a session that ended early, or return ''."""
+    from hotfix_coder.playtest.debrief import draft_debrief
+    from hotfix_coder.playtest.facts import build_facts, load_partial_record
+
+    record_dir = os.path.join(cache, batch_id, scenario_id)
+    actions_path = os.path.join(record_dir, "actions.jsonl")
+    if not os.path.isfile(actions_path):
+        return ""
+    record = load_partial_record(record_dir, reason=_partial_reason(reason))
+    if not record.get("actions"):
+        return ""
+    facts = build_facts(record)
+    text = draft_debrief(record, facts)
+    first = "Partial debrief: the session ended early (%s)." % record["stop_reason"]
+    body = first + "\n" + text
+    path = os.path.join(vault, "debriefs", batch_id, "%s.md" % scenario_id)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(body)
+    return path
+
+
+def _partial_reason(message):
+    """Map a failure message onto crashed, timeout, or killed."""
+    lowered = str(message or "").lower()
+    if "timeout" in lowered or "exceeded" in lowered or "killed" in lowered:
+        if "killed" in lowered:
+            return "killed"
+        return "timeout"
+    return "crashed"
 
 
 def _write_failures(vault, batch_id, failures):

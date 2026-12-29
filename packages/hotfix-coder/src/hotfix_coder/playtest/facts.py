@@ -227,6 +227,76 @@ def build_facts(record):
     return {"statements": statements, "markdown": "\n".join(lines).rstrip() + "\n"}
 
 
+def load_partial_record(record_dir, reason="crashed"):
+    """Rebuild a record from the files a session wrote while it ran.
+
+    ``reason`` is ``crashed``, ``timeout``, or ``killed``. Missing files are
+    treated as empty so a folder with only a few actions still yields a
+    record the fact sheet can describe.
+    """
+    record = {
+        "scenario_id": os.path.basename(os.path.abspath(record_dir)),
+        "tags": [],
+        "brief": "",
+        "stop_reason": reason,
+        "elapsed_s": 0,
+        "turns": 0,
+        "events": _read_jsonl(os.path.join(record_dir, "events.jsonl")),
+        "actions": _read_jsonl(os.path.join(record_dir, "actions.jsonl")),
+        "notes": [],
+        "transcript": [],
+        "probes": [],
+        "changed_files": [],
+        "screen": _read_text(os.path.join(record_dir, "screen.txt")),
+        "opening_screen": _read_text(os.path.join(record_dir, "opening.txt")),
+        "ui_errors": 0,
+        "ui_error_texts": [],
+    }
+    scenario = {}
+    scenario_path = os.path.join(record_dir, "scenario.json")
+    if os.path.isfile(scenario_path):
+        try:
+            with open(scenario_path, "r", encoding="utf-8") as handle:
+                scenario = json.load(handle) or {}
+        except (OSError, ValueError):
+            scenario = {}
+    if scenario:
+        record["scenario_id"] = scenario.get("id") or record["scenario_id"]
+        record["tags"] = list(scenario.get("tags") or [])
+        record["brief"] = str(scenario.get("brief") or "")
+    for row in record["actions"]:
+        if row.get("action") == "note" and row.get("text"):
+            record["notes"].append(row.get("text"))
+        viewport = str(row.get("viewport") or "")
+        if viewport:
+            record["screen"] = viewport
+    record["turns"] = sum(1 for row in record["actions"] if row.get("action") in ("say", "send"))
+    record["reply_times"] = reply_times(record["events"])
+    return record
+
+
+def _read_jsonl(path):
+    """Read a JSONL file as a list of dicts."""
+    rows = []
+    if not os.path.isfile(path):
+        return rows
+    with open(path, "r", encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
+    return rows
+
+
+def _read_text(path):
+    """Read a text file, or return an empty string."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return handle.read()
+    except OSError:
+        return ""
+
+
 def reply_times(events):
     """Return reply timings measured from each person message.
 

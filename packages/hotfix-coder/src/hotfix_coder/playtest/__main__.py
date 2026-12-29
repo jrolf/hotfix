@@ -162,6 +162,10 @@ def main(argv=None):
     batch_parser.add_argument("batch", help="Path to a batch JSON file.")
     batch_parser.add_argument("--cache", default="")
     batch_parser.add_argument("--vault", default="")
+    batch_parser.add_argument("--lanes", type=int, default=1, help="How many sessions to run at once. Maximum 5.")
+    batch_parser.add_argument("--budget-usd", type=float, default=None, help="Stop starting sessions after this OpenRouter spend.")
+    batch_parser.add_argument("--deadline-minutes", type=float, default=None, help="Stop starting sessions after this many minutes.")
+    batch_parser.add_argument("--resume", action="store_true", help="Skip scenario ids that already have a batch.log line.")
 
     gen_parser = sub.add_parser(
         "generate",
@@ -193,6 +197,10 @@ def main(argv=None):
     )
     gen_parser.add_argument("--cache", default="", help="Directory for raw records when --run is set.")
     gen_parser.add_argument("--vault", default="", help="Directory for debriefs when --run is set.")
+    gen_parser.add_argument("--lanes", type=int, default=1, help="How many sessions to run at once. Maximum 5.")
+    gen_parser.add_argument("--budget-usd", type=float, default=None, help="Stop starting sessions after this OpenRouter spend.")
+    gen_parser.add_argument("--deadline-minutes", type=float, default=None, help="Stop starting sessions after this many minutes.")
+    gen_parser.add_argument("--resume", action="store_true", help="Skip scenario ids that already have a batch.log line.")
 
     sub.add_parser("image", help="Build the hotfix-playtest container image.")
     sub.add_parser("check", help="Prove the instrument on the Neo V7 screen. No model and no Docker.")
@@ -213,6 +221,10 @@ def main(argv=None):
     replay_parser.add_argument("--times", type=int, default=2, help="How many times to play when --run is set.")
     replay_parser.add_argument("--cache", default="")
     replay_parser.add_argument("--vault", default="")
+
+    crawl_parser = sub.add_parser("crawl", help="Click the top bar and dock buttons at three sizes.")
+    crawl_parser.add_argument("--cache", default="")
+    crawl_parser.add_argument("--vault", default="")
 
     tour_parser = sub.add_parser("tour", help="Walk the Neo V7 surface at three sizes with a scripted person.")
     tour_parser.add_argument("--harness", default="", help="Generation id. Empty means the installed generation.")
@@ -287,6 +299,12 @@ def main(argv=None):
             return 1
         if args.command == "replay":
             return _run_replay(args)
+        if args.command == "crawl":
+            from hotfix_coder.playtest.crawl import run_crawl
+
+            path = run_crawl(cache_dir=args.cache or "", vault_dir=args.vault or "")
+            print(path)
+            return 0
         if args.command == "tour":
             from hotfix_coder.playtest.tour import run_tour
 
@@ -323,10 +341,16 @@ def main(argv=None):
                 return 0
             if mode == "live":
                 _require_check()
-            paths = run_batch(
+            from hotfix_coder.playtest.lanes import run_lanes
+
+            paths = run_lanes(
                 batch_path,
                 cache_dir=args.cache or None,
                 vault_dir=args.vault or None,
+                lanes=args.lanes,
+                budget_usd=args.budget_usd,
+                deadline_minutes=args.deadline_minutes,
+                resume=bool(args.resume),
             )
             for path in paths:
                 print(path)
@@ -347,10 +371,16 @@ def main(argv=None):
         batch_path = args.batch
         if getattr(args, "harness", ""):
             batch_path = _stamp_harness(batch_path, args.harness)
-        paths = run_batch(
+        from hotfix_coder.playtest.lanes import run_lanes
+
+        paths = run_lanes(
             batch_path,
             cache_dir=args.cache or None,
             vault_dir=args.vault or None,
+            lanes=getattr(args, "lanes", 1),
+            budget_usd=getattr(args, "budget_usd", None),
+            deadline_minutes=getattr(args, "deadline_minutes", None),
+            resume=bool(getattr(args, "resume", False)),
         )
         for path in paths:
             print(path)
