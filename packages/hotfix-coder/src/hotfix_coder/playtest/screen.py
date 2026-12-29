@@ -243,6 +243,55 @@ def ui_errors(app):
     return len(times)
 
 
+def ui_error_texts(app):
+    """Return one scrubbed traceback excerpt for each contained interface error.
+
+    The app stores each error in ``app._logs`` with kind ``ui_error`` and the
+    full traceback in ``message``. The excerpt keeps the last line of that
+    traceback, which names the exception, plus at most 1500 characters of
+    the rest so a debrief can quote the failure without copying a huge
+    stack. Secret-looking tokens are replaced before the text is stored.
+    """
+    from hotfix_coder.playtest.policies import _redact_secret
+
+    rows = []
+    for item in getattr(app, "_logs", None) or []:
+        if str((item or {}).get("kind") or "") != "ui_error":
+            continue
+        message = str((item or {}).get("message") or "")
+        lines = message.splitlines()
+        last = ""
+        for line in reversed(lines):
+            if line.strip():
+                last = line.strip()
+                break
+        rest = message
+        if last and rest.rstrip().endswith(last):
+            rest = rest.rstrip()[: -len(last)]
+        excerpt = rest[:1500]
+        if last:
+            if excerpt and not excerpt.endswith("\n"):
+                excerpt = excerpt + "\n"
+            excerpt = excerpt + last
+        rows.append(_redact_secret(excerpt))
+    return rows
+
+
+def control_name(widget):
+    """Return the clicked widget as ``Class`` or ``Class#id``.
+
+    Example: a save button with id ``neo-save-btn`` is ``Button#neo-save-btn``.
+    A widget with no id is just the class name.
+    """
+    if widget is None:
+        return ""
+    name = type(widget).__name__
+    ident = str(getattr(widget, "id", None) or "").strip()
+    if ident:
+        return "%s#%s" % (name, ident)
+    return name
+
+
 def engine_state(engine):
     """Return the mode, model, thinking level, and running flag the engine reports.
 

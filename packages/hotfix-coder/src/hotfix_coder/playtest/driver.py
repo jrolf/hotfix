@@ -19,6 +19,7 @@ import os
 import time
 
 from hotfix_coder.playtest import screen
+from hotfix_coder.playtest.facts import append_jsonl_row
 from hotfix_coder.playtest.policies import take_persona_traces
 from hotfix_coder.playtest.world import PlaytestError, changed_paths, capture_tree
 
@@ -87,7 +88,9 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
         def collect(event):
             # The engine calls listeners from the turn thread. The driver
             # reads the list after each settle, and append is safe for one dict.
-            events.append(dict(event))
+            row = dict(event)
+            events.append(row)
+            _append_live_row(record_dir, "events.jsonl", row)
 
         engine.add_listener(collect)
         started = time.monotonic()
@@ -115,7 +118,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                     text = str(action.get("text") or "").strip()
                     if text:
                         record["notes"].append(text)
-                    record["actions"].append({
+                    _remember_action(record, record_dir, {
                         "action": "note",
                         "text": text,
                         "why": action.get("why") or "",
@@ -124,7 +127,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                     continue
                 if kind == "stop":
                     record["stop_reason"] = str(action.get("reason") or "goal_met")
-                    record["actions"].append({
+                    _remember_action(record, record_dir, {
                         "action": "stop",
                         "reason": record["stop_reason"],
                         "why": action.get("why") or "",
@@ -134,7 +137,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                 if kind == "wait":
                     t_wait = time.monotonic()
                     await _wait_until_changed(pilot, app, engine)
-                    record["actions"].append({
+                    _remember_action(record, record_dir, {
                         "action": "wait",
                         "why": action.get("why") or "",
                         "impression": action.get("impression") or "",
@@ -156,7 +159,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                         action.get("match") or action.get("target") or action.get("cell") or kind
                     )
                     record["stop_reason"] = "invalid_action"
-                    record["actions"].append({
+                    _remember_action(record, record_dir, {
                         "action": kind,
                         "why": action.get("why") or "",
                         "impression": action.get("impression") or "",
@@ -175,7 +178,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                 settle_s = time.monotonic() - t_settle
                 after = screen_signature(app)
                 dead = action_went_nowhere(seen, after, kind)
-                record["actions"].append({
+                row = {
                     "action": kind,
                     "target": resolved.get("target") or "",
                     "match": resolved.get("match") or "",
@@ -195,7 +198,10 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                     "engine": screen.engine_state(engine),
                     "screen_class": type(app.screen).__name__,
                     "reply_streaming": _reply_streaming(app, engine),
-                })
+                }
+                if kind in ("click", "hover"):
+                    row["control"] = _clicked_control(app, resolved)
+                _remember_action(record, record_dir, row)
                 _refresh_transcript(engine, app, record, started)
                 _note_file_change(record, opening, workspace, started)
                 _save_step(app, step_dir, len(record["actions"]))
@@ -213,6 +219,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
             record["notices"] = screen.notices(app)
             record["recovery"] = screen.recovery_visible(app)
             record["ui_errors"] = screen.ui_errors(app)
+            record["ui_error_texts"] = screen.ui_error_texts(app)
             record["elapsed_s"] = round(time.monotonic() - started, 3)
             record["turns"] = sum(
                 1 for turn in record["transcript"] if turn.get("role") == "user"
@@ -576,6 +583,36 @@ async def apply_action(pilot, app, action):
     raise PlaytestError("Cannot apply action %r." % kind)
 
 
+def _remember_action(record, record_dir, row):
+    """Append one action to the in-memory record and to ``actions.jsonl``.
+
+    Writing as the action happens is what lets a later crash debrief see
+    the steps that already ran. The finished session still rewrites the
+    file from the complete record.
+    """
+    record["actions"].append(row)
+    _append_live_row(record_dir, "actions.jsonl", row)
+
+
+def _append_live_row(record_dir, name, row):
+    """Append one row to a live record file when a record directory exists."""
+    if not record_dir:
+        return
+    append_jsonl_row(os.path.join(record_dir, name), row)
+
+
+def _clicked_control(app, action):
+    """Return the control name under a resolved click or hover cell."""
+    cell = screen.parse_cell((action or {}).get("cell") or "")
+    if cell is None:
+        return ""
+    try:
+        widget, _region = app.get_widget_at(cell[0], cell[1])
+    except Exception:
+        return ""
+    return screen.control_name(widget)
+
+
 def _widget_under(app, cell):
     """Return the widget painted at ``cell`` and the cell's offset inside that widget.
 
@@ -657,6 +694,7 @@ def _empty_record(scenario):
         "notices": [],
         "recovery": False,
         "ui_errors": 0,
+        "ui_error_texts": [],
         "secrets_found": False,
         "invalid_action": "",
         "size": [],

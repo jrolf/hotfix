@@ -1014,7 +1014,15 @@ def _check_undo(record_dir, size):
     if os.path.isfile(path):
         with open(path, "r", encoding="utf-8") as handle:
             text = handle.read()
-    if "**Person.** hello" in text:
+    from hotfix_coder.environment_notice import strip_environment_notice
+
+    leftover = False
+    for chunk in text.split("**Person.** ")[1:]:
+        body = chunk.split("**Hotfix.**", 1)[0]
+        if strip_environment_notice(body.strip()).strip() == "hello":
+            leftover = True
+            break
+    if leftover:
         return False, "Undo left the message in the transcript."
     return True, "Undo removed the message."
 

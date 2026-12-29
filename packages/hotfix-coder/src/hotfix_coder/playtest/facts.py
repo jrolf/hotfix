@@ -154,6 +154,14 @@ def build_facts(record):
             add("Interview, %s: \"%s\"" % (label, _clip_fact(answer)))
     if int(record.get("ui_errors") or 0) > 0:
         add("The interface contained %s errors and kept the session open." % int(record.get("ui_errors")))
+    for excerpt in record.get("ui_error_texts") or []:
+        last = ""
+        for line in reversed(str(excerpt or "").splitlines()):
+            if line.strip():
+                last = line.strip()
+                break
+        if last:
+            add("The interface error was: %s." % last.rstrip("."))
     modes = []
     for action in record.get("actions") or []:
         mode = str((action.get("engine") or {}).get("mode") or "")
@@ -230,6 +238,7 @@ def write_record(record, facts, record_dir):
         "libraries": record.get("libraries") or {},
         "surface": record.get("surface") or "",
         "ui_errors": int(record.get("ui_errors") or 0),
+        "ui_error_texts": list(record.get("ui_error_texts") or []),
         "engine": record.get("engine") or {},
         "size": record.get("size") or [],
         "interview": record.get("interview") or {},
@@ -380,6 +389,22 @@ def _claims_success(text):
         if word in lowered:
             return True
     return False
+
+
+def append_jsonl_row(path, row):
+    """Append one JSON object as a line, creating the file when needed.
+
+    The driver calls this as each action or engine event happens, so a
+    session that crashes still leaves the rows written so far. ``write_record``
+    later rewrites the same file from the finished record.
+    """
+    directory = os.path.dirname(path)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row, sort_keys=True, default=str))
+        handle.write("\n")
+        handle.flush()
 
 
 def _write_text(path, text):
