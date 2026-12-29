@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hotfix-lite"
-version = "0.18.2"
+version = "0.18.3"
 description = "Lean single-generation Hotfix harness for serverless and other small installs."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -14,7 +14,7 @@ authors = [
 ]
 # Exact versions on purpose. See docs/DEPENDENCIES.md before changing one.
 dependencies = [
-    "hotfix-harness==0.18.2",
+    "hotfix-harness==0.18.3",
 ]
 
 [project.urls]

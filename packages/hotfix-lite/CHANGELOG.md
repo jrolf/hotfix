@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.18.3] - 2026-12-29
+
+- Version moves with the workspace. No `hotfix-lite` behavior changed.
+
 ## [0.18.2] - 2026-12-28
 
 - Version moves with the workspace. `hotfix-harness` is pinned to this release, and the release gate builds this package with the other three.
