@@ -66,14 +66,15 @@ def read_workspace_version(root):
 
 
 def set_workspace_version(root, new_version):
-    """Synchronize `new_version` across every package, their pins on each other, and the site."""
+    """Synchronize `new_version` across every package, their pins on each other, and the installers."""
     builder._apply_version_override(root, new_version)
 
-    version_json = root / "site" / "version.json"
-    if version_json.is_file():
-        payload = json.loads(version_json.read_text(encoding="utf-8"))
-        payload["version"] = str(new_version)
-        version_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    # A missing file must fail the bump. The old site path used to skip silently
+    # when version.json was absent, which would hide a broken installer layout.
+    version_json = root / "installers" / "version.json"
+    payload = json.loads(version_json.read_text(encoding="utf-8"))
+    payload["version"] = str(new_version)
+    version_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
 def check_changelogs_for_version(root, version_str):

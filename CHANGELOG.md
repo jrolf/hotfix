@@ -4,6 +4,10 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 ## [Unreleased]
 
+### Changed
+
+- The install and uninstall scripts live in `installers/`. The website and brand pages are maintained separately.
+
 ### Fixed
 
 - Review Changes shows every edit to a file, and a new file's added lines.

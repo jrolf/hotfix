@@ -13,6 +13,8 @@ uv tool install --python 3.12 hotfix-coder
 
 Each of those gives Hotfix its own Python 3.12 environment holding exactly the library versions that release was tested with. `hotfix update` upgrades that environment.
 
+The install and uninstall scripts live in [`installers/`](installers/README.md). The website and brand at `https://hotfixcoder.com` are maintained separately.
+
 ### Inside your own environment
 
 ```bash
