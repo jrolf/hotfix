@@ -82,6 +82,64 @@ def _require_check():
         raise PlaytestError("The instrument check failed: %s" % failures[0])
 
 
+def _run_replay(args):
+    """Write a rebuilt scenario, and optionally play it."""
+    import json
+    import os
+    import tempfile
+
+    from hotfix_coder.playtest.replay import scenario_from_record
+    from hotfix_coder.playtest.screen import stable_text
+    from hotfix_coder.playtest.session import run_scenario
+
+    scenario = scenario_from_record(args.record_dir, scripted=bool(args.scripted))
+    out = args.out
+    if not out:
+        folder = tempfile.mkdtemp(prefix="playtest-replay-")
+        out = os.path.join(folder, "scenario.json")
+    with open(out, "w", encoding="utf-8") as handle:
+        json.dump(scenario, handle, indent=2)
+        handle.write("\n")
+    print(out)
+    if not args.run:
+        return 0
+    times = int(args.times or 2)
+    if times < 1:
+        times = 1
+    first_screen = None
+    cache = args.cache or ""
+    vault = args.vault or ""
+    for index in range(times):
+        batch = "replay-%s" % (index + 1)
+        run_scenario(
+            out,
+            cache_dir=cache or None,
+            vault_dir=vault or None,
+            batch_id=batch,
+            scenario=scenario,
+        )
+        from hotfix_coder.playtest.world import default_cache_dir
+
+        record = os.path.join(cache or default_cache_dir(), batch, scenario.get("id") or "replay")
+        manifest_path = os.path.join(record, "manifest.json")
+        errors = 0
+        if os.path.isfile(manifest_path):
+            with open(manifest_path, "r", encoding="utf-8") as handle:
+                errors = int((json.load(handle) or {}).get("ui_errors") or 0)
+        screen_path = os.path.join(record, "screen.txt")
+        screen = ""
+        if os.path.isfile(screen_path):
+            with open(screen_path, "r", encoding="utf-8") as handle:
+                screen = stable_text(handle.read())
+        if first_screen is None:
+            first_screen = screen
+            matched = True
+        else:
+            matched = screen == first_screen
+        print("run %s: ui_errors %s, final screen matches first: %s" % (index + 1, errors, matched))
+    return 0
+
+
 def main(argv=None):
     """Parse argv and run one command. Return a process exit code."""
     parser = argparse.ArgumentParser(prog="python -m hotfix_coder.playtest")
@@ -142,6 +200,20 @@ def main(argv=None):
     probes_parser.add_argument("--cache", default="")
     probes_parser.add_argument("--vault", default="")
 
+    evidence_parser = sub.add_parser("evidence", help="Search saved screens and transcripts for text.")
+    evidence_parser.add_argument("text", help="Words to find, or a regular expression wrapped in slashes.")
+    evidence_parser.add_argument("--cache", default="", help="Cache directory of session records.")
+    evidence_parser.add_argument("--batch", default="", help="Limit the search to one batch id.")
+
+    replay_parser = sub.add_parser("replay", help="Rebuild a script scenario from a saved record.")
+    replay_parser.add_argument("record_dir", help="Session record directory.")
+    replay_parser.add_argument("--scripted", action="store_true", help="Replace the live agent with replies from the transcript.")
+    replay_parser.add_argument("--out", default="", help="Where to write the scenario file.")
+    replay_parser.add_argument("--run", action="store_true", help="Play the rebuilt scenario.")
+    replay_parser.add_argument("--times", type=int, default=2, help="How many times to play when --run is set.")
+    replay_parser.add_argument("--cache", default="")
+    replay_parser.add_argument("--vault", default="")
+
     tour_parser = sub.add_parser("tour", help="Walk the Neo V7 surface at three sizes with a scripted person.")
     tour_parser.add_argument("--harness", default="", help="Generation id. Empty means the installed generation.")
     tour_parser.add_argument("--cache", default="")
@@ -197,6 +269,24 @@ def main(argv=None):
             if unexpected:
                 return 1
             return 0
+        if args.command == "evidence":
+            from hotfix_coder.playtest.evidence import walk_cache
+            from hotfix_coder.playtest.world import default_cache_dir
+
+            cache = args.cache or default_cache_dir()
+            found = walk_cache(cache, args.text, batch_id=args.batch or "")
+            print("On screen:")
+            for row in found["on_screen"]:
+                print("- %s steps %s" % (row["session"], ", ".join(str(step) for step in row["steps"])))
+            print("Transcript only:")
+            for row in found["transcript_only"]:
+                print("- %s" % row["session"])
+            print("Neither: %s" % len(found["neither"]))
+            if found["on_screen"]:
+                return 0
+            return 1
+        if args.command == "replay":
+            return _run_replay(args)
         if args.command == "tour":
             from hotfix_coder.playtest.tour import run_tour
 

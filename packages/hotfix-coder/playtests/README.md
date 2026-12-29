@@ -18,6 +18,8 @@ python -m hotfix_coder.playtest generate 5 --minutes 10 --run
 python -m hotfix_coder.playtest generate 5 --minutes 10 --scripted --run
 python -m hotfix_coder.playtest compare playtests/batches/span.json --harness hfx-v7c --harness neo-03
 python -m hotfix_coder.playtest image
+python -m hotfix_coder.playtest evidence "ScreenStackError" --cache /path/to/cache
+python -m hotfix_coder.playtest replay /path/to/record --scripted --run
 ```
 
 The driver mounts Neo V7, the interface a plain `hotfix` opens. `check` proves that instrument on the host with a scripted agent. `tour` walks the screen at 80x24, 130x46, and 200x60. `probes` runs the scripted Neo V7 regression checks and writes `probe-findings.md`. A session refuses to start unless the running Python is 3.12 and the libraries match the pins. A scripted click names the widget under the pointer, as a mouse does. An interface error during a probe is a miss. `KNOWN_MISSES` lists the misses that are already understood; any other miss makes `probes` exit 1. Each session manifest records the libraries that painted the screen. No session opens a real terminal window, and saved chats go to the world's private home instead of Downloads. A scenario sets `world.tooltips` or `world.notifications` to see hover cards or toasts. `question_card` is a host scenario with a scripted agent, so it runs without a model server and without Docker. The other three scenarios in `batches/span.json` run inside the `hotfix-playtest` image. A live run rebuilds that image when it was built from an older tree, including when a pin changes. One container at a time. `--harness` names a generation id. The default is the installed generation. The image is not pulled from a registry. From a checkout, run these commands with `.venv/bin/python`.
@@ -69,6 +71,10 @@ The cache directory holds `events.jsonl`, `actions.jsonl`, `persona.jsonl`, `tra
 A Docker session runs `scenario.json` from the record mount. That file is the scenario after the batch defaults are merged, so the writer pin is the one the container sees. `api_key` is stripped before the file is written. `api_key_env` stays, and Docker receives the key as the existing environment variable. `--origin` is the original scenario under the playtests mount, which is how a relative fixture still resolves from that scenario's directory. A bare fixture name such as `calc` is unchanged.
 
 `facts.md` is a list of sentences, each with an id such as `F1`. The debrief has to pin a paragraph to one of those ids, or quote a stretch of the transcript or a note. A paragraph with no pin is dropped. A section with nothing to say says so in one sentence. If a writer model returns a score instead of the six headings, it is asked once to rewrite, and then the fact sheet is kept with a note that the debrief was rejected. Tool errors are clipped, a settle longer than 20 seconds is its own sentence, and the surface at the end (composer, question, or modal) is named. Secret values are not copied.
+
+## Before you report a finding
+
+Run `evidence` on every quoted string and every command you blame, and cite the sessions it lists. A sentence whose words were never on a saved screen is not a screen finding.
 
 ## Adding a scenario
 

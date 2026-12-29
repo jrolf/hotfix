@@ -103,6 +103,7 @@ def run_scenario(
     ignore_dropbox(vault)
     record = record_dir or os.path.join(cache, batch, scenario_id)
     os.makedirs(record, exist_ok=True)
+    write_resolved_scenario(scenario, record)
     debrief_path = os.path.join(vault, "debriefs", batch, "%s.md" % scenario_id)
 
     kind = str((scenario.get("world") or {}).get("kind") or "host")
@@ -182,7 +183,7 @@ def run_scenario(
 
         append_findings(
             os.path.join(vault, "debriefs", batch, "findings.jsonl"),
-            findings_from_facts(scenario_id, facts, session_record),
+            findings_from_facts(scenario_id, facts, session_record, record_dir=record),
         )
         prior = recent_debrief_lines(vault, scenario.get("tags") or [])
         if keyless and inside_container():
