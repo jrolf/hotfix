@@ -16,7 +16,7 @@ from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from hotfix_coder.neo_v7.i18n import localized, mark, t
-from hotfix_coder.neo_v7.kit import NeoInput, restore_button_label, secret_service_entry
+from hotfix_coder.neo_v7.kit import NeoInput, full_file_path, restore_button_label, secret_service_entry
 from hotfix_coder.neo_v7.markdown import NeoMarkdown
 from hotfix_coder.neo_v7.model import (
     should_collapse_work,
@@ -1264,6 +1264,35 @@ def turn_status_label(status):
         "Restored": t("Restored"),
     }
     return labels.get(word, word)
+
+
+class FileLinksLine(Horizontal):
+    """One quiet line of file names above a turn footer. Each name reveals that file."""
+
+    def __init__(self, files, cwd=".", **kwargs):
+        super().__init__(classes="neo-file-links", **kwargs)
+        self._files = [str(path) for path in (files or []) if str(path or "").strip()]
+        self._cwd = str(cwd or ".")
+
+    def compose(self):
+        """Compose the Files label and one link per changed file."""
+        yield Static(t("Files:"), classes="neo-file-links-label")
+        for path in self._files:
+            name = os.path.basename(path.rstrip("/\\")) or path
+            button = Button(name, classes="neo-footer-link neo-file-link")
+            button.tooltip = full_file_path(path, self._cwd)
+            button._file_path = path
+            yield button
+
+    def on_button_pressed(self, event):
+        """Reveal the clicked file in the system file manager."""
+        button = event.button
+        if not button.has_class("neo-file-link"):
+            return
+        event.stop()
+        reveal = getattr(self.app, "reveal_file", None)
+        if callable(reveal):
+            reveal(getattr(button, "_file_path", "") or "")
 
 
 class TurnFooter(Horizontal):

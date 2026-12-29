@@ -5,6 +5,7 @@ import ctypes.util
 import math
 import os
 import random
+import subprocess
 import sys
 import time
 from datetime import datetime, timedelta
@@ -3336,6 +3337,44 @@ class CredentialEditModal(CenteredModal):
             status.update(t("Test passed.") if ok else t("Test failed (status %(code)s).", code=code))
         except Exception as exc:
             status.update(t("Error: %(detail)s", detail=exc))
+
+
+def full_file_path(path, cwd="."):
+    """Return an absolute path for ``path``, joining ``cwd`` when it is relative.
+
+    Example::
+
+        >>> full_file_path("/tmp/notes.txt", "/work")
+        '/tmp/notes.txt'
+    """
+    text = str(path or "").strip()
+    if not text:
+        return ""
+    if os.path.isabs(text):
+        return os.path.normpath(text)
+    return os.path.abspath(os.path.join(str(cwd or "."), text))
+
+
+def reveal_in_file_manager(path):
+    """Show ``path`` in the system file manager. Return False on failure.
+
+    macOS uses ``open -R`` so Finder selects the file. Windows uses
+    ``explorer /select,``. Elsewhere ``xdg-open`` opens the parent folder.
+    """
+    target = os.path.abspath(os.path.expanduser(str(path or "")))
+    if not target or not os.path.exists(target):
+        return False
+    try:
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", target])
+        elif sys.platform.startswith("win"):
+            subprocess.Popen(["explorer", "/select,", target])
+        else:
+            folder = target if os.path.isdir(target) else (os.path.dirname(target) or target)
+            subprocess.Popen(["xdg-open", folder])
+        return True
+    except OSError:
+        return False
 
 
 def service_picker_items():
