@@ -273,6 +273,26 @@ class NeoV7UiRulesTests(unittest.TestCase):
         self.assertEqual(header_fit(20, "A very long chat name", "14:05:09"), ("A very lo...", "14:05:09"))
         self.assertEqual(header_fit(14, "Fri Dec 25", "14:05:09"), ("Fri Dec 25", ""))
 
+    def test_an_80_column_header_keeps_a_16_character_chat_name(self):
+        """``reset-hour-proof`` stays whole at 80 columns with the NEO-04B badge."""
+        from hotfix_coder.neo_v7.app import header_fit, header_fixed_cells
+        from hotfix_coder.neo_v7.tokens import GLYPHS
+
+        icons = [
+            GLYPHS["bolt"],
+            GLYPHS["new_chat"],
+            GLYPHS["history"],
+            GLYPHS["review"],
+            GLYPHS["routines"],
+            GLYPHS["save"],
+            GLYPHS["logs"],
+            GLYPHS["gear"],
+        ]
+        fixed = header_fixed_cells("NEO-04B", icons)
+        shown, clock = header_fit(80 - fixed, "reset-hour-proof", "14:05:09")
+        self.assertEqual(shown, "reset-hour-proof")
+        self.assertEqual(clock, "")
+
     def test_fade_in_ends_fully_visible_and_refreshes_text_every_step(self):
         """The fade helper lands on opacity 1.0 and refreshes text backgrounds each step."""
         from hotfix_coder.neo_v7.kit import fade_in

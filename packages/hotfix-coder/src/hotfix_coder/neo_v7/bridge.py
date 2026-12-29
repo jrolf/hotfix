@@ -3,6 +3,7 @@
 import threading
 import time
 
+from hotfix_coder.neo_v7.kit import write_review_lines
 from hotfix_coder.neo_v7.syntax import language_for_path
 from hotfix_coder.repl import short_args
 from hotfix_coder.rich_repl import edit_diff_lines, interface_tool
@@ -221,6 +222,7 @@ class EngineBridge:
                     "options": list(event.get("options") or []),
                     "choices": list(event.get("choices") or []),
                     "kind": str(event.get("kind") or "question"),
+                    "secret_name": str(event.get("secret_name") or ""),
                     "is_plan": bool(event.get("is_plan") or event.get("kind") == "plan_approval"),
                     "decline_text": str(event.get("decline_text") or "Not now. Keep going with what I asked."),
                 }
@@ -409,7 +411,16 @@ class EngineBridge:
                 for _kind, text in diff_lines:
                     self._emit_ui({"type": "diff_line", "id": did, "line": text})
                 self._emit_ui({"type": "diff_end", "id": did})
-            self._emit_ui({"type": "file_changed", "path": path, "added": added, "removed": removed})
+            self._emit_ui(
+                {
+                    "type": "file_changed",
+                    "path": path,
+                    "added": added,
+                    "removed": removed,
+                    "lines": [text for _kind, text in diff_lines],
+                    "replaced": False,
+                }
+            )
             return
 
         if name == "write" and isinstance(args, dict):
@@ -420,7 +431,16 @@ class EngineBridge:
                 self._emit_ui({"type": "code_open", "id": cid, "lang": language_for_path(path), "title": path})
                 self._emit_ui({"type": "code_delta", "id": cid, "delta": "\n".join(lines[:40])})
                 self._emit_ui({"type": "code_end", "id": cid})
-            self._emit_ui({"type": "file_changed", "path": path, "added": len(lines), "removed": 0})
+            self._emit_ui(
+                {
+                    "type": "file_changed",
+                    "path": path,
+                    "added": len(lines),
+                    "removed": 0,
+                    "lines": write_review_lines(content),
+                    "replaced": True,
+                }
+            )
             return
 
         if hop == 0 and name not in ("edit", "write"):

@@ -57,6 +57,35 @@ class SessionSurfaceTests(unittest.TestCase):
         self.assertIn("first answer", contents)
         self.assertEqual(session.turn_count, 2)
 
+    def test_cancelled_turn_keeps_the_shown_reply(self):
+        """A cancel with shown text stores that text plus the interrupt marker."""
+        session, chat, events = make_session(self.root, [reply("never shown")])
+        session.interrupted_reply = "partial"
+        session.cancel_event.set()
+        result = session.run_turn("Anything")
+        stored = [msg["content"] for msg in session.memory.get_msgs() if msg.get("role") == "assistant"][-1]
+        self.assertEqual(result["metrics"]["stop_reason"], "cancelled")
+        self.assertEqual(stored, "partial\n[Interrupted by the person.]")
+        self.assertNotIn("never shown", stored)
+        self.assertNotIn("Stopped before finishing", stored)
+
+    def test_cancelled_turn_without_shown_text_keeps_the_old_stop_line(self):
+        """Without shown text, a cancel still records the usual stop notice."""
+        session, chat, events = make_session(self.root, [reply("never")])
+        session.cancel_event.set()
+        result = session.run_turn("Anything")
+        self.assertEqual(result["metrics"]["stop_reason"], "cancelled")
+        self.assertIn("Stopped before finishing", result["reply"])
+
+    def test_session_title_skips_the_environment_notice(self):
+        """A title taken from a noticed first message uses the person's own first line."""
+        from hotfix_harness.conversation.turns import session_title
+
+        session, chat, events = make_session(self.root, [reply("ok")])
+        noticed = "[Hotfix environment]\nHarness: NEO-04B\n\nFind the signup bug"
+        session.run_turn(noticed)
+        self.assertEqual(session_title(session.memory), "Find the signup bug")
+
     def test_reset_conversation_adopts_memory_and_mode(self):
         session, chat, events = make_session(self.root, [reply("x")])
         session.run_turn("q")

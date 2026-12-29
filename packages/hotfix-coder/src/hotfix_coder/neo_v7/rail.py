@@ -6,7 +6,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Static
 
 from hotfix_coder.neo_v7.i18n import localized, t
-from hotfix_coder.neo_v7.kit import CountingNumber, NeoGauge
+from hotfix_coder.neo_v7.kit import CountingNumber, NeoGauge, full_file_path
 from hotfix_coder.neo_v7.tokens import GLYPHS, get_palette, model_chip_label, role_color, status_glyph, think_chip_label
 
 
@@ -63,6 +63,21 @@ class _RailLink(Static):
             fn()
 
 
+class _RailFileRow(Static):
+    """One CHANGES row. A click reveals that file; hover shows the full path."""
+
+    def __init__(self, row, path, full_path, **kwargs):
+        super().__init__(row, classes="rail-row rail-file-row", **kwargs)
+        self._path = path
+        self.tooltip = full_path
+
+    def on_click(self):
+        """Reveal this file in the system file manager."""
+        reveal = getattr(self.app, "reveal_file", None)
+        if callable(reveal):
+            reveal(self._path)
+
+
 class NeoRail(VerticalScroll):
     """Compact left-hand control rail with zero dead vertical gaps and clean diagnostics."""
 
@@ -70,7 +85,7 @@ class NeoRail(VerticalScroll):
         """Compose the tight ``height: auto`` rail sections."""
         with Vertical(classes="rail-section"):
             yield localized(Static("", classes="rail-heading"), "SESSION")
-            yield _RailLink("", "_new_session", id="rail-new-link")
+            yield _RailLink("", "confirm_new_chat", id="rail-new-link")
             yield _RailLink("", "open_resume_modal", id="rail-resume-link")
 
         with Vertical(classes="rail-section"):
@@ -165,14 +180,16 @@ class NeoRail(VerticalScroll):
         if not state["files"]:
             files_box.mount(Static(t("No edits yet"), classes="rail-muted"))
         else:
+            cwd = str(state.get("cwd") or ".")
             for f in state["files"]:
-                name = f["path"].split("/")[-1]
+                path = str(f.get("path") or "")
+                name = path.split("/")[-1]
                 counts = "+%d -%d" % (f["added"], f["removed"])
                 pad = max(1, 26 - cell_len(name) - cell_len(counts))
                 row = Text(no_wrap=True, overflow="ellipsis")
                 row.append(name + (" " * pad), style=pal["body"])
                 row.append(counts, style=pal["ok"])
-                files_box.mount(Static(row, classes="rail-row"))
+                files_box.mount(_RailFileRow(row, path, full_file_path(path, cwd)))
 
     def paint_team(self, state, palette_name="crimson", motion="full"):
         """Paint the TEAM list: a spinner per running member, a check (or square) per finished one.

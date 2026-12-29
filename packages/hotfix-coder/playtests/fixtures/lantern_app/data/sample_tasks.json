@@ -1,0 +1,40 @@
+{
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Lock the shed",
+      "status": "open",
+      "priority": 1,
+      "due": "2026-12-28",
+      "tags": ["evening", "house"],
+      "notes": "The side door sticks."
+    },
+    {
+      "id": "T2",
+      "title": "Charge the lamp",
+      "status": "doing",
+      "priority": 2,
+      "due": "2026-12-29",
+      "tags": ["evening"],
+      "notes": ""
+    },
+    {
+      "id": "T3",
+      "title": "Write the week note",
+      "status": "open",
+      "priority": 3,
+      "due": "",
+      "tags": ["desk"],
+      "notes": "Keep it to one paragraph."
+    },
+    {
+      "id": "T4",
+      "title": "Return the ladder",
+      "status": "done",
+      "priority": 2,
+      "due": "2026-12-20",
+      "tags": ["house"],
+      "notes": ""
+    }
+  ]
+}

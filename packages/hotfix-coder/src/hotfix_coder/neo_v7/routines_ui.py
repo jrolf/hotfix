@@ -3,7 +3,8 @@
 ``RoutinesMixin`` is the app's half, kept out of ``app.py`` so that file only calls into
 it. An agent proposes a routine by writing a file (``hotfix routines propose``). While a
 turn runs, the app looks for files meant for this window and shows each as a
-``RoutineCard``. The click is handled here and never spends a model turn.
+``RoutineCard``. The same poll also runs ``hotfix app`` requests. The click is
+handled here and never spends a model turn.
 """
 
 from datetime import datetime
@@ -13,6 +14,7 @@ import time
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, Static
 
+from hotfix_coder.app_actions import take_actions
 from hotfix_coder.neo_v7 import routines_view as view
 from hotfix_coder.neo_v7.i18n import t
 from hotfix_coder.neo_v7.syntax import diff_content
@@ -124,6 +126,26 @@ class RoutineCard(Vertical):
             button.disabled = False
         self.query(Button).first().focus()
 
+    def follow_up(self, choices, on_answer, result=""):
+        """Keep this card open with a new set of choices after a successful save.
+
+        ``choices`` is ``[(id, label)]``. ``on_answer(card, choice)`` runs on the
+        next click. ``result`` is the saved summary shown above the buttons.
+        """
+        self._choices = list(choices)
+        self._on_answer = on_answer
+        self.answered = False
+        row = self.query_one(".routine-card-actions", Horizontal)
+        row.remove_children()
+        buttons = []
+        for index, (choice, label) in enumerate(self._choices):
+            first = " routine-card-first" if index == 0 else ""
+            buttons.append(Button(label, id="routine-choice-%s" % choice, classes="routine-card-btn" + first))
+        row.mount(*buttons)
+        self.show_result(result)
+        if buttons:
+            buttons[0].focus()
+
     def show_result(self, text):
         """Show one line about what happened."""
         box = self.query_one(".routine-card-result", Static)
@@ -222,9 +244,17 @@ class RoutinesMixin:
         timer.resume()
 
     def _routines_poll(self):
-        """Show new proposals and report runs this window is waiting for."""
-        for proposal in store.take_proposals(os.environ.get("HOTFIX_CLIENT_ID") or ""):
+        """Show new proposals, run window actions the agent asked for, and report watched runs."""
+        client_id = os.environ.get("HOTFIX_CLIENT_ID") or ""
+        for proposal in store.take_proposals(client_id):
             self._routines_show(proposal)
+        # The agent opens Menu actions with ``hotfix app``. The same poll that
+        # picks up routine cards picks up those requests, during a turn and
+        # for a few seconds after.
+        for action in take_actions(client_id):
+            runner = getattr(self, "run_app_action", None)
+            if callable(runner):
+                runner(action.get("id") or "", action.get("arg") or "")
         for run_id in list(self._routine_watch):
             run = store.find_run(run_id)
             if run is None or run.get("state") not in store.LIVE_STATES:
@@ -300,13 +330,24 @@ class RoutinesMixin:
             moments = [moment for trigger in saved["triggers"] if trigger["enabled"]
                        for moment in schedule.next_times(trigger, now, 1)]
             if moments:
-                self._routines_notice(t("Routine saved. Next run %(time)s.", time=schedule.when_text(min(moments), now)))
+                summary = t("Routine saved. Next run %(time)s.", time=schedule.when_text(min(moments), now))
             else:
-                self._routines_notice(t("Routine saved. Say \"run %(name)s\" at any time.", name=saved["name"]))
-            if moments and not waker.is_on() and not store.load_scheduler().get("asked"):
-                self._routines_offer_scheduler()
-            else:
-                self._focus_composer()
+                summary = t("Routine saved. Say \"run %(name)s\" at any time.", name=saved["name"])
+            self._routines_notice(summary)
+            # Keep the card up so the person can run it or open the dashboard
+            # without hunting for the Routines icon.
+            self._saved_routine = saved
+            self._saved_routine_moments = bool(moments)
+            card.follow_up(
+                [
+                    ("run", t("Run now")),
+                    ("schedule", t("See schedule")),
+                    ("runs", t("See runs")),
+                    ("done", t("Done")),
+                ],
+                lambda saved_card, next_choice: self._routines_answer_saved(saved_card, next_choice),
+                result=summary,
+            )
         elif choice == "edit":
             self._routines_notice(t("What should change?"))
             self._focus_composer()
@@ -327,6 +368,40 @@ class RoutinesMixin:
             self._routines_follow(result["run_id"], _ended)
         else:
             self._routines_notice(t("Routine not saved."))
+            self._focus_composer()
+
+    def _routines_answer_saved(self, card, choice):
+        """Act on Run now, See schedule, See runs, or Done after a save."""
+        saved = getattr(self, "_saved_routine", None) or {}
+        if choice == "run":
+            result = invoke.invoke(saved.get("id") or "", "person")
+            if not result["ok"]:
+                card.show_result(result["reason"])
+                card.reopen()
+                return
+            card.show_result(t("Running..."))
+
+            def _ended(run):
+                if card.is_attached:
+                    words = t(view.STATE_WORDS.get(run.get("state"), "")).capitalize()
+                    card.show_result("%s: %s" % (words, view.summary_text(run)))
+                    card.reopen()
+
+            self._routines_follow(result["run_id"], _ended)
+            return
+        if choice == "schedule":
+            self.open_routines("schedule")
+            card.reopen()
+            return
+        if choice == "runs":
+            self.open_routines("runs")
+            card.reopen()
+            return
+        card.close()
+        moments = bool(getattr(self, "_saved_routine_moments", False))
+        if moments and not waker.is_on() and not store.load_scheduler().get("asked"):
+            self._routines_offer_scheduler()
+        else:
             self._focus_composer()
 
     def _routines_follow(self, run_id, on_end):

@@ -23,7 +23,8 @@ from hotfix_coder.neo_v7.i18n import (
     t,
 )
 
-from hotfix_coder.neo_v7.kit import CenteredModal, NeoInput, TablePickerModal, fade_in, refresh_text_backgrounds
+from hotfix_coder.environment_notice import NOTICE_HEADER
+from hotfix_coder.neo_v7.kit import CenteredModal, NeoInput, TablePickerModal, fade_in, friendly_time, refresh_text_backgrounds
 from hotfix_coder.neo_v7.syntax import diff_content
 from hotfix_coder.neo_v7.tokens import (
     API_PROVIDERS,
@@ -235,6 +236,8 @@ class OnboardingScreen(CenteredModal):
 
     - ``welcome``: a brand new install. The animated wordmark with one "Get Started" button.
     - ``language``: language only or language first (``language_only`` decides).
+    - ``tour_what``, ``tour_more``, ``tour_yolo``: three short pages after language.
+      The last page asks the person to acknowledge YOLO mode before setup continues.
     - ``found`` (first run only, and only when something is already usable): connections
       already on this machine. One button connects. A link opens the normal flow.
     - ``route``: Cloud API or Local server. Every add-model entry starts here; nothing
@@ -276,9 +279,13 @@ class OnboardingScreen(CenteredModal):
         on_language_preview=None,
         language_only=False,
         found_routes=None,
+        save_settings=None,
     ):
         super().__init__(motion=settings.get("motion", "full"))
         self._settings = settings
+        self._save_settings = save_settings
+        self._yolo_only = start_step == "tour_yolo"
+        self._key_help_return = ""
         self._on_palette_preview = on_palette_preview
         self._on_language_preview = on_language_preview
         self._engine = engine
@@ -349,7 +356,12 @@ class OnboardingScreen(CenteredModal):
         if self._motion == "full":
             fade_in(self.query_one("#onb-shell"), duration=0.25)
         if self._step == "route":
-            self._step = self._first_connect_step()
+            # A returning install that still has no model walks the tour once
+            # when YOLO has not been acknowledged, then lands on found or route.
+            if not self._single_purpose and not self._yolo_acknowledged():
+                self._step = "tour_what"
+            else:
+                self._step = self._first_connect_step()
         self._render_step()
 
     def on_unmount(self):
@@ -438,8 +450,15 @@ class OnboardingScreen(CenteredModal):
     def _step_order(self):
         """Return the steps this run walks through, in order (the splash is not a numbered step)."""
         order = []
+        if self._yolo_only:
+            return ["tour_yolo"]
         if self._started_at_language:
             order.append("language")
+        # First run always walks the tour. A later add-model flow never does.
+        # A returning install that still lacks a model sees the tour until YOLO
+        # is acknowledged, so the person cannot connect without that page.
+        if not self._single_purpose and (self._started_at_language or not self._yolo_acknowledged()):
+            order.extend(["tour_what", "tour_more", "tour_yolo"])
         if self._found_routes:
             order.append("found")
         # A found route skips the route, provider, and key steps.
@@ -550,12 +569,13 @@ class OnboardingScreen(CenteredModal):
         footer = self.query_one("#onb-footer", Horizontal)
         body.remove_children()
         footer.remove_children()
+        footer.set_class(int(self.app.size.width or 0) < 90, "-stack")
         # The splash is the artwork alone; the title row and footer belong to the real steps.
         # Its backdrop is solid (``-splash``) so the workspace's own wordmark does not show through.
         self.query_one("#onb-top").display = self._step != "welcome"
         footer.display = self._step != "welcome"
         self.set_class(self._step == "welcome", "-splash")
-        skip_label = t("Cancel") if self._single_purpose else t("Skip for now")
+        skip_label = t("Cancel") if self._single_purpose else t("Skip for now. Hotfix cannot answer until a model is connected.")
 
         if self._step == "welcome":
             self._render_welcome_step(body, hints)
@@ -566,13 +586,21 @@ class OnboardingScreen(CenteredModal):
             self._render_language_step(body, hints)
             body.mount(Button(t("Continue"), id="onb-lang-continue", classes="onb-primary-btn"))
             if not self._language_only:
-                footer.mount(Button(t("Skip for now"), name="onb-skip", classes="onb-foot-btn"))
+                footer.mount(Button(t("Skip for now. Hotfix cannot answer until a model is connected."), name="onb-skip", classes="onb-foot-btn"))
+            return
+
+        if self._step in ("tour_what", "tour_more", "tour_yolo"):
+            self._render_tour_step(body, hints, title, footer)
+            return
+
+        if self._step.startswith("key_help_"):
+            self._render_key_help_step(body, hints, title, footer)
             return
 
         if self._step == "found":
             title.update(t("Found on This Machine"))
             self._render_found_step(body, hints)
-            if self._started_at_language:
+            if self._started_at_language or "tour_yolo" in self._step_order():
                 footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
             footer.mount(Button(skip_label, name="onb-skip", classes="onb-foot-btn"))
             return
@@ -614,7 +642,7 @@ class OnboardingScreen(CenteredModal):
         """Render the splash: the animated ember wordmark, a tagline, and one Get Started button."""
         body.mount(Static("", id="onb-wordmark"))
         body.mount(Static("Move fast and fix things", id="onb-tagline"))
-        body.mount(Static(t("Setup takes about a minute."), id="onb-splash-note"))
+        body.mount(Static(t("Hotfix is an AI teammate that works inside a folder on your computer. Tell it what you want in plain words, and it reads, changes, and runs things for you."), id="onb-splash-note"))
         body.mount(Button(t("Get Started"), id="onb-get-started", classes="onb-primary-btn"))
         hints.update(t("Enter get started") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
         self._ember_phase = 0.0
@@ -705,6 +733,9 @@ class OnboardingScreen(CenteredModal):
     def _render_route_step(self, body, hints):
         """Render Tier 1: Cloud API vs Local Server cards."""
         body.mount(Static(t("Choose how you want to run models:"), classes="rail-row"))
+        # Keep the key walkthrough reachable on an 80x24 window, where the cards
+        # already take most of the box.
+        body.mount(Button(t("How do I get a key?"), id="onb-key-help", classes="onb-link-btn"))
         cards = Horizontal(id="onb-cards")
         body.mount(cards)
         cards.set_class(route_cards_stacked(self.app.size.width, self.app.size.height), "-stacked")
@@ -714,7 +745,7 @@ class OnboardingScreen(CenteredModal):
         cards.mount(api_card)
         api_card.mount(Static(t("CLOUD API"), classes="onb-card-kicker"))
         api_card.mount(Static(t("OpenRouter & Frontier APIs"), classes="onb-card-name"))
-        api_card.mount(Static(t("Cloud APIs, or your own endpoint."), classes="onb-card-copy"))
+        api_card.mount(Static(t("Paste a key from a provider and pay only for what you use. Best for most people."), classes="onb-card-copy"))
         api_card.mount(Button(t("Connect Cloud API"), id="onb-choose-api", classes="onb-primary-btn"))
 
         loc_cls = "onb-card selected" if self._route == "local" else "onb-card"
@@ -722,7 +753,7 @@ class OnboardingScreen(CenteredModal):
         cards.mount(loc_card)
         loc_card.mount(Static(t("LOCAL SERVER"), classes="onb-card-kicker"))
         loc_card.mount(Static("MLX / Ollama / vLLM", classes="onb-card-name"))
-        loc_card.mount(Static(t("Auto-detect local servers on your workstation."), classes="onb-card-copy"))
+        loc_card.mount(Static(t("Use a model that is already running on this computer."), classes="onb-card-copy"))
         loc_card.mount(Button(t("Connect Local Server"), id="onb-choose-local", classes="onb-primary-btn"))
 
         hints.update(t("Left/Right switch card") + "  " + GLYPHS["dot"] + "  " + t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
@@ -857,6 +888,7 @@ class OnboardingScreen(CenteredModal):
             signin = Horizontal(id="onb-signin-links")
             body.mount(signin)
             signin.mount(Button(t("Or sign in with your browser"), id="onb-browser-signin", classes="onb-link-btn"))
+        body.mount(Button(t("How do I get a key?"), id="onb-key-help", classes="onb-link-btn"))
         hints.update(t("Enter connect") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
         first = "#onb-api-url" if pid == "custom_api" else "#onb-api-key"
         self.call_after_refresh(lambda: self.query_one(first, Input).focus())
@@ -1746,6 +1778,133 @@ class OnboardingScreen(CenteredModal):
         self._step = "provider" if route == "api" else "config"
         self._render_step()
 
+    def _yolo_acknowledged(self):
+        """Return True when the person has already accepted YOLO mode."""
+        return bool(self._settings.get("yolo_acknowledged"))
+
+    def _save_yolo_ack(self):
+        """Record the YOLO acknowledgment in settings."""
+        self._settings["yolo_acknowledged"] = True
+        if callable(self._save_settings):
+            self._save_settings({"yolo_acknowledged": True})
+
+    def _tour_forward(self):
+        """Move to the next tour or key-help page."""
+        if self._step == "tour_what":
+            self._step = "tour_more"
+        elif self._step == "tour_more":
+            self._step = "tour_yolo"
+        elif self._step == "tour_yolo":
+            self._save_yolo_ack()
+            if self._yolo_only:
+                self.dismiss(self._dismiss_payload(skipped=False))
+                return
+            self._step = self._first_connect_step()
+        elif self._step == "key_help_1":
+            self._step = "key_help_2"
+        elif self._step == "key_help_2":
+            self._step = "key_help_3"
+        elif self._step == "key_help_3":
+            self._step = "key_help_4"
+        elif self._step == "key_help_4":
+            self._provider = next((row for row in API_PROVIDERS if row["id"] == "openrouter"), self._provider)
+            self._route = "api"
+            self._step = "config"
+        self._render_step()
+
+    def _tour_back(self):
+        """Move to the previous tour or key-help page."""
+        if self._step == "tour_more":
+            self._step = "tour_what"
+        elif self._step == "tour_yolo" and not self._yolo_only:
+            self._step = "tour_more"
+        elif self._step == "key_help_2":
+            self._step = "key_help_1"
+        elif self._step == "key_help_3":
+            self._step = "key_help_2"
+        elif self._step == "key_help_4":
+            self._step = "key_help_3"
+        elif self._step == "key_help_1":
+            self._step = self._key_help_return or "route"
+        self._render_step()
+
+    def _render_tour_step(self, body, hints, title, footer):
+        """Render one welcome-tour page."""
+        self.query_one("#onb-top").display = True
+        footer.display = True
+        if self._step == "tour_what":
+            title.update(t("Meet Hotfix"))
+            body.mount(Static(t("You describe the outcome. Hotfix reads the files, makes the change, runs it, and tells you what it did.")))
+            body.mount(Static(t("Try: Find out why the signup test fails and fix it.")))
+            # ``remove_children`` is asynchronous, so each tour page needs its own
+            # Continue id. Reusing ``onb-tour-next`` hangs the next paint.
+            body.mount(Button(t("Continue"), id="onb-tour-what-next", classes="onb-primary-btn"))
+        elif self._step == "tour_more":
+            title.update(t("Give it more reach"))
+            tiles = Horizontal(id="onb-tour-tiles")
+            stacked = int(self.app.size.width or 0) < 100
+            tiles.set_class(stacked, "-stacked")
+            body.mount(tiles)
+            # On a narrow window each tile is one wrapped line so all three stay
+            # on screen with Continue. A wide window keeps the title above the copy.
+            if stacked:
+                tiles.mount(Static(t("Skills") + ": " + t("Saved know-how Hotfix follows, like your release checklist."), classes="onb-tour-tile -skills"))
+                tiles.mount(Static(t("Tools") + ": " + t("Extra abilities, like web search."), classes="onb-tour-tile -tools"))
+                tiles.mount(Static(t("MCP servers") + ": " + t("Connections to apps you already use, like GitHub or Linear."), classes="onb-tour-tile -mcp"))
+            else:
+                tiles.mount(Static(t("Skills") + "\n" + t("Saved know-how Hotfix follows, like your release checklist."), classes="onb-tour-tile -skills"))
+                tiles.mount(Static(t("Tools") + "\n" + t("Extra abilities, like web search."), classes="onb-tour-tile -tools"))
+                tiles.mount(Static(t("MCP servers") + "\n" + t("Connections to apps you already use, like GitHub or Linear."), classes="onb-tour-tile -mcp"))
+            if not stacked:
+                body.mount(Static(t("Ask Hotfix to set any of these up, or type /customize.")))
+            body.mount(Button(t("Continue"), id="onb-tour-more-next", classes="onb-primary-btn"))
+        else:
+            title.update(t("Hotfix acts without asking first"))
+            body.mount(Static(t("Hotfix runs in YOLO mode by default. It edits files and runs commands in your folder without stopping to ask each time. That is what makes it fast.")))
+            body.mount(Static(t("You stay in control: Esc stops it at once, and every turn that changes files has a Restore button.")))
+            body.mount(Static(t("Use it in folders you are happy to let it change.")))
+            body.mount(Button(t("I Understand"), id="onb-yolo-ok", classes="onb-primary-btn"))
+        if self._step == "tour_yolo":
+            hints.update(t("Enter continue"))
+        else:
+            hints.update(t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Left back"))
+        if self._step != "tour_what" and not self._yolo_only:
+            footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
+        if self._step == "tour_yolo":
+            focus_id = "#onb-yolo-ok"
+        elif self._step == "tour_more":
+            focus_id = "#onb-tour-more-next"
+        else:
+            focus_id = "#onb-tour-what-next"
+        self.call_after_refresh(lambda: self.query_one(focus_id, Button).focus())
+
+    def _render_key_help_step(self, body, hints, title, footer):
+        """Render one page of the OpenRouter key walkthrough."""
+        self.query_one("#onb-top").display = True
+        footer.display = True
+        pages = {
+            "key_help_1": (t("Why OpenRouter"), t("One key gives you thousands of AI models, and you can switch between them inside Hotfix at any time.")),
+            "key_help_2": (t("Create an account"), t("Go to openrouter.ai and sign up.")),
+            "key_help_3": (t("Add a little credit"), t("Open Credits and add a small amount. You pay only for what you use.")),
+            "key_help_4": (t("Make your key"), t("Open Keys, choose Create Key, and copy it. It starts with sk-or-.")),
+        }
+        heading, copy = pages.get(self._step, pages["key_help_1"])
+        title.update(heading)
+        body.mount(Static(copy))
+        if self._step == "key_help_2":
+            body.mount(Button(t("Open openrouter.ai"), id="onb-open-openrouter", classes="onb-link-btn"))
+        if self._step == "key_help_4":
+            body.mount(Button(t("I have my key"), id="onb-have-key", classes="onb-primary-btn"))
+            focus_id = "#onb-have-key"
+        else:
+            # Unique ids: the previous key-help Continue may still be leaving the tree.
+            next_id = "onb-key-next-" + self._step[-1]
+            body.mount(Button(t("Continue"), id=next_id, classes="onb-primary-btn"))
+            focus_id = "#" + next_id
+        hints.update(t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Left back"))
+        footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
+        self.call_after_refresh(lambda: self.query_one(focus_id, Button).focus())
+
     def _go_back(self):
         """Step back one step in ``_step_order`` (the first step stays put)."""
         order = self._step_order()
@@ -1760,6 +1919,24 @@ class OnboardingScreen(CenteredModal):
 
     def on_key(self, event):
         """Left/Right on the route cards; Down from the model filter into the list and Up back."""
+        tour_steps = ("tour_what", "tour_more", "tour_yolo", "key_help_1", "key_help_2", "key_help_3", "key_help_4")
+        if self._step in tour_steps and event.key in ("left", "right", "enter"):
+            if self._step == "tour_yolo" and event.key in ("right", "enter"):
+                # Only the I Understand button, or Enter on it, goes forward.
+                focused = self.focused
+                if event.key == "enter" and getattr(focused, "id", "") == "onb-yolo-ok":
+                    return
+                if event.key == "right":
+                    event.stop()
+                    return
+            if event.key == "left":
+                event.stop()
+                self._tour_back()
+                return
+            if event.key in ("right", "enter") and self._step != "tour_yolo":
+                event.stop()
+                self._tour_forward()
+                return
         if self._step == "route" and event.key in ("left", "right"):
             self._route = "local" if self._route == "api" else "api"
             self.query_one("#onb-api-card").set_class(self._route == "api", "selected")
@@ -1783,7 +1960,7 @@ class OnboardingScreen(CenteredModal):
         if self._language_only:
             self.dismiss(self._dismiss_payload(skipped=False))
             return
-        self._step = self._first_connect_step()
+        self._step = "tour_what"
         self._render_step()
 
     def on_option_list_option_highlighted(self, event):
@@ -1803,7 +1980,7 @@ class OnboardingScreen(CenteredModal):
                     cont.label = t("Continue")
                 for btn in self.query(".onb-foot-btn"):
                     if btn.name == "onb-skip":
-                        btn.label = t("Skip for now")
+                        btn.label = t("Skip for now. Hotfix cannot answer until a model is connected.")
         elif lid == "onb-theme-list":
             key = str(event.option.id)
             if key in PALETTES:
@@ -1874,14 +2051,33 @@ class OnboardingScreen(CenteredModal):
         """Handle all onboarding buttons."""
         bid = event.button.id or event.button.name or ""
         if bid == "onb-skip":
+            if not self._yolo_acknowledged() and not self._single_purpose:
+                self._step = "tour_yolo"
+                self._render_step()
+                return
             self.dismiss(self._dismiss_payload(skipped=True))
         elif bid == "onb-get-started":
             self._step = "language"
             self._render_step()
         elif bid == "onb-lang-continue":
             self._advance_from_language()
+        elif bid in ("onb-tour-what-next", "onb-tour-more-next") or bid.startswith("onb-key-next-"):
+            self._tour_forward()
+        elif bid == "onb-yolo-ok":
+            self._tour_forward()
+        elif bid == "onb-have-key":
+            self._tour_forward()
+        elif bid == "onb-key-help":
+            self._key_help_return = self._step
+            self._step = "key_help_1"
+            self._render_step()
+        elif bid == "onb-open-openrouter":
+            self.app.open_url(OPENROUTER_KEYS_URL)
         elif bid == "onb-back":
-            self._go_back()
+            if self._step.startswith("tour_") or self._step.startswith("key_help_"):
+                self._tour_back()
+            else:
+                self._go_back()
         elif bid == "onb-found-connect":
             self._connect_found()
         elif bid == "onb-found-other":
@@ -1924,6 +2120,10 @@ class OnboardingScreen(CenteredModal):
         if self._step == "switch" and self._added:
             self._finish_add(switch=False)
             return
+        if not self._yolo_acknowledged() and not self._single_purpose:
+            self._step = "tour_yolo"
+            self._render_step()
+            return
         if self._selected_palette != self._opening_palette:
             self._selected_palette = self._opening_palette
             self._on_palette_preview(self._opening_palette)
@@ -1938,9 +2138,12 @@ class ResumeSessionModal(TablePickerModal):
         rows = []
         for sess in sessions or []:
             sid = str(sess.get("session_id") or sess.get("id") or "")
-            when = str(sess.get("updated_at") or sess.get("created_at") or sess.get("local_time") or "-")[:19]
+            when = friendly_time(sess.get("updated_at") or sess.get("created_at") or sess.get("local_time") or "-")
             name = str(sess.get("name") or "")[:60]
-            title = str(sess.get("title") or sid or "Session")[:60]
+            title = str(sess.get("title") or sid or "Session")
+            if title.startswith(NOTICE_HEADER):
+                title = name or t("Untitled chat")
+            title = title[:60]
             turns = str(sess.get("turn_count") or sess.get("turns") or "-")
             rows.append({"id": sid, "cells": [when, name, title, turns], "search": sid})
         super().__init__(

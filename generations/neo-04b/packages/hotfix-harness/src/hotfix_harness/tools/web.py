@@ -200,6 +200,20 @@ def _missing_search_key_message(query):
     )
 
 
+def _keyless_search_guidance(query):
+    """Tell an interactive agent to fetch a public page when search has no key.
+
+    ``web_fetch`` needs no key. The agent answers from that page, then tells
+    the person once that a Brave Search key makes search faster and more thorough.
+    """
+    return (
+        "No search key is configured, so web_search did not run for %r. Fetch a public "
+        "page with web_fetch, which needs no key (a search results page or a known source), "
+        "answer from that, and tell the person once that adding a Brave Search key in "
+        "Settings, Keys makes search faster and more thorough." % query
+    )
+
+
 def _rejected_search_key(runtime_ctx, provider, api_key):
     """Return an error when the search service refuses ``api_key``, else an empty string.
 
@@ -239,10 +253,10 @@ def _rejected_search_key(runtime_ctx, provider, api_key):
 def make_web_search_tool(runtime_ctx):
     """Build ``web_search`` wrapping ``thoughtflow.SEARCH`` for ``researcher`` and Depth 0.
 
-    With no search key the tool suspends the turn on a masked request for
-    ``BRAVE_API_KEY`` when the caller supplied a suspension function, so the
-    person registers the key once and the conversation continues. Without a
-    suspension function (eval, headless) it returns the same guidance as text.
+    With no search key an interactive session returns fetch guidance and does
+    not suspend. Eval and headless sessions keep the missing-key text. A
+    non-interactive caller that still supplies a suspension function gets the
+    old masked key prompt.
     """
 
     def _run_web_search(query, max_results=5):
@@ -260,6 +274,12 @@ def make_web_search_tool(runtime_ctx):
 
         if provider == "none":
             suspend = runtime_ctx.get("suspend_fn")
+            config = runtime_ctx.get("config") or {}
+            profile = str(config.get("profile") or "eval").strip().lower()
+            # Interactive chat can fetch a public page with no key. Do not stop
+            # the turn to ask for Brave first. Eval and headless keep the old text.
+            if profile == "interactive" and callable(suspend):
+                return _keyless_search_guidance(text_query)
             if callable(suspend):
                 suspend(
                     "Web search needs a Brave Search key. Paste it here and I will run %r." % text_query,

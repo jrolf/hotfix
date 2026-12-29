@@ -8,6 +8,8 @@ interactive_only: true
 
 A routine is a saved prompt that Hotfix runs as its own agent session. You manage routines with the `hotfix routines` command in the shell. The person approves new and changed routines by clicking a card.
 
+If `hotfix routines` prints the general `hotfix` usage text, stop and tell the person the routines command is not available in this shell. Do not guess other commands.
+
 - **Routine**: a prompt, a folder, a model, and a few settings. It can exist with no schedule at all.
 - **Trigger**: what starts it: a schedule, or another routine finishing. A routine has zero or more.
 - **Run**: one execution. It works alone, records what happened, and is gone.

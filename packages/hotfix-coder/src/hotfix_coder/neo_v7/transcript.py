@@ -16,7 +16,7 @@ from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from hotfix_coder.neo_v7.i18n import localized, mark, t
-from hotfix_coder.neo_v7.kit import NeoInput
+from hotfix_coder.neo_v7.kit import NeoInput, full_file_path, restore_button_label, secret_service_entry
 from hotfix_coder.neo_v7.markdown import NeoMarkdown
 from hotfix_coder.neo_v7.model import (
     should_collapse_work,
@@ -633,7 +633,7 @@ class TurnPipe(PipeFrame):
         elif not self._has_tail():
             pal = get_palette(self._palette_name)
             line = Text(no_wrap=True)
-            line.append(t(str(status or "Done")), style=pal["ok"] if ok else pal["warn"])
+            line.append(turn_status_label(status), style=pal["ok"] if ok else pal["warn"])
             self.set_tail_text(line)
         self.close_pipe()
 
@@ -1067,10 +1067,11 @@ class CodeBlockCard(Vertical):
 class QuestionCard(Vertical):
     """Rounded multiple-choice question card backed by keyboard-navigable ``OptionList``."""
 
-    def __init__(self, prompt, options, on_answer, turn_id=0, answer_with_id=False, secret=False, **kwargs):
+    def __init__(self, prompt, options, on_answer, turn_id=0, answer_with_id=False, secret=False, secret_name="", **kwargs):
         super().__init__(classes="neo-question-card", **kwargs)
         # ``secret`` is a key prompt: one masked field and nothing to choose from.
         self._secret = bool(secret)
+        self._secret_name = str(secret_name or "")
         self._prompt = prompt
         self._answer_with_id = bool(answer_with_id)
         norm = []
@@ -1096,6 +1097,15 @@ class QuestionCard(Vertical):
         else:
             placeholder = t("Type your answer and press Enter")
         yield NeoInput(placeholder=placeholder, password=self._secret, classes="neo-question-custom")
+        if self._secret:
+            # Skip never types into the masked field. Get a key opens the
+            # service's own page when the registry knows this secret name.
+            # These are yielded as siblings so compose() stays usable without
+            # an active Textual app, the same way the masked field is.
+            yield Button(t("Skip"), id="neo-key-skip", classes="rail-mini-btn neo-question-action")
+            entry = secret_service_entry(self._secret_name)
+            if entry and entry.get("key_url"):
+                yield Button(t("Get a key"), id="neo-key-get", classes="onb-link-btn neo-question-action")
 
     def on_mount(self):
         """Fill and focus the option list, or focus the field when there is none."""
@@ -1139,6 +1149,28 @@ class QuestionCard(Vertical):
             event.stop()
             self._finish_with(text)
 
+    def on_button_pressed(self, event):
+        """Skip a key card, or open the service's key page."""
+        if not self._secret or self._answered:
+            return
+        bid = event.button.id or ""
+        if bid == "neo-key-skip":
+            event.stop()
+            # Same path as typing a normal message while the card is open.
+            # The masked field never sees this sentence.
+            self.close()
+            send = getattr(self.app, "_send_from_composer", None)
+            if callable(send):
+                send("Continue without that key.")
+            return
+        if bid == "neo-key-get":
+            event.stop()
+            entry = secret_service_entry(self._secret_name)
+            url = str((entry or {}).get("key_url") or "")
+            opener = getattr(self.app, "open_url", None)
+            if url and callable(opener):
+                opener(url)
+
     def _finish_with(self, answer):
         """Disable inputs and notify the app so the scenario continues."""
         self.close()
@@ -1154,6 +1186,8 @@ class QuestionCard(Vertical):
             if self._secret:
                 inp.value = ""
             inp.disabled = True
+        for button in self.query(".neo-question-action"):
+            button.disabled = True
 
 
 class ModeSwitchCard(Vertical):
@@ -1216,6 +1250,51 @@ class ModeSwitchCard(Vertical):
             self._on_answer(choice_id)
 
 
+def turn_status_label(status):
+    """Return the translated footer word for a turn status.
+
+    The English status stays the stored value. Only the painted word changes.
+    """
+    word = str(status or "Done")
+    labels = {
+        "Done": t("Done"),
+        "Stopped": t("Stopped"),
+        "Interrupted": t("Interrupted"),
+        "Error": t("Error"),
+        "Restored": t("Restored"),
+    }
+    return labels.get(word, word)
+
+
+class FileLinksLine(Horizontal):
+    """One quiet line of file names above a turn footer. Each name reveals that file."""
+
+    def __init__(self, files, cwd=".", **kwargs):
+        super().__init__(classes="neo-file-links", **kwargs)
+        self._files = [str(path) for path in (files or []) if str(path or "").strip()]
+        self._cwd = str(cwd or ".")
+
+    def compose(self):
+        """Compose the Files label and one link per changed file."""
+        yield Static(t("Files:"), classes="neo-file-links-label")
+        for path in self._files:
+            name = os.path.basename(path.rstrip("/\\")) or path
+            button = Button(name, classes="neo-footer-link neo-file-link")
+            button.tooltip = full_file_path(path, self._cwd)
+            button._file_path = path
+            yield button
+
+    def on_button_pressed(self, event):
+        """Reveal the clicked file in the system file manager."""
+        button = event.button
+        if not button.has_class("neo-file-link"):
+            return
+        event.stop()
+        reveal = getattr(self.app, "reveal_file", None)
+        if callable(reveal):
+            reveal(getattr(button, "_file_path", "") or "")
+
+
 class TurnFooter(Horizontal):
     """One-row, subdued turn summary that doubles as the strategist pipe's tail row.
 
@@ -1241,11 +1320,13 @@ class TurnFooter(Horizontal):
         turn_cost_known=True,
         session_cost_known=True,
         checkpoint_id="",
+        files=None,
         **kwargs
     ):
         super().__init__(classes="neo-turn-footer", **kwargs)
         # Set when this turn changed files, so they can be put back.
         self._checkpoint_id = str(checkpoint_id or "")
+        self._files = list(files or [])
         self._allow_fork = bool(allow_fork)
         self._status = status
         self._duration = int(duration)
@@ -1266,7 +1347,7 @@ class TurnFooter(Horizontal):
             yield Button("Trace: " + self._trace_id[:4] + "...", classes="neo-footer-trace")
         yield Button(t("Copy Msg"), classes="neo-footer-link neo-rec-copy")
         if self._checkpoint_id:
-            yield Button(t("Restore files"), classes="neo-footer-link neo-footer-restore")
+            yield Button(restore_button_label(self._files), classes="neo-footer-link neo-footer-restore")
         if self._allow_fork:
             fork = Button(GLYPHS["fork"], classes="neo-footer-link neo-footer-fork")
             fork.tooltip = t("Fork chat from here")
@@ -1285,11 +1366,11 @@ class TurnFooter(Horizontal):
         dot = " " + GLYPHS["dot"] + " "
         meta = Text(no_wrap=True, overflow="ellipsis")
         meta.append(glyph + " ", style=color)
-        meta.append("%s %ds" % (self._status, self._duration), style=pal["muted"])
+        meta.append("%s %ds" % (turn_status_label(self._status), self._duration), style=pal["muted"])
         if self._turn_cost_known:
             meta.append(dot + "$%.4f" % self._turn_cost, style=pal["faint"])
         if self._session_cost_known:
-            meta.append(dot + "Session $%.4f" % self._session_cost, style=pal["faint"])
+            meta.append(dot + t("Session") + " $%.4f" % self._session_cost, style=pal["faint"])
         meta.append(dot, style=pal["faint"])
         for m in self.query(".neo-footer-meta"):
             m.update(meta)

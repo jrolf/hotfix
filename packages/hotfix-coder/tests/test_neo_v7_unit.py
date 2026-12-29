@@ -72,6 +72,10 @@ class NeoV7UnitTests(unittest.TestCase):
         self.assertIn("  c", lines)
         self.assertIn("...", lines)
         self.assertEqual(stub.logs, [])
+        changed = [ev for ev in stub.events if ev["type"] == "file_changed"]
+        self.assertEqual(len(changed), 1)
+        self.assertEqual(changed[0]["lines"], lines)
+        self.assertFalse(changed[0]["replaced"])
 
     def test_openrouter_key_problem_catches_copy_mistakes_before_any_network_call(self):
         """Empty, shortened, wrong-prefix, and short keys each get their own plain explanation."""
@@ -246,6 +250,7 @@ class NeoV7UnitTests(unittest.TestCase):
             _apply_current_model=lambda current: None,
             _engine_current_model=lambda: {},
             _paint_header_identity=lambda: None,
+            _sync_model_ready=lambda probe_local=False: True,
         )
 
         NeoV7App._refresh_from_engine(app)
@@ -286,7 +291,12 @@ class NeoV7UnitTests(unittest.TestCase):
 
         def offered(engine):
             shown = []
-            app = SimpleNamespace(_engine=engine, _settings={"motion": "off"}, push_screen=shown.append)
+            app = SimpleNamespace(
+                _engine=engine,
+                _settings={"motion": "off"},
+                push_screen=shown.append,
+                _export_folder=lambda: "/tmp/Downloads",
+            )
             NeoV7App.open_save_chat_menu(app)
             return [item["id"] for item in shown[0]._items]
 
@@ -344,7 +354,7 @@ class NeoV7UnitTests(unittest.TestCase):
             "certified": False,
             "thinking_levels": [],
         })
-        self.assertEqual(missing["cells"][-1], "not certified")
+        self.assertEqual(missing["cells"][-1], "-")
 
     def test_found_route_label_names_the_provider_model_and_where_it_is(self):
         """A found row names the provider, the model, and where the key or server is."""
@@ -418,7 +428,7 @@ class NeoV7UnitTests(unittest.TestCase):
         self.addCleanup(home.cleanup)
         with mock.patch.dict(os.environ, {"HOTFIX_HOME": home.name}):
             screen = OnboardingScreen(
-                {"motion": "off", "palette": "crimson"},
+                {"motion": "off", "palette": "crimson", "yolo_acknowledged": True},
                 lambda name: None,
                 found_routes=[row],
             )
@@ -431,7 +441,7 @@ class NeoV7UnitTests(unittest.TestCase):
             self.assertEqual(screen._step_order(), ["found", "models", "theme"])
 
             empty = OnboardingScreen(
-                {"motion": "off", "palette": "crimson"},
+                {"motion": "off", "palette": "crimson", "yolo_acknowledged": True},
                 lambda name: None,
                 found_routes=[],
             )
@@ -921,10 +931,241 @@ class RouteCardLayoutTests(unittest.TestCase):
         i18n.set_language("en")
         self.assertEqual(
             model_row_label("DeepSeek", True, True),
-            GLYPHS["bullet_done"] + " DeepSeek",
+            GLYPHS["bullet_done"] + " " + GLYPHS["check"] + " DeepSeek",
         )
-        self.assertEqual(model_row_label("Qwen", False, True), "  Qwen")
-        self.assertEqual(model_row_label("GLM", False, False), "  GLM  (not tested)")
+        self.assertEqual(model_row_label("Qwen", False, True), "  " + GLYPHS["check"] + " Qwen")
+        self.assertEqual(model_row_label("GLM", False, False), "  x GLM")
+
+    def test_merge_file_change_keeps_both_edits_and_a_write_replaces(self):
+        """Review shows every edit in order; a later write replaces the file's lines."""
+        from hotfix_coder.neo_v7.kit import merge_file_change, write_review_lines
+
+        rows = merge_file_change([], "calc.py", 1, 1, ["- RATE = 1", "+ RATE = 2"])
+        rows = merge_file_change(rows, "calc.py", 1, 1, ["- RATE = 2", "+ RATE = 3"])
+        self.assertEqual(rows[0]["hunks"], ["- RATE = 1", "+ RATE = 2", "...", "- RATE = 2", "+ RATE = 3"])
+        self.assertEqual((rows[0]["added"], rows[0]["removed"]), (2, 2))
+
+        written = merge_file_change([], "notes.txt", 2, 0, write_review_lines("alpha\nsecond\n"))
+        self.assertEqual(written[0]["hunks"], ["+ alpha", "+ second"])
+
+        replaced = merge_file_change(written, "notes.txt", 1, 0, write_review_lines("beta\n"), replaced=True)
+        self.assertEqual(replaced[0]["hunks"], ["+ beta"])
+        self.assertEqual(replaced[0]["added"], 1)
+
+    def test_friendly_time_and_history_hide_the_environment_notice(self):
+        """History shows a short local time, and a notice title becomes the chat name."""
+        from datetime import datetime
+
+        from hotfix_coder.environment_notice import NOTICE_HEADER
+        from hotfix_coder.neo_v7 import i18n
+        from hotfix_coder.neo_v7.kit import friendly_time
+        from hotfix_coder.neo_v7.onboarding import ResumeSessionModal
+
+        previous = i18n.current_language()
+        self.addCleanup(i18n.set_language, previous)
+        i18n.set_language("en")
+        now = datetime(2026, 12, 28, 18, 0)
+        today = datetime(2026, 12, 28, 9, 14).timestamp()
+        yesterday = datetime(2026, 12, 27, 18, 2).timestamp()
+        older = datetime(2026, 12, 24, 9, 14).timestamp()
+        self.assertEqual(friendly_time(today, now), "Today 09:14")
+        self.assertEqual(friendly_time(str(yesterday), now), "Yesterday 18:02")
+        self.assertEqual(friendly_time(older, now), "Dec 24 09:14")
+        self.assertEqual(friendly_time("already readable", now), "already readable")
+
+        modal = ResumeSessionModal(
+            [
+                {
+                    "session_id": "abc",
+                    "updated_at": today,
+                    "name": "Invoices",
+                    "title": NOTICE_HEADER + " hidden",
+                    "turns": 1,
+                },
+                {
+                    "session_id": "def",
+                    "updated_at": today,
+                    "name": "",
+                    "title": NOTICE_HEADER,
+                    "turns": 1,
+                },
+            ],
+            on_select=lambda sid: None,
+        )
+        self.assertEqual(modal._rows[0]["cells"][1], "Invoices")
+        self.assertEqual(modal._rows[0]["cells"][2], "Invoices")
+        self.assertEqual(modal._rows[1]["cells"][2], "Untitled chat")
+
+    def test_restore_labels_name_the_files(self):
+        """The footer names one file or a count, and the notice names each action."""
+        from hotfix_coder.neo_v7 import i18n
+        from hotfix_coder.neo_v7.kit import restore_button_label, restore_result_text
+
+        previous = i18n.current_language()
+        self.addCleanup(i18n.set_language, previous)
+        i18n.set_language("en")
+        self.assertEqual(restore_button_label(["notes.txt"]), "Restore notes.txt")
+        self.assertEqual(restore_button_label(["a.py", "b.py", "c.py"]), "Restore 3 files")
+        text = restore_result_text(
+            [
+                {"action": "remove", "path": "notes.txt"},
+                {"action": "restore", "path": "config.py"},
+            ]
+        )
+        self.assertEqual(text, "Removed notes.txt. Restored config.py. Your messages were not undone.")
+
+    def test_secret_card_prompt_leads_with_the_key_name(self):
+        """The key card starts with a translated sentence, then the agent's purpose."""
+        from hotfix_coder.neo_v7 import i18n
+        from hotfix_coder.neo_v7.kit import secret_card_prompt
+
+        previous = i18n.current_language()
+        self.addCleanup(i18n.set_language, previous)
+        i18n.set_language("en")
+        self.assertEqual(
+            secret_card_prompt("BRAVE_API_KEY", "Search the web."),
+            "Paste your BRAVE_API_KEY key. Search the web.",
+        )
+        self.assertEqual(
+            secret_card_prompt("BRAVE_API_KEY", "Paste your BRAVE_API_KEY key. Search the web."),
+            "Paste your BRAVE_API_KEY key. Search the web.",
+        )
+
+    def test_slash_list_filters_registry_and_modes(self):
+        """Typing /mo offers model and mode; a space closes the list."""
+        from hotfix_coder.neo_v7.kit import filter_app_commands
+        from hotfix_coder.neo_v7.tokens import APP_ACTIONS, MODES
+
+        commands = [row["command"] for row in filter_app_commands("/mo", APP_ACTIONS, MODES)]
+        self.assertIn("/model", commands)
+        self.assertIn("/mode", commands)
+        self.assertEqual(filter_app_commands("/model deepseek", APP_ACTIONS, MODES), [])
+        self.assertEqual(filter_app_commands("hello", APP_ACTIONS, MODES), [])
+
+    def test_help_and_info_and_unknown_command_text(self):
+        """Help is grouped, info is a short report, and an unknown command suggests a match."""
+        from hotfix_coder.neo_v7 import i18n
+        from hotfix_coder.neo_v7.kit import format_help_text, format_info_report, unknown_command_text
+        from hotfix_coder.neo_v7.tokens import APP_ACTIONS, slash_commands
+
+        previous = i18n.current_language()
+        self.addCleanup(i18n.set_language, previous)
+        i18n.set_language("en")
+        help_text = format_help_text(APP_ACTIONS)
+        self.assertIn("Menu", help_text)
+        self.assertIn("/help", help_text)
+        self.assertIn("Chats", help_text)
+        info = format_info_report(
+            {
+                "coder_version": "0.18.2",
+                "harness_label": "NEO-04B",
+                "harness_id": "neo-04b",
+                "provider": "openrouter",
+                "model": "demo",
+                "thinking": "off",
+                "mode": "coder",
+                "workspace": "/work",
+                "home": "/tmp/hotfix",
+                "settings": "/tmp/hotfix/settings.json",
+                "chats": "/tmp/Downloads",
+                "language": "en",
+                "theme": "crimson",
+                "python": "3.12.11",
+                "textual": "8.2.8",
+                "search_key": "not saved",
+                "mcp": "0",
+                "skills": "1",
+            }
+        )
+        self.assertIn("Hotfix Coder 0.18.2", info)
+        self.assertIn("neo-04b", info)
+        self.assertGreaterEqual(len(info.splitlines()), 8)
+        self.assertLessEqual(len(info.splitlines()), 14)
+        unknown = unknown_command_text("/exprot", slash_commands())
+        self.assertIn("/export", unknown)
+
+    def test_header_icons_collapse_only_when_the_row_cannot_hold_them(self):
+        """A wide window keeps every icon; a very narrow one keeps only the Menu."""
+        from hotfix_coder.neo_v7.app import header_icons_collapsed
+        from hotfix_coder.neo_v7.tokens import GLYPHS
+
+        icons = [
+            GLYPHS["bolt"],
+            GLYPHS["new_chat"],
+            GLYPHS["history"],
+            GLYPHS["review"],
+            GLYPHS["routines"],
+            GLYPHS["save"],
+            GLYPHS["logs"],
+            GLYPHS["gear"],
+        ]
+        self.assertFalse(header_icons_collapsed(130, "NEO-04B", icons))
+        self.assertFalse(header_icons_collapsed(80, "NEO-04B", icons))
+        self.assertTrue(header_icons_collapsed(60, "NEO-04B", icons))
+        self.assertTrue(header_icons_collapsed(40, "NEO-04B", icons))
+
+    def test_activity_label_names_the_running_step(self):
+        """The live row turns a tool event into a short present-tense phrase."""
+        from hotfix_coder.neo_v7 import i18n
+        from hotfix_coder.neo_v7.kit import activity_label
+
+        previous = i18n.current_language()
+        self.addCleanup(i18n.set_language, previous)
+        i18n.set_language("en")
+        self.assertEqual(activity_label("file_read", "tasks.py"), "Reading tasks.py")
+        self.assertEqual(activity_label("read", "src/tasks.py"), "Reading tasks.py")
+        self.assertEqual(activity_label("grep", "RESET_HOUR"), "Searching for RESET_HOUR")
+        self.assertEqual(activity_label("file_edit", "config.py"), "Editing config.py")
+        self.assertEqual(activity_label("write", "notes.txt"), "Writing notes.txt")
+        self.assertEqual(activity_label("bash_scoped", "pytest -q --tb=short"), "Running: pytest -q --tb=short")
+        self.assertEqual(activity_label("web_search", "hotfix coder"), "Searching the web: hotfix coder")
+        self.assertEqual(activity_label("web_fetch", "https://example.com/docs"), "Reading example.com")
+        self.assertEqual(activity_label("delegate_task", "check the tests"), "Starting a helper: check the tests")
+        self.assertEqual(activity_label("job_wait", ""), "Waiting for a running command")
+        self.assertEqual(activity_label("mystery", "x"), "Working: mystery")
+
+    def test_model_chip_says_no_model_when_not_ready(self):
+        """The chip, welcome card, and side panel share this label."""
+        from hotfix_coder.neo_v7 import i18n
+        from hotfix_coder.neo_v7.tokens import model_chip_label
+
+        previous = i18n.current_language()
+        self.addCleanup(i18n.set_language, previous)
+        i18n.set_language("en")
+        self.assertEqual(
+            model_chip_label({"model": "deepseek/deepseek-v4.1-flash-1017", "model_ready": False}),
+            "No model",
+        )
+        self.assertEqual(
+            model_chip_label({"model": "anthropic/claude-sonnet-5.5", "is_local": False}),
+            "claude-sonnet-5.5",
+        )
+
+    def test_first_run_walks_the_tour_after_language(self):
+        """Language is followed by the three tour pages, then connect."""
+        from hotfix_coder.neo_v7.onboarding import OnboardingScreen
+
+        screen = OnboardingScreen(
+            {"motion": "off", "palette": "crimson"},
+            lambda name: None,
+            start_step="language",
+            found_routes=[],
+        )
+        self.assertEqual(
+            screen._step_order(),
+            ["language", "tour_what", "tour_more", "tour_yolo", "route", "provider", "config", "models", "theme"],
+        )
+
+    def test_secret_service_entry_matches_a_known_key_name(self):
+        """A Brave key name finds the Brave registry row; an unknown name does not."""
+        from hotfix_coder.neo_v7.kit import secret_service_entry
+
+        brave = secret_service_entry("BRAVE_API_KEY")
+        self.assertIsNotNone(brave)
+        self.assertEqual(brave["id"], "brave")
+        self.assertTrue(str(brave.get("key_url") or "").startswith("http"))
+        self.assertIsNone(secret_service_entry("NOT_A_REAL_KEY"))
+        self.assertIsNone(secret_service_entry(""))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,50 @@
 # Changelog (`hotfix-coder`)
 
+## [0.18.3] - 2026-12-29
+
+### Added
+
+- The three-line icon opens a Menu of every action. Logs stays on Ctrl+L and at the bottom of that Menu.
+- Typing / shows matching commands. /help, /info, /theme, /copy, /keys, and a few common guesses now work.
+- New Chat asks first when the current chat has messages.
+- First launch walks a short tour and asks once before YOLO mode. How do I get a key? walks through OpenRouter.
+- A question typed before a model is connected stays in the box and is sent after a connection succeeds.
+- Hotfix Coder tells the agent what the app is and how to open Menu actions with `hotfix app`.
+- A finished turn that changed files shows those names as links. CHANGES rows do the same.
+
+### Changed
+
+- Restore names the file, or the number of files, and the notice after a restore names what changed.
+- Save Chat says where a file will be written.
+- Done, Stopped, Session, Thinking, and the key card are translated.
+- The live row always names the current step. Sending a message during a reply stops that reply and sends the new one.
+- The model chip says No model until a connection is ready. The model picker marks checked models with a green check.
+- Checking a model says Checking, then that the model is ready. A key card has Skip and, when the service is known, Get a key.
+- After a routine is saved, the card stays open with Run now, See schedule, See runs, and Done.
+- An empty Routines screen says to press n or ask in the chat.
+
+### Fixed
+
+- Review Changes shows every edit to a file, and a new file's added lines.
+- History shows a short local time, and no longer uses the hidden environment note as a chat title.
+- The waiting counter keeps counting when motion is off.
+- View Logs keeps Esc close and Close on screen at 80 by 24.
+- At 80 columns a 16-character chat name stays whole.
+
+### Playtests
+
+- Playtests now keep actions as they happen, prefer a control when a click finds the same words twice, and can switch harness inside a session.
+- The simulated person remembers recent actions, sees the whole latest reply, and is interviewed as the user. Live sessions run with animation.
+- First-launch draws give most people a key. `paste_key` types it without writing the key into a record.
+- Stop reasons are `time_cap` and `turn_cap`, with a progressing or stalled detail, and each reply is timed from Send.
+- `evidence`, `replay`, and `crawl` are playtest commands. Batches can run in lanes with a budget, a deadline, and resume.
+- The outdated review and setup probes are repaired, the MCP stub speaks a real handshake, and `lantern_app` is a larger practice project.
+- Playtest screen comparison keeps header changes and short flashes, so a theme cycle or a rename is not treated as a dead end.
+- The unit-test battery ceiling is 5 minutes, up from 4.
+- Each playtest action keeps the whole screen. Wide screens used to lose their top rows, which was behind the old wordmark miss.
+- Playtests follow the new screen: a named live step is not mistaken for a changed screen by its counter, and no session opens a browser or a file manager on this computer.
+- The scripted crawl closes the side panel after a rail click, and it does not treat an empty Send as a missed dialog.
+
 ## [0.18.2] - 2026-12-28
 
 ### Fixed

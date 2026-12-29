@@ -5,9 +5,10 @@ import ctypes.util
 import math
 import os
 import random
+import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from rich.text import Text
 from textual.binding import Binding
@@ -590,6 +591,7 @@ class ThinkingPulse(Static):
         self._started = time.monotonic()
         self._timer = None
         self._stopped = False
+        self._label = ""
 
     def on_mount(self):
         """Paint once and start the animation timer when motion is enabled."""
@@ -604,6 +606,9 @@ class ThinkingPulse(Static):
         tick = PULSE_TICK_SECONDS.get(self._motion)
         if tick is not None and not self._stopped and self.is_attached:
             self._timer = self.set_interval(tick, self._paint)
+        elif self._motion == "off" and not self._stopped and self.is_attached:
+            # Motion off still has to move the seconds, or the wait looks frozen.
+            self._timer = self.set_interval(1.0, self._paint)
 
     def stop(self):
         """Stop the animation timer immediately."""
@@ -626,6 +631,18 @@ class ThinkingPulse(Static):
         self._restart_timer()
         self._paint()
 
+    def set_label(self, text):
+        """Show ``text`` on the live row and restart the seconds for this step.
+
+        The seconds count from the moment the label changed, so a long command
+        reads ``Running: pytest -q  42s``.
+        """
+        label = str(text or "").strip() or t("Thinking")
+        if label != self._label:
+            self._label = label
+            self._started = time.monotonic()
+        self._paint()
+
     def _paint(self):
         """Render the scramble cells, the label, and elapsed seconds for this moment."""
         if not self.is_attached:
@@ -633,9 +650,12 @@ class ThinkingPulse(Static):
         pal = get_palette(self._palette_name)
         elapsed = max(time.monotonic() - self._started, 0.0)
         seconds = "  %ds" % int(elapsed)
+        label = self._label or t("Thinking")
         out = Text(no_wrap=True)
         if self._motion not in PULSE_TICK_SECONDS:
-            out.append(t("Thinking..."), style=pal["muted"])
+            out.append(label, style=pal["muted"])
+            if label == t("Thinking"):
+                out.append("...", style=pal["muted"])
             out.append(seconds, style=pal["faint"])
             self.update(out)
             return
@@ -646,8 +666,11 @@ class ThinkingPulse(Static):
                 out.append(random.choice(self._SCRAMBLE_CHARS), style=color)
             else:
                 out.append(" ")
-        dots = int(elapsed * 2.0) % 4
-        out.append(" Thinking" + "." * dots + " " * (3 - dots), style=pal["body"])
+        if label == t("Thinking"):
+            dots = int(elapsed * 2.0) % 4
+            out.append(" " + label + "." * dots + " " * (3 - dots), style=pal["body"])
+        else:
+            out.append(" " + label, style=pal["body"])
         out.append(seconds, style=pal["faint"])
         self.update(out)
 
@@ -1278,6 +1301,13 @@ class NeoComposer(TextArea):
             event.stop()
             self.insert("\n")
             return
+        if self._command_list_open():
+            if key in ("up", "down", "tab", "escape", "enter"):
+                event.prevent_default()
+                event.stop()
+                handler = getattr(self.app, "handle_command_list_key", None)
+                if callable(handler) and handler(key):
+                    return
         if key == "enter":
             event.prevent_default()
             event.stop()
@@ -1303,6 +1333,11 @@ class NeoComposer(TextArea):
             self._recall(1)
             return
         await super()._on_key(event)
+
+    def _command_list_open(self):
+        """Return True when the slash command list is showing."""
+        checker = getattr(self.app, "command_list_open", None)
+        return bool(callable(checker) and checker())
 
     def on_focus(self):
         """Highlight the outer composer box on focus."""
@@ -1394,7 +1429,14 @@ class CenteredModal(ModalScreen):
         self._motion = motion
 
     def on_mount(self):
-        """Fade in gently in ``full`` motion."""
+        """Mark a narrow window, then fade in gently in ``full`` motion.
+
+        A pushed modal is its own screen, so the main screen's ``narrow`` class
+        does not reach it. Copy the class here so 80-column rules still apply.
+        """
+        width = int(getattr(self.app.size, "width", 120) or 120)
+        if width < 120:
+            self.add_class("narrow")
         if self._motion == "full":
             for shell in self.query(".modal-shell-picker, .modal-shell-models, .modal-shell-shortcuts, .modal-shell-settings, .modal-shell-logs"):
                 fade_in(shell)
@@ -1407,6 +1449,237 @@ class CenteredModal(ModalScreen):
     def action_close_modal(self):
         """Close the modal."""
         self.dismiss(None)
+
+
+def filter_app_commands(prefix, actions=None, modes=None):
+    """Return command rows whose slash spelling starts with ``prefix``.
+
+    ``prefix`` is the composer text, including the leading ``/``. A space means
+    the person is typing a value, so the list stays closed. Mode commands are
+    appended after the registry.
+
+    Example::
+
+        filter_app_commands("/mo")  # rows for /model and /mode
+    """
+    text = str(prefix or "")
+    if not text.startswith("/") or " " in text:
+        return []
+    needle = text.lower()
+    if actions is None:
+        from hotfix_coder.neo_v7.tokens import APP_ACTIONS
+
+        actions = APP_ACTIONS
+    rows = []
+    for row in actions:
+        for command in row.get("slash") or []:
+            if command.startswith(needle):
+                rows.append(
+                    {
+                        "command": command,
+                        "label": row.get("label") or command,
+                        "hint": row.get("hint") or "",
+                        "id": row.get("id") or "",
+                    }
+                )
+    for mode in modes or []:
+        command = "/" + str(mode.get("id") or "")
+        if command.startswith(needle):
+            rows.append(
+                {
+                    "command": command,
+                    "label": mode.get("label") or command,
+                    "hint": mode.get("hint") or "",
+                    "id": "mode:" + str(mode.get("id") or ""),
+                }
+            )
+    return rows
+
+
+def unknown_command_text(typed, commands):
+    """Return the unknown-command line, with a close match when one exists."""
+    import difflib
+
+    word = str(typed or "").split()[0] if str(typed or "").strip() else "/"
+    matches = difflib.get_close_matches(word, list(commands or []), n=1, cutoff=0.5)
+    if matches:
+        return t("Unknown command %(typed)s. Did you mean %(match)s? Type / to see every command.", typed=word, match=matches[0])
+    return t("Unknown command %(typed)s. Type / to see every command.", typed=word)
+
+
+def format_help_text(actions=None):
+    """Return ``/help`` grouped by task, with shortcuts, from the action registry."""
+    rows = list(actions or [])
+    lines = [t("Open the Menu, or type / to see every command.")]
+    groups = []
+    for row in rows:
+        group = row.get("group") or "Help"
+        if group not in groups:
+            groups.append(group)
+    for group in groups:
+        lines.append("")
+        headings = {
+            "Chats": t("Chats"),
+            "Model and mode": t("Model and mode"),
+            "Your work": t("Your work"),
+            "Look and feel": t("Look and feel"),
+            "Keys and tools": t("Keys and tools"),
+            "Help": t("Help"),
+        }
+        lines.append(headings.get(group) or group)
+        for row in rows:
+            if (row.get("group") or "Help") != group:
+                continue
+            slash = (row.get("slash") or [""])[0]
+            keys = row.get("keys") or ""
+            label = t(row.get("label") or "")
+            hint = t(row.get("hint") or "")
+            piece = label
+            if slash:
+                piece += "  " + slash
+            if keys:
+                piece += "  " + keys
+            if hint:
+                piece += "  " + hint
+            lines.append(piece)
+    return "\n".join(lines)
+
+
+def format_info_report(facts):
+    """Return the ``/info`` lines from a plain facts dict.
+
+    The dict is gathered by the app so this formatter can be tested with a fake.
+    """
+    facts = facts or {}
+    lines = [
+        t("Hotfix Coder %(version)s", version=facts.get("coder_version") or "?"),
+        t("Harness %(label)s (%(id)s)", label=facts.get("harness_label") or "?", id=facts.get("harness_id") or "?"),
+        t("Model %(provider)s / %(model)s", provider=facts.get("provider") or "?", model=facts.get("model") or "?"),
+        t("Thinking %(level)s", level=facts.get("thinking") or "?"),
+        t("Mode %(mode)s", mode=facts.get("mode") or "?"),
+        t("Workspace %(path)s", path=facts.get("workspace") or "?"),
+        t("Hotfix home %(path)s", path=facts.get("home") or "?"),
+        t("Settings %(path)s", path=facts.get("settings") or "?"),
+        t("Chats saved in %(path)s", path=facts.get("chats") or "?"),
+        t("Language %(language)s, theme %(theme)s", language=facts.get("language") or "?", theme=facts.get("theme") or "?"),
+        t("Python %(python)s, Textual %(textual)s", python=facts.get("python") or "?", textual=facts.get("textual") or "?"),
+        t("Web search key: %(state)s", state=facts.get("search_key") or t("not saved")),
+        t("MCP servers %(mcp)s, skills %(skills)s", mcp=facts.get("mcp") or "0", skills=facts.get("skills") or "0"),
+    ]
+    return "\n".join(lines)
+
+
+def activity_label(name, detail=""):
+    """Return a short present-tense phrase for a running tool.
+
+    ``name`` is the tool name from either family (``read`` or ``file_read``).
+    ``detail`` is the short argument text the interface already has.
+
+    Example::
+
+        activity_label("file_read", "tasks.py")  # "Reading tasks.py"
+    """
+    tool = str(name or "").strip().lower()
+    text = str(detail or "").strip()
+    first = text.split()[0] if text else ""
+    base = os.path.basename(first) if first else ""
+    short = text[:50]
+    if tool in ("read", "file_read", "read_file"):
+        return t("Reading %(name)s", name=base or text or tool)
+    if tool in ("search", "grep", "find", "file_search", "search_files"):
+        return t("Searching for %(detail)s", detail=short or tool)
+    if tool in ("edit", "file_edit"):
+        return t("Editing %(name)s", name=base or text or tool)
+    if tool in ("write", "file_write", "write_file"):
+        return t("Writing %(name)s", name=base or text or tool)
+    if tool in ("shell", "bash", "bash_scoped", "run", "run_command"):
+        return t("Running: %(detail)s", detail=short or tool)
+    if tool in ("web_search", "search_web"):
+        return t("Searching the web: %(detail)s", detail=short or tool)
+    if tool in ("web_fetch", "fetch"):
+        host = text
+        if "://" in text:
+            host = text.split("://", 1)[1]
+        host = host.split("/", 1)[0] or text or tool
+        return t("Reading %(name)s", name=host)
+    if tool in ("delegate", "delegate_task"):
+        return t("Starting a helper: %(detail)s", detail=short or tool)
+    if tool in ("job", "wait", "job_wait"):
+        return t("Waiting for a running command")
+    return t("Working: %(name)s", name=tool or "tool")
+
+
+class CommandList(Vertical):
+    """Small list of matching slash commands shown above the composer."""
+
+    def __init__(self, **kwargs):
+        super().__init__(id="neo-command-list", **kwargs)
+        self._rows = []
+        self._index = 0
+        self.display = False
+
+    def compose(self):
+        """Compose the highlighted command rows."""
+        yield Static("", id="neo-command-rows")
+
+    def set_rows(self, rows):
+        """Replace the visible rows and reset the highlight to the first one."""
+        self._rows = list(rows or [])
+        self._index = 0
+        self.display = bool(self._rows)
+        self._paint()
+
+    def move(self, step):
+        """Move the highlight by ``step`` rows, wrapping at the ends."""
+        if not self._rows:
+            return
+        self._index = (self._index + int(step)) % len(self._rows)
+        self._paint()
+
+    def current(self):
+        """Return the highlighted row, or ``None`` when the list is empty."""
+        if not self._rows:
+            return None
+        return self._rows[self._index]
+
+    def _paint(self):
+        """Draw each command and its one-line hint."""
+        lines = []
+        for idx, row in enumerate(self._rows):
+            mark = ">" if idx == self._index else " "
+            hint = t(row.get("hint") or "") if row.get("hint") else ""
+            lines.append("%s %s  %s" % (mark, row.get("command") or "", hint))
+        for widget in self.query("#neo-command-rows"):
+            widget.update("\n".join(lines))
+
+
+class NewChatConfirmModal(CenteredModal):
+    """Ask before starting a new chat. Dismisses ``here``, ``window``, or ``None``."""
+
+    def compose(self):
+        """Compose the question, the saved-chat line, and the three buttons."""
+        with Vertical(classes="modal-shell-shortcuts"):
+            yield Static(t("Start a new chat?"), classes="modal-title")
+            yield Static(t("Your current chat is saved and stays in History."))
+            with Horizontal(classes="modal-footer"):
+                yield Button(t("Yes, start new chat"), id="new-chat-yes", classes="modal-close-btn")
+                yield Button(t("Open in a new window"), id="new-chat-window", classes="modal-close-btn")
+                yield Button(t("Cancel"), id="new-chat-cancel", classes="modal-close-btn")
+
+    def on_mount(self):
+        """Focus Yes, so Enter starts the new chat."""
+        super().on_mount()
+        self.query_one("#new-chat-yes", Button).focus()
+
+    def on_button_pressed(self, event):
+        """Return the chosen action."""
+        bid = event.button.id or ""
+        if bid == "new-chat-yes":
+            self.dismiss("here")
+        elif bid == "new-chat-window":
+            self.dismiss("window")
+        else:
+            self.dismiss(None)
 
 
 class OptionPickerModal(CenteredModal):
@@ -1904,21 +2177,228 @@ MODEL_PICKER_CLOUD_ORDER = (
 )
 
 
+def friendly_time(timestamp, now=None):
+    """Return a short local time for History: ``Today 09:14``, ``Yesterday 18:02``, or ``Dec 24 09:14``.
+
+    ``timestamp`` may be a Unix float, a numeric string, or text that is already
+    readable. Unreadable values come back unchanged so a missing stamp still shows.
+
+    Example::
+
+        friendly_time(datetime(2026, 12, 28, 9, 14).timestamp(), datetime(2026, 12, 28, 18, 0))
+        # "Today 09:14"
+    """
+    clock_now = now if isinstance(now, datetime) else datetime.now()
+    stamp = None
+    if isinstance(timestamp, (int, float)):
+        stamp = float(timestamp)
+    else:
+        text = str(timestamp or "").strip()
+        if not text or text == "-":
+            return text or "-"
+        try:
+            stamp = float(text)
+        except ValueError:
+            return text
+    try:
+        when = datetime.fromtimestamp(stamp)
+    except (OverflowError, OSError, ValueError):
+        return str(timestamp)
+    clock = when.strftime("%H:%M")
+    if when.date() == clock_now.date():
+        return t("Today %(time)s", time=clock)
+    yesterday = clock_now.date() - timedelta(days=1)
+    if when.date() == yesterday:
+        return t("Yesterday %(time)s", time=clock)
+    return when.strftime("%b ") + str(when.day) + " " + clock
+
+
+def merge_file_change(files, path, added, removed, lines, replaced=False):
+    """Return a new Review Changes list with one file change merged in.
+
+    The first sighting of ``path`` stores ``lines``. A later edit appends a
+    ``...`` gap and the new lines, and adds to the counts, so Review shows
+    every edit in order. A later write replaces the lines and counts, because
+    the whole file was rewritten.
+
+    Example::
+
+        rows = merge_file_change([], "a.py", 1, 1, ["- x", "+ y"])
+        rows = merge_file_change(rows, "a.py", 1, 1, ["- y", "+ z"])
+        # rows[0]["hunks"] holds both edits, separated by "..."
+    """
+    rows = []
+    for row in files or []:
+        rows.append(
+            {
+                "path": row.get("path"),
+                "added": int(row.get("added") or 0),
+                "removed": int(row.get("removed") or 0),
+                "hunks": list(row.get("hunks") or []),
+            }
+        )
+    path = str(path or "")
+    incoming = list(lines or [])
+    added = int(added or 0)
+    removed = int(removed or 0)
+    existing = None
+    for row in rows:
+        if row.get("path") == path:
+            existing = row
+            break
+    if existing is None:
+        rows.append({"path": path, "added": added, "removed": removed, "hunks": incoming})
+        return rows
+    if replaced:
+        existing["added"] = added
+        existing["removed"] = removed
+        existing["hunks"] = incoming
+        return rows
+    hunks = list(existing.get("hunks") or [])
+    if hunks and incoming:
+        hunks.append("...")
+    hunks.extend(incoming)
+    existing["hunks"] = hunks
+    existing["added"] = int(existing.get("added") or 0) + added
+    existing["removed"] = int(existing.get("removed") or 0) + removed
+    return rows
+
+
+def write_review_lines(content, cap=200):
+    """Return Review lines for a newly written file: ``+ `` plus each line, capped.
+
+    Example::
+
+        write_review_lines("one\\ntwo\\n")  # ["+ one", "+ two"]
+    """
+    lines = str(content or "").splitlines()
+    shown = ["+ " + line for line in lines[: int(cap)]]
+    extra = len(lines) - int(cap)
+    if extra > 0:
+        shown.append("... %d more lines" % extra)
+    return shown
+
+
+def restore_button_label(paths):
+    """Return the footer Restore label for the files this turn changed.
+
+    One file names it. Several files use a count. An empty list keeps the
+    old ``Restore files`` wording so a checkpoint with no recorded names still
+    has a button.
+    """
+    names = []
+    for path in paths or []:
+        name = os.path.basename(str(path or "").rstrip("/"))
+        if name:
+            names.append(name)
+    if len(names) == 1:
+        return t("Restore %(name)s", name=names[0])
+    if len(names) > 1:
+        return t("Restore %(count)d files", count=len(names))
+    return t("Restore files")
+
+
+def restore_result_text(preview_rows):
+    """Build the notice after a restore from the preview rows' actions.
+
+    Example: ``Removed notes.txt. Restored config.py. Your messages were not undone.``
+    At most three names are listed; the rest become ``and N more``.
+    """
+    verbs = {
+        "remove": t("Removed %(name)s."),
+        "restore": t("Restored %(name)s."),
+        "recreate": t("Brought back %(name)s."),
+    }
+    parts = []
+    rows = list(preview_rows or [])
+    shown = rows[:3]
+    extra = len(rows) - len(shown)
+    for row in shown:
+        name = os.path.basename(str(row.get("path") or "").rstrip("/")) or str(row.get("path") or "")
+        action = str(row.get("action") or "restore")
+        template = verbs.get(action) or t("Restored %(name)s.")
+        parts.append(template % {"name": name})
+    if extra > 0:
+        parts.append(t("and %(count)d more.", count=extra))
+    parts.append(t("Your messages were not undone."))
+    return " ".join(parts)
+
+
+def secret_card_prompt(secret_name, purpose):
+    """Return the key-card text: a translated first sentence, then the agent's purpose."""
+    name = str(secret_name or "").strip() or t("API")
+    lead = t("Paste your %(name)s key.", name=name)
+    extra = str(purpose or "").strip()
+    # The harness already writes the English first sentence onto the card.
+    # Drop it so the translated lead is not repeated.
+    english = "Paste your %s key." % name
+    if extra.startswith(english):
+        extra = extra[len(english):].strip()
+    elif extra.lower().startswith("paste your ") and ". " in extra:
+        extra = extra.split(". ", 1)[1].strip()
+    if extra:
+        return lead + " " + extra
+    return lead
+
+
 def model_row_label(name, is_current, certified):
     """Build the model picker name cell.
 
     The current model gets the done bullet. Every other row is indented by
-    two spaces so the names line up. An uncertified model also carries
-    ``(not tested)`` so the mark stays visible when later columns are clipped.
+    two spaces so the names line up. A leading check means the model passed
+    its check; a leading ``x`` means it has not been checked yet. The mark
+    stays visible when later columns are clipped.
     """
     label = str(name or "")
+    mark_cell = GLYPHS["check"] if certified else "x"
     if is_current:
-        text = GLYPHS["bullet_done"] + " " + label
+        text = GLYPHS["bullet_done"] + " " + mark_cell + " " + label
     else:
-        text = "  " + label
-    if not certified:
-        text = text + "  " + t("(not tested)")
+        text = "  " + mark_cell + " " + label
     return text
+
+
+def model_mark_text(name, is_current, certified, palette_name="crimson"):
+    """Return the picker name cell with a green check or a muted ``x``.
+
+    The words stay the same as ``model_row_label``. Only the mark is colored:
+    palette ``ok`` for a model that passed, palette ``faint`` otherwise.
+    """
+    pal = get_palette(palette_name)
+    mark_cell = GLYPHS["check"] if certified else "x"
+    mark_style = pal["ok"] if certified else pal["faint"]
+    text = Text()
+    if is_current:
+        text.append(GLYPHS["bullet_done"] + " ")
+    else:
+        text.append("  ")
+    text.append(mark_cell, style=mark_style)
+    text.append(" " + str(name or ""))
+    return text
+
+
+def secret_service_entry(secret_name):
+    """Return the capabilities registry row for ``secret_name``, or ``None``.
+
+    Matching is against each entry's ``secrets`` list, then its ``id`` and
+    display ``name``. Unknown names, including a model-provider key that is
+    not in the registry, return ``None`` so the key card can omit Get a key.
+    """
+    needle = str(secret_name or "").strip()
+    if not needle:
+        return None
+    from hotfix_coder.skills.capabilities import load_services
+
+    lowered = needle.lower()
+    for entry in load_services():
+        secrets = [str(item or "").strip() for item in (entry.get("secrets") or [])]
+        if needle in secrets:
+            return entry
+        if lowered == str(entry.get("id") or "").strip().lower():
+            return entry
+        if lowered == str(entry.get("name") or "").strip().lower():
+            return entry
+    return None
 
 
 class ModelPickerModal(CenteredModal):
@@ -1980,6 +2460,7 @@ class ModelPickerModal(CenteredModal):
         self._visible_rows = []
         self._filter = ""
         self._status = ""
+        self._checking = ""
 
     def compose(self):
         """Compose title, filter, provider list, model table, status, and footer."""
@@ -1990,6 +2471,11 @@ class ModelPickerModal(CenteredModal):
                 yield OptionList(id="mdl-providers", classes="model-picker-left")
                 yield PickerTable(id="mdl-models", classes="model-picker-right", cursor_type="row")
             yield Static("", id="mdl-status", classes="modal-hints")
+            yield Static(
+                GLYPHS["check"] + " = " + t("checked and working") + ", x = " + t("not checked yet"),
+                id="mdl-legend",
+                classes="modal-hints",
+            )
             yield Static(
                 t("Left/Right switch") + "  " + GLYPHS["dot"] + "  " + t("Enter or click select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
                 classes="modal-hints",
@@ -2044,11 +2530,25 @@ class ModelPickerModal(CenteredModal):
             self._paint_providers()
             self._paint_models()
 
-    def set_status(self, message):
-        """Show ``message`` under the panes (probe errors, refresh notes)."""
+    def set_status(self, message, checking=False):
+        """Show ``message`` under the panes (probe errors, refresh notes).
+
+        ``checking`` keeps the in-flight row lock. Any other status ends that
+        lock so a failed check can be tried again.
+        """
         self._status = str(message or "")
+        if not checking:
+            self._checking = ""
         for node in self.query("#mdl-status"):
             node.update(self._status)
+
+    def mark_certified(self, provider_id, model_id):
+        """Flip one row to the green check after a successful probe."""
+        self._checking = ""
+        for row in self._models.get(provider_id) or []:
+            if str(row.get("model") or "") == str(model_id):
+                row["certified"] = True
+        self._paint_models()
 
     def reload(self, providers, models_by_provider):
         """Replace the provider and model maps after a refresh."""
@@ -2097,9 +2597,14 @@ class ModelPickerModal(CenteredModal):
         highlight = 0
         for index, item in enumerate(self._providers):
             label = str(item.get("shortName") or item.get("id") or "")
+            certified = bool(item.get("certified"))
+            pal = get_palette(getattr(self.app, "_settings", {}).get("palette") or "crimson")
+            painted = Text()
+            painted.append(GLYPHS["check"] if certified else "x", style=pal["ok"] if certified else pal["faint"])
+            painted.append(" " + label)
             if needle:
-                label = "%s  %d" % (label, self._match_count(item["id"], needle))
-            listing.add_option(Option(label, id="p:" + str(item["id"])))
+                painted.append("  %d" % self._match_count(item["id"], needle))
+            listing.add_option(Option(painted, id="p:" + str(item["id"])))
             if item["id"] == self._provider_id:
                 highlight = index
         listing.add_option(Option(t("Refresh"), id="__refresh__"))
@@ -2135,7 +2640,7 @@ class ModelPickerModal(CenteredModal):
                 "price_in": "",
                 "price_out": "",
                 "context": "",
-                "thinking": t("not certified"),
+                "thinking": "-",
                 "certified": False,
                 "probe": True,
             })
@@ -2153,7 +2658,8 @@ class ModelPickerModal(CenteredModal):
             is_current = row_id == current_id
             if is_current:
                 active_row = index
-            name = model_row_label(name, is_current, bool(row.get("certified")))
+            pal_name = getattr(self.app, "_settings", {}).get("palette") or "crimson"
+            name = model_mark_text(name, is_current, bool(row.get("certified")), pal_name)
             if want_cursor and row_id == want_cursor:
                 cursor_row = index
             if narrow:
@@ -2171,7 +2677,7 @@ class ModelPickerModal(CenteredModal):
                     name,
                     str(row.get("price_in") or ""),
                     str(row.get("price_out") or ""),
-                    str(row.get("thinking") or t("not certified")),
+                    str(row.get("thinking") or "-") if row.get("certified") else "-",
                     str(row.get("context") or ""),
                     str(row.get("model") or ""),
                     key=row_id,
@@ -2187,6 +2693,14 @@ class ModelPickerModal(CenteredModal):
     def _pick_visible(self, row):
         """Select a model row, or certify a typed id or an uncertified row first."""
         if row.get("probe") or not row.get("certified"):
+            key = "%s::%s" % (row.get("provider"), row.get("model"))
+            if self._checking:
+                return
+            self._checking = key
+            self.set_status(
+                t("Checking %(model)s...", model=row.get("name") or row.get("model") or ""),
+                checking=True,
+            )
             if callable(self._on_probe):
                 self._on_probe(row["provider"], row["model"], self)
             return
@@ -2823,6 +3337,44 @@ class CredentialEditModal(CenteredModal):
             status.update(t("Test passed.") if ok else t("Test failed (status %(code)s).", code=code))
         except Exception as exc:
             status.update(t("Error: %(detail)s", detail=exc))
+
+
+def full_file_path(path, cwd="."):
+    """Return an absolute path for ``path``, joining ``cwd`` when it is relative.
+
+    Example::
+
+        >>> full_file_path("/tmp/notes.txt", "/work")
+        '/tmp/notes.txt'
+    """
+    text = str(path or "").strip()
+    if not text:
+        return ""
+    if os.path.isabs(text):
+        return os.path.normpath(text)
+    return os.path.abspath(os.path.join(str(cwd or "."), text))
+
+
+def reveal_in_file_manager(path):
+    """Show ``path`` in the system file manager. Return False on failure.
+
+    macOS uses ``open -R`` so Finder selects the file. Windows uses
+    ``explorer /select,``. Elsewhere ``xdg-open`` opens the parent folder.
+    """
+    target = os.path.abspath(os.path.expanduser(str(path or "")))
+    if not target or not os.path.exists(target):
+        return False
+    try:
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", target])
+        elif sys.platform.startswith("win"):
+            subprocess.Popen(["explorer", "/select,", target])
+        else:
+            folder = target if os.path.isdir(target) else (os.path.dirname(target) or target)
+            subprocess.Popen(["xdg-open", folder])
+        return True
+    except OSError:
+        return False
 
 
 def service_picker_items():

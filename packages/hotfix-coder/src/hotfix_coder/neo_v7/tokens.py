@@ -107,7 +107,7 @@ HEADER_TOOLTIPS = {
     "neo-review-btn": {"name": mark("Review Changes"), "keys": "", "text": mark("Shows the files Hotfix edited in this chat, with diffs.")},
     "neo-routines-btn": {"name": mark("Routines"), "keys": "", "text": mark("Saved work that runs on demand or on a schedule.")},
     "neo-save-btn": {"name": mark("Save Chat"), "keys": "", "text": mark("Copies this chat or saves it as a file.")},
-    "neo-logs-btn": {"name": mark("Logs"), "keys": "Ctrl+L", "text": mark("A timestamped record of events in this session.")},
+    "neo-logs-btn": {"name": mark("Menu"), "keys": "", "text": mark("Every action by name. Ctrl+L still opens Logs.")},
     "neo-settings-btn": {"name": mark("Settings"), "keys": "Ctrl+S", "text": mark("Theme, language, model, API keys, and layout.")},
 }
 
@@ -539,7 +539,9 @@ def model_chip_label(state):
     """Return the compact model label shared by the composer chip and the rail.
 
     Local servers read ``local - <name>`` so a person can tell at a glance that turns are
-    served on their own machine; cloud models show the short model id.
+    served on their own machine; cloud models show the short model id. When
+    ``model_ready`` is False the chip says ``No model``, so a default id is never
+    painted as if a connection were already live.
 
     Example::
 
@@ -547,7 +549,11 @@ def model_chip_label(state):
         'local - Qwen 4'
         >>> model_chip_label({"model": "anthropic/claude-sonnet-5.5", "is_local": False})
         'claude-sonnet-5.5'
+        >>> model_chip_label({"model": "deepseek/deepseek-v4.1-flash-1017", "model_ready": False})
+        'No model'
     """
+    if state.get("model_ready") is False:
+        return t("No model")
     if state.get("is_local"):
         return "local - %s" % short_model_name(state.get("model_name") or state.get("model"))
     return short_model_name(state.get("model") or "")
@@ -778,3 +784,42 @@ def build_textual_theme(name):
         dark=bool(pal["dark"]),
         variables=palette_css_variables(name),
     )
+
+
+# One registry for the menu, the slash list, /help, and later the agent.
+# ``slash`` is the command and its aliases. ``keys`` is shortcut text, or empty.
+APP_ACTIONS = [
+    {"id": "new-chat", "label": mark("New Chat"), "hint": mark("Start a fresh chat."), "keys": "", "slash": ["/new"], "group": "Chats"},
+    {"id": "history", "label": mark("History"), "hint": mark("Open a past chat."), "keys": "", "slash": ["/history", "/sessions", "/resume"], "group": "Chats"},
+    {"id": "rename", "label": mark("Rename Chat"), "hint": mark("Name this chat."), "keys": "", "slash": ["/name", "/rename"], "group": "Chats"},
+    {"id": "save-chat", "label": mark("Save Chat"), "hint": mark("Copy or save this chat."), "keys": "Ctrl+Y", "slash": ["/save", "/export", "/copy"], "group": "Chats"},
+    {"id": "review", "label": mark("Review Changes"), "hint": mark("See files this chat edited."), "keys": "", "slash": [], "group": "Your work"},
+    {"id": "routines", "label": mark("Routines"), "hint": mark("Saved work on a schedule."), "keys": "", "slash": ["/routines"], "group": "Your work"},
+    {"id": "model", "label": mark("Model"), "hint": mark("Pick the model."), "keys": "Ctrl+P", "slash": ["/model"], "group": "Model and mode"},
+    {"id": "mode", "label": mark("Mode"), "hint": mark("Pick the mode."), "keys": "Shift+Tab", "slash": ["/mode"], "group": "Model and mode"},
+    {"id": "thinking", "label": mark("Thinking"), "hint": mark("Pick the thinking level."), "keys": "Ctrl+R", "slash": ["/thinking"], "group": "Model and mode"},
+    {"id": "harness", "label": mark("Harness"), "hint": mark("Switch harness."), "keys": "", "slash": ["/harness", "/engine"], "group": "Model and mode"},
+    {"id": "settings", "label": mark("Settings"), "hint": mark("Theme, language, and keys."), "keys": "Ctrl+S", "slash": ["/settings", "/theme", "/keys"], "group": "Look and feel"},
+    {"id": "shortcuts", "label": mark("Shortcuts"), "hint": mark("List every shortcut."), "keys": "Ctrl+K", "slash": [], "group": "Keys and tools"},
+    {"id": "help", "label": mark("Help"), "hint": mark("Show commands by task."), "keys": "", "slash": ["/help"], "group": "Help"},
+    {"id": "info", "label": mark("Info"), "hint": mark("Show this session's setup."), "keys": "", "slash": ["/info"], "group": "Help"},
+    {"id": "logs", "label": mark("Logs"), "hint": mark("Events from this session."), "keys": "Ctrl+L", "slash": [], "group": "Help"},
+]
+
+
+def app_action(action_id):
+    """Return the ``APP_ACTIONS`` row for ``action_id``, or ``None``."""
+    for row in APP_ACTIONS:
+        if row["id"] == action_id:
+            return row
+    return None
+
+
+def slash_commands():
+    """Return every slash spelling the registry knows, including aliases."""
+    names = []
+    for row in APP_ACTIONS:
+        for command in row.get("slash") or []:
+            if command not in names:
+                names.append(command)
+    return names

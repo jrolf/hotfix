@@ -2,7 +2,7 @@
 
 Hermetic, fast unit tests for `hotfix-harness` using `unittest`, `thoughtflow.LLM.cassette`, `ReplayLLM`, `ReplayDM`, `ReplayEMBED`, and `ReplayTOOL`. Every test runs offline without network dependencies or local model servers.
 
-The governing rule for what may enter this suite is [`docs/TESTING.md`](../../../docs/TESTING.md). Run it with `python -m unittest discover -s tests -p 'test_*.py'`. New tests are `unittest.TestCase` methods. The live three-package battery must finish in under 4 minutes.
+The governing rule for what may enter this suite is [`docs/TESTING.md`](../../../docs/TESTING.md). Run it with `python -m unittest discover -s tests -p 'test_*.py'`. New tests are `unittest.TestCase` methods. The live three-package battery must finish in under 5 minutes.
 
 ## Suites
 

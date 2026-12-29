@@ -416,7 +416,7 @@ class FactTests(unittest.TestCase):
         """Facts stay sentences: a wait, a click that did nothing, a file that was claimed."""
         facts = build_facts(_note_record())
         text = facts["markdown"]
-        self.assertIn("The first agent text arrived after 74 seconds.", text)
+        self.assertIn("The first agent text appeared 74 seconds after the session started.", text)
         self.assertIn("This action left the screen unchanged: click choice:0.", text)
         self.assertIn("The reply says it wrote missing.py, and that path is not in the workspace.", text)
         self.assertIn("The person noted:", text)
@@ -763,7 +763,7 @@ class ScreenTests(unittest.TestCase):
 
         rows = [
             {"id": "mode-click", "size": "default", "ok": False, "detail": "the screen contained 1 interface errors."},
-            {"id": "stop", "size": "default", "ok": False, "detail": "Escape did not stop the delayed reply."},
+            {"id": "setup-cards-fit", "size": "narrow", "ok": False, "detail": "The route step did not show Connect Local Server."},
             {"id": "dialogs", "size": "narrow", "ok": True, "detail": "Each dialog opened and Escape closed it."},
         ]
         unexpected = unexpected_misses(rows)

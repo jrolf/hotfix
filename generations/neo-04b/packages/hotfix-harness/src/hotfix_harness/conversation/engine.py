@@ -620,7 +620,7 @@ class SessionEngine:
         """Switch to executor mode when ``message`` approves a pending plan; return the message.
 
         Every client answers through ``submit`` (the REPL and TUI directly, RPC through
-        ``answer``), so this one check makes "Build this plan", "Build it", or ``/build``
+        ``answer``), so this one check makes "Approve and build", "Build this plan", "Build it", or ``/build``
         mean the same thing everywhere. Only an idle engine can hold a pending plan, so
         the mode switch never lands mid-turn.
         """
@@ -713,8 +713,14 @@ class SessionEngine:
             "text": "Plan finished. Switched to Coder.",
         })
 
-    def abort(self):
-        """Stop the running turn and any background clones, and drop queued follow-ups."""
+    def abort(self, shown_text=None):
+        """Stop the running turn and any background clones, and drop queued follow-ups.
+
+        ``shown_text`` is the reply the person can already see. When it is given,
+        the saved assistant message keeps that text instead of unseen model output.
+        """
+        if shown_text is not None:
+            self.session.interrupted_reply = shown_text
         self.session.cancel_event.set()
         if hasattr(self.session, "stop_background"):
             self.session.stop_background("aborted by the person")

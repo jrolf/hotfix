@@ -76,19 +76,22 @@ MUTATING_TOOLS = ("edit", "write", "file_edit", "file_write", "bash_scoped", "ru
 # The approval question ``propose_plan`` ends a planner-mode turn with. Answering with
 # the first choice (or typing ``/build``) switches the session to executor mode and builds.
 PLAN_APPROVAL_KIND = "plan_approval"
-PLAN_BUILD_CHOICE = "Build this plan"
+PLAN_BUILD_CHOICE = "Approve and build"
 PLAN_BUILD_LEGACY = "Build it"
-PLAN_REVISE_CHOICE = "Keep planning"
+PLAN_REVISE_CHOICE = "Change the plan"
+PLAN_CANCEL_CHOICE = "Cancel"
 
 # Stable choice ids. A click sends the id, so approval does not depend on the
 # language the card was drawn in.
 PLAN_BUILD_ID = "build"
 PLAN_REVISE_ID = "revise"
+PLAN_CANCEL_ID = "cancel"
 MODE_SWITCH_KIND = "mode_switch"
 MODE_SWITCH_ID = "switch"
 MODE_STAY_ID = "stay"
 # Short typed yeses that approve a pending plan. Anything else is a revision.
 PLAN_APPROVE_PHRASES = (
+    "approve and build",
     "build this plan",
     "build it",
     "/build",
@@ -300,10 +303,20 @@ def rewind_memory(memory, turn_index):
 
 
 def session_title(memory, max_chars=60):
-    """Return a short title: the first visible user message, trimmed to ``max_chars``."""
+    """Return a short title: the first visible user message, trimmed to ``max_chars``.
+
+    When the first message starts with the hidden environment notice, the title
+    is the first line after that notice block.
+    """
     for msg in visible_messages(memory):
         if msg["role"] == "user":
-            first_line = msg["content"].splitlines()[0].strip()
+            content = str(msg.get("content") or "")
+            if content.startswith("[Hotfix environment]"):
+                parts = content.split("\n\n", 1)
+                content = parts[1] if len(parts) == 2 else ""
+            first_line = content.splitlines()[0].strip() if content.strip() else ""
+            if not first_line:
+                continue
             if len(first_line) > max_chars:
                 return first_line[: max_chars - 3].rstrip() + "..."
             return first_line

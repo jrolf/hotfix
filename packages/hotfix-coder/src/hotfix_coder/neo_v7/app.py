@@ -37,9 +37,11 @@ from hotfix_coder.neo_v7.i18n import (
 from hotfix_coder.neo_v7.kit import (
     CredentialEditModal,
     HeatLine,
+    CommandList,
     LogsModal,
     NeoComposer,
     NeoInput,
+    NewChatConfirmModal,
     OptionPickerModal,
     service_picker_items,
     SettingsModal,
@@ -59,17 +61,27 @@ from hotfix_coder.neo_v7.kit import (
     ambient_awake,
     copy_native_clipboard,
     flash_press,
+    activity_label,
+    filter_app_commands,
+    format_help_text,
+    format_info_report,
+    merge_file_change,
     open_terminal_window,
     carried_model,
+    restore_result_text,
     running_harness,
+    secret_card_prompt,
+    unknown_command_text,
     export_folder,
     write_export,
+    write_review_lines,
 )
 from hotfix_coder.neo_v7.onboarding import (
     OnboardingScreen,
     ResumeSessionModal,
     ReviewModal,
     WelcomeForge,
+    _shorten_home,
 )
 from hotfix_coder.neo_v7.rail import NeoRail
 from hotfix_coder.neo_v7.routines_ui import RoutineCard, RoutinesMixin
@@ -98,6 +110,7 @@ from hotfix_coder.neo_v7.tokens import (
     BRAND_GRADIENT,
     DEFAULT_SETTINGS,
     GLYPHS,
+    APP_ACTIONS,
     HEADER_TOOLTIPS,
     HOTFIX_URL,
     LINKEDIN_URL,
@@ -131,6 +144,7 @@ from hotfix_coder.neo_v7.transcript import (
     SteerCard,
     ThoughtBlock,
     ToolRow,
+    FileLinksLine,
     TurnFooter,
     WorkGroup,
     split_trailing_next_steps,
@@ -196,6 +210,42 @@ def header_fit(room, label, clock):
     return shown, clock
 
 
+def header_icons_collapsed(width, badge_label, icon_labels):
+    """Return True when the right-hand icons cannot all fit on the header row.
+
+    The menu icon stays, because it reaches every action the hidden icons open.
+    """
+    icons = 0
+    for label in icon_labels or []:
+        icons += max(3, cell_len(str(label)) + 2)
+    # Same chrome as ``header_fixed_cells``, plus a 16-cell name and the icons.
+    chrome = header_fixed_cells(badge_label, icon_labels) + 16
+    return int(width or 0) < chrome
+
+
+def header_fixed_cells(badge_label, icon_labels):
+    """Return the header cells that are not the chat name or the clock.
+
+    Measured on a painted Neo V7 row: edge padding, the rail button and its
+    margin, the brand, the harness badge, the name button's two margins, and
+    each icon. The name button is at least 16 cells wide, so a 16-character
+    name does not need extra padding counted against the label. The earlier
+    formula reserved six cells for that padding and cut ``reset-hour-proof``
+    at 80 columns while the button still had room.
+
+    Example::
+
+        header_fixed_cells("NEO-04B", ["+", "☰"])  # a small integer
+    """
+    icons = 0
+    for label in icon_labels or []:
+        icons += max(3, cell_len(str(label)) + 2)
+    badge = cell_len(str(badge_label or "")) + 5
+    # Edge padding 2, rail 6, brand 16, badge, name margins 2. Room is for the
+    # label itself; the name button is 18 cells so those 16 characters paint.
+    return 2 + 6 + 16 + badge + 2 + icons
+
+
 def header_tooltip(entry):
     """Return the hover card for one ``HEADER_TOOLTIPS`` entry in the active language.
 
@@ -241,10 +291,10 @@ def _thinking_cell(item):
     """Return the Thinking column text for one catalog or picker row.
 
     Certified levels are joined by spaces. A certified model with no level is
-    ``NA``. Anything else is ``not certified``.
+    ``NA``. Anything else is ``-``.
     """
     if not item.get("certified"):
-        return t("not certified")
+        return "-"
     levels = list(item.get("thinking_levels") or [])
     if not levels:
         return "NA"
@@ -417,6 +467,8 @@ class NeoV7App(RoutinesMixin, App):
             saved_rail = str(cfg.get("neo_rail") or "").strip().lower()
             if saved_rail in ("left", "hidden"):
                 self._settings["rail"] = saved_rail
+            if cfg.get("yolo_acknowledged"):
+                self._settings["yolo_acknowledged"] = True
         if settings:
             self._settings.update(settings)
         active_lang = normalize_language(self._settings.get("language")) or self._saved_language or "en"
@@ -493,6 +545,8 @@ class NeoV7App(RoutinesMixin, App):
         self.scroll_sensitivity_y = WHEEL_LINES
         apply_one_row_scroll(self)
         self._last_stream_ts = 0.0
+        # Set when a new message is mounted before the engine echoes it.
+        self._pending_echo_text = ""
         self._active_lanes = {}
         self._active_groups = {}
         self._open_group_id = None
@@ -500,6 +554,7 @@ class NeoV7App(RoutinesMixin, App):
         self._active_diffs = {}
         self._active_tools = {}
         self._turn_diffs = []
+        self._turn_file_paths = []
         self._turn_widgets = {}
         self._turn_replies = {}
         self._turn_prompts = {}
@@ -527,6 +582,9 @@ class NeoV7App(RoutinesMixin, App):
         self._open_question_card = None
         self._selected_text = ""
         self._last_prompt = ""
+        # Held when the person sends before a model is connected. Restored to
+        # the composer, then sent once a connection succeeds.
+        self._pending_prompt = ""
         # Transcript window (see ``window.py`` and ``sync_transcript_window``). ``band``
         # is the contiguous run of turns that is built, ``heights`` remembers the
         # measured height of every turn so a released one can be stood in for, and the
@@ -616,6 +674,7 @@ class NeoV7App(RoutinesMixin, App):
                 "running": False,
                 "team": [],
                 "files": [],
+                "model_ready": True,
             }
         return {
             "provider": "openrouter",
@@ -638,6 +697,7 @@ class NeoV7App(RoutinesMixin, App):
             "running": False,
             "team": [],
             "files": [],
+            "model_ready": True,
         }
 
     def get_css_variables(self):
@@ -705,6 +765,7 @@ class NeoV7App(RoutinesMixin, App):
                         yield localized(Button("", id="neo-sel-quote", classes="neo-sel-btn"), "Quote text")
                         yield localized(Button("", id="neo-sel-clear", classes="neo-sel-btn"), "Clear")
                 with Vertical(id="neo-dock"):
+                    yield CommandList()
                     with Vertical(id="neo-composer-box"):
                         with Horizontal(id="neo-composer-main"):
                             yield NeoComposer(
@@ -724,8 +785,10 @@ class NeoV7App(RoutinesMixin, App):
 
     def on_mount(self):
         """Register themes, attach bridge, rebuild history, and check readiness."""
+        self._ensure_scratch_folder()
         for name in PALETTES:
             self.register_theme(build_textual_theme(name))
+        self._sync_model_ready(probe_local=True)
         self._apply_settings()
         self._sync_rail()
         self._sync_responsive()
@@ -738,6 +801,7 @@ class NeoV7App(RoutinesMixin, App):
         self._rail = self.query_one("#neo-rail")
         self._stage_widget.set_tail_pad(all(card.has_class("condensed") for card in self.query("#neo-empty")))
         self._tick_clock()
+        self._sync_header_icons()
         self._paint_header_identity()
         self.set_interval(1.0, self._tick_clock)
         self.set_interval(0.5, self._check_stream_idle)
@@ -784,6 +848,21 @@ class NeoV7App(RoutinesMixin, App):
                         start_step=start_step,
                         on_language_preview=self._preview_language,
                         language_only=need_lang and not need_onboard,
+                        save_settings=self._save_settings,
+                    ),
+                    self._on_onboarding_done,
+                )
+            elif not self._settings.get("yolo_acknowledged"):
+                # Language and a model already exist. Show the YOLO page once
+                # so the acknowledgment is recorded for this install too.
+                opening_onboarding = True
+                self.push_screen(
+                    OnboardingScreen(
+                        self._settings,
+                        self._preview_palette,
+                        engine=self._engine,
+                        start_step="tour_yolo",
+                        save_settings=self._save_settings,
                     ),
                     self._on_onboarding_done,
                 )
@@ -833,6 +912,61 @@ class NeoV7App(RoutinesMixin, App):
         except Exception:
             return False
 
+    def _sync_model_ready(self, probe_local=False):
+        """Set ``self._state["model_ready"]`` from the same check the send path uses.
+
+        Fixture sessions and engines that do not use the runtime builder stay
+        ready. A live session with no usable connection is not ready, and the
+        chip, welcome card, and side panel then read ``No model``.
+        """
+        ready = True
+        if self._engine is not None:
+            try:
+                from hotfix_harness.onboarding import check_model_readiness, uses_runtime_llm_builder
+
+                if uses_runtime_llm_builder(self._engine):
+                    ready = bool(
+                        check_model_readiness(self._engine, probe_local=probe_local).get("ready", True)
+                    )
+            except Exception:
+                ready = not self._needs_onboarding()
+        self._state["model_ready"] = ready
+        return ready
+
+    def _hold_unready_prompt(self, text, edit_tid=0):
+        """Keep ``text`` in the composer until a model is connected.
+
+        The send path has already cleared the box. Putting the words back, and
+        remembering them as ``_pending_prompt``, means the first question is
+        not lost while the person connects a model.
+        """
+        self._pending_prompt = str(text or "")
+        try:
+            composer = self.query_one("#neo-composer", NeoComposer)
+            composer.load_text(self._pending_prompt)
+        except Exception:
+            pass
+        line = t("Connect a model and Hotfix will send this.")
+        notice = NoticeLine(line)
+        self._bind_segment(notice, self._record_segment("notice", {"text": line}, turn=0))
+        self._mount_to_stage(notice)
+        if edit_tid:
+            self.begin_edit(edit_tid, text=text)
+
+    def _send_pending_prompt_if_ready(self):
+        """Send the held first question once a connection is ready."""
+        text = str(self._pending_prompt or "").strip()
+        if not text:
+            return
+        if not self._sync_model_ready():
+            return
+        self._pending_prompt = ""
+        try:
+            self.query_one("#neo-composer", NeoComposer).clear()
+        except Exception:
+            pass
+        self._submit_prompt(text)
+
     def _rebuild_history(self):
         """Render existing ``engine.visible_messages()`` when resuming a session."""
         if self._engine is None or not hasattr(self._engine, "visible_messages"):
@@ -878,6 +1012,7 @@ class NeoV7App(RoutinesMixin, App):
         self._turn_counter = tid
         self._state["turns"] = tid
         self._seen_checkpoints = {row.get("id") for row in self._checkpoint_rows()}
+        self._rebuild_review_files()
         self.call_after_refresh(self._resume_follow)
         self.call_after_refresh(self._remount_suspension)
 
@@ -945,7 +1080,7 @@ class NeoV7App(RoutinesMixin, App):
                 self.notify(str(exc), severity="error")
                 return
             self._seen_checkpoints = {row.get("id") for row in self._checkpoint_rows()}
-            text = t("Files restored: %(count)d. Your messages were not undone.", count=len(done.get("restored") or []))
+            text = restore_result_text(preview.get("files") or [])
             line = NoticeLine(text)
             self._bind_segment(line, self._record_segment("notice", {"text": text}, turn=0))
             self._mount_to_stage(line)
@@ -1002,6 +1137,7 @@ class NeoV7App(RoutinesMixin, App):
                 route = (added.get("provider"), added.get("model"))
                 self.call_after_refresh(lambda: self.open_model_modal(cursor_route=route))
                 self._certify_active_model_if_needed()
+                self._send_pending_prompt_if_ready()
                 return
         self._certify_active_model_if_needed()
         if isinstance(result, dict) and result.get("skipped") and self._needs_onboarding():
@@ -1012,6 +1148,9 @@ class NeoV7App(RoutinesMixin, App):
                 self._mount_to_stage(RecoveryCard(readiness, can_retry=False))
             except Exception:
                 pass
+        self._sync_model_ready()
+        self._sync_chips()
+        self._send_pending_prompt_if_ready()
         self.query_one("#neo-composer", NeoComposer).focus()
 
     def _set_palette(self, name, persist=True, apply=True):
@@ -1130,16 +1269,9 @@ class NeoV7App(RoutinesMixin, App):
             return
         label = self._header_label()
         width = int(self.size.width or 80)
-        # Everything else on the row, in cells. A Textual button adds one cell of
-        # line padding on each side, on top of the padding neo.tcss gives it.
-        # Edge padding 4, rail button and margin 6, brand 16, the harness badge
-        # (label, two cells each side, a margin), and the name's own 6.
-        badge = len(running_harness(self._engine)["label"]) + 5
-        fixed = 4 + 6 + 16 + badge + 6
-        # The icons have only that line padding.
         base = self._screen_stack[0]
-        for icon in base.query(".neo-hdr-btn"):
-            fixed += cell_len(str(icon.label)) + 2
+        icons = [str(icon.label) for icon in base.query(".neo-hdr-btn") if icon.display]
+        fixed = header_fixed_cells(running_harness(self._engine)["label"], icons)
         shown, shown_clock = header_fit(width - fixed, label, _format_header_time())
         # A custom Coder from ``hotfix launch --coder`` says which one is on screen.
         coder = os.environ.get("HOTFIX_CODER_NAME", "")
@@ -1364,6 +1496,7 @@ class NeoV7App(RoutinesMixin, App):
         sess = self._engine.session
         cfg = getattr(sess, "config", None) or {}
         self._apply_current_model(self._engine_current_model())
+        self._sync_model_ready()
         pinned = cfg.get("openrouter_provider") or cfg.get("provider_order") or ""
         if isinstance(pinned, (list, tuple)):
             pinned = ", ".join(str(x) for x in pinned if x)
@@ -1640,6 +1773,104 @@ class NeoV7App(RoutinesMixin, App):
         for button in stack[0].query("#neo-review-btn"):
             button.set_class(not self._state["files"], "idle")
 
+    def _note_file_change(self, path, added, removed, lines, replaced=False, track_turn=True):
+        """Merge one file change into ``self._state["files"]`` for Review Changes."""
+        self._state["files"] = merge_file_change(
+            self._state.get("files") or [],
+            path,
+            added,
+            removed,
+            lines,
+            replaced=replaced,
+        )
+        paths = getattr(self, "_turn_file_paths", None)
+        if track_turn and paths is not None and path and path not in paths:
+            paths.append(path)
+        self._sync_rail()
+
+    def _rebuild_review_files(self):
+        """Fill Review Changes from the resumed chat's event log, then from segments.
+
+        History used to leave the list empty, so Review said nothing had changed.
+        The event log has every edit and write. When the harness has no log, the
+        segments already on screen still fill what they can.
+        """
+        self._state["files"] = []
+        filled = self._review_files_from_log()
+        if not filled:
+            self._review_files_from_segments()
+        self._sync_rail()
+
+    def _review_files_from_log(self):
+        """Replay edit and write tool ends from ``engine.log_events``. Return True when any landed."""
+        reader = getattr(self._engine, "log_events", None)
+        if not callable(reader):
+            return False
+        try:
+            events = list(reader() or [])
+        except Exception:
+            return False
+        from hotfix_coder.rich_repl import edit_diff_lines, interface_tool
+
+        pending = {}
+        landed = False
+        for event in events:
+            etype = str(event.get("type") or "")
+            tcid = str(event.get("toolCallId") or "")
+            if etype == "tool_execution_start" and tcid:
+                pending[tcid] = event
+                continue
+            if etype != "tool_execution_end" or event.get("isError"):
+                continue
+            start = pending.get(tcid) or event
+            name, args = interface_tool(str(start.get("toolName") or event.get("toolName") or ""), start.get("args") or event.get("args"))
+            if name not in ("edit", "write") or not isinstance(args, dict):
+                continue
+            path = str(args.get("path") or "")
+            if not path:
+                continue
+            if name == "edit":
+                diff_lines = list(edit_diff_lines(args))
+                lines = [text for _kind, text in diff_lines]
+                added = sum(1 for kind, _text in diff_lines if kind == "add")
+                removed = sum(1 for kind, _text in diff_lines if kind == "remove")
+                self._note_file_change(path, added, removed, lines, replaced=False, track_turn=False)
+            else:
+                content = str(args.get("content") or "")
+                lines = write_review_lines(content)
+                self._note_file_change(path, len(content.splitlines()), 0, lines, replaced=True, track_turn=False)
+            landed = True
+        return landed
+
+    def _review_files_from_segments(self):
+        """Fill Review Changes from diff and code segments already recorded."""
+        for segment in self._segments:
+            kind = segment.get("kind")
+            data = segment.get("data") or {}
+            if kind == "diff":
+                path = str(data.get("path") or "")
+                if path:
+                    self._note_file_change(
+                        path,
+                        data.get("added") or 0,
+                        data.get("removed") or 0,
+                        list(data.get("lines") or []),
+                        replaced=False,
+                        track_turn=False,
+                    )
+            elif kind == "code":
+                path = str(data.get("path") or data.get("title") or "")
+                text = str(data.get("text") or "")
+                if path and text:
+                    self._note_file_change(
+                        path,
+                        len(text.splitlines()),
+                        0,
+                        write_review_lines(text),
+                        replaced=True,
+                        track_turn=False,
+                    )
+
     def _sync_responsive(self):
         """Mark the screen narrow below 120 columns so the panel can shrink.
 
@@ -1655,6 +1886,7 @@ class NeoV7App(RoutinesMixin, App):
     def on_resize(self):
         """Update responsive rail and measured credit layout when terminal width changes."""
         self._sync_responsive()
+        self._sync_header_icons()
         self._paint_credit()
         self._paint_header_identity()
 
@@ -2237,6 +2469,20 @@ class NeoV7App(RoutinesMixin, App):
                 card = CodeBlockCard(data.get("lang") or "text", data.get("text") or "", turn_id=tid)
                 card.segment_id = segment["id"]
                 ensure_pipe().mount_block(card)
+                # Window remounts must not merge again: files are already filled live
+                # or by ``_rebuild_review_files``. An empty list means History left it blank.
+                if not self._state.get("files"):
+                    path = str(data.get("path") or data.get("title") or "")
+                    text = str(data.get("text") or "")
+                    if path and text:
+                        self._note_file_change(
+                            path,
+                            len(text.splitlines()),
+                            0,
+                            write_review_lines(text),
+                            replaced=True,
+                            track_turn=False,
+                        )
             elif kind == "diff":
                 card = DiffCard(
                     data.get("path"),
@@ -2250,6 +2496,17 @@ class NeoV7App(RoutinesMixin, App):
                 if segment.get("expanded"):
                     card._expanded = True
                 ensure_pipe().mount_block(card)
+                if not self._state.get("files"):
+                    path = str(data.get("path") or "")
+                    if path:
+                        self._note_file_change(
+                            path,
+                            data.get("added") or 0,
+                            data.get("removed") or 0,
+                            list(data.get("lines") or []),
+                            replaced=False,
+                            track_turn=False,
+                        )
             elif kind == "notice":
                 notice = NoticeLine(data.get("text") or "")
                 notice.segment_id = segment["id"]
@@ -2269,13 +2526,17 @@ class NeoV7App(RoutinesMixin, App):
             elif kind == "question":
                 options = data.get("choices") or data.get("options") or []
                 secret = data.get("kind") == "secret_input"
+                prompt = data.get("prompt")
+                if secret:
+                    prompt = secret_card_prompt(data.get("secret_name"), prompt)
                 card = QuestionCard(
-                    data.get("prompt"),
+                    prompt,
                     options,
                     lambda ans, rid=data.get("request_id"), hidden=secret: self._on_question_answered(ans, rid, secret=hidden),
                     turn_id=tid,
                     answer_with_id=(data.get("kind") == "plan_approval"),
                     secret=secret,
+                    secret_name=data.get("secret_name") or "",
                 )
                 card.segment_id = segment["id"]
                 ensure_pipe().mount_block(card)
@@ -2323,6 +2584,7 @@ class NeoV7App(RoutinesMixin, App):
             if isinstance(footer, dict):
                 tail = TurnFooter(
                     checkpoint_id=footer.get("checkpoint_id") or "",
+                    files=footer.get("files") or [],
                     status=footer.get("status") or "Done",
                     duration=int(footer.get("duration") or 0),
                     turn_cost=float(footer.get("turn_cost") or 0.0),
@@ -2335,7 +2597,13 @@ class NeoV7App(RoutinesMixin, App):
                     turn_cost_known=bool(footer.get("turn_cost_known", True)),
                     session_cost_known=bool(footer.get("session_cost_known", True)),
                 )
-                pipe.close_turn(footer.get("status") or "Done", ok=bool(footer.get("ok", True)), footer=tail)
+                self._close_turn_pipe(
+                    pipe,
+                    tail,
+                    footer.get("files") or [],
+                    footer.get("status") or "Done",
+                    bool(footer.get("ok", True)),
+                )
             else:
                 pipe.close_turn("Done", ok=True)
         if chips:
@@ -2414,6 +2682,17 @@ class NeoV7App(RoutinesMixin, App):
         self._thinking_pulse = pulse
         self._ensure_live_row().set_pulse(pulse)
         self.call_after_refresh(self._scroll_bottom)
+
+    def _set_activity(self, label):
+        """Show the live row at once with ``label``, unless prose is streaming."""
+        if not self._state.get("running") or self._stopping_tid is not None:
+            return
+        if self._prose_pending():
+            return
+        self._show_thinking_pulse()
+        pulse = self._thinking_pulse
+        if pulse is not None:
+            pulse.set_label(label)
 
     def _hide_thinking_pulse(self):
         """Stop the active ``ThinkingPulse`` and take it out of the live row (the row stays)."""
@@ -2852,11 +3131,10 @@ class NeoV7App(RoutinesMixin, App):
         self._close_work_group()
         self._scroll_bottom()
 
-    # The composer placeholder says what Enter does right now. During a run Enter steers
-    # the agent and Esc stops it (the Send button keeps meaning Send; Stop lives in the
-    # turn's live row), so the placeholder is the one place that explains both.
+    # The composer placeholder says what Enter does right now. During a run Enter
+    # interrupts and sends, and Esc still stops. Stop lives in the turn's live row.
     COMPOSER_PLACEHOLDER_IDLE = mark("Ask anything, / for commands  |  Enter send  |  Shift+Enter newline")
-    COMPOSER_PLACEHOLDER_RUNNING = mark("Steer the agent  |  Enter send  |  Esc stop")
+    COMPOSER_PLACEHOLDER_RUNNING = mark("Enter interrupts and sends  |  Esc stop")
 
     def _set_running(self, running):
         """Track run state: composer border and placeholder, HeatLine, and the rail."""
@@ -3022,12 +3300,12 @@ class NeoV7App(RoutinesMixin, App):
         self._last_prompt = text
         self._resume_follow()
 
-        if text.lower() in ("/sessions", "/resume"):
-            self.open_resume_modal()
+        if self._handle_local_slash(text):
             return
-        if text.lower() == "/new":
-            self._new_session()
-            return
+        # ``/engine`` is the same command as ``/harness``. Rewrite it before the
+        # switch path and before the engine sees an unknown spelling.
+        if text.lower() == "/engine" or text.lower().startswith("/engine "):
+            text = "/harness" + text[7:]
         # Bare ``/harness`` opens the picker. ``/harness <id>`` is switched here when
         # this window can host harnesses; otherwise it goes on to the engine, which
         # pins and execs the other build.
@@ -3058,6 +3336,10 @@ class NeoV7App(RoutinesMixin, App):
                 # ``/review`` must fall through to the Strategist, as classic does.
                 if res is not None:
                     msg = res.get("output") if isinstance(res, dict) else str(res or "")
+                    if str(msg).startswith("Unknown command"):
+                        from hotfix_coder.neo_v7.tokens import slash_commands
+
+                        msg = unknown_command_text(text, slash_commands())
                     if msg:
                         self._mount_to_stage(NoticeLine(msg))
                     if isinstance(res, dict) and res.get("quit"):
@@ -3078,6 +3360,14 @@ class NeoV7App(RoutinesMixin, App):
                 self._begin_fixture_turn(text)
             return
 
+        # A real message while a reply is running stops that reply at once.
+        # An open question or key card still takes the typed answer as today.
+        running = self._engine.is_running()
+        answering = self._open_question_card is not None
+        if running and not answering and not edit_tid:
+            self._interrupt_and_send(text)
+            return
+
         try:
             from hotfix_harness.onboarding import check_model_readiness, uses_runtime_llm_builder
 
@@ -3086,6 +3376,8 @@ class NeoV7App(RoutinesMixin, App):
                 if not readiness.get("ready", True):
                     from hotfix_coder.neo_v7.transcript import recovery_can_retry
 
+                    self._state["model_ready"] = False
+                    self._sync_chips()
                     for card in self.query(RecoveryCard):
                         card.remove()
                     self._mount_to_stage(
@@ -3094,9 +3386,7 @@ class NeoV7App(RoutinesMixin, App):
                             can_retry=recovery_can_retry(readiness.get("reason")),
                         )
                     )
-                    if edit_tid:
-                        # Nothing was sent, so the edit is still open.
-                        self.begin_edit(edit_tid, text=text)
+                    self._hold_unready_prompt(text, edit_tid=edit_tid)
                     return
         except Exception:
             pass
@@ -3375,6 +3665,11 @@ class NeoV7App(RoutinesMixin, App):
         mot = self._settings["motion"]
 
         if kind == "user_message":
+            echoed = str(ev.get("text") or "")
+            if self._pending_echo_text and echoed == self._pending_echo_text:
+                # The card is already on screen from the interrupt path.
+                self._pending_echo_text = ""
+                return
             self._flush_stream_queues()
             self._clear_next_steps()
             self._turn_counter += 1
@@ -3397,6 +3692,7 @@ class NeoV7App(RoutinesMixin, App):
             self._active_diffs = {}
             self._active_tools = {}
             self._turn_diffs = []
+            self._turn_file_paths = []
             self._steer_cards = []
             self._turn_replies[tid] = ""
             self._turn_prompts[tid] = str(ev.get("text") or "")
@@ -3424,6 +3720,7 @@ class NeoV7App(RoutinesMixin, App):
 
         if kind == "thinking_delta":
             self._last_stream_ts = time.monotonic()
+            self._set_activity(t("Thinking"))
             hop = int(ev.get("hop") or 0)
             aid = str(ev.get("agent_id") or "")
             role = str(ev.get("role") or ("strategist" if hop == 0 else "specialist"))
@@ -3519,6 +3816,7 @@ class NeoV7App(RoutinesMixin, App):
 
         if kind == "tool_start":
             self._active_thought = None
+            self._set_activity(activity_label(ev.get("name"), ev.get("detail") or ""))
             row = ToolRow(ev["id"], ev["name"], ev.get("detail") or "", palette_name=pal, motion=self._settings["motion"])
             recorded = self._record_segment(
                 "tool",
@@ -3533,6 +3831,7 @@ class NeoV7App(RoutinesMixin, App):
             row = self._active_tools.pop(ev.get("id"), None)
             if row is not None:
                 row.finish(ev.get("summary") or "", ok=True)
+            self._set_activity(t("Thinking"))
             recorded = segment_by_id(self._segments, self._tool_segment_ids.get(ev.get("id")))
             if recorded is not None:
                 recorded["data"]["summary"] = str(ev.get("summary") or "")
@@ -3611,6 +3910,9 @@ class NeoV7App(RoutinesMixin, App):
             )
             self._sync_rail()
         elif kind == "lane_step":
+            step_text = str(ev.get("text") or "")
+            words = step_text.split(None, 1)
+            self._set_activity(activity_label(ev.get("toolName") or (words[0] if words else ""), ev.get("detail") or (words[1] if len(words) > 1 else step_text)))
             lane = self._active_lanes.get(ev["id"])
             if lane is not None:
                 step = {
@@ -3689,7 +3991,11 @@ class NeoV7App(RoutinesMixin, App):
                 self._active_prose = None
             self._active_prose_id = None
             card = CodeBlockCard(ev["lang"], "", turn_id=tid)
-            recorded = self._record_segment("code", {"id": ev["id"], "lang": ev["lang"], "text": ""}, turn=tid)
+            recorded = self._record_segment(
+                "code",
+                {"id": ev["id"], "lang": ev["lang"], "text": "", "path": ev.get("title") or ev.get("path") or ""},
+                turn=tid,
+            )
             self._code_segment_ids[ev["id"]] = recorded["id"]
             self._bind_segment(card, recorded)
             self._active_codes[ev["id"]] = card
@@ -3733,16 +4039,16 @@ class NeoV7App(RoutinesMixin, App):
             if pair is not None:
                 pair[0].finish()
         elif kind == "file_changed":
-            existing = next((f for f in self._state["files"] if f["path"] == ev["path"]), None)
-            if existing is None:
-                hunks = next((d["hunks"] for d in self._turn_diffs if d["path"] == ev["path"]), [])
-                self._state["files"].append(
-                    {"path": ev["path"], "added": ev["added"], "removed": ev["removed"], "hunks": list(hunks)}
-                )
-            else:
-                existing["added"] = ev["added"]
-                existing["removed"] = ev["removed"]
-            self._sync_rail()
+            lines = list(ev.get("lines") or [])
+            if not lines:
+                lines = next((d["hunks"] for d in self._turn_diffs if d["path"] == ev["path"]), [])
+            self._note_file_change(
+                ev["path"],
+                ev["added"],
+                ev["removed"],
+                lines,
+                replaced=bool(ev.get("replaced")),
+            )
         elif kind == "usage":
             self._state["tokens_used"] = int(ev.get("context_used", self._state["tokens_used"]))
             if ev.get("context_limit"):
@@ -3794,18 +4100,29 @@ class NeoV7App(RoutinesMixin, App):
             else:
                 options = choices or ev["options"]
                 secret = qkind == "secret_input"
+                prompt = ev["prompt"]
+                if secret:
+                    prompt = secret_card_prompt(ev.get("secret_name"), prompt)
                 card = QuestionCard(
-                    ev["prompt"],
+                    prompt,
                     options,
                     lambda ans, rid=req_id, hidden=secret: self._on_question_answered(ans, rid, secret=hidden),
                     turn_id=tid,
                     answer_with_id=(qkind == "plan_approval"),
                     secret=secret,
+                    secret_name=ev.get("secret_name") or "",
                 )
                 self._open_question_card = card
                 recorded = self._record_segment(
                     "question",
-                    {"prompt": ev["prompt"], "kind": qkind, "choices": choices, "options": ev.get("options"), "request_id": req_id},
+                    {
+                        "prompt": ev["prompt"],
+                        "kind": qkind,
+                        "choices": choices,
+                        "options": ev.get("options"),
+                        "request_id": req_id,
+                        "secret_name": ev.get("secret_name") or "",
+                    },
                     turn=tid,
                 )
                 self._bind_segment(card, recorded)
@@ -3976,6 +4293,7 @@ class NeoV7App(RoutinesMixin, App):
             checkpoint_id = self._turn_checkpoint()
             footer = TurnFooter(
                 checkpoint_id=checkpoint_id,
+                files=list(getattr(self, "_turn_file_paths", []) or []),
                 status=ev["status"],
                 duration=ev["duration"],
                 turn_cost=turn_cost or (self._state["cost_history"][-1] if self._state["cost_history"] else 0.0),
@@ -4004,11 +4322,18 @@ class NeoV7App(RoutinesMixin, App):
                         "turn_cost_known": bool(ev.get("turn_cost_known", True)),
                         "session_cost_known": bool(ev.get("session_cost_known", self._state.get("session_cost_known", True))),
                         "checkpoint_id": checkpoint_id,
+                        "files": list(getattr(self, "_turn_file_paths", []) or []),
                     },
                     turn=tid,
                 ),
             )
-            pipe.close_turn(ev.get("status") or "Done", ok=bool(ev.get("ok", True)), footer=footer)
+            self._close_turn_pipe(
+                pipe,
+                footer,
+                list(getattr(self, "_turn_file_paths", []) or []),
+                ev.get("status") or "Done",
+                bool(ev.get("ok", True)),
+            )
             self._active_turn_pipe = None
             steps = self._pending_next_steps
             self._pending_next_steps = []
@@ -4228,23 +4553,277 @@ class NeoV7App(RoutinesMixin, App):
             return
         self._copy_window_command(argv, cwd, t("Fork saved. No terminal opened; its command is copied."))
 
+    def confirm_new_chat(self):
+        """Ask before starting a new chat, unless this chat is still empty."""
+        if not self._chat_has_messages():
+            self.new_chat_here()
+            return
+        self.push_screen(NewChatConfirmModal(motion=self._settings["motion"]), self._on_new_chat_choice)
+
     def open_new_chat_menu(self):
-        """Ask where the new chat should open: in this window or in a new one."""
-        items = [
-            {
-                "id": "here",
-                "label": t("In this window"),
-                "hint": t("Clears the screen and starts a fresh chat."),
-                "on_select": lambda item: self.new_chat_here(),
-            },
-            {
-                "id": "window",
-                "label": t("In a new window"),
-                "hint": t("Opens another terminal at this size. This chat stays open."),
-                "on_select": lambda item: self.new_chat_in_window(),
-            },
-        ]
-        self.push_screen(OptionPickerModal(t("New Chat"), items, motion=self._settings["motion"]))
+        """Open the same New Chat dialog as the plus icon."""
+        self.confirm_new_chat()
+
+    def _chat_has_messages(self):
+        """Return True when this chat already has a person message."""
+        return bool(self._turn_prompts)
+
+    def _on_new_chat_choice(self, choice):
+        """Start here, open a new window, or leave the chat alone."""
+        if choice == "here":
+            self.new_chat_here()
+        elif choice == "window":
+            self.new_chat_in_window()
+
+    def open_menu_modal(self):
+        """Open the Menu of every action, with Logs last."""
+        items = []
+        for row in APP_ACTIONS:
+            if row["id"] == "info":
+                continue
+            hint = t(row["hint"])
+            if row.get("keys"):
+                hint = hint + "  " + row["keys"]
+            items.append(
+                {
+                    "id": row["id"],
+                    "label": t(row["label"]),
+                    "hint": hint,
+                    "on_select": lambda item, action_id=row["id"]: self.run_app_action(action_id),
+                }
+            )
+        self.push_screen(OptionPickerModal(t("Menu"), items, motion=self._settings["motion"]))
+
+    def run_app_action(self, action_id, arg=""):
+        """Run one registry action. The menu, slash commands, and later the agent all land here."""
+        action_id = str(action_id or "")
+        arg = str(arg or "").strip()
+        if action_id == "new-chat":
+            self.confirm_new_chat()
+        elif action_id == "history":
+            self.open_resume_modal()
+        elif action_id == "rename":
+            if arg:
+                self._commit_header_rename(arg)
+            else:
+                self._begin_header_rename()
+        elif action_id == "save-chat":
+            if arg == "copy":
+                self.copy_full_chat()
+            else:
+                self.open_save_chat_menu()
+        elif action_id == "review":
+            self.open_review_modal()
+        elif action_id == "routines":
+            self.open_routines()
+        elif action_id == "model":
+            self.open_model_modal()
+        elif action_id == "mode":
+            self.open_mode_modal()
+        elif action_id == "thinking":
+            self.open_think_modal()
+        elif action_id == "harness":
+            self.open_harness_modal()
+        elif action_id == "settings":
+            tab = "tab-keys" if arg == "keys" else "tab-appearance"
+            self.open_settings_modal(initial_tab=tab)
+        elif action_id == "shortcuts":
+            self.open_shortcuts_modal()
+        elif action_id == "help":
+            self._mount_to_stage(NoticeLine(format_help_text(APP_ACTIONS)))
+        elif action_id == "info":
+            self._mount_to_stage(NoticeLine(format_info_report(self._info_facts())))
+        elif action_id == "logs":
+            self.open_logs_modal()
+        elif action_id == "theme":
+            self._run_theme_command(arg)
+
+    def _handle_local_slash(self, text):
+        """Handle interface slash commands. Return True when the harness should not see them."""
+        raw = str(text or "").strip()
+        if not raw.startswith("/"):
+            return False
+        words = raw.split()
+        command = words[0].lower()
+        arg = " ".join(words[1:]).strip()
+        if command in ("/sessions", "/resume", "/history"):
+            self.run_app_action("history")
+            return True
+        if command == "/new":
+            self.run_app_action("new-chat")
+            return True
+        if command in ("/name", "/rename"):
+            self.run_app_action("rename", arg)
+            return True
+        if command in ("/save", "/export"):
+            self.run_app_action("save-chat")
+            return True
+        if command == "/copy":
+            self.run_app_action("save-chat", "copy")
+            return True
+        if command == "/theme":
+            self.run_app_action("theme", arg)
+            return True
+        if command == "/keys":
+            self.run_app_action("settings", "keys")
+            return True
+        if command == "/settings":
+            self.run_app_action("settings")
+            return True
+        if command == "/model" and not arg:
+            self.run_app_action("model")
+            return True
+        if command == "/mode" and not arg:
+            self.run_app_action("mode")
+            return True
+        if command == "/thinking" and not arg:
+            self.run_app_action("thinking")
+            return True
+        if command in ("/harness", "/engine") and not arg:
+            self.run_app_action("harness")
+            return True
+        if command == "/help":
+            self.run_app_action("help")
+            return True
+        if command == "/info":
+            self.run_app_action("info")
+            return True
+        return False
+
+    def _run_theme_command(self, arg):
+        """Open Appearance, cycle themes, or set a Neo palette by name."""
+        name = str(arg or "").strip().lower()
+        if not name:
+            self.open_settings_modal(initial_tab="tab-appearance")
+            return
+        if name == "next":
+            self.action_cycle_theme()
+            return
+        if name in PALETTES:
+            self._set_palette(name)
+            return
+        names = ", ".join(PALETTES)
+        self._mount_to_stage(NoticeLine(t("Unknown theme. Use one of: %(names)s", names=names)))
+
+    def _info_facts(self):
+        """Gather the short ``/info`` facts from the live engine and settings."""
+        from hotfix_coder.environment_notice import environment_facts
+        from hotfix_harness.config import hotfix_home
+        import sys
+        import textual
+
+        facts = {}
+        try:
+            facts.update(environment_facts(self._engine) if self._engine is not None else {})
+        except Exception:
+            facts = {}
+        home = ""
+        try:
+            home = hotfix_home()
+        except Exception:
+            home = ""
+        search = t("not saved")
+        try:
+            from hotfix_harness.sovereignty.secrets import get_secret
+
+            if get_secret("BRAVE_API_KEY"):
+                search = t("saved")
+        except Exception:
+            pass
+        mcp = "0"
+        skills = "0"
+        try:
+            lister = getattr(self._engine, "list_capabilities", None)
+            listed = lister() if callable(lister) else {}
+            listed = listed or {}
+            mcp = str(len(listed.get("mcp_servers") or []))
+            skills = str(len(listed.get("skills") or []))
+        except Exception:
+            pass
+        return {
+            "coder_version": facts.get("coder_version") or "",
+            "harness_label": facts.get("harness_label") or "",
+            "harness_id": facts.get("harness_id") or "",
+            "provider": facts.get("provider") or self._state.get("provider") or "",
+            "model": facts.get("model") or self._state.get("model") or "",
+            "thinking": facts.get("thinking") or self._state.get("thinking") or "",
+            "mode": self._state.get("mode") or "",
+            "workspace": self._state.get("cwd") or "",
+            "home": home,
+            "settings": (home.rstrip("/") + "/settings.json") if home else "",
+            "chats": self._export_folder(),
+            "language": self._settings.get("language") or "",
+            "theme": self._settings.get("palette") or "",
+            "python": sys.version.split()[0],
+            "textual": getattr(textual, "__version__", ""),
+            "search_key": search,
+            "mcp": mcp,
+            "skills": skills,
+        }
+
+    def command_list_open(self):
+        """Return True when the slash command list is visible."""
+        for widget in self.query("#neo-command-list"):
+            return bool(widget.display and widget.current())
+        return False
+
+    def handle_command_list_key(self, key):
+        """Move, complete, run, or close the slash command list. Return True when handled."""
+        lists = list(self.query("#neo-command-list"))
+        if not lists or not lists[0].display:
+            return False
+        widget = lists[0]
+        if key == "up":
+            widget.move(-1)
+            return True
+        if key == "down":
+            widget.move(1)
+            return True
+        if key == "escape":
+            widget.set_rows([])
+            return True
+        row = widget.current()
+        if row is None:
+            return False
+        comp = self.query_one("#neo-composer", NeoComposer)
+        if key == "tab":
+            comp.load_text(row["command"] + " ")
+            widget.set_rows([])
+            return True
+        if key == "enter":
+            widget.set_rows([])
+            self._send_from_composer(row["command"])
+            return True
+        return False
+
+    def _sync_command_list(self):
+        """Show matching slash commands while the composer starts with ``/``."""
+        lists = list(self.query("#neo-command-list"))
+        if not lists:
+            return
+        try:
+            text = self.query_one("#neo-composer", NeoComposer).text
+        except Exception:
+            return
+        rows = filter_app_commands(text, APP_ACTIONS, MODES)
+        lists[0].set_rows(rows)
+
+    def on_text_area_changed(self, event):
+        """Refresh the slash list as the composer text changes."""
+        if getattr(event.text_area, "id", "") == "neo-composer":
+            self._sync_command_list()
+
+    def _sync_header_icons(self):
+        """Hide every right-hand icon except the Menu when the window is too narrow."""
+        width = int(self.size.width or 80)
+        stack = getattr(self, "_screen_stack", None)
+        if not stack:
+            return
+        icons = list(stack[0].query(".neo-hdr-btn"))
+        labels = [str(icon.label) for icon in icons]
+        collapsed = header_icons_collapsed(width, running_harness(self._engine)["label"], labels)
+        for icon in icons:
+            icon.display = (not collapsed) or icon.id == "neo-logs-btn"
 
     def new_chat_here(self):
         """Start a fresh chat in this window, unless a turn is still running.
@@ -4287,6 +4866,29 @@ class NeoV7App(RoutinesMixin, App):
         """Open ``argv`` in a new terminal window the size of this one (tests override this)."""
         size = (self.size.width, self.size.height)
         return open_terminal_window(argv, cwd, size=size)
+
+    def _ensure_scratch_folder(self):
+        """Create ``<HOTFIX_HOME>/scratch/`` so the agent has a place for temporary files."""
+        from hotfix_harness.config import hotfix_home
+
+        try:
+            os.makedirs(os.path.join(hotfix_home(), "scratch"), exist_ok=True)
+        except OSError:
+            # A read-only home still lets the chat run. Scratch writes fail later.
+            return
+
+    def reveal_file(self, path):
+        """Show ``path`` in the system file manager (playtests override this)."""
+        from hotfix_coder.neo_v7.kit import full_file_path, reveal_in_file_manager
+
+        return reveal_in_file_manager(full_file_path(path, self._state.get("cwd")))
+
+    def _close_turn_pipe(self, pipe, footer, files, status, ok):
+        """Close ``pipe`` with ``footer``, and a Files line above it when the turn changed files."""
+        paths = [str(path) for path in (files or []) if str(path or "").strip()]
+        if paths:
+            pipe.mount_block(FileLinksLine(paths, cwd=self._state.get("cwd") or "."))
+        pipe.close_turn(status, ok=ok, footer=footer)
 
     def copy_turn_reply(self, turn_id):
         """Copy the agent prose for ``turn_id`` from the transcript model."""
@@ -4347,17 +4949,18 @@ class NeoV7App(RoutinesMixin, App):
 
         The full record is offered only when the running harness can export it.
         """
+        folder = _shorten_home(self._export_folder())
         items = [
             {
                 "id": "copy",
                 "label": t("Copy to clipboard"),
-                "hint": t("The conversation as Markdown."),
+                "hint": t("The whole chat, as Markdown."),
                 "on_select": lambda item: self.copy_full_chat(),
             },
             {
                 "id": "markdown",
                 "label": t("Save as Markdown"),
-                "hint": t("A readable file of the conversation."),
+                "hint": t("A readable file in %(folder)s.", folder=folder),
                 "on_select": lambda item: self.save_chat_markdown(),
             },
         ]
@@ -4366,7 +4969,7 @@ class NeoV7App(RoutinesMixin, App):
                 {
                     "id": "json",
                     "label": t("Save full record (JSON)"),
-                    "hint": t("Includes tool output. Check it before sharing."),
+                    "hint": t("Everything, including tool output, in %(folder)s. Check it before sharing.", folder=folder),
                     "on_select": lambda item: self.save_chat_record(),
                 }
             )
@@ -4535,9 +5138,6 @@ class NeoV7App(RoutinesMixin, App):
         rest = [meta[pid] for pid in meta if pid not in seen]
         rest.sort(key=lambda item: (0 if item.get("is_local") else 1, str(item.get("shortName") or "")))
         providers.extend(rest)
-        for item in providers:
-            if not item.get("certified"):
-                item["shortName"] = "%s  %s" % (item.get("shortName") or item.get("id"), t("not certified"))
         return providers, models
 
     def open_model_modal(self, cursor_route=None):
@@ -4554,7 +5154,12 @@ class NeoV7App(RoutinesMixin, App):
 
         ``cursor_route`` (``(provider, model)``) starts on that row instead; the
         add flow uses it so the picker reopens on the model that was just added.
+        When no model is ready, this opens the add-connection flow instead.
         """
+        self._sync_model_ready()
+        if self._state.get("model_ready") is False and not cursor_route:
+            self.open_add_connection()
+            return
         catalog = []
         if self._engine is not None and hasattr(self._engine, "list_models"):
             try:
@@ -4648,7 +5253,7 @@ class NeoV7App(RoutinesMixin, App):
         if route in self._certify_attempted:
             return
         self._certify_attempted.add(route)
-        start = t("Certifying %(model)s and its thinking levels...", model=model_id)
+        start = t("Checking %(model)s...", model=model_id)
         line = NoticeLine(start)
         self._bind_segment(line, self._record_segment("notice", {"text": start}, turn=0))
         self._mount_to_stage(line)
@@ -4677,7 +5282,7 @@ class NeoV7App(RoutinesMixin, App):
         levels = list(result.get("levels") or [])
         level_text = ", ".join(levels) if levels else "NA"
         if result.get("ok"):
-            text = t("%(model)s is certified. Thinking levels: %(levels)s.", model=model_id, levels=level_text)
+            text = t("%(model)s is ready. Thinking levels: %(levels)s.", model=model_id, levels=level_text)
         else:
             text = t(
                 "%(model)s could not be certified: %(reason)s",
@@ -4721,12 +5326,23 @@ class NeoV7App(RoutinesMixin, App):
         self.run_worker(_run, thread=True, exclusive=True, group="model-picker-probe-id")
 
     def _accept_probed_model(self, picker, provider_id, model_id):
-        """Close the picker and switch to a model that just answered a probe."""
+        """Flip the row to a green check, then close the picker and switch."""
+        name = str(model_id or "")
+        try:
+            for row in picker._models.get(provider_id) or []:
+                if str(row.get("model") or "") == str(model_id):
+                    name = str(row.get("name") or model_id)
+                    break
+            picker.mark_certified(provider_id, model_id)
+        except Exception:
+            pass
+        self.notify(t("Now using %(name)s for your next message.", name=name))
         try:
             picker.dismiss(provider_id + "::" + model_id)
         except Exception:
             pass
         self._set_model(provider_id, model_id)
+        self._send_pending_prompt_if_ready()
 
     def _certify_picker_target(self, provider_id, model_id, picker):
         """Rerun certification for the highlighted model, or for every saved model of a provider."""
@@ -4941,6 +5557,7 @@ class NeoV7App(RoutinesMixin, App):
                 engine=self._engine,
                 start_step="route",
                 single_purpose=True,
+                save_settings=self._save_settings,
             ),
             self._on_onboarding_done,
         )
@@ -5238,13 +5855,13 @@ class NeoV7App(RoutinesMixin, App):
                 {
                     "id": "NA",
                     "label": t("NA"),
-                    "hint": t("No thinking level is certified for this model."),
+                    "hint": t("No thinking level is ready for this model."),
                     "on_select": lambda picked: None,
                 },
                 {
                     "id": "certify",
                     "label": t("Certify again"),
-                    "hint": t("Certifying %(model)s and its thinking levels...", model=self._state.get("model") or ""),
+                    "hint": t("Checking %(model)s...", model=self._state.get("model") or ""),
                     "on_select": lambda picked: self._certify_active_from_picker(),
                 },
             ]
@@ -5554,8 +6171,13 @@ class NeoV7App(RoutinesMixin, App):
                 return
             tid = self._active_turn_id
             self._stopping_tid = tid
-            self._engine.abort()
             self._flush_stream_queues()
+            shown = reply_text_for_turn(self._segments, tid)
+            try:
+                self._engine.abort(shown_text=shown)
+            except Exception:
+                # Older harness folders still abort with no shown text.
+                self._engine.abort()
             self._prose_queue = None
             self._thought_queues = {}
             self._hide_thinking_pulse()
@@ -5570,6 +6192,29 @@ class NeoV7App(RoutinesMixin, App):
             self._on_ui_event(
                 {"type": "turn_end", "status": "Stopped", "duration": 1, "turn_cost": 0.0, "trace_id": "", "ok": False}
             )
+
+    def _interrupt_and_send(self, text):
+        """Stop the running reply, mark it Interrupted, and send ``text`` when idle."""
+        self.stop_run()
+        tid = self._stopping_tid or self._active_turn_id
+        self._on_ui_event(
+            {
+                "type": "turn_end",
+                "status": "Interrupted",
+                "duration": 0,
+                "turn_cost": 0.0,
+                "trace_id": "",
+                "ok": False,
+            }
+        )
+        self._abandoned_tid = tid
+        self._pending_echo_text = str(text or "")
+        self._on_ui_event({"type": "user_message", "text": text, "stamp": ""})
+        self._when_engine_idle(
+            lambda: self._send_to_engine(text),
+            attempts=100,
+            on_timeout=lambda: self.notify(t("The engine is still busy; send again in a moment."), severity="error"),
+        )
 
     def _clear_stop_watch(self):
         """Forget the pending stop: the engine's turn end arrived in time."""
@@ -5646,7 +6291,7 @@ class NeoV7App(RoutinesMixin, App):
         if bid == "neo-rail-btn":
             self.action_toggle_rail()
         elif bid == "neo-new-btn":
-            self.open_new_chat_menu()
+            self.confirm_new_chat()
         elif bid == "neo-history-btn":
             self.open_resume_modal()
         elif bid == "neo-review-btn":
@@ -5656,7 +6301,7 @@ class NeoV7App(RoutinesMixin, App):
         elif bid == "neo-save-btn":
             self.open_save_chat_menu()
         elif bid == "neo-logs-btn":
-            self.open_logs_modal()
+            self.open_menu_modal()
         elif bid == "neo-shortcuts-btn":
             self.open_shortcuts_modal()
         elif bid == "neo-settings-btn":
@@ -5676,7 +6321,10 @@ class NeoV7App(RoutinesMixin, App):
         elif bid == "neo-mode-btn":
             self.open_mode_modal()
         elif bid == "neo-model-btn":
-            self.open_model_modal()
+            if self._state.get("model_ready") is False:
+                self.open_add_connection()
+            else:
+                self.open_model_modal()
         elif bid == "neo-think-btn":
             self.open_think_modal()
         elif bid == "neo-primary-btn":
