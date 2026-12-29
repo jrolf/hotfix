@@ -347,6 +347,15 @@ Screen.narrow #neo-rail {
     background: $neo-stage;
 }
 
+#neo-command-list {
+    height: auto;
+    max-height: 8;
+    margin: 0 1;
+    padding: 0 1;
+    background: $neo-raised;
+    color: $neo-paper;
+}
+
 #neo-composer-box {
     width: 100%;
     max-width: 140;
@@ -1479,6 +1488,20 @@ CenteredModal {
     background: $neo-stage;
     border: round $neo-line;
     padding: 0 1;
+}
+
+/* The Menu has many two-line rows. At 80x24 the list takes leftover height
+   so the hint line and Close stay on screen. */
+Screen.narrow .modal-shell-picker {
+    height: 92%;
+    max-height: 92%;
+    padding: 0 2;
+}
+
+Screen.narrow .modal-options {
+    height: 1fr;
+    min-height: 3;
+    max-height: 100%;
 }
 
 .modal-table {

@@ -37,9 +37,11 @@ from hotfix_coder.neo_v7.i18n import (
 from hotfix_coder.neo_v7.kit import (
     CredentialEditModal,
     HeatLine,
+    CommandList,
     LogsModal,
     NeoComposer,
     NeoInput,
+    NewChatConfirmModal,
     OptionPickerModal,
     service_picker_items,
     SettingsModal,
@@ -59,12 +61,16 @@ from hotfix_coder.neo_v7.kit import (
     ambient_awake,
     copy_native_clipboard,
     flash_press,
+    filter_app_commands,
+    format_help_text,
+    format_info_report,
     merge_file_change,
     open_terminal_window,
     carried_model,
     restore_result_text,
     running_harness,
     secret_card_prompt,
+    unknown_command_text,
     export_folder,
     write_export,
     write_review_lines,
@@ -103,6 +109,7 @@ from hotfix_coder.neo_v7.tokens import (
     BRAND_GRADIENT,
     DEFAULT_SETTINGS,
     GLYPHS,
+    APP_ACTIONS,
     HEADER_TOOLTIPS,
     HOTFIX_URL,
     LINKEDIN_URL,
@@ -199,6 +206,19 @@ def header_fit(room, label, clock):
     if len(label) > 11 and cell_len(label) > longest:
         shown = label[: max(8, longest - 3)] + "..."
     return shown, clock
+
+
+def header_icons_collapsed(width, badge_label, icon_labels):
+    """Return True when the right-hand icons cannot all fit on the header row.
+
+    The menu icon stays, because it reaches every action the hidden icons open.
+    """
+    icons = 0
+    for label in icon_labels or []:
+        icons += max(3, cell_len(str(label)) + 2)
+    # Same chrome as ``header_fixed_cells``, plus a 16-cell name and the icons.
+    chrome = header_fixed_cells(badge_label, icon_labels) + 16
+    return int(width or 0) < chrome
 
 
 def header_fixed_cells(badge_label, icon_labels):
@@ -734,6 +754,7 @@ class NeoV7App(RoutinesMixin, App):
                         yield localized(Button("", id="neo-sel-quote", classes="neo-sel-btn"), "Quote text")
                         yield localized(Button("", id="neo-sel-clear", classes="neo-sel-btn"), "Clear")
                 with Vertical(id="neo-dock"):
+                    yield CommandList()
                     with Vertical(id="neo-composer-box"):
                         with Horizontal(id="neo-composer-main"):
                             yield NeoComposer(
@@ -767,6 +788,7 @@ class NeoV7App(RoutinesMixin, App):
         self._rail = self.query_one("#neo-rail")
         self._stage_widget.set_tail_pad(all(card.has_class("condensed") for card in self.query("#neo-empty")))
         self._tick_clock()
+        self._sync_header_icons()
         self._paint_header_identity()
         self.set_interval(1.0, self._tick_clock)
         self.set_interval(0.5, self._check_stream_idle)
@@ -1161,7 +1183,7 @@ class NeoV7App(RoutinesMixin, App):
         label = self._header_label()
         width = int(self.size.width or 80)
         base = self._screen_stack[0]
-        icons = [str(icon.label) for icon in base.query(".neo-hdr-btn")]
+        icons = [str(icon.label) for icon in base.query(".neo-hdr-btn") if icon.display]
         fixed = header_fixed_cells(running_harness(self._engine)["label"], icons)
         shown, shown_clock = header_fit(width - fixed, label, _format_header_time())
         # A custom Coder from ``hotfix launch --coder`` says which one is on screen.
@@ -1776,6 +1798,7 @@ class NeoV7App(RoutinesMixin, App):
     def on_resize(self):
         """Update responsive rail and measured credit layout when terminal width changes."""
         self._sync_responsive()
+        self._sync_header_icons()
         self._paint_credit()
         self._paint_header_identity()
 
@@ -3172,12 +3195,12 @@ class NeoV7App(RoutinesMixin, App):
         self._last_prompt = text
         self._resume_follow()
 
-        if text.lower() in ("/sessions", "/resume"):
-            self.open_resume_modal()
+        if self._handle_local_slash(text):
             return
-        if text.lower() == "/new":
-            self._new_session()
-            return
+        # ``/engine`` is the same command as ``/harness``. Rewrite it before the
+        # switch path and before the engine sees an unknown spelling.
+        if text.lower() == "/engine" or text.lower().startswith("/engine "):
+            text = "/harness" + text[7:]
         # Bare ``/harness`` opens the picker. ``/harness <id>`` is switched here when
         # this window can host harnesses; otherwise it goes on to the engine, which
         # pins and execs the other build.
@@ -3208,6 +3231,10 @@ class NeoV7App(RoutinesMixin, App):
                 # ``/review`` must fall through to the Strategist, as classic does.
                 if res is not None:
                     msg = res.get("output") if isinstance(res, dict) else str(res or "")
+                    if str(msg).startswith("Unknown command"):
+                        from hotfix_coder.neo_v7.tokens import slash_commands
+
+                        msg = unknown_command_text(text, slash_commands())
                     if msg:
                         self._mount_to_stage(NoticeLine(msg))
                     if isinstance(res, dict) and res.get("quit"):
@@ -4395,23 +4422,277 @@ class NeoV7App(RoutinesMixin, App):
             return
         self._copy_window_command(argv, cwd, t("Fork saved. No terminal opened; its command is copied."))
 
+    def confirm_new_chat(self):
+        """Ask before starting a new chat, unless this chat is still empty."""
+        if not self._chat_has_messages():
+            self.new_chat_here()
+            return
+        self.push_screen(NewChatConfirmModal(motion=self._settings["motion"]), self._on_new_chat_choice)
+
     def open_new_chat_menu(self):
-        """Ask where the new chat should open: in this window or in a new one."""
-        items = [
-            {
-                "id": "here",
-                "label": t("In this window"),
-                "hint": t("Clears the screen and starts a fresh chat."),
-                "on_select": lambda item: self.new_chat_here(),
-            },
-            {
-                "id": "window",
-                "label": t("In a new window"),
-                "hint": t("Opens another terminal at this size. This chat stays open."),
-                "on_select": lambda item: self.new_chat_in_window(),
-            },
-        ]
-        self.push_screen(OptionPickerModal(t("New Chat"), items, motion=self._settings["motion"]))
+        """Open the same New Chat dialog as the plus icon."""
+        self.confirm_new_chat()
+
+    def _chat_has_messages(self):
+        """Return True when this chat already has a person message."""
+        return bool(self._turn_prompts)
+
+    def _on_new_chat_choice(self, choice):
+        """Start here, open a new window, or leave the chat alone."""
+        if choice == "here":
+            self.new_chat_here()
+        elif choice == "window":
+            self.new_chat_in_window()
+
+    def open_menu_modal(self):
+        """Open the Menu of every action, with Logs last."""
+        items = []
+        for row in APP_ACTIONS:
+            if row["id"] == "info":
+                continue
+            hint = t(row["hint"])
+            if row.get("keys"):
+                hint = hint + "  " + row["keys"]
+            items.append(
+                {
+                    "id": row["id"],
+                    "label": t(row["label"]),
+                    "hint": hint,
+                    "on_select": lambda item, action_id=row["id"]: self.run_app_action(action_id),
+                }
+            )
+        self.push_screen(OptionPickerModal(t("Menu"), items, motion=self._settings["motion"]))
+
+    def run_app_action(self, action_id, arg=""):
+        """Run one registry action. The menu, slash commands, and later the agent all land here."""
+        action_id = str(action_id or "")
+        arg = str(arg or "").strip()
+        if action_id == "new-chat":
+            self.confirm_new_chat()
+        elif action_id == "history":
+            self.open_resume_modal()
+        elif action_id == "rename":
+            if arg:
+                self._commit_header_rename(arg)
+            else:
+                self._begin_header_rename()
+        elif action_id == "save-chat":
+            if arg == "copy":
+                self.copy_full_chat()
+            else:
+                self.open_save_chat_menu()
+        elif action_id == "review":
+            self.open_review_modal()
+        elif action_id == "routines":
+            self.open_routines()
+        elif action_id == "model":
+            self.open_model_modal()
+        elif action_id == "mode":
+            self.open_mode_modal()
+        elif action_id == "thinking":
+            self.open_think_modal()
+        elif action_id == "harness":
+            self.open_harness_modal()
+        elif action_id == "settings":
+            tab = "tab-keys" if arg == "keys" else "tab-appearance"
+            self.open_settings_modal(initial_tab=tab)
+        elif action_id == "shortcuts":
+            self.open_shortcuts_modal()
+        elif action_id == "help":
+            self._mount_to_stage(NoticeLine(format_help_text(APP_ACTIONS)))
+        elif action_id == "info":
+            self._mount_to_stage(NoticeLine(format_info_report(self._info_facts())))
+        elif action_id == "logs":
+            self.open_logs_modal()
+        elif action_id == "theme":
+            self._run_theme_command(arg)
+
+    def _handle_local_slash(self, text):
+        """Handle interface slash commands. Return True when the harness should not see them."""
+        raw = str(text or "").strip()
+        if not raw.startswith("/"):
+            return False
+        words = raw.split()
+        command = words[0].lower()
+        arg = " ".join(words[1:]).strip()
+        if command in ("/sessions", "/resume", "/history"):
+            self.run_app_action("history")
+            return True
+        if command == "/new":
+            self.run_app_action("new-chat")
+            return True
+        if command in ("/name", "/rename"):
+            self.run_app_action("rename", arg)
+            return True
+        if command in ("/save", "/export"):
+            self.run_app_action("save-chat")
+            return True
+        if command == "/copy":
+            self.run_app_action("save-chat", "copy")
+            return True
+        if command == "/theme":
+            self.run_app_action("theme", arg)
+            return True
+        if command == "/keys":
+            self.run_app_action("settings", "keys")
+            return True
+        if command == "/settings":
+            self.run_app_action("settings")
+            return True
+        if command == "/model" and not arg:
+            self.run_app_action("model")
+            return True
+        if command == "/mode" and not arg:
+            self.run_app_action("mode")
+            return True
+        if command == "/thinking" and not arg:
+            self.run_app_action("thinking")
+            return True
+        if command in ("/harness", "/engine") and not arg:
+            self.run_app_action("harness")
+            return True
+        if command == "/help":
+            self.run_app_action("help")
+            return True
+        if command == "/info":
+            self.run_app_action("info")
+            return True
+        return False
+
+    def _run_theme_command(self, arg):
+        """Open Appearance, cycle themes, or set a Neo palette by name."""
+        name = str(arg or "").strip().lower()
+        if not name:
+            self.open_settings_modal(initial_tab="tab-appearance")
+            return
+        if name == "next":
+            self.action_cycle_theme()
+            return
+        if name in PALETTES:
+            self._set_palette(name)
+            return
+        names = ", ".join(PALETTES)
+        self._mount_to_stage(NoticeLine(t("Unknown theme. Use one of: %(names)s", names=names)))
+
+    def _info_facts(self):
+        """Gather the short ``/info`` facts from the live engine and settings."""
+        from hotfix_coder.environment_notice import environment_facts
+        from hotfix_harness.config import hotfix_home
+        import sys
+        import textual
+
+        facts = {}
+        try:
+            facts.update(environment_facts(self._engine) if self._engine is not None else {})
+        except Exception:
+            facts = {}
+        home = ""
+        try:
+            home = hotfix_home()
+        except Exception:
+            home = ""
+        search = t("not saved")
+        try:
+            from hotfix_harness.sovereignty.secrets import get_secret
+
+            if get_secret("BRAVE_API_KEY"):
+                search = t("saved")
+        except Exception:
+            pass
+        mcp = "0"
+        skills = "0"
+        try:
+            lister = getattr(self._engine, "list_capabilities", None)
+            listed = lister() if callable(lister) else {}
+            listed = listed or {}
+            mcp = str(len(listed.get("mcp_servers") or []))
+            skills = str(len(listed.get("skills") or []))
+        except Exception:
+            pass
+        return {
+            "coder_version": facts.get("coder_version") or "",
+            "harness_label": facts.get("harness_label") or "",
+            "harness_id": facts.get("harness_id") or "",
+            "provider": facts.get("provider") or self._state.get("provider") or "",
+            "model": facts.get("model") or self._state.get("model") or "",
+            "thinking": facts.get("thinking") or self._state.get("thinking") or "",
+            "mode": self._state.get("mode") or "",
+            "workspace": self._state.get("cwd") or "",
+            "home": home,
+            "settings": (home.rstrip("/") + "/settings.json") if home else "",
+            "chats": self._export_folder(),
+            "language": self._settings.get("language") or "",
+            "theme": self._settings.get("palette") or "",
+            "python": sys.version.split()[0],
+            "textual": getattr(textual, "__version__", ""),
+            "search_key": search,
+            "mcp": mcp,
+            "skills": skills,
+        }
+
+    def command_list_open(self):
+        """Return True when the slash command list is visible."""
+        for widget in self.query("#neo-command-list"):
+            return bool(widget.display and widget.current())
+        return False
+
+    def handle_command_list_key(self, key):
+        """Move, complete, run, or close the slash command list. Return True when handled."""
+        lists = list(self.query("#neo-command-list"))
+        if not lists or not lists[0].display:
+            return False
+        widget = lists[0]
+        if key == "up":
+            widget.move(-1)
+            return True
+        if key == "down":
+            widget.move(1)
+            return True
+        if key == "escape":
+            widget.set_rows([])
+            return True
+        row = widget.current()
+        if row is None:
+            return False
+        comp = self.query_one("#neo-composer", NeoComposer)
+        if key == "tab":
+            comp.load_text(row["command"] + " ")
+            widget.set_rows([])
+            return True
+        if key == "enter":
+            widget.set_rows([])
+            self._send_from_composer(row["command"])
+            return True
+        return False
+
+    def _sync_command_list(self):
+        """Show matching slash commands while the composer starts with ``/``."""
+        lists = list(self.query("#neo-command-list"))
+        if not lists:
+            return
+        try:
+            text = self.query_one("#neo-composer", NeoComposer).text
+        except Exception:
+            return
+        rows = filter_app_commands(text, APP_ACTIONS, MODES)
+        lists[0].set_rows(rows)
+
+    def on_text_area_changed(self, event):
+        """Refresh the slash list as the composer text changes."""
+        if getattr(event.text_area, "id", "") == "neo-composer":
+            self._sync_command_list()
+
+    def _sync_header_icons(self):
+        """Hide every right-hand icon except the Menu when the window is too narrow."""
+        width = int(self.size.width or 80)
+        stack = getattr(self, "_screen_stack", None)
+        if not stack:
+            return
+        icons = list(stack[0].query(".neo-hdr-btn"))
+        labels = [str(icon.label) for icon in icons]
+        collapsed = header_icons_collapsed(width, running_harness(self._engine)["label"], labels)
+        for icon in icons:
+            icon.display = (not collapsed) or icon.id == "neo-logs-btn"
 
     def new_chat_here(self):
         """Start a fresh chat in this window, unless a turn is still running.
@@ -5814,7 +6095,7 @@ class NeoV7App(RoutinesMixin, App):
         if bid == "neo-rail-btn":
             self.action_toggle_rail()
         elif bid == "neo-new-btn":
-            self.open_new_chat_menu()
+            self.confirm_new_chat()
         elif bid == "neo-history-btn":
             self.open_resume_modal()
         elif bid == "neo-review-btn":
@@ -5824,7 +6105,7 @@ class NeoV7App(RoutinesMixin, App):
         elif bid == "neo-save-btn":
             self.open_save_chat_menu()
         elif bid == "neo-logs-btn":
-            self.open_logs_modal()
+            self.open_menu_modal()
         elif bid == "neo-shortcuts-btn":
             self.open_shortcuts_modal()
         elif bid == "neo-settings-btn":
