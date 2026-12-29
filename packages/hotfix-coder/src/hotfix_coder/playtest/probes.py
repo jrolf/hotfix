@@ -13,6 +13,7 @@ on a mode row, and the mode picker at 80 columns.
 import glob
 import json
 import os
+from datetime import datetime
 
 from hotfix_coder.playtest.session import run_scenario
 from hotfix_coder.playtest.world import PlaytestError, default_cache_dir, default_vault_dir
@@ -724,10 +725,21 @@ def _stop():
     ], agent=agent)
 
 
+def _header_date_label():
+    """Return the unnamed session label the header paints, such as ``Mon Dec 28``.
+
+    The brand says Hotfix Coder and opens the website. The rename control
+    is the date or session name beside the harness badge. The format
+    matches the header: weekday, month, day, with September as Sept.
+    """
+    text = datetime.now().strftime("%a %b %d")
+    return text.replace(" Sep ", " Sept ")
+
+
 def _rename():
-    """Open the session name and type a new one."""
+    """Click the header session name so the rename field can open."""
     return _script([
-        {"action": "click", "match": "Hotfix Coder"},
+        {"action": "click", "match": _header_date_label()},
         {"action": "stop", "reason": "goal_met"},
     ])
 
@@ -1063,7 +1075,7 @@ def _check_language(record_dir, size):
 
 
 def _check_theme_cycle(record_dir, size):
-    """Cycling the theme should change the screen."""
+    """Cycling the theme should change the screen, including a short header flash."""
     del size
     rows = [row for row in _actions(record_dir) if row.get("key") == "ctrl+t"]
     if not rows or rows[0].get("dead_end"):
@@ -1178,6 +1190,9 @@ def _check_rename(record_dir, size):
         return False, "The header name was not on screen to click."
     if rows[0].get("dead_end"):
         return False, "Clicking the header name changed nothing."
+    text = _screen(record_dir)
+    if _header_date_label() in text.splitlines()[0]:
+        return False, "The header still showed the date after the name was clicked."
     return True, "Clicking the header name changed the screen."
 
 

@@ -16,6 +16,7 @@ time the app itself stayed busy.
 
 import asyncio
 import os
+import re
 import time
 
 from hotfix_coder.playtest import screen
@@ -205,6 +206,12 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                 t_keys = time.monotonic()
                 extra = await apply_action(pilot, app, resolved)
                 keystroke_s = time.monotonic() - t_keys
+                # A theme cycle paints its name for about as long as settle
+                # waits. Snapshot once the paint has landed, before that
+                # flash can expire, so a real change is not recorded as a
+                # dead end just because settle outlived it.
+                await pilot.pause(0.15)
+                painted = screen_signature(app)
                 allow_tick = live_person or during_turn or bool(action.get("during"))
                 t_settle = time.monotonic()
                 settle_state = await settle(
@@ -213,7 +220,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                 engine = _live_engine(app, engine)
                 settle_s = time.monotonic() - t_settle
                 after = screen_signature(app)
-                dead = action_went_nowhere(seen, after, kind)
+                dead = action_went_nowhere(seen, painted, kind) and action_went_nowhere(seen, after, kind)
                 row = {
                     "action": kind,
                     "target": resolved.get("target") or "",
@@ -493,19 +500,25 @@ def screen_signature(app):
     """Return a fingerprint of what the person can currently see.
 
     Animation on the waiting line is folded out, and the header clock is
-    dropped, so a scramble glyph or a ticking second is not treated as a
-    changed screen.
+    replaced with a fixed time, so a scramble glyph or a ticking second is
+    not treated as a changed screen. The rest of the header stays, so a
+    rename or a theme change on that line still counts.
     """
     surface, modal_name = screen.current_surface(app)
     view = screen.stable_text(screen.viewport_text(app))
     lines = view.splitlines()
     if lines:
-        lines[0] = ""
+        lines[0] = re.sub(r"\d{2}:\d{2}:\d{2}", "00:00:00", lines[0])
     return (surface, modal_name, "\n".join(lines), screen.composer_text(app))
 
 
 def action_went_nowhere(before, after, kind):
-    """Return True when a product action did not change the screen fingerprint."""
+    """Return True when a product action did not change the screen fingerprint.
+
+    The driver compares the fingerprint from before the action with the
+    paint right after it and with the screen after settle. A dead end is
+    when both of those later fingerprints still match the first.
+    """
     if kind not in ("click", "press", "say", "type", "send", "scroll", "hover", "paste_key"):
         return False
     return before == after
@@ -624,10 +637,14 @@ async def _wait_until_changed(pilot, app, engine):
 
 
 def _noticeable(viewport):
-    """Drop the header clock and animation so a ticking second is not a screen change."""
+    """Drop the header clock and animation so a ticking second is not a screen change.
+
+    The rest of the header stays, so a rename or a theme flash on that
+    line still counts as a change a wait should notice.
+    """
     lines = screen.stable_text(viewport).splitlines()
     if lines:
-        lines[0] = ""
+        lines[0] = re.sub(r"\d{2}:\d{2}:\d{2}", "00:00:00", lines[0])
     return "\n".join(lines)
 
 
