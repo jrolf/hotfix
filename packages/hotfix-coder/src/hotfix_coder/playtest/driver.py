@@ -50,6 +50,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
     opening = capture_tree(workspace) if workspace else {}
     live_person = str((scenario.get("person") or {}).get("policy") or "script") in ("persona", "hybrid")
     first_run = bool((scenario.get("world") or {}).get("first_run"))
+    restore_discovery = _disable_local_discovery(scenario)
     during_turn = bool((scenario.get("person") or {}).get("during_turn"))
     step_dir = os.path.join(record_dir, "steps") if record_dir else ""
     if step_dir:
@@ -280,8 +281,37 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                 except Exception:
                     record["screenshot_error"] = "The screen capture did not write."
 
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    finally:
+        if restore_discovery is not None:
+            restore_discovery()
     return record
+
+
+def _disable_local_discovery(scenario):
+    """Hide host model servers for this session when the scenario asks.
+
+    Returns a restore callable, or None when discovery stays as it is.
+    """
+    world = (scenario or {}).get("world") or {}
+    if world.get("local_discovery", True):
+        return None
+    from hotfix_harness import onboarding
+
+    original = onboarding.discover_ready_routes
+
+    def hidden(*args, **kwargs):
+        """Return no found routes."""
+        return []
+
+    onboarding.discover_ready_routes = hidden
+
+    def restore():
+        """Put the real discovery function back."""
+        onboarding.discover_ready_routes = original
+
+    return restore
 
 
 def _opener(scenario, workspace):
