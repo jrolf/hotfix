@@ -967,6 +967,11 @@ Screen.narrow .neo-user-msg .neo-inline-btn {
     border: round $neo-ice;
 }
 
+.neo-question-action {
+    margin-top: 1;
+    margin-right: 1;
+}
+
 .neo-mode-switch-card {
     height: auto;
     margin: 1 0 1 2;
@@ -1498,6 +1503,26 @@ Screen.narrow .modal-shell-picker {
     padding: 0 2;
 }
 
+/* The model picker uses modal-shell-models. At 80x24 the panes give up
+   rows so the legend, hint, and Close stay on screen. */
+Screen.narrow .modal-shell-models {
+    height: 92%;
+    max-height: 92%;
+    padding: 0 2;
+}
+
+Screen.narrow .model-picker-panes,
+Screen.narrow .model-picker-left,
+Screen.narrow .model-picker-right {
+    height: 1fr;
+    min-height: 4;
+}
+
+Screen.narrow #mdl-status {
+    height: 1;
+    max-height: 1;
+}
+
 Screen.narrow .modal-options {
     height: 1fr;
     min-height: 3;
@@ -1706,6 +1731,43 @@ OnboardingScreen.-splash {
     margin-bottom: 1;
 }
 
+#onb-tour-tiles {
+    height: auto;
+}
+
+.onb-tour-tile {
+    width: 1fr;
+    height: auto;
+    margin: 0 1;
+    padding: 1;
+    color: $neo-paper;
+}
+
+.onb-tour-tile.-skills {
+    background: $neo-mode-planner;
+    color: #10131a;
+}
+
+.onb-tour-tile.-tools {
+    background: $neo-mode-explorer;
+    color: #10131a;
+}
+
+.onb-tour-tile.-mcp {
+    background: $neo-mode-thinker;
+    color: #10131a;
+}
+
+#onb-tour-tiles.-stacked {
+    layout: vertical;
+}
+
+#onb-tour-tiles.-stacked .onb-tour-tile {
+    width: 1fr;
+    margin: 0;
+    padding: 0 1;
+}
+
 #onb-cards {
     height: auto;
     margin: 1 0;
@@ -1858,14 +1920,31 @@ OnboardingScreen.-splash {
 }
 
 #onb-footer {
-    height: 1;
+    height: auto;
     margin-top: 1;
+}
+
+#onb-footer.-stack {
+    layout: vertical;
+}
+
+#onb-footer.-stack .onb-foot-btn {
+    width: 100%;
+}
+
+/* An 80x24 window cannot hold the hint line and a wrapped Skip row. */
+OnboardingScreen.narrow #onb-hints {
+    display: none;
+}
+
+OnboardingScreen.narrow.-splash #onb-hints {
+    display: block;
 }
 
 .onb-foot-btn {
     width: auto;
     min-width: 10;
-    height: 1;
+    height: auto;
     margin-right: 1;
     padding: 0 1;
     border: none;

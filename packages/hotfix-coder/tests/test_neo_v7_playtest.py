@@ -23,7 +23,11 @@ class ThemeChoiceTests(unittest.TestCase):
         from hotfix_coder.neo_v7.onboarding import OnboardingScreen
 
         previews = []
-        screen = OnboardingScreen({"motion": "off", "palette": "crimson"}, previews.append, found_routes=[])
+        screen = OnboardingScreen(
+            {"motion": "off", "palette": "crimson", "yolo_acknowledged": True},
+            previews.append,
+            found_routes=[],
+        )
         screen.dismissed = []
         screen.dismiss = screen.dismissed.append
         return screen, previews
@@ -206,11 +210,16 @@ class KeyCardTests(unittest.TestCase):
 
         from hotfix_coder.neo_v7.transcript import QuestionCard
 
-        widgets = list(QuestionCard("Key?", [], None, secret=True).compose())
+        from textual.widgets import Button
+
+        widgets = list(QuestionCard("Key?", [], None, secret=True, secret_name="BRAVE_API_KEY").compose())
 
         self.assertFalse(any(isinstance(widget, OptionList) for widget in widgets))
         fields = [widget for widget in widgets if isinstance(widget, Input)]
         self.assertTrue(fields[0].password)
+        labels = [str(widget.label) for widget in widgets if isinstance(widget, Button)]
+        self.assertIn("Skip", labels)
+        self.assertIn("Get a key", labels)
 
     def test_an_entered_key_is_not_echoed(self):
         """The transcript records that a key was entered and the engine alone gets it."""

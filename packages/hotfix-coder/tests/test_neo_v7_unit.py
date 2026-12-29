@@ -250,6 +250,7 @@ class NeoV7UnitTests(unittest.TestCase):
             _apply_current_model=lambda current: None,
             _engine_current_model=lambda: {},
             _paint_header_identity=lambda: None,
+            _sync_model_ready=lambda probe_local=False: True,
         )
 
         NeoV7App._refresh_from_engine(app)
@@ -353,7 +354,7 @@ class NeoV7UnitTests(unittest.TestCase):
             "certified": False,
             "thinking_levels": [],
         })
-        self.assertEqual(missing["cells"][-1], "not certified")
+        self.assertEqual(missing["cells"][-1], "-")
 
     def test_found_route_label_names_the_provider_model_and_where_it_is(self):
         """A found row names the provider, the model, and where the key or server is."""
@@ -427,7 +428,7 @@ class NeoV7UnitTests(unittest.TestCase):
         self.addCleanup(home.cleanup)
         with mock.patch.dict(os.environ, {"HOTFIX_HOME": home.name}):
             screen = OnboardingScreen(
-                {"motion": "off", "palette": "crimson"},
+                {"motion": "off", "palette": "crimson", "yolo_acknowledged": True},
                 lambda name: None,
                 found_routes=[row],
             )
@@ -440,7 +441,7 @@ class NeoV7UnitTests(unittest.TestCase):
             self.assertEqual(screen._step_order(), ["found", "models", "theme"])
 
             empty = OnboardingScreen(
-                {"motion": "off", "palette": "crimson"},
+                {"motion": "off", "palette": "crimson", "yolo_acknowledged": True},
                 lambda name: None,
                 found_routes=[],
             )
@@ -930,10 +931,10 @@ class RouteCardLayoutTests(unittest.TestCase):
         i18n.set_language("en")
         self.assertEqual(
             model_row_label("DeepSeek", True, True),
-            GLYPHS["bullet_done"] + " DeepSeek",
+            GLYPHS["bullet_done"] + " " + GLYPHS["check"] + " DeepSeek",
         )
-        self.assertEqual(model_row_label("Qwen", False, True), "  Qwen")
-        self.assertEqual(model_row_label("GLM", False, False), "  GLM  (not tested)")
+        self.assertEqual(model_row_label("Qwen", False, True), "  " + GLYPHS["check"] + " Qwen")
+        self.assertEqual(model_row_label("GLM", False, False), "  x GLM")
 
     def test_merge_file_change_keeps_both_edits_and_a_write_replaces(self):
         """Review shows every edit in order; a later write replaces the file's lines."""
@@ -1122,6 +1123,49 @@ class RouteCardLayoutTests(unittest.TestCase):
         self.assertEqual(activity_label("delegate_task", "check the tests"), "Starting a helper: check the tests")
         self.assertEqual(activity_label("job_wait", ""), "Waiting for a running command")
         self.assertEqual(activity_label("mystery", "x"), "Working: mystery")
+
+    def test_model_chip_says_no_model_when_not_ready(self):
+        """The chip, welcome card, and side panel share this label."""
+        from hotfix_coder.neo_v7 import i18n
+        from hotfix_coder.neo_v7.tokens import model_chip_label
+
+        previous = i18n.current_language()
+        self.addCleanup(i18n.set_language, previous)
+        i18n.set_language("en")
+        self.assertEqual(
+            model_chip_label({"model": "deepseek/deepseek-v4.1-flash-1017", "model_ready": False}),
+            "No model",
+        )
+        self.assertEqual(
+            model_chip_label({"model": "anthropic/claude-sonnet-5.5", "is_local": False}),
+            "claude-sonnet-5.5",
+        )
+
+    def test_first_run_walks_the_tour_after_language(self):
+        """Language is followed by the three tour pages, then connect."""
+        from hotfix_coder.neo_v7.onboarding import OnboardingScreen
+
+        screen = OnboardingScreen(
+            {"motion": "off", "palette": "crimson"},
+            lambda name: None,
+            start_step="language",
+            found_routes=[],
+        )
+        self.assertEqual(
+            screen._step_order(),
+            ["language", "tour_what", "tour_more", "tour_yolo", "route", "provider", "config", "models", "theme"],
+        )
+
+    def test_secret_service_entry_matches_a_known_key_name(self):
+        """A Brave key name finds the Brave registry row; an unknown name does not."""
+        from hotfix_coder.neo_v7.kit import secret_service_entry
+
+        brave = secret_service_entry("BRAVE_API_KEY")
+        self.assertIsNotNone(brave)
+        self.assertEqual(brave["id"], "brave")
+        self.assertTrue(str(brave.get("key_url") or "").startswith("http"))
+        self.assertIsNone(secret_service_entry("NOT_A_REAL_KEY"))
+        self.assertIsNone(secret_service_entry(""))
 
 
 if __name__ == "__main__":

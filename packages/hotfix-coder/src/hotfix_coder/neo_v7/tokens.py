@@ -539,7 +539,9 @@ def model_chip_label(state):
     """Return the compact model label shared by the composer chip and the rail.
 
     Local servers read ``local - <name>`` so a person can tell at a glance that turns are
-    served on their own machine; cloud models show the short model id.
+    served on their own machine; cloud models show the short model id. When
+    ``model_ready`` is False the chip says ``No model``, so a default id is never
+    painted as if a connection were already live.
 
     Example::
 
@@ -547,7 +549,11 @@ def model_chip_label(state):
         'local - Qwen 4'
         >>> model_chip_label({"model": "anthropic/claude-sonnet-5.5", "is_local": False})
         'claude-sonnet-5.5'
+        >>> model_chip_label({"model": "deepseek/deepseek-v4.1-flash-1017", "model_ready": False})
+        'No model'
     """
+    if state.get("model_ready") is False:
+        return t("No model")
     if state.get("is_local"):
         return "local - %s" % short_model_name(state.get("model_name") or state.get("model"))
     return short_model_name(state.get("model") or "")

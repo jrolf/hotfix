@@ -290,10 +290,10 @@ def _thinking_cell(item):
     """Return the Thinking column text for one catalog or picker row.
 
     Certified levels are joined by spaces. A certified model with no level is
-    ``NA``. Anything else is ``not certified``.
+    ``NA``. Anything else is ``-``.
     """
     if not item.get("certified"):
-        return t("not certified")
+        return "-"
     levels = list(item.get("thinking_levels") or [])
     if not levels:
         return "NA"
@@ -466,6 +466,8 @@ class NeoV7App(RoutinesMixin, App):
             saved_rail = str(cfg.get("neo_rail") or "").strip().lower()
             if saved_rail in ("left", "hidden"):
                 self._settings["rail"] = saved_rail
+            if cfg.get("yolo_acknowledged"):
+                self._settings["yolo_acknowledged"] = True
         if settings:
             self._settings.update(settings)
         active_lang = normalize_language(self._settings.get("language")) or self._saved_language or "en"
@@ -579,6 +581,9 @@ class NeoV7App(RoutinesMixin, App):
         self._open_question_card = None
         self._selected_text = ""
         self._last_prompt = ""
+        # Held when the person sends before a model is connected. Restored to
+        # the composer, then sent once a connection succeeds.
+        self._pending_prompt = ""
         # Transcript window (see ``window.py`` and ``sync_transcript_window``). ``band``
         # is the contiguous run of turns that is built, ``heights`` remembers the
         # measured height of every turn so a released one can be stood in for, and the
@@ -668,6 +673,7 @@ class NeoV7App(RoutinesMixin, App):
                 "running": False,
                 "team": [],
                 "files": [],
+                "model_ready": True,
             }
         return {
             "provider": "openrouter",
@@ -690,6 +696,7 @@ class NeoV7App(RoutinesMixin, App):
             "running": False,
             "team": [],
             "files": [],
+            "model_ready": True,
         }
 
     def get_css_variables(self):
@@ -779,6 +786,7 @@ class NeoV7App(RoutinesMixin, App):
         """Register themes, attach bridge, rebuild history, and check readiness."""
         for name in PALETTES:
             self.register_theme(build_textual_theme(name))
+        self._sync_model_ready(probe_local=True)
         self._apply_settings()
         self._sync_rail()
         self._sync_responsive()
@@ -838,6 +846,21 @@ class NeoV7App(RoutinesMixin, App):
                         start_step=start_step,
                         on_language_preview=self._preview_language,
                         language_only=need_lang and not need_onboard,
+                        save_settings=self._save_settings,
+                    ),
+                    self._on_onboarding_done,
+                )
+            elif not self._settings.get("yolo_acknowledged"):
+                # Language and a model already exist. Show the YOLO page once
+                # so the acknowledgment is recorded for this install too.
+                opening_onboarding = True
+                self.push_screen(
+                    OnboardingScreen(
+                        self._settings,
+                        self._preview_palette,
+                        engine=self._engine,
+                        start_step="tour_yolo",
+                        save_settings=self._save_settings,
                     ),
                     self._on_onboarding_done,
                 )
@@ -886,6 +909,61 @@ class NeoV7App(RoutinesMixin, App):
             return not bool(check_model_readiness(self._engine, probe_local=True).get("ready", True))
         except Exception:
             return False
+
+    def _sync_model_ready(self, probe_local=False):
+        """Set ``self._state["model_ready"]`` from the same check the send path uses.
+
+        Fixture sessions and engines that do not use the runtime builder stay
+        ready. A live session with no usable connection is not ready, and the
+        chip, welcome card, and side panel then read ``No model``.
+        """
+        ready = True
+        if self._engine is not None:
+            try:
+                from hotfix_harness.onboarding import check_model_readiness, uses_runtime_llm_builder
+
+                if uses_runtime_llm_builder(self._engine):
+                    ready = bool(
+                        check_model_readiness(self._engine, probe_local=probe_local).get("ready", True)
+                    )
+            except Exception:
+                ready = not self._needs_onboarding()
+        self._state["model_ready"] = ready
+        return ready
+
+    def _hold_unready_prompt(self, text, edit_tid=0):
+        """Keep ``text`` in the composer until a model is connected.
+
+        The send path has already cleared the box. Putting the words back, and
+        remembering them as ``_pending_prompt``, means the first question is
+        not lost while the person connects a model.
+        """
+        self._pending_prompt = str(text or "")
+        try:
+            composer = self.query_one("#neo-composer", NeoComposer)
+            composer.load_text(self._pending_prompt)
+        except Exception:
+            pass
+        line = t("Connect a model and Hotfix will send this.")
+        notice = NoticeLine(line)
+        self._bind_segment(notice, self._record_segment("notice", {"text": line}, turn=0))
+        self._mount_to_stage(notice)
+        if edit_tid:
+            self.begin_edit(edit_tid, text=text)
+
+    def _send_pending_prompt_if_ready(self):
+        """Send the held first question once a connection is ready."""
+        text = str(self._pending_prompt or "").strip()
+        if not text:
+            return
+        if not self._sync_model_ready():
+            return
+        self._pending_prompt = ""
+        try:
+            self.query_one("#neo-composer", NeoComposer).clear()
+        except Exception:
+            pass
+        self._submit_prompt(text)
 
     def _rebuild_history(self):
         """Render existing ``engine.visible_messages()`` when resuming a session."""
@@ -1057,6 +1135,7 @@ class NeoV7App(RoutinesMixin, App):
                 route = (added.get("provider"), added.get("model"))
                 self.call_after_refresh(lambda: self.open_model_modal(cursor_route=route))
                 self._certify_active_model_if_needed()
+                self._send_pending_prompt_if_ready()
                 return
         self._certify_active_model_if_needed()
         if isinstance(result, dict) and result.get("skipped") and self._needs_onboarding():
@@ -1067,6 +1146,9 @@ class NeoV7App(RoutinesMixin, App):
                 self._mount_to_stage(RecoveryCard(readiness, can_retry=False))
             except Exception:
                 pass
+        self._sync_model_ready()
+        self._sync_chips()
+        self._send_pending_prompt_if_ready()
         self.query_one("#neo-composer", NeoComposer).focus()
 
     def _set_palette(self, name, persist=True, apply=True):
@@ -1412,6 +1494,7 @@ class NeoV7App(RoutinesMixin, App):
         sess = self._engine.session
         cfg = getattr(sess, "config", None) or {}
         self._apply_current_model(self._engine_current_model())
+        self._sync_model_ready()
         pinned = cfg.get("openrouter_provider") or cfg.get("provider_order") or ""
         if isinstance(pinned, (list, tuple)):
             pinned = ", ".join(str(x) for x in pinned if x)
@@ -2451,6 +2534,7 @@ class NeoV7App(RoutinesMixin, App):
                     turn_id=tid,
                     answer_with_id=(data.get("kind") == "plan_approval"),
                     secret=secret,
+                    secret_name=data.get("secret_name") or "",
                 )
                 card.segment_id = segment["id"]
                 ensure_pipe().mount_block(card)
@@ -3284,6 +3368,8 @@ class NeoV7App(RoutinesMixin, App):
                 if not readiness.get("ready", True):
                     from hotfix_coder.neo_v7.transcript import recovery_can_retry
 
+                    self._state["model_ready"] = False
+                    self._sync_chips()
                     for card in self.query(RecoveryCard):
                         card.remove()
                     self._mount_to_stage(
@@ -3292,9 +3378,7 @@ class NeoV7App(RoutinesMixin, App):
                             can_retry=recovery_can_retry(readiness.get("reason")),
                         )
                     )
-                    if edit_tid:
-                        # Nothing was sent, so the edit is still open.
-                        self.begin_edit(edit_tid, text=text)
+                    self._hold_unready_prompt(text, edit_tid=edit_tid)
                     return
         except Exception:
             pass
@@ -4018,6 +4102,7 @@ class NeoV7App(RoutinesMixin, App):
                     turn_id=tid,
                     answer_with_id=(qkind == "plan_approval"),
                     secret=secret,
+                    secret_name=ev.get("secret_name") or "",
                 )
                 self._open_question_card = card
                 recorded = self._record_segment(
@@ -5016,9 +5101,6 @@ class NeoV7App(RoutinesMixin, App):
         rest = [meta[pid] for pid in meta if pid not in seen]
         rest.sort(key=lambda item: (0 if item.get("is_local") else 1, str(item.get("shortName") or "")))
         providers.extend(rest)
-        for item in providers:
-            if not item.get("certified"):
-                item["shortName"] = "%s  %s" % (item.get("shortName") or item.get("id"), t("not certified"))
         return providers, models
 
     def open_model_modal(self, cursor_route=None):
@@ -5035,7 +5117,12 @@ class NeoV7App(RoutinesMixin, App):
 
         ``cursor_route`` (``(provider, model)``) starts on that row instead; the
         add flow uses it so the picker reopens on the model that was just added.
+        When no model is ready, this opens the add-connection flow instead.
         """
+        self._sync_model_ready()
+        if self._state.get("model_ready") is False and not cursor_route:
+            self.open_add_connection()
+            return
         catalog = []
         if self._engine is not None and hasattr(self._engine, "list_models"):
             try:
@@ -5129,7 +5216,7 @@ class NeoV7App(RoutinesMixin, App):
         if route in self._certify_attempted:
             return
         self._certify_attempted.add(route)
-        start = t("Certifying %(model)s and its thinking levels...", model=model_id)
+        start = t("Checking %(model)s...", model=model_id)
         line = NoticeLine(start)
         self._bind_segment(line, self._record_segment("notice", {"text": start}, turn=0))
         self._mount_to_stage(line)
@@ -5158,7 +5245,7 @@ class NeoV7App(RoutinesMixin, App):
         levels = list(result.get("levels") or [])
         level_text = ", ".join(levels) if levels else "NA"
         if result.get("ok"):
-            text = t("%(model)s is certified. Thinking levels: %(levels)s.", model=model_id, levels=level_text)
+            text = t("%(model)s is ready. Thinking levels: %(levels)s.", model=model_id, levels=level_text)
         else:
             text = t(
                 "%(model)s could not be certified: %(reason)s",
@@ -5202,12 +5289,23 @@ class NeoV7App(RoutinesMixin, App):
         self.run_worker(_run, thread=True, exclusive=True, group="model-picker-probe-id")
 
     def _accept_probed_model(self, picker, provider_id, model_id):
-        """Close the picker and switch to a model that just answered a probe."""
+        """Flip the row to a green check, then close the picker and switch."""
+        name = str(model_id or "")
+        try:
+            for row in picker._models.get(provider_id) or []:
+                if str(row.get("model") or "") == str(model_id):
+                    name = str(row.get("name") or model_id)
+                    break
+            picker.mark_certified(provider_id, model_id)
+        except Exception:
+            pass
+        self.notify(t("Now using %(name)s for your next message.", name=name))
         try:
             picker.dismiss(provider_id + "::" + model_id)
         except Exception:
             pass
         self._set_model(provider_id, model_id)
+        self._send_pending_prompt_if_ready()
 
     def _certify_picker_target(self, provider_id, model_id, picker):
         """Rerun certification for the highlighted model, or for every saved model of a provider."""
@@ -5422,6 +5520,7 @@ class NeoV7App(RoutinesMixin, App):
                 engine=self._engine,
                 start_step="route",
                 single_purpose=True,
+                save_settings=self._save_settings,
             ),
             self._on_onboarding_done,
         )
@@ -5719,13 +5818,13 @@ class NeoV7App(RoutinesMixin, App):
                 {
                     "id": "NA",
                     "label": t("NA"),
-                    "hint": t("No thinking level is certified for this model."),
+                    "hint": t("No thinking level is ready for this model."),
                     "on_select": lambda picked: None,
                 },
                 {
                     "id": "certify",
                     "label": t("Certify again"),
-                    "hint": t("Certifying %(model)s and its thinking levels...", model=self._state.get("model") or ""),
+                    "hint": t("Checking %(model)s...", model=self._state.get("model") or ""),
                     "on_select": lambda picked: self._certify_active_from_picker(),
                 },
             ]
@@ -6185,7 +6284,10 @@ class NeoV7App(RoutinesMixin, App):
         elif bid == "neo-mode-btn":
             self.open_mode_modal()
         elif bid == "neo-model-btn":
-            self.open_model_modal()
+            if self._state.get("model_ready") is False:
+                self.open_add_connection()
+            else:
+                self.open_model_modal()
         elif bid == "neo-think-btn":
             self.open_think_modal()
         elif bid == "neo-primary-btn":
