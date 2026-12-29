@@ -149,7 +149,7 @@ Routines are saved agent work that runs on demand, on a schedule, or after anoth
 - `routines_ui.py` holds `RoutineCard` and `RoutinesMixin`, the app's side. `app.py` only calls into the mixin.
 - `routines_screen.py` is the dashboard, a full `Screen` over the chat. It reads the store in a worker thread when it opens and every 3 seconds while it is open. Nothing about routines is loaded before that, except one small file for the mark on the top-bar icon and, once per launch, the ledger for the "since your last visit" line.
 
-An agent proposes a routine with `hotfix routines propose`, which writes a file for this window (`HOTFIX_CLIENT_ID`, set in `cli.py` before the harness starts). The app looks for such files once a second while a turn runs and for 5 seconds after, then rests. A click on the card is handled here and spends no model turn.
+An agent proposes a routine with `hotfix routines propose`, which writes a file for this window (`HOTFIX_CLIENT_ID`, set in `cli.py` before the harness starts). The same poll also reads `hotfix app` requests from `app_actions.py` and runs them through `run_app_action`. The app looks for such files once a second while a turn runs and for 5 seconds after, then rests. A click on the card is handled here and spends no model turn. After Approve, the card stays open with Run now, See schedule, See runs, and Done.
 
 A choice set has at most four choices of one or two words each. One action has one name and one key on every page. `test_every_key_line_follows_the_interface_rules` holds that.
 
@@ -167,6 +167,7 @@ The top bar ends in eight icons: Shortcuts, New Chat, History, Review Changes, R
 - **Review Changes** is dim until `_state["files"]` has an entry (`_sync_review_icon`). The list belongs to one session id, so New Chat and History start it over while a rename or harness switch keeps it. History rebuilds the list from the session event log. A file edited twice shows both edits in order, separated by `...`. A write lists the new file as added lines. A later write replaces that file's lines.
 - **Save Chat** (`open_save_chat_menu`) copies (`copy_full_chat`, also Ctrl+Y), saves Markdown with the same text, or saves `engine.export_metadata_json` as JSON on a worker thread. Each row names the destination folder. The JSON row is offered only when the harness has the export. `write_export` puts files in Downloads, or the home folder without one, and never overwrites.
 - **Restore** on a turn footer names the file when the turn changed one, or the count when it changed several. The notice after a restore names what was removed or put back.
+- **Files** above that footer, and each CHANGES row in the side panel, reveal the file in the system file manager. Hover shows the full path. Playtests override `reveal_file` with a no-op.
 
 The Cloud and Local cards in setup are as tall as their content: `_match_route_card_heights` gives both copy blocks the taller one's rows instead of stretching the cards.
 

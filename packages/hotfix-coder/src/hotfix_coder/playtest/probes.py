@@ -25,7 +25,6 @@ NEO_GENERATION = "neo-04b"
 # release gate. Remove a row once its probe is repaired or the product miss is fixed.
 KNOWN_MISSES = {
     ("wordmark-top", "wide"): "After scrolling up at the wide size, the wordmark is not on screen.",
-    ("stop", "default"): "Escape shows Stopped, but the delayed reply still lands in the transcript.",
     ("review-icon", "narrow"): "The probe scripts the retired tool name delegate_task.",
     ("review-icon", "default"): "The probe scripts the retired tool name delegate_task.",
     ("review-icon", "wide"): "The probe scripts the retired tool name delegate_task.",
@@ -270,13 +269,13 @@ def _plan_approval():
             {"tool": "propose_plan", "arguments": {"title": "Raise the rate", "steps": ["Set RATE to 2"]}},
             {"text": "Building it now."},
         ]),
-        ("Build", [{"text": "Building it now."}]),
+        ("Approve and build", [{"text": "Building it now."}]),
     )
     return _script([
         {"action": "press", "key": "ctrl+m"},
         {"action": "click", "match": "Planner"},
         {"action": "say", "text": "plan the rate"},
-        {"action": "click", "match": "Build this plan"},
+        {"action": "click", "match": "Approve and build"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=agent)
 
@@ -439,9 +438,9 @@ def _history_click():
         {"action": "click", "match": "Yes, start new chat"},
         {"action": "say", "text": "second chat"},
         {"action": "click", "match": "\u25f7"},
-        # The earlier chat has no name, so History shows Untitled chat. The
-        # check then looks for the earlier reply.
-        {"action": "click", "match": "Untitled chat"},
+        # The earlier chat is titled from its first line, so History shows
+        # "first chat". The check then looks for the earlier reply.
+        {"action": "click", "match": "first chat"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=agent)
 
