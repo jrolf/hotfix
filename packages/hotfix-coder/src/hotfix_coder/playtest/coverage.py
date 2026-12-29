@@ -133,14 +133,14 @@ def reached_ids(record):
             found.add("surface:next-steps")
         if "Review Changes" in viewport:
             found.add("surface:review")
-        if "In a new window" in viewport:
+        if "Open in a new window" in viewport:
             found.add("surface:new-chat")
         if "Save as Markdown" in viewport:
             found.add("surface:save-chat")
         if action.get("action") == "say" and str(action.get("text") or "").startswith("/"):
             command = str(action.get("text") or "").split()[0]
             found.add("slash:%s" % command)
-        if "Steer" in viewport and action.get("settle") == "tick":
+        if "Enter interrupts and sends" in viewport and action.get("settle") == "tick":
             found.add("surface:steer")
     final = record.get("engine") or {}
     if final.get("mode"):

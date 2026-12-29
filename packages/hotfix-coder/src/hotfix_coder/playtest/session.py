@@ -26,8 +26,10 @@ from hotfix_coder.playtest.world import (
     destroy_world,
     ignore_dropbox,
     inside_container,
+    key_state,
     launch_docker,
     prepare_world,
+    product_hides_key,
     run_probes,
     session_deadline_s,
 )
@@ -101,6 +103,7 @@ def run_scenario(
     ignore_dropbox(vault)
     record = record_dir or os.path.join(cache, batch, scenario_id)
     os.makedirs(record, exist_ok=True)
+    write_resolved_scenario(scenario, record)
     debrief_path = os.path.join(vault, "debriefs", batch, "%s.md" % scenario_id)
 
     kind = str((scenario.get("world") or {}).get("kind") or "host")
@@ -108,7 +111,7 @@ def run_scenario(
     # Docker is started, so the lookup can still see the real secrets file.
     inserted_key = _lend_openrouter_key(scenario)
     world = None
-    keyless = bool((scenario.get("world") or {}).get("no_key"))
+    keyless = product_hides_key(scenario)
     hidden_key = ""
     if keyless:
         # The persona still needs the key. The product must not see it, or a
@@ -119,14 +122,19 @@ def run_scenario(
     try:
         if kind == "docker" and not inside and not inside_container():
             write_resolved_scenario(scenario, record)
+            # A batch runs a merged copy that lives in the cache. Docker mounts only
+            # the playtests tree, and names the container after this file, so it
+            # needs the original path. The container itself runs the merged copy
+            # from the record folder.
             launch_docker(
-                path,
+                origin or path,
                 record,
                 vault,
                 batch,
                 deadline_s=session_deadline_s(scenario),
                 generation_id=_generation_of(scenario),
                 no_key=keyless,
+                key=key_state(scenario),
             )
             if keyless:
                 if hidden_key:
@@ -141,6 +149,7 @@ def run_scenario(
         policy = make_policy(scenario, complete_fn=complete_fn)
         engine = build_engine(scenario, world)
         digest = _oracle_digest(scenario, world["workspace"])
+        session_record = {}
         try:
             session_record = drive(
                 engine,
@@ -152,9 +161,14 @@ def run_scenario(
                 record_dir=record,
             )
         finally:
+            live = session_record.pop("_live_engine", None)
             closer = getattr(engine, "close", None)
             if callable(closer):
                 closer()
+            if live is not None and live is not engine:
+                live_closer = getattr(live, "close", None)
+                if callable(live_closer):
+                    live_closer()
         session_record["git_sha"] = world["git_sha"]
         session_record["harness_variant"] = world.get("harness_variant") or _generation_of(scenario)
         session_record["generation_id"] = world.get("generation_id") or _generation_of(scenario)
@@ -164,13 +178,16 @@ def run_scenario(
 
         session_record["libraries"] = library_versions()
         session_record["probes"] = run_probes(world, scenario.get("probes") or [])
+        from hotfix_coder.playtest.facts import reply_times
+
+        session_record["reply_times"] = reply_times(session_record.get("events") or [])
         facts = build_facts(session_record)
         write_record(session_record, facts, record)
         from hotfix_coder.playtest.findings import append_findings, findings_from_facts
 
         append_findings(
             os.path.join(vault, "debriefs", batch, "findings.jsonl"),
-            findings_from_facts(scenario_id, facts, session_record),
+            findings_from_facts(scenario_id, facts, session_record, record_dir=record),
         )
         prior = recent_debrief_lines(vault, scenario.get("tags") or [])
         if keyless and inside_container():
@@ -220,7 +237,7 @@ def run_batch(batch_path, cache_dir=None, vault_dir=None, complete_fn=None, writ
             scenario = apply_defaults(load_scenario(scenario_path), defaults)
         except (OSError, ValueError, PlaytestError) as exc:
             scenario_id = os.path.splitext(os.path.basename(scenario_path))[0]
-            _record_failure(vault, batch_id, scenario_id, started, exc, failures)
+            _record_failure(vault, batch_id, scenario_id, started, exc, failures, cache=cache)
             continue
         scenario_id = str(scenario.get("id") or os.path.basename(scenario_path))
         try:
@@ -234,7 +251,7 @@ def run_batch(batch_path, cache_dir=None, vault_dir=None, complete_fn=None, writ
                 scenario=scenario,
             )
         except PlaytestError as exc:
-            _record_failure(vault, batch_id, scenario_id, started, exc, failures)
+            _record_failure(vault, batch_id, scenario_id, started, exc, failures, cache=cache)
             continue
         debrief_paths.append(debrief_path)
         scenario_ids.append(scenario_id)
@@ -307,23 +324,61 @@ def _finish_batch(cache, vault, batch_id, scenario_ids):
     write_insights(batch_dir)
 
 
-def _record_failure(vault, batch_id, scenario_id, started, exc, failures):
+def _record_failure(vault, batch_id, scenario_id, started, exc, failures, cache=""):
     """Remember one failed session, rewrite failures.md, and append batch.log.
 
     The error text is scrubbed before it is written. A secret that leaked
-    into an exception message must not land in the vault.
+    into an exception message must not land in the vault. When the record
+    folder already holds an action, a partial debrief is drafted from what
+    was saved as the session ran.
     """
     message = _public_error(exc)
     failures.append({"id": scenario_id, "error": message})
     _write_failures(vault, batch_id, failures)
+    debrief_path = ""
+    if cache:
+        debrief_path = _partial_debrief(cache, vault, batch_id, scenario_id, message)
     _append_batch_log(
         vault,
         batch_id,
         scenario_id,
         time.monotonic() - started,
         message,
-        "",
+        debrief_path,
     )
+
+
+def _partial_debrief(cache, vault, batch_id, scenario_id, reason):
+    """Write a drafted debrief for a session that ended early, or return ''."""
+    from hotfix_coder.playtest.debrief import draft_debrief
+    from hotfix_coder.playtest.facts import build_facts, load_partial_record
+
+    record_dir = os.path.join(cache, batch_id, scenario_id)
+    actions_path = os.path.join(record_dir, "actions.jsonl")
+    if not os.path.isfile(actions_path):
+        return ""
+    record = load_partial_record(record_dir, reason=_partial_reason(reason))
+    if not record.get("actions"):
+        return ""
+    facts = build_facts(record)
+    text = draft_debrief(record, facts)
+    first = "Partial debrief: the session ended early (%s)." % record["stop_reason"]
+    body = first + "\n" + text
+    path = os.path.join(vault, "debriefs", batch_id, "%s.md" % scenario_id)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(body)
+    return path
+
+
+def _partial_reason(message):
+    """Map a failure message onto crashed, timeout, or killed."""
+    lowered = str(message or "").lower()
+    if "timeout" in lowered or "exceeded" in lowered or "killed" in lowered:
+        if "killed" in lowered:
+            return "killed"
+        return "timeout"
+    return "crashed"
 
 
 def _write_failures(vault, batch_id, failures):
@@ -444,7 +499,7 @@ def _lend_openrouter_key(scenario):
     the keychain. The scenario file is never given the key. A missing key is
     a ``PlaytestError`` that names the model and not the secret.
     """
-    if (scenario.get("world") or {}).get("no_key") and not _persona_needs_key(scenario):
+    if product_hides_key(scenario) and not _persona_needs_key(scenario):
         return False
     if not _uses_openrouter(scenario):
         return False
@@ -453,7 +508,7 @@ def _lend_openrouter_key(scenario):
     # A keyless container receives the persona key under the playtest name,
     # because the product must not see OPENROUTER_API_KEY. The real secrets
     # file is not mounted, so this name is the only place the key can be.
-    if (scenario.get("world") or {}).get("no_key") and os.environ.get("HOTFIX_PLAYTEST_PERSONA_KEY"):
+    if product_hides_key(scenario) and os.environ.get("HOTFIX_PLAYTEST_PERSONA_KEY"):
         return False
     from hotfix_harness.sovereignty.secrets import resolve_secret_with_source
 
@@ -583,6 +638,20 @@ def build_engine(scenario, world):
 
 def _hosted_scripted_engine(scenario, world):
     """Open a NEO generation in its usual child process, with the scripted model inside it."""
+    return hosted_scripted_engine(
+        scenario,
+        _generation_of(scenario),
+        world["workspace"],
+    )
+
+
+def hosted_scripted_engine(scenario, generation_id, workspace, resume="", session_id="playtest", carry=None):
+    """Open ``generation_id`` with the scenario's scripted model.
+
+    A harness switch during a scripted playtest uses this so the new
+    generation still answers from the same fake model. ``carry`` is copied
+    onto the interactive overrides the way a live switch copies it.
+    """
     from hotfix_coder import engine_client
     from hotfix_coder.playtest import scripted_host
     from hotfix_coder.skills.capabilities import client_session_settings
@@ -590,15 +659,17 @@ def _hosted_scripted_engine(scenario, world):
 
     overrides = dict(INTERACTIVE_CONFIG)
     overrides.update(client_session_settings())
+    overrides.update(dict(carry or {}))
     os.environ[scripted_host.SCRIPT_ENV] = json.dumps(scenario.get("agent") or {})
     normal = engine_client.HOST_PATH
     engine_client.HOST_PATH = os.path.abspath(scripted_host.__file__)
     try:
         return engine_client.open_engine(
-            _generation_of(scenario),
-            world["workspace"],
+            generation_id,
+            workspace,
             overrides=overrides,
-            session_id="playtest",
+            resume=resume,
+            session_id=session_id or "playtest",
         )
     finally:
         engine_client.HOST_PATH = normal
