@@ -37,31 +37,6 @@ CONTAINER_PIDS = "256"
 IMAGE_TREE_LABEL = "hotfix.playtest.tree"
 
 
-def key_state(scenario):
-    """Return the session key state: ``ready``, ``in_hand``, or ``none``.
-
-    ``world.key`` wins when it names one of those three states. The old
-    ``world.no_key: true`` is treated as ``none``. A missing field is
-    ``ready``, which is today's normal live session.
-    """
-    world = (scenario or {}).get("world") or {}
-    named = str(world.get("key") or "").strip()
-    if named in ("ready", "in_hand", "none"):
-        return named
-    if world.get("no_key"):
-        return "none"
-    return "ready"
-
-
-def product_hides_key(scenario):
-    """Return True when the product must not see the model key.
-
-    ``none`` and ``in_hand`` both start the app without the key. Only
-    ``in_hand`` lets the person paste it later.
-    """
-    return key_state(scenario) in ("none", "in_hand")
-
-
 def installed_generation():
     """Return the generation id a plain launch runs, which is the registry default."""
     from hotfix_harness.generations import default_generation_id
@@ -558,7 +533,7 @@ def prepare_world(scenario, record_dir, scenario_path=""):
                 json.dump({"language": language}, handle)
                 handle.write("\n")
         agent = scenario.get("agent") or {}
-        if agent.get("mode") != "scripted" and key_state(scenario) == "ready":
+        if agent.get("mode") != "scripted" and not world_spec.get("no_key"):
             base_url = rewrite_loopback(agent.get("base_url") or "")
             if base_url:
                 seed_provider(home, agent.get("provider") or "", base_url, agent.get("model") or "")
@@ -818,7 +793,7 @@ def session_deadline_s(scenario):
     return cap + 180
 
 
-def docker_run_argv(scenario_path, record_dir, vault_dir, batch_id, tag=IMAGE_TAG, generation_id="", no_key=False, key=None):
+def docker_run_argv(scenario_path, record_dir, vault_dir, batch_id, tag=IMAGE_TAG, generation_id="", no_key=False):
     """Return the ``docker run`` argv for one scenario.
 
     The container gets the source tree read-only, the record directory, and
@@ -874,7 +849,7 @@ def docker_run_argv(scenario_path, record_dir, vault_dir, batch_id, tag=IMAGE_TA
         # gets the persona key under a different name, so the product cannot
         # treat the machine as already connected.
         "-e",
-        "HOTFIX_PLAYTEST_PERSONA_KEY" if (no_key or key in ("none", "in_hand")) else "OPENROUTER_API_KEY",
+        "HOTFIX_PLAYTEST_PERSONA_KEY" if no_key else "OPENROUTER_API_KEY",
         "-v",
         "%s:/opt/hotfix-src:ro" % source,
         "-v",
@@ -898,7 +873,7 @@ def docker_run_argv(scenario_path, record_dir, vault_dir, batch_id, tag=IMAGE_TA
     ]
 
 
-def launch_docker(scenario_path, record_dir, vault_dir, batch_id, tag=IMAGE_TAG, deadline_s=None, generation_id="", no_key=False, key=None):
+def launch_docker(scenario_path, record_dir, vault_dir, batch_id, tag=IMAGE_TAG, deadline_s=None, generation_id="", no_key=False):
     """Run one scenario inside Docker and return when the container exits.
 
     The debrief is written onto the vault mount by the in-container process.
@@ -923,7 +898,7 @@ def launch_docker(scenario_path, record_dir, vault_dir, batch_id, tag=IMAGE_TAG,
     os.makedirs(record_dir, exist_ok=True)
     os.makedirs(vault_dir, exist_ok=True)
     argv = docker_run_argv(
-        scenario_path, record_dir, vault_dir, batch_id, tag=tag, generation_id=generation_id, no_key=no_key, key=key,
+        scenario_path, record_dir, vault_dir, batch_id, tag=tag, generation_id=generation_id, no_key=no_key,
     )
     name = container_name(batch_id, scenario_path)
     if deadline_s is None:
