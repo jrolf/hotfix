@@ -217,6 +217,7 @@ def _neo_probes():
         ("neo-wake", _wake(), _expect(["Still working in the background", "Background work finished"])),
         ("neo-restore", _restore(), _expect(["Wrote notes.txt.", "Files restored: 1."])),
         ("neo-launch-offer", _launch_offer(), _expect(["Your custom version is ready", "hotfix launch --harness probe --coder probe"])),
+        ("harness-switch", _harness_switch(), _check_harness_switch),
     ]
     probes = []
     for name, scenario, check in rows:
@@ -328,6 +329,33 @@ def _launch_offer():
     ], agent=agent)
     scenario["turn_timeout_s"] = 180
     return scenario
+
+
+def _harness_switch():
+    """Click the running harness badge, then the NEO-04A row."""
+    return _script([
+        {"action": "click", "match": "NEO-04B"},
+        {"action": "click", "match": "NEO-04A"},
+        {"action": "wait"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _check_harness_switch(record_dir, size):
+    """The top bar and the last action should both name neo-04a, with no interface error."""
+    del size
+    text = _screen(record_dir)
+    if "NEO-04A" not in text:
+        return False, "The top bar did not show NEO-04A."
+    last = None
+    for row in _actions(record_dir):
+        if row.get("action") in ("stop", "note"):
+            continue
+        last = row
+    harness = str(((last or {}).get("engine") or {}).get("harness") or "")
+    if harness != "neo-04a":
+        return False, "The last action's harness was %s." % (harness or "missing")
+    return True, "The session switched to NEO-04A."
 
 
 def _script(steps, agent=None, world=None, brief="Probe the screen"):

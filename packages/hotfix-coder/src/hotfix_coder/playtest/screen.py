@@ -103,6 +103,34 @@ def _open_question(app):
     return False
 
 
+def find_all_text(viewport, needle):
+    """Return every ``(x, y)`` cell where ``needle`` appears, top to bottom.
+
+    The match ignores case and runs on one line. A needle that wraps is not
+    found. An empty needle returns an empty list. Later click scoring uses
+    this list so a control can win over the same words in chat text.
+    """
+    from rich.cells import cell_len
+
+    wanted = str(needle or "").strip()
+    if not wanted:
+        return []
+    folded = wanted.lower()
+    found = []
+    for y, line in enumerate(str(viewport or "").splitlines()):
+        lowered = line.lower()
+        start = 0
+        while True:
+            x = lowered.find(folded, start)
+            if x < 0:
+                break
+            # A click names a terminal column. The flame and other wide
+            # characters take two columns and only one character.
+            found.append((cell_len(line[:x]), y))
+            start = x + max(len(folded), 1)
+    return found
+
+
 def find_text(viewport, needle):
     """Return ``(x, y)`` of the first cell of ``needle`` in the painted text.
 
@@ -110,19 +138,93 @@ def find_text(viewport, needle):
     found, because a click has to land on one row. ``None`` means the words
     are not on this screen.
     """
-    from rich.cells import cell_len
-
-    wanted = str(needle or "").strip()
-    if not wanted:
+    found = find_all_text(viewport, needle)
+    if not found:
         return None
-    folded = wanted.lower()
-    for y, line in enumerate(str(viewport or "").splitlines()):
-        x = line.lower().find(folded)
-        if x >= 0:
-            # A click names a terminal column. The flame and other wide
-            # characters take two columns and only one character.
-            return (cell_len(line[:x]), y)
-    return None
+    return found[0]
+
+
+# Widget classes a person treats as a control. A click that can land on one
+# of these, or on one of its first three ancestors, beats the same words in
+# ordinary chat text.
+_CONTROL_CLASSES = ("Button", "OptionList", "DataTable", "Input", "Tab", "Tabs", "TabPane")
+
+
+def click_score(class_names, own_click_handler=False):
+    """Score a candidate click from widget class names, nearest first.
+
+    ``class_names[0]`` is the painted widget. The next three entries are its
+    ancestors. A score of 2 means a real control. A score of 1 means the
+    widget defines its own click handler. A score of 0 is plain text.
+
+    Example::
+
+        click_score(["Static", "Button"]) == 2
+        click_score(["Static"]) == 0
+    """
+    names = list(class_names or [])[:4]
+    for name in names:
+        if name in _CONTROL_CLASSES:
+            return 2
+    if own_click_handler:
+        return 1
+    return 0
+
+
+def _widget_chain_names(widget):
+    """Return the class names of ``widget`` and its first three ancestors."""
+    names = []
+    current = widget
+    for _ in range(4):
+        if current is None:
+            break
+        names.append(type(current).__name__)
+        current = getattr(current, "parent", None)
+    return names
+
+
+def _own_click_handler(widget):
+    """Return True when the widget or a near ancestor defines its own click handler."""
+    current = widget
+    for _ in range(4):
+        if current is None:
+            break
+        declared = type(current).__dict__
+        if "on_click" in declared or "_on_click" in declared:
+            return True
+        current = getattr(current, "parent", None)
+    return False
+
+
+def click_target(app, action, viewport):
+    """Return the cell a click or hover should land on, preferring a control.
+
+    An explicit ``cell`` still wins. Otherwise every painted match is scored
+    by the widget under that cell. The highest score wins, and a tie keeps
+    the first match so existing scripts behave as before.
+    """
+    cell = parse_cell((action or {}).get("cell") or "")
+    if cell is not None:
+        return cell
+    needle = (action or {}).get("match") or (action or {}).get("text") or (action or {}).get("target") or ""
+    candidates = find_all_text(viewport, needle)
+    if not candidates:
+        return None
+    best = candidates[0]
+    best_score = -1
+    for candidate in candidates:
+        score = 0
+        if app is not None:
+            try:
+                widget, _region = app.get_widget_at(candidate[0], candidate[1])
+            except Exception:
+                widget = None
+            if widget is not None:
+                score = click_score(_widget_chain_names(widget), _own_click_handler(widget))
+        if score > best_score:
+            best_score = score
+            best = candidate
+    return best
 
 
 def parse_cell(text):
@@ -142,7 +244,8 @@ def click_cell(action, viewport):
 
     ``cell`` wins when it is set. Otherwise ``match`` or ``text`` is looked
     up in the painted viewport. A miss returns None, and the driver records
-    that the words were not on screen.
+    that the words were not on screen. This helper does not see widgets.
+    The driver uses ``click_target`` when the app is available.
     """
     cell = parse_cell(action.get("cell") or "")
     if cell is not None:

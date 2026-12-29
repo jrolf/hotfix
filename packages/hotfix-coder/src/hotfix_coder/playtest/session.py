@@ -141,6 +141,7 @@ def run_scenario(
         policy = make_policy(scenario, complete_fn=complete_fn)
         engine = build_engine(scenario, world)
         digest = _oracle_digest(scenario, world["workspace"])
+        session_record = {}
         try:
             session_record = drive(
                 engine,
@@ -152,9 +153,14 @@ def run_scenario(
                 record_dir=record,
             )
         finally:
+            live = session_record.pop("_live_engine", None)
             closer = getattr(engine, "close", None)
             if callable(closer):
                 closer()
+            if live is not None and live is not engine:
+                live_closer = getattr(live, "close", None)
+                if callable(live_closer):
+                    live_closer()
         session_record["git_sha"] = world["git_sha"]
         session_record["harness_variant"] = world.get("harness_variant") or _generation_of(scenario)
         session_record["generation_id"] = world.get("generation_id") or _generation_of(scenario)
@@ -577,6 +583,20 @@ def build_engine(scenario, world):
 
 def _hosted_scripted_engine(scenario, world):
     """Open a NEO generation in its usual child process, with the scripted model inside it."""
+    return hosted_scripted_engine(
+        scenario,
+        _generation_of(scenario),
+        world["workspace"],
+    )
+
+
+def hosted_scripted_engine(scenario, generation_id, workspace, resume="", session_id="playtest", carry=None):
+    """Open ``generation_id`` with the scenario's scripted model.
+
+    A harness switch during a scripted playtest uses this so the new
+    generation still answers from the same fake model. ``carry`` is copied
+    onto the interactive overrides the way a live switch copies it.
+    """
     from hotfix_coder import engine_client
     from hotfix_coder.playtest import scripted_host
     from hotfix_coder.skills.capabilities import client_session_settings
@@ -584,15 +604,17 @@ def _hosted_scripted_engine(scenario, world):
 
     overrides = dict(INTERACTIVE_CONFIG)
     overrides.update(client_session_settings())
+    overrides.update(dict(carry or {}))
     os.environ[scripted_host.SCRIPT_ENV] = json.dumps(scenario.get("agent") or {})
     normal = engine_client.HOST_PATH
     engine_client.HOST_PATH = os.path.abspath(scripted_host.__file__)
     try:
         return engine_client.open_engine(
-            _generation_of(scenario),
-            world["workspace"],
+            generation_id,
+            workspace,
             overrides=overrides,
-            session_id="playtest",
+            resume=resume,
+            session_id=session_id or "playtest",
         )
     finally:
         engine_client.HOST_PATH = normal

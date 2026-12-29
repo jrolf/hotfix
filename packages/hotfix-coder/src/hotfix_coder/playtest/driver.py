@@ -57,6 +57,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
 
     async def main():
         """Open Neo V7, walk the person's actions, and fill ``record``."""
+        nonlocal engine
         from hotfix_coder.neo_v7.app import NeoV7App
         from hotfix_harness.config import save_user_settings
 
@@ -105,6 +106,14 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
             record["opening_screen"] = screen.viewport_text(app)
             _save_step(app, step_dir, 0)
             while True:
+                live = _live_engine(app, engine)
+                if live is not engine:
+                    # A harness switch replaced the engine. Listen to the new
+                    # one so later turns still land in the event list.
+                    adder = getattr(live, "add_listener", None)
+                    if callable(adder):
+                        adder(collect)
+                    engine = live
                 observation = observe(
                     app, engine, events, started, record, profile, workspace_digest, _budget(policy),
                 )
@@ -137,6 +146,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                 if kind == "wait":
                     t_wait = time.monotonic()
                     await _wait_until_changed(pilot, app, engine)
+                    engine = _live_engine(app, engine)
                     _remember_action(record, record_dir, {
                         "action": "wait",
                         "why": action.get("why") or "",
@@ -153,7 +163,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                     _refresh_transcript(engine, app, record, started)
                     _save_step(app, step_dir, len(record["actions"]))
                     continue
-                resolved = resolve_action(action, observation)
+                resolved = resolve_action(action, observation, app)
                 if resolved is None:
                     record["invalid_action"] = "Nothing on screen matched %s." % (
                         action.get("match") or action.get("target") or action.get("cell") or kind
@@ -175,6 +185,7 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
                 settle_state = await settle(
                     pilot, app, engine, timeout, seen=seen, allow_tick=allow_tick,
                 )
+                engine = _live_engine(app, engine)
                 settle_s = time.monotonic() - t_settle
                 after = screen_signature(app)
                 dead = action_went_nowhere(seen, after, kind)
@@ -227,11 +238,17 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
             record["secrets_found"] = _secrets_leaked(home, record["transcript"])
             record["engine"] = screen.engine_state(engine)
             record["reply_streaming"] = _reply_streaming(app, engine)
+            engine = _live_engine(app, engine)
             interviewer = getattr(policy, "interview", None)
             if live_person and callable(interviewer):
                 record["interview"] = interviewer(observe(
                     app, engine, events, started, record, profile, workspace_digest, _budget(policy),
                 ))
+            # The session closer in ``run_scenario`` still closes the engine
+            # this function was given. After a switch that object is already
+            # closed, and the app's current engine is the one that must stop.
+            if engine is not None:
+                record["_live_engine"] = engine
             screenshot = str((scenario.get("world") or {}).get("screenshot") or "")
             if screenshot:
                 try:
@@ -244,29 +261,56 @@ def drive(engine, policy, scenario, workspace="", home="", workspace_digest=None
 
 
 def _opener(scenario, workspace):
-    """Return the function Neo V7 calls to open another harness, or None.
+    """Return the function Neo V7 calls to open another harness.
 
-    A scripted session has no live engine to switch to. A live session uses
-    the same opener the installed interface uses.
+    The app calls ``open_engine(generation_id, resume=..., workspace=...,
+    carry=..., session_id=...)``. A scripted session opens the new
+    generation with the same scripted model. A live session uses the same
+    opener the installed interface uses.
     """
     agent = (scenario or {}).get("agent") or {}
-    if agent.get("mode") == "scripted":
-        return None
+    scripted = agent.get("mode") == "scripted"
+    home_workspace = workspace
 
-    def opener(generation_id, resume="", workspace_override="", carry=None, session_id="default"):
+    def opener(generation_id, resume="", workspace="", carry=None, session_id="default"):
         """Open ``generation_id`` in this playtest workspace."""
+        chosen = workspace or home_workspace
+        if scripted:
+            from hotfix_coder.playtest.session import hosted_scripted_engine
+
+            return hosted_scripted_engine(
+                scenario,
+                generation_id,
+                chosen,
+                resume=resume,
+                session_id=session_id or "playtest",
+                carry=carry,
+            )
         from hotfix_coder.engine_client import open_engine
 
         overrides = dict(carry or {})
         return open_engine(
             generation_id,
-            workspace_override or workspace,
+            chosen,
             overrides=overrides,
             resume=resume,
             session_id=session_id or "playtest",
         )
 
     return opener
+
+
+def _live_engine(app, engine):
+    """Return the engine the app is using now, or ``engine`` when the app has none.
+
+    After an in-session harness switch the app holds a different engine.
+    The driver captured the first one. Reading ``app.engine`` keeps later
+    observations, settles, and transcript refreshes on the live engine.
+    """
+    current = getattr(app, "engine", None)
+    if current is not None:
+        return current
+    return engine
 
 
 def _note_file_change(record, before, workspace, started):
@@ -354,17 +398,21 @@ def observe(app, engine, events, started, record, profile, workspace_digest, bud
     return observation
 
 
-def resolve_action(action, observation):
+def resolve_action(action, observation, app=None):
     """Accept a click or hover when its words or cell are on the painted screen.
 
     Say, type, send, press, scroll, and wait pass through. A click whose
-    words are not on the viewport is refused.
+    words are not on the viewport is refused. When ``app`` is given, the
+    cell prefers a control over the same words in plain text.
     """
     kind = action.get("action")
     if kind not in ("click", "hover"):
         return action
     viewport = observation.get("viewport") or ""
-    cell = screen.click_cell(action, viewport)
+    if app is not None:
+        cell = screen.click_target(app, action, viewport)
+    else:
+        cell = screen.click_cell(action, viewport)
     if cell is None:
         return None
     resolved = dict(action)
@@ -402,6 +450,7 @@ async def settle(pilot, app, engine, timeout, seen=None, allow_tick=False):
     idle_since = None
     tick_since = time.monotonic()
     start_view = screen.viewport_text(app)
+    current = engine
     while time.monotonic() < deadline:
         surface, _modal = screen.current_surface(app)
         if surface == "question" and seen is not None and screen_signature(app) == seen:
@@ -412,13 +461,14 @@ async def settle(pilot, app, engine, timeout, seen=None, allow_tick=False):
             # Hand the screen over only once the paint has stopped moving.
             await _wait_for_stable_view(pilot, app, deadline)
             return surface
-        if engine.is_running():
+        current = _live_engine(app, current)
+        if current.is_running():
             idle_since = None
             if allow_tick:
                 changed = screen.viewport_text(app) != start_view
                 if changed or time.monotonic() - tick_since >= TICK_S:
                     return "tick"
-        elif _question_pending(engine):
+        elif _question_pending(current):
             idle_since = None
         else:
             if idle_since is None:
@@ -479,13 +529,15 @@ async def _wait_until_changed(pilot, app, engine):
     start_surface = screen.current_surface(app)[0]
     was_running = bool(engine.is_running())
     deadline = time.monotonic() + WAIT_CAP_S
+    current = engine
     while time.monotonic() < deadline:
         await pilot.pause(0.25)
+        current = _live_engine(app, current)
         view = _noticeable(screen.viewport_text(app))
         surface = screen.current_surface(app)[0]
         if surface != start_surface:
             return
-        if was_running and not engine.is_running():
+        if was_running and not current.is_running():
             return
         if view != start and abs(len(view) - len(start)) > 8:
             return
