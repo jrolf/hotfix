@@ -11,6 +11,7 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 - `evidence`, `replay`, and `crawl` are playtest commands. Batches can run in lanes with a budget, a deadline, and resume.
 - The outdated review and setup probes are repaired, the MCP stub speaks a real handshake, and `lantern_app` is a larger practice project.
 - Playtest screen comparison keeps header changes and short flashes, so a theme cycle or a rename is not treated as a dead end.
+- The unit-test battery ceiling is 5 minutes, up from 4.
 - The scripted crawl closes the side panel after a rail click, and it does not treat an empty Send as a missed dialog.
 
 ## [0.18.2] - 2026-12-28
