@@ -1,5 +1,11 @@
 # Changelog (`hotfix-coder`)
 
+## [0.18.4] - 2026-12-29
+
+### Changed
+
+- The install and uninstall scripts live in `installers/`. The website and brand pages are maintained separately.
+
 ## [0.18.3] - 2026-12-29
 
 ### Added
