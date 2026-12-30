@@ -4,6 +4,10 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 ## [Unreleased]
 
+### Added
+
+- `neo-05` is a second working folder: NEO-04B with every behavioral setting on one parameter surface. Spark (`neo-05a`), Flame (`neo-05b`), and Blaze (`neo-05c`) are profiles stamped from that tree. The tier names `hfx-spark`, `hfx-flame`, and `hfx-blaze` resolve to those ids. Nothing in this series is frozen, released, or made the default.
+
 ### Changed
 
 - The install and uninstall scripts live in `installers/`. The website and brand pages are maintained separately.

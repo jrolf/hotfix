@@ -1,6 +1,6 @@
 # The NEO harness family
 
-NEO is a family of Hotfix harness generations built from a small kernel instead of from the accumulated V5 to V8 machinery. Each member is a frozen folder under [`generations/`](../generations/README.md) with an id of the form `neo-<number><letter>` (`neo-01a`, then `neo-01b`, and so on). The members this repository ships are `neo-01c`, `neo-01f`, `neo-03a`, `neo-03c`, `neo-03d`, and `neo-04a`. `neo-04a` is `neo-03a` plus every capability in [`HARNESS_MANIFEST.md`](HARNESS_MANIFEST.md), with its approval record in `generations/neo-04a/MANIFEST_RECORD.json`. Earlier members stay frozen in the private lab repository. Do not edit a NEO frozen folder in place.
+NEO is a family of Hotfix harness generations built from a small kernel instead of from the accumulated V5 to V8 machinery. Each member is a folder under [`generations/`](../generations/README.md) with an id of the form `neo-<number><letter>` (`neo-01a`, then `neo-01b`, and so on). The frozen members this repository ships are `neo-01c`, `neo-01f`, `neo-03a`, `neo-03c`, `neo-03d`, and `neo-04a`. `neo-04a` is `neo-03a` plus every capability in [`HARNESS_MANIFEST.md`](HARNESS_MANIFEST.md), with its approval record in `generations/neo-04a/MANIFEST_RECORD.json`. `neo-04b` is the default working folder. `neo-05` is a second working folder until the 05 series is decided. Its variants `neo-05a` (HFX-SPARK), `neo-05b` (HFX-FLAME), and `neo-05c` (HFX-BLAZE) are profile rows stamped from that one tree. Earlier members stay frozen in the private lab repository. Do not edit a NEO frozen folder in place.
 
 NEO generations follow every rule in [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md). They are frozen folders, never branches. They are built beside the shared harness, never as edits to it. They are scored on `SAGE-50-V1` against same-slice controls, and none replaces the default until it beats the current default by the North Star score.
 
@@ -31,13 +31,16 @@ The signature events of a healthy NEO trial are `hotfix_neo_route` (turn start) 
 
 ## Family rules
 
-- A mechanism enters only with a measured effect or as a safety property, behind one switch, with one signature event.
+These are the rules the 05 series runs under. Older NEO folders keep the rules they shipped with.
+
 - The harness does it, or it does not happen: no behavior depends on a prompt sentence being obeyed.
-- Every mechanism must improve results even when a single agent works alone, with no clones running.
-- One loop and one prompt for every agent; product and eval differ only in a policy dict.
+- One loop for every agent. The prompt is a setting, chosen by the profile.
+- Product and eval differ only in a profile row, and the profile is data.
+- A mechanism enters behind one switch, off by default. It is turned on in a profile only with a measured effect, or as a safety property, and it has one signature event.
+- The base and Spark must improve results even when a single agent works alone. A profile may buy quality with a higher headcount, and must show what it bought.
 - Cheapest sufficient mechanism: tool before job, job before clone.
 - A refusal names the alternative and comes from a person, a benchmark rule, or operating-system limits.
-- The kernel has a line budget; the shell has an adoption ledger.
+- The kernel has a line budget. Plays, specialists, skills, and the plan board live outside `neo/`. The shell has an adoption ledger.
 
 ## How to add the next member (for example 01B)
 
@@ -65,3 +68,5 @@ python3 scripts/freeze_generation.py neo-01b --from-packages <staging> \
 - Scripted Coder playtests mount Neo V7 with a scripted agent on the installed harness. Live playtests open the named generation the same way `hotfix --harness` does.
 
 `neo-04b` is the default. It is a working folder, scored on SAGE-50 and not frozen. It keeps the NEO-04A interactive frame and gives eval back the NEO-03A request frame: the NEO-03A prompt, tool names, tool order, and clone rule, except for the vocabulary change that replaces the technical word "wave" with "in parallel" in the owner prompt and the `delegate` description. Its `GENERATION.json` names `neo-03a` as its `eval_frame_parent` and lists `prompt` and `tools` in `eval_frame_changes`. `scripts/check_manifest.py` refuses any other eval-frame drift.
+
+`neo-05` is `neo-04b` with every behavioral setting on one parameter surface. With no profile it behaves as `neo-04b`. Spark, Flame, and Blaze are rows on that surface, not separate source trees. A person may pin a tier name (`hfx-spark`, `hfx-flame`, `hfx-blaze`) or an exact generation id. SAGE accepts generation ids only. `scripts/check_manifest.py neo-05` also requires the interactive tool names to keep every `neo-04b` interactive tool.
