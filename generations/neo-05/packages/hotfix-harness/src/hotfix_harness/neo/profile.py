@@ -125,7 +125,9 @@ BASE_EVAL.update({
     "neo_force_clones": True,
     "frame": "classic",
     "clones_at_reply": "stop",
-    "skills_deck": "all",
+    # Eval loads no built-in skills unless a profile names a deck. That is
+    # what ``--bare`` gave neo-04b. Interactive keeps ``all``.
+    "skills_deck": "none",
 })
 
 BASE_INTERACTIVE = dict(_SHARED)

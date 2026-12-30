@@ -559,7 +559,10 @@ def _generation_of(scenario):
 
     named = str(((scenario or {}).get("harness") or {}).get("id") or "").strip()
     if named:
-        return named
+        from hotfix_harness.generations import normalize_generation_id
+
+        # A tier name such as hfx-spark must open the generation it points at.
+        return normalize_generation_id(named) or named
     return installed_generation()
 
 

@@ -927,6 +927,17 @@ class GenerateTests(unittest.TestCase):
         self.assertIn(missing, text)
 
 
+class TierLaunchTests(unittest.TestCase):
+    def test_a_tier_name_opens_the_generation_it_points_at(self):
+        """Playtest must resolve hfx-spark the same way hotfix --harness does."""
+        from hotfix_coder.playtest.session import _generation_of
+
+        self.assertEqual(_generation_of({"harness": {"id": "hfx-spark"}}), "neo-05a")
+        self.assertEqual(_generation_of({"harness": {"id": "hfx-flame"}}), "neo-05b")
+        self.assertEqual(_generation_of({"harness": {"id": "hfx-blaze"}}), "neo-05c")
+        self.assertEqual(_generation_of({"harness": {"id": "neo-05a"}}), "neo-05a")
+
+
 def _scenario_bodies(dest):
     """Return ``{id: document}`` for every scenario file in a draw, ignoring batch.json."""
     bodies = {}

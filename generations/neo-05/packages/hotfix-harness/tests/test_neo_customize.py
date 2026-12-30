@@ -44,14 +44,21 @@ class _Base(unittest.TestCase):
 class SkillTests(_Base):
     def test_manifest_B1_eval_reads_a_harness_skill_and_nothing_else(self):
         _write(os.path.join(self.home, "skills", "mine", "SKILL.md"), "---\nname: mine\n---\nSecret sauce.\n")
-        script = [reply(calls=[("file_read", {"path": "@skill/filesystem-recon"})]), reply("done")]
-        session, chat = self._session(script, profile="eval")
+        # neo-05 eval loads no skills, the same as neo-04b under --bare.
+        bare, bare_chat = self._session([reply("done")], profile="eval")
+        bare.run_turn("look around")
+        self.assertNotIn("filesystem-recon", str(bare_chat.requests[0]))
+        self.assertNotIn("mine", bare.extras["prefix"]("coder"))
+        # A variant eval session lists its deck and can read one of those skills.
+        script = [reply(calls=[("file_read", {"path": "@skill/find-the-file"})]), reply("done")]
+        session, chat = self._session(script, profile="eval", neo_profile="neo-05a")
         session.run_turn("look around")
         first = str(chat.requests[0])
-        self.assertIn("filesystem-recon", first)
+        self.assertIn("find-the-file", first)
+        self.assertNotIn("filesystem-recon", first)
         self.assertNotIn("skill-author", first)
         self.assertNotIn("mine", session.extras["prefix"]("coder"))
-        self.assertIn("Gather the least context", str(chat.requests[1]["messages"]))
+        self.assertIn("Search for the symbol", str(chat.requests[1]["messages"]))
 
     def test_manifest_B1_the_persons_skill_wins_over_the_clients(self):
         client = os.path.join(self.root, "client")
