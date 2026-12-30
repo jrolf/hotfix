@@ -3,11 +3,12 @@
 A profile is a named row of differences from the base. Resolution order is
 the base for the session kind (eval or interactive), then the profile's
 differences for that kind, then every ``config`` key that starts with
-``neo_`` and names a setting. ``neo-06`` itself lists no differences, so a
-session with no profile behaves as ``neo-04b``.
+``neo_`` and names a setting. ``neo-06`` itself lists no differences, and
+its branch threshold is above 1, so the base never starts a second attempt.
 
 No value in this file names a model or a model family. Tempo is one global
-time scale per profile.
+time scale per profile. The three variants share eval frame and clock so
+they differ in branch propensity and nothing else.
 """
 
 # Settings the surface owns. Policy keys that are not on this list still
@@ -23,7 +24,6 @@ SURFACE_SETTINGS = (
     "clock_idle_stop",
     "clock_cap_notice",
     "clock_cap_stop",
-    "single_file_write_deadline",
     "budget_warn_fraction",
     "max_steps",
     "shell_default_wait_s",
@@ -47,23 +47,33 @@ SURFACE_SETTINGS = (
     "read_before_overwrite",
     "ledger_shell_reads",
     "close_sweep",
-    "play_scout",
-    "play_draft",
-    "play_split",
-    "play_race",
-    "play_review",
     "specialists",
     "plan_board",
-    "visible_check_required",
-    "reproduction_check",
-    "cold_review",
-    "assurance_authority",
-    "spend_ceiling",
-    "branch_budget_share",
-    "branch_min_share",
+    "branch_threshold",
+    "branch_max_attempts",
+    "branch_min_token_fraction",
+    "referee_min_token_fraction",
+    "referee_max_steps",
+    "doubt_weights",
+    "max_reply_tokens",
 )
 
-# Shared tempo, headcount, context, play, and budget defaults. Eval and
+# Starting doubt weights. Every signal is something any coding turn can show.
+# Phase 3c may change one weight if a threshold band cannot be met.
+DEFAULT_DOUBT_WEIGHTS = {
+    "explore_step": 0.05,
+    "first_write": 0.15,
+    "rewrite": 0.15,
+    "failed_run": 0.10,
+    "clock_notice": 0.30,
+    "close_unchecked": 0.30,
+    "close_failing": 0.40,
+    "close_self_checked": 0.15,
+    "close_multi_file": 0.10,
+    "close_existing_test_clean": -0.25,
+}
+
+# Shared tempo, headcount, context, and budget defaults. Eval and
 # interactive start from these and then apply the session-kind differences.
 _SHARED = {
     "skills_deck": "none",
@@ -74,7 +84,6 @@ _SHARED = {
     "clock_idle_stop": 0.15,
     "clock_cap_notice": 0.50,
     "clock_cap_stop": 0.60,
-    "single_file_write_deadline": False,
     "budget_warn_fraction": 0.85,
     "shell_default_wait_s": 20,
     "shell_wait_cap_s": 120,
@@ -94,20 +103,15 @@ _SHARED = {
     "read_before_overwrite": False,
     "ledger_shell_reads": False,
     "close_sweep": False,
-    "play_scout": False,
-    "play_draft": False,
-    "play_split": False,
-    "play_race": False,
-    "play_review": False,
     "specialists": [],
     "plan_board": False,
-    "visible_check_required": False,
-    "reproduction_check": False,
-    "cold_review": False,
-    "assurance_authority": "shadow",
-    "spend_ceiling": 1.0,
-    "branch_budget_share": 1.0,
-    "branch_min_share": 0.15,
+    "branch_threshold": 2.0,
+    "branch_max_attempts": 1,
+    "branch_min_token_fraction": 0.35,
+    "referee_min_token_fraction": 0.06,
+    "referee_max_steps": 12,
+    "doubt_weights": dict(DEFAULT_DOUBT_WEIGHTS),
+    "max_reply_tokens": 0,
 }
 
 BASE_EVAL = dict(_SHARED)
@@ -121,13 +125,16 @@ BASE_EVAL.update({
     "shell_firehose_mb": 16,
     "shell_job_wall_s": 600,
     "reap_jobs_at_reply": True,
-    "max_steps": 60,
+    "max_steps": 200,
     "neo_force_clones": True,
     "frame": "classic",
     "clones_at_reply": "stop",
-    # Eval loads no built-in skills unless a profile names a deck. That is
-    # what ``--bare`` gave neo-04b. Interactive keeps ``all``.
     "skills_deck": "none",
+    "auto_clone": False,
+    "clone_context": "cold",
+    "max_reply_tokens": 10000,
+    "doubt_weights": dict(DEFAULT_DOUBT_WEIGHTS),
+    "specialists": [],
 })
 
 BASE_INTERACTIVE = dict(_SHARED)
@@ -146,58 +153,52 @@ BASE_INTERACTIVE.update({
     "frame": "delegate_first",
     "clones_at_reply": "outlive",
     "skills_deck": "all",
+    "max_reply_tokens": 0,
+    "doubt_weights": dict(DEFAULT_DOUBT_WEIGHTS),
+    "specialists": [],
 })
 
+# Shared eval tempo for the three variants. They differ only in propensity.
+_VARIANT_EVAL = {
+    "frame": "lean",
+    "clock_write_deadline": 0.20,
+    "clock_idle_notice": 0.07,
+    "clock_idle_stop": 0.10,
+    "clock_cap_notice": 0.25,
+    "clock_cap_stop": 0.30,
+    "skills_deck": "none",
+    "specialists": [],
+}
+
 # ``neo-06`` is the base. The three variant rows list only their differences.
-# Spark uses the lean frame. Flame keeps the neo-04b frames. Blaze uses conductor.
+# Starting thresholds are replaced after the doubt lab replay.
 PROFILES = {
     "neo-06": {"eval": {}, "interactive": {}},
     "neo-06a": {
-        "eval": {
-            "frame": "lean",
-            "clock_write_deadline": 0.25,
-            "clock_idle_notice": 0.07,
-            "clock_idle_stop": 0.10,
-            "clock_cap_notice": 0.38,
-            "clock_cap_stop": 0.45,
-            "auto_clone": False,
-            "skills_deck": "spark",
-            "spend_ceiling": 1.0,
-        },
+        "eval": dict(_VARIANT_EVAL, branch_threshold=0.95, branch_max_attempts=2),
         "interactive": {
             "frame": "lean",
             "skills_deck": "spark",
+            "branch_threshold": 0.95,
+            "branch_max_attempts": 2,
         },
     },
     "neo-06b": {
-        "eval": {
-            "frame": "classic",
-            "auto_clone": False,
-            "skills_deck": "flame",
-            "spend_ceiling": 1.5,
-            "specialists": ["scout", "reviewer"],
-        },
+        "eval": dict(_VARIANT_EVAL, branch_threshold=0.75, branch_max_attempts=2),
         "interactive": {
             "frame": "delegate_first",
             "skills_deck": "flame",
+            "branch_threshold": 0.75,
+            "branch_max_attempts": 2,
         },
     },
     "neo-06c": {
-        "eval": {
-            "frame": "conductor",
-            "clock_write_deadline": 0.45,
-            "clock_idle_notice": 0.17,
-            "clock_idle_stop": 0.25,
-            "clock_cap_notice": 0.67,
-            "clock_cap_stop": 0.80,
-            "auto_clone": False,
-            "skills_deck": "blaze",
-            "spend_ceiling": 4.0,
-            "specialists": ["planner", "scout", "reviewer", "debugger", "judge"],
-        },
+        "eval": dict(_VARIANT_EVAL, branch_threshold=0.05, branch_max_attempts=3),
         "interactive": {
             "frame": "conductor",
             "skills_deck": "blaze",
+            "branch_threshold": 0.05,
+            "branch_max_attempts": 3,
         },
     },
 }
@@ -273,6 +274,15 @@ def _apply_force_clones(settings, value):
     settings["auto_clone"] = flag
 
 
+def _copy_value(value):
+    """Return a private copy of a list or dict setting."""
+    if isinstance(value, list):
+        return list(value)
+    if isinstance(value, dict):
+        return dict(value)
+    return value
+
+
 def resolve_settings(config):
     """Return the merged settings dict for ``config``.
 
@@ -285,14 +295,14 @@ def resolve_settings(config):
     kind = _session_kind(config)
     if kind == "interactive":
         settings = dict(BASE_INTERACTIVE)
-        settings["specialists"] = list(BASE_INTERACTIVE["specialists"])
     else:
         settings = dict(BASE_EVAL)
-        settings["specialists"] = list(BASE_EVAL["specialists"])
+    settings["specialists"] = list(settings.get("specialists") or [])
+    settings["doubt_weights"] = dict(settings.get("doubt_weights") or {})
     profile_id = resolve_profile(config)
     differences = (PROFILES.get(profile_id) or {}).get(kind) or {}
     for key, value in differences.items():
-        settings[key] = list(value) if isinstance(value, list) else value
+        settings[key] = _copy_value(value)
     settings["profile"] = profile_id
     for config_key, setting_key in _LEGACY_OVERRIDES.items():
         if config.get(config_key) is not None:
@@ -311,7 +321,7 @@ def resolve_settings(config):
         if setting_key == "force_clones":
             continue
         if setting_key in known or setting_key in SURFACE_SETTINGS:
-            settings[setting_key] = value
+            settings[setting_key] = _copy_value(value)
     settings["neo_force_clones"] = bool(settings.get("writable_clones"))
     if config.get("one_shot") and settings["clones_at_reply"] == "outlive":
         settings["clones_at_reply"] = "collect"

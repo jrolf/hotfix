@@ -155,9 +155,6 @@ def _check_deadline(agent, rt, state, fraction, step):
     """Handle a turn that has not changed any file yet."""
     lines = clock_lines(rt)
     deadline = lines["clock_write_deadline"]
-    # A single-file task may use its own write line when the profile turns that on.
-    if (rt.get("policy") or {}).get("single_file_write_deadline") and rt.get("single_file"):
-        deadline = lines["clock_write_deadline"]
     if fraction < deadline or _changed_by_shell(state, rt, fraction):
         return ""
     if state["deadline_step"] is None:

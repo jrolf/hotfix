@@ -15,6 +15,11 @@ def board_path(session_dir):
     return os.path.join(session_dir, "plan_board.json")
 
 
+def board_enabled(policy):
+    """Return True when the session policy turns the plan board on."""
+    return bool((policy or {}).get("plan_board"))
+
+
 def open_board(session_dir, name="session"):
     """Load the board if it exists, else create an empty one."""
     path = board_path(session_dir)

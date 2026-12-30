@@ -49,16 +49,14 @@ class SkillTests(_Base):
         bare.run_turn("look around")
         self.assertNotIn("filesystem-recon", str(bare_chat.requests[0]))
         self.assertNotIn("mine", bare.extras["prefix"]("coder"))
-        # A variant eval session lists its deck and can read one of those skills.
+        # A 06 eval session loads no skills, including Spark.
         script = [reply(calls=[("file_read", {"path": "@skill/find-the-file"})]), reply("done")]
         session, chat = self._session(script, profile="eval", neo_profile="neo-06a")
         session.run_turn("look around")
         first = str(chat.requests[0])
-        self.assertIn("find-the-file", first)
+        self.assertNotIn("find-the-file", first)
         self.assertNotIn("filesystem-recon", first)
-        self.assertNotIn("skill-author", first)
         self.assertNotIn("mine", session.extras["prefix"]("coder"))
-        self.assertIn("Search for the symbol", str(chat.requests[1]["messages"]))
 
     def test_manifest_B1_the_persons_skill_wins_over_the_clients(self):
         client = os.path.join(self.root, "client")
