@@ -286,7 +286,11 @@ def _parse_verdict(text):
 
 def _save_losers(session, candidates, kept):
     """Write each candidate that was not kept as a patch in the session folder."""
-    folder = getattr(session, "session_dir", None) or session.cwd
+    folder = getattr(session, "session_dir", None) or os.path.join(tempfile.gettempdir(), "neo-attempts", str(session.session_id))
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError:
+        folder = tempfile.gettempdir()
     for candidate in candidates:
         if candidate is kept or candidate.get("attempt") == kept.get("attempt"):
             continue
