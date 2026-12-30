@@ -164,6 +164,11 @@ def build_session(
     session.approved_hosts = set()
     session.trusted = is_repo_trusted(cwd, home_dir=hfx_home)
     session.extras = build_extras(session, session.cwd, config, hfx_home, skills=_skill_loader(cwd, config, hfx_home))
+    from hotfix_harness.plays.branch import attach
+    from hotfix_harness.plays.reconcile import finish
+
+    session.extras["branch_attach"] = attach
+    session.extras["branch_finish"] = finish
     session.team_config = team_config
     session.hermetic_team = bool(hermetic_team)
     return session

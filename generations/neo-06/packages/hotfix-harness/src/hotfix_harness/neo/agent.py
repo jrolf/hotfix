@@ -921,6 +921,8 @@ def run_agent(agent, rt, max_steps):
             if agent["depth"] == 0:
                 rt["owner_steps"] = step
                 maybe_auto_clone(agent, rt)
+            if agent["depth"] == 0 and rt.get("after_step"):
+                rt["after_step"](agent, rt, {"calls": calls, "step": step})
             if agent["depth"] == 0 and rt.get("suspended"):
                 return _stop(agent, rt, reply, "suspended", step)
             if cut_off:
@@ -948,6 +950,8 @@ def run_agent(agent, rt, max_steps):
         if graded_note:
             agent["inbox"].append(graded_note)
             continue
+        if agent["depth"] == 0 and rt.get("before_reply"):
+            rt["before_reply"](agent, rt)
         if agent["depth"] == 0:
             reply = _finish(agent, rt, reply)
         return _stop(agent, rt, reply, "done", step)

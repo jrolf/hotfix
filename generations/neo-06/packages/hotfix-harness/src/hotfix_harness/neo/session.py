@@ -317,6 +317,8 @@ class NeoSession:
         rt["task_text"] = message
         rt["artifact"] = new_artifact_state(self.cwd, self.policy)
         rt["clock"] = new_clock_state(self.policy, contained=bool((rt.get("graded") or {}).get("enabled")))
+        attach_branch = self.extras.get("branch_attach")
+        branch_state = attach_branch(self, rt, message, system_text) if attach_branch else {"enabled": False}
         protected = rt["tool_ctx"]["protected"]
         solution_path = os.path.join(self.cwd, "solution.py")
         solution_snapshot = None
@@ -335,6 +337,9 @@ class NeoSession:
         })
         try:
             result = run_agent(owner, rt, max_steps)
+            finish_reconcile = self.extras.get("branch_finish")
+            if finish_reconcile:
+                result = finish_reconcile(self, rt, branch_state, result)
         finally:
             restored = []
             if protected:
@@ -387,6 +392,9 @@ class NeoSession:
         clock = clock_summary(rt, result["stop_reason"], _budget_state(rt)[0])
         profile_id = (self.policy or {}).get("profile") or "neo-06"
         metrics["profile"] = profile_id
+        metrics["attempts"] = int(result.get("attempts") or 0)
+        metrics["kept_attempt"] = int(result.get("kept_attempt") or 1)
+        metrics["doubt_at_close"] = result.get("doubt_at_close")
         if clock is not None:
             clock["profile"] = profile_id
             self._emit({"type": "hotfix_neo_clock", **clock})

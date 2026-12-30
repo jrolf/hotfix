@@ -11,13 +11,15 @@ import tempfile
 
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"}
+SKIP_DIRS_WITH_GIT = {"node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"}
 
 
-def _walk_files(root):
+def _walk_files(root, skip=None):
     """Return relative file paths under ``root``, skipping cache folders."""
+    skip = set(skip or SKIP_DIRS)
     found = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [name for name in dirnames if name not in SKIP_DIRS]
+        dirnames[:] = [name for name in dirnames if name not in skip]
         for name in filenames:
             full = os.path.join(dirpath, name)
             found.append(os.path.relpath(full, root))
@@ -35,10 +37,12 @@ def _read(path):
 class IsolatedCopy:
     """One branch's private copy of the workspace."""
 
-    def __init__(self, source, label="branch"):
+    def __init__(self, source, label="branch", include_git=False):
         """Copy ``source`` into a temporary folder named for ``label``."""
         self.source = os.path.realpath(source)
         self.label = str(label or "branch")
+        self.include_git = bool(include_git)
+        self._skip = SKIP_DIRS_WITH_GIT if self.include_git else SKIP_DIRS
         self._tmp = tempfile.TemporaryDirectory(prefix="hotfix-play-%s-" % self.label)
         self.cwd = self._tmp.name
         self._copy_tree()
@@ -49,20 +53,31 @@ class IsolatedCopy:
 
         A worktree would share the object store. The play contract only
         requires that one branch cannot see another branch's edits, which a
-        full copy also guarantees.
+        full copy also guarantees. ``include_git`` copies ``.git`` so a
+        second attempt can run the same git commands as the primary.
         """
         for name in os.listdir(self.source):
+            if name in self._skip:
+                continue
             src = os.path.join(self.source, name)
             dest = os.path.join(self.cwd, name)
             if os.path.isdir(src):
-                shutil.copytree(src, dest, ignore=shutil.ignore_patterns(*SKIP_DIRS), dirs_exist_ok=True)
+                shutil.copytree(
+                    src,
+                    dest,
+                    ignore=shutil.ignore_patterns(*self._skip),
+                    dirs_exist_ok=True,
+                    symlinks=True,
+                )
             else:
                 shutil.copy2(src, dest)
 
     def _snapshot(self):
         """Return ``{label: bytes}`` for every file in the copy."""
         snap = {}
-        for label in _walk_files(self.cwd):
+        skip = set(self._skip)
+        skip.add(".git")
+        for label in _walk_files(self.cwd, skip):
             snap[label] = _read(os.path.join(self.cwd, label))
         return snap
 

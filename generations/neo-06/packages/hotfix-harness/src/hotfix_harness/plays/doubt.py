@@ -144,7 +144,7 @@ def doubt_now(state, weights):
         value = _add(value, reasons, amount, "%d clock notices" % len(notices))
 
     close = state.get("close") or {}
-    if close:
+    if close and state.get("wrote"):
         if not close.get("ran_after_last_write"):
             value = _add(
                 value,

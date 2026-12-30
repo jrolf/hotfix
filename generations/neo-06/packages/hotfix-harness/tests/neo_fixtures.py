@@ -139,18 +139,56 @@ def builder_for(chat):
     return _builder
 
 
-def make_session(root, script=None, clone_script=None, profile="interactive", chat=None, **config):
+class RoutedChat:
+    """Send primary, attempt, and referee calls to separate scripted chats."""
+
+    def __init__(self, primary, attempt=None, referee=None):
+        self.primary = primary
+        self.attempt = attempt or ScriptedChat([reply("attempt done.")])
+        self.referee = referee or ScriptedChat([reply("VERDICT: unsure\nREASON: no referee script.")])
+        self.requests = primary.requests
+
+    def chat(self, messages, tools=None, params=None, stream=False, cancel=None):
+        system = ""
+        if messages:
+            system = str((messages[0] or {}).get("content") or "")
+        if system.startswith("You compare two finished"):
+            return self.referee.chat(messages, tools=tools, params=params, stream=stream, cancel=cancel)
+        if threading.current_thread() is not threading.main_thread():
+            return self.attempt.chat(messages, tools=tools, params=params, stream=stream, cancel=cancel)
+        return self.primary.chat(messages, tools=tools, params=params, stream=stream, cancel=cancel)
+
+
+def make_session(root, script=None, clone_script=None, profile="interactive", chat=None, attempt_script=None, referee_script=None, **config):
     """Return ``(session, chat, events)``: a ``NeoSession`` on a scripted model, recording events.
 
     Extra keyword arguments become config keys (for example ``neo_max_steps=2``).
     """
     from hotfix_harness.neo.session import NeoSession
 
-    chat = chat or ScriptedChat(script, clone_script)
+    primary = chat or ScriptedChat(script, clone_script)
+    if attempt_script is not None or referee_script is not None:
+        chat = RoutedChat(
+            primary,
+            ScriptedChat(attempt_script or [reply("attempt done.")]),
+            ScriptedChat(referee_script or [reply("VERDICT: unsure\nREASON: no referee script.")]),
+        )
+    else:
+        chat = primary
     events = []
     settings = {"profile": profile, "per_agent_context_cap_tokens": 128000, "neo_profile": "neo-06"}
     settings.update(config)
-    session = NeoSession(root, settings, builder_for(chat), session_id="t1", emit_event=events.append)
+    from hotfix_harness.plays.branch import attach
+    from hotfix_harness.plays.reconcile import finish
+
+    session = NeoSession(
+        root,
+        settings,
+        builder_for(chat),
+        session_id="t1",
+        emit_event=events.append,
+        extras={"branch_attach": attach, "branch_finish": finish},
+    )
     return session, chat, events
 
 
