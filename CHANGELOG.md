@@ -2,6 +2,12 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- The install and uninstall scripts live in `installers/`. The website and brand pages are maintained separately.
+
 ## [0.18.3] - 2026-12-29
 
 ### Added
