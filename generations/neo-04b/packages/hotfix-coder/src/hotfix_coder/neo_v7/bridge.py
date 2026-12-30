@@ -242,13 +242,14 @@ class EngineBridge:
                 self._emit_ui({"type": "parallel_fold", "group": group, "ids": []})
             return
 
-        if etype == "hotfix_wave_start":
+        # Frozen V7 folders still emit hotfix_wave_start. Live language is stage.
+        if etype in ("hotfix_stage_start", "hotfix_wave_start"):
             self._flush_buffers()
             self._emit_ui(
                 {
-                    "type": "wave_start",
-                    "wave": int(event.get("wave") or 1),
-                    "waves": int(event.get("waves") or 1),
+                    "type": "stage_start",
+                    "stage": int(event.get("stage") or event.get("wave") or 1),
+                    "stages": int(event.get("stages") or event.get("waves") or 1),
                     "task_ids": [str(tid) for tid in (event.get("task_ids") or []) if str(tid)],
                 }
             )

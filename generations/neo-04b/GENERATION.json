@@ -1,5 +1,8 @@
 {
-  "eval_frame_changes": [],
+  "eval_frame_changes": [
+    "prompt",
+    "tools"
+  ],
   "eval_frame_parent": "neo-03a",
   "eval_settings": {},
   "fallback_events": [],
@@ -15,10 +18,10 @@
     "commit": "",
     "dirty": false,
     "kind": "folder",
-    "note": "NEO-04A with the eval request frame and clone rule of NEO-03A, and the interactive frame of NEO-04A unchanged.",
+    "note": "NEO-04A with the eval request frame and clone rule of NEO-03A, and the interactive frame of NEO-04A unchanged. The owner prompt and delegate description now say in parallel instead of the retired technical word wave.",
     "ref": ""
   },
-  "source_hash": "5aec71de864ce328c87f61a145a14134e2899477c918b02f8aa6add3597d7e28",
+  "source_hash": "d6ab96afe432659fe883dc3fcf8931c663ff2ec7b72b10dd2d7925edb8754ae0",
   "version": "0.1.0",
   "working": true
 }

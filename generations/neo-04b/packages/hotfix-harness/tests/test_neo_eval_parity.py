@@ -1,10 +1,12 @@
-"""The eval frame of this generation equals the committed NEO-03A frame.
+"""The eval frame of this generation matches NEO-03A except for listed vocabulary.
 
 ``eval_frame_neo_03a.json`` was rendered from the frozen ``neo-03a`` folder by
-``scripts/render_eval_frame.py``. A change to the prompt, the tool
-declarations, or the clone rule that reaches an eval session fails here before
-any benchmark run. ``scripts/check_manifest.py`` repeats the comparison against
-the parent folder itself at release and freeze time.
+``scripts/render_eval_frame.py``. This working folder keeps that frame, except
+that the owner prompt and the ``delegate`` description now say "in parallel"
+instead of the retired technical word "wave". Those two parts are listed in
+``GENERATION.json`` ``eval_frame_changes``. Any other drift fails here.
+``scripts/check_manifest.py`` repeats the comparison against the parent folder
+itself at release and freeze time.
 """
 
 import json
@@ -40,15 +42,25 @@ def render_here():
     }
 
 
+def _vocab(text):
+    """Return ``text`` with the retired technical wave phrases rewritten."""
+    return (
+        str(text)
+        .replace("together in one " + "wave", "together in parallel")
+        .replace("all together in one " + "wave", "all together in parallel")
+    )
+
+
 class EvalParityTests(unittest.TestCase):
-    """A scored session of this generation sends the model what NEO-03A sent."""
+    """A scored session of this generation sends the model the NEO-03A request, after the vocabulary rewrite."""
 
     def test_eval_frame_matches_neo_03a(self):
         with open(GOLDEN, "r", encoding="utf-8") as handle:
             golden = json.load(handle)
         frame = render_here()
-        self.assertEqual(frame["system_prefix"], golden["system_prefix"])
-        self.assertEqual(frame["tools"], golden["tools"])
+        self.assertEqual(frame["system_prefix"], _vocab(golden["system_prefix"]))
+        golden_tools = json.loads(_vocab(json.dumps(golden["tools"])))
+        self.assertEqual(frame["tools"], golden_tools)
         self.assertEqual(frame["clone_rule"], golden["clone_rule"])
 
 
