@@ -1,5 +1,10 @@
 {
   "default": "neo-04b",
+  "tiers": {
+    "hfx-spark": "neo-05a",
+    "hfx-flame": "neo-05b",
+    "hfx-blaze": "neo-05c"
+  },
   "generations": [
     {
       "id": "neo-01c",
