@@ -216,7 +216,7 @@ class NeoV7App(App):
         "code_open", "code_delta", "code_end", "diff_open", "diff_line", "diff_end",
         "question", "hotfix_plan", "hotfix_decision", "hotfix_verifier_gate",
         "hotfix_artifact", "hotfix_next_steps",
-        "steer_open", "steer_received", "steer_delta", "steer_reply_end", "wave_start",
+        "steer_open", "steer_received", "steer_delta", "steer_reply_end", "stage_start",
     )
 
     # Presentation timeline (see ``_on_ui_event``). Agent prose has a speed limit
@@ -1937,14 +1937,14 @@ class NeoV7App(App):
             body = choice if not reason else "%s: %s" % (choice, reason)
             body = " ".join(body.split())[:200]
             self._mount_to_turn(NoticeLine(t("Decision: %(body)s", body=body)), turn_id=tid)
-        elif kind == "wave_start":
-            # A ``waves`` plan runs its groups in order, each fed the earlier results; the
-            # notice names which wave is starting so a pause between lanes reads as planned.
+        elif kind == "stage_start":
+            # A staged plan runs its groups in order, each fed the earlier results; the
+            # notice names which stage is starting so a pause between lanes reads as planned.
             tasks = ", ".join(ev.get("task_ids") or []) or "-"
             notice = t(
-                "Wave %(wave)d of %(waves)d: %(tasks)s",
-                wave=int(ev.get("wave") or 1),
-                waves=int(ev.get("waves") or 1),
+                "Stage %(stage)d of %(stages)d: %(tasks)s",
+                stage=int(ev.get("stage") or 1),
+                stages=int(ev.get("stages") or 1),
                 tasks=tasks,
             )
             self._mount_to_turn(NoticeLine(notice), turn_id=tid)

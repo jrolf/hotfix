@@ -57,7 +57,7 @@ SOURCE_EXTS = (
     ".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".c", ".h",
     ".cc", ".cpp", ".hpp", ".rb", ".php", ".cs", ".swift", ".kt",
 )
-WAVE_SKIP_DIRS = (".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache")
+SOURCE_SKIP_DIRS = (".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache")
 # Midpoint of the 12-16 step exploration window named in the 01B doctrine.
 EXPLORE_STEP_TRIGGER = 14
 _FILE_TOKEN_RE = re.compile(r"[A-Za-z0-9_./-]+\.(?:py|js|jsx|ts|tsx|go|rs|java|c|h|cc|cpp|hpp|rb|php|cs)")
@@ -488,7 +488,7 @@ def _land_is_source_label(label):
     """Return True when ``label`` is a source file the land-write gate may police.
 
     Test files, ``TASK.md``, and the baseline manifest are not write targets.
-    This helper stays separate from the 01C wave helper ``_is_source_label``.
+    This helper stays separate from the 01C auto-clone helper ``_is_source_label``.
     """
     path = str(label or "").replace("\\", "/").lstrip("./")
     if not path or path == "TASK.md" or path.endswith("/TASK.md"):
@@ -845,7 +845,7 @@ def run_agent(agent, rt, max_steps):
     if agent["depth"] == 0:
         rt["owner_max_steps"] = int(max_steps)
         rt["owner_steps"] = 0
-        rt.setdefault("wave_started", False)
+        rt.setdefault("auto_clone_started", False)
         if rt["policy"].get("close_sweep") and "files_at_start" not in rt:
             rt["files_at_start"] = _files_now(rt["tool_ctx"]["cwd"])
     tools = tool_schemas(agent, rt["tool_ctx"].get("denied") or ())
@@ -916,7 +916,7 @@ def run_agent(agent, rt, max_steps):
             _note_explore_step(agent, calls)
             if agent["depth"] == 0:
                 rt["owner_steps"] = step
-                maybe_force_wave(agent, rt)
+                maybe_auto_clone(agent, rt)
             if agent["depth"] == 0 and rt.get("suspended"):
                 return _stop(agent, rt, reply, "suspended", step)
             if cut_off:
@@ -1113,8 +1113,8 @@ def delegate(owner, rt, args, source="owner"):
     budget. A goal identical to an earlier clone's returns that clone's handle
     or receipt instead of a second clone.
 
-    ``source`` is ``owner`` for a voluntary delegate and ``harness`` for the
-    first parallel wave. With ``neo_force_clones`` on, the clone is a full
+    ``source`` is ``owner`` for a voluntary delegate and ``harness`` for
+    auto-clone. With ``neo_force_clones`` on, the clone is a full
     agent that inherits a warm copy of the parent spine; with it off, neo-01a
     read-only white-room clones return.
     """
@@ -1318,7 +1318,7 @@ def build_receipt(job_id, clone, result):
         },
     }
 
-# ---------------------------------------------------------------------- harness wave
+# ---------------------------------------------------------------------- auto-clone
 
 def _note_explore_step(agent, calls):
     """Count an owner step that only explored (read, search, shell, job) and wrote nothing."""
@@ -1342,7 +1342,7 @@ def _is_test_path(label):
     return False
 
 def _is_source_label(label):
-    """Return True when ``label`` is a source file the wave may assign as a slice."""
+    """Return True when ``label`` is a source file auto-clone may assign as a slice."""
     if _is_test_path(label):
         return False
     base = os.path.basename(str(label or ""))
@@ -1356,7 +1356,7 @@ def list_source_files(cwd):
     found = []
     root = os.path.realpath(cwd)
     for dirpath, dirs, names in os.walk(root):
-        dirs[:] = [name for name in dirs if name not in WAVE_SKIP_DIRS]
+        dirs[:] = [name for name in dirs if name not in SOURCE_SKIP_DIRS]
         for name in names:
             full = os.path.join(dirpath, name)
             label = os.path.relpath(full, root)
@@ -1370,7 +1370,7 @@ def is_repo_workspace(cwd):
 
     Detection is by shape on disk. Docker is never launched. A workspace whose
     only source file is ``solution.py`` (BigCodeBench / LiveCodeBench) stays
-    width 1.
+    at an agent headcount of one.
     """
     sources = list_source_files(cwd)
     return len(sources) >= 2
@@ -1445,8 +1445,8 @@ def _contract_named_files(agent, cwd):
                 named.append(named_label)
     return named
 
-def _wave_slices(agent, rt):
-    """Return disjoint source-file slices for a harness wave, or ``[]`` when none can be named."""
+def _auto_clone_slices(agent, rt):
+    """Return disjoint source-file slices for auto-clone, or ``[]`` when none can be named."""
     cwd = rt["tool_ctx"]["cwd"]
     changed = _changed_labels(rt, agent)
     named = _unwritten(_contract_named_files(agent, cwd), changed)
@@ -1460,8 +1460,8 @@ def _wave_slices(agent, rt):
         return listed
     return []
 
-def _wave_trigger(agent, rt):
-    """Return True when any 01B harness-wave trigger has fired."""
+def _auto_clone_trigger(agent, rt):
+    """Return True when any 01B auto-clone trigger has fired."""
     cwd = rt["tool_ctx"]["cwd"]
     changed = _changed_labels(rt, agent)
     named = _contract_named_files(agent, cwd)
@@ -1475,18 +1475,18 @@ def _wave_trigger(agent, rt):
         return True
     return False
 
-def maybe_force_wave(agent, rt):
-    """Start a harness wave of writable clones when a repo trial is still serial.
+def maybe_auto_clone(agent, rt):
+    """Start auto-clone: writable clones the harness launches when a repo trial is still serial.
 
     Fires once per turn, after TASK.md is read, on a multi-file workspace, when
     any doctrine trigger is true. The owner keeps the first named slice and
-    keeps working. Single-file local tasks stay width 1. The switch
-    ``neo_force_clones`` turns this path off.
+    keeps working. Single-file local tasks run at an agent headcount of one. The switch
+    ``neo_force_clones`` turns writable clones and auto-clone off.
     """
     policy = rt["policy"]
     if not bool(policy.get("neo_force_clones", True)):
         return
-    if rt.get("wave_started"):
+    if rt.get("auto_clone_started"):
         return
     if agent["depth"] != 0:
         return
@@ -1495,12 +1495,12 @@ def maybe_force_wave(agent, rt):
     cwd = rt["tool_ctx"]["cwd"]
     if not is_repo_workspace(cwd):
         return
-    if not _wave_trigger(agent, rt):
+    if not _auto_clone_trigger(agent, rt):
         return
-    slices = _wave_slices(agent, rt)
+    slices = _auto_clone_slices(agent, rt)
     if len(slices) < 2:
         return
-    rt["wave_started"] = True
+    rt["auto_clone_started"] = True
     owner_slice = slices[0]
     started = []
     for path in slices[1:]:
@@ -1517,7 +1517,7 @@ def maybe_force_wave(agent, rt):
             break
     if started:
         note = (
-            "Harness started a parallel clone wave. You keep %s. Clones: %s. "
+            "Harness started auto-clone. You keep %s. Clones: %s. "
             "Keep working on your remaining slice and collect receipts as notices."
             % (owner_slice, "; ".join(started))
         )

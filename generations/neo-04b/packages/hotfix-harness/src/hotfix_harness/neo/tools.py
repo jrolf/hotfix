@@ -106,7 +106,7 @@ SCHEMAS = {
         "delegate",
         "Start a full clone of yourself on an independent slice. It runs in the background "
         "and its receipt arrives as a notice; keep working meanwhile. When a task has independent "
-        "slices (modules, failing tests, directories), start them all together in one wave, "
+        "slices (modules, failing tests, directories), start them all together in parallel, "
         "before writing any of them yourself. "
         "Give each clone a precise goal, the files to start from, the check to run, and what a "
         "complete receipt contains, including files_changed.",
@@ -133,7 +133,7 @@ CLASSIC_DESCRIPTIONS = {
     "delegate": (
         "Start a full clone of yourself on an independent slice. It runs in the background "
         "and its receipt arrives as a notice; keep working meanwhile. When a task has independent "
-        "slices (files, failing tests, directories), start those slices together in one wave. "
+        "slices (files, failing tests, directories), start those slices together in parallel. "
         "Give each clone a precise goal, the files to start from, the check to run, and what a "
         "complete receipt contains, including files_changed."
     ),

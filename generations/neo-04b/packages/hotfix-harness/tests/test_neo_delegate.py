@@ -1,4 +1,4 @@
-"""Delegation: writable warm-spine clones, depth, harness waves, and receipts."""
+"""Delegation: writable warm-spine clones, depth, auto-clone, and receipts."""
 
 import os
 import sys
@@ -300,8 +300,8 @@ class DelegateTests(unittest.TestCase):
         self.assertEqual(clone_tool_ends[0]["error_code"], "denied_by_mode")
 
 
-class WaveTests(unittest.TestCase):
-    def test_manifest_A1_harness_starts_a_wave_on_a_multi_file_workspace(self):
+class AutoCloneTests(unittest.TestCase):
+    def test_manifest_A1_harness_starts_auto_clone_on_a_multi_file_workspace(self):
         root = make_workspace({
             "TASK.md": "Fix alpha.py and beta.py so the helpers return the right values.\n",
             "alpha.py": "def alpha():\n    return 0\n",
