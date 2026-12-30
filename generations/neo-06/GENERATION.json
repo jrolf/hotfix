@@ -13,6 +13,7 @@
     "branch_max_attempts",
     "branch_min_share",
     "branch_min_token_fraction",
+    "branch_parallel",
     "branch_threshold",
     "clone_context",
     "cold_review",
@@ -45,7 +46,7 @@
     "note": "NEO-06 working folder copied from neo-05, with doubt-triggered branching still to be wired.",
     "ref": ""
   },
-  "source_hash": "469ff4c937127841437cbe35e0829ebfd290e2fe9813070a2b357f02d0640b4f",
+  "source_hash": "483f097551b741ca4520fca6e8d3a94d632948b53ff729e9c69138ebee3768cb",
   "variants": [
     {
       "id": "neo-06a",

@@ -55,6 +55,8 @@ class NeoBranchTests(unittest.TestCase):
         started = _play_events(events, "started")
         self.assertTrue(started)
         self.assertEqual(started[0]["attempt"], 2)
+        self.assertIn("copy_seconds", started[0])
+        self.assertGreaterEqual(float(started[0]["copy_seconds"]), 0.0)
 
     def test_base_never_branches(self):
         """The base threshold is above 1, so a write does not start a second."""
@@ -150,6 +152,40 @@ class NeoBranchTests(unittest.TestCase):
         session.run_turn("Change app.py")
         self.assertEqual(_play_events(events, "started"), [])
         self.assertTrue(_play_events(events, "not_affordable"))
+
+    def test_sequential_branch_waits_until_the_primary_stops(self):
+        """When branch_parallel is off, the second starts only after the primary finishes."""
+        root = make_workspace({"app.py": "x = 1\n"})
+        session, chat, events = make_session(
+            root,
+            [
+                reply(calls=[("file_edit", {"path": "app.py", "old": "x = 1", "new": "x = 2"})]),
+                reply("Changed app.py."),
+            ],
+            profile="eval",
+            neo_profile="neo-06c",
+            neo_branch_parallel=False,
+            attempt_script=[
+                reply(calls=[("file_edit", {"path": "app.py", "old": "x = 1", "new": "x = 3"})]),
+                reply("Attempt changed app.py."),
+            ],
+            referee_script=[reply("VERDICT: A\nREASON: the first change is enough.")],
+        )
+        session.run_turn("Change app.py")
+        started = _play_events(events, "started")
+        self.assertTrue(started)
+        last_owner_at = None
+        attempt_at = None
+        for index, event in enumerate(events):
+            if event.get("type") != "message_update":
+                continue
+            if event.get("agent_id") == "owner":
+                last_owner_at = index
+            if event.get("agent_id") == "attempt-2" and attempt_at is None:
+                attempt_at = index
+        self.assertIsNotNone(last_owner_at)
+        self.assertIsNotNone(attempt_at)
+        self.assertLess(last_owner_at, attempt_at)
 
 
 if __name__ == "__main__":

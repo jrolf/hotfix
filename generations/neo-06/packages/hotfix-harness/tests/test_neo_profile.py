@@ -53,6 +53,7 @@ _EVAL_TABLE = {
     "branch_threshold": 2.0,
     "branch_max_attempts": 1,
     "branch_min_token_fraction": 0.35,
+    "branch_parallel": False,
     "referee_min_token_fraction": 0.06,
     "referee_max_steps": 12,
     "max_reply_tokens": 10000,
@@ -91,6 +92,7 @@ _BRANCH_SETTINGS = (
     "referee_max_steps",
     "doubt_weights",
     "max_reply_tokens",
+    "branch_parallel",
 )
 
 

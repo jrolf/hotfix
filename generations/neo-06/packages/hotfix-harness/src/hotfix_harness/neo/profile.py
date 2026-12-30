@@ -52,6 +52,7 @@ SURFACE_SETTINGS = (
     "branch_threshold",
     "branch_max_attempts",
     "branch_min_token_fraction",
+    "branch_parallel",
     "referee_min_token_fraction",
     "referee_max_steps",
     "doubt_weights",
@@ -108,6 +109,7 @@ _SHARED = {
     "branch_threshold": 2.0,
     "branch_max_attempts": 1,
     "branch_min_token_fraction": 0.35,
+    "branch_parallel": True,
     "referee_min_token_fraction": 0.06,
     "referee_max_steps": 12,
     "doubt_weights": dict(DEFAULT_DOUBT_WEIGHTS),
@@ -135,6 +137,7 @@ BASE_EVAL.update({
     "max_reply_tokens": 10000,
     "doubt_weights": dict(DEFAULT_DOUBT_WEIGHTS),
     "specialists": [],
+    "branch_parallel": False,  # sequential after the SciCode memory kill
 })
 
 BASE_INTERACTIVE = dict(_SHARED)
@@ -156,6 +159,7 @@ BASE_INTERACTIVE.update({
     "max_reply_tokens": 0,
     "doubt_weights": dict(DEFAULT_DOUBT_WEIGHTS),
     "specialists": [],
+    "branch_parallel": False,
 })
 
 # Shared eval tempo for the three variants. They differ only in propensity.

@@ -49,7 +49,14 @@ def after_owner_step(session, rt, state, agent, facts):
     """Update doubt from one owner step and maybe start a second."""
     step_facts = _facts_from_calls(rt, facts.get("calls") or [])
     note_step(state["doubt"], step_facts)
-    _maybe_start(session, rt, state, facts.get("step") or 0)
+    policy = rt.get("policy") or {}
+    # Parallel is the default. When it is off, the second waits until the
+    # primary has stopped, which is the before-reply hook. The token gate
+    # still runs here, because a budget stop can skip that later hook.
+    if policy.get("branch_parallel", True):
+        _maybe_start(session, rt, state, facts.get("step") or 0)
+    else:
+        _maybe_start(session, rt, state, facts.get("step") or 0, start=False)
 
 
 def before_owner_reply(session, rt, state, agent):
@@ -101,9 +108,14 @@ def start_attempt(session, rt, state, reason):
         session._emit({"type": "hotfix_play", "play": "branch", "phase": "not_possible", "reason": too_large})
         return None
     number = len(state["attempts"]) + 2
+    # Time the copy so a viability smoke can prove a large Docker tree
+    # still forks in a few seconds. The clock covers IsolatedCopy and the
+    # restore back to the turn-start bytes.
+    copy_started = time.time()
     box = IsolatedCopy(session.cwd, "attempt-%d" % number, include_git=True)
     _make_pristine(box.cwd, state.get("snapshot") or {})
     box._before = box._snapshot()
+    copy_seconds = round(time.time() - copy_started, 3)
     cancel = threading.Event()
     agent = new_agent("attempt-%d" % number, "owner", state["system_text"], cancel, force_clones=False)
     agent["messages"].append({"role": "user", "content": state["request"]})
@@ -156,6 +168,7 @@ def start_attempt(session, rt, state, reason):
         "threshold": state["threshold"],
         "reasons": reasons,
         "owner_step": int(rt.get("owner_steps") or 0),
+        "copy_seconds": copy_seconds,
     })
     if policy.get("name") == "interactive":
         agent_owner = session._owner
@@ -175,8 +188,12 @@ def tokens_allow(session, rt, fraction):
     return left >= float(fraction or 0.0)
 
 
-def _maybe_start(session, rt, state, step):
-    """Start a second when doubt, attempts, and tokens allow it."""
+def _maybe_start(session, rt, state, step, start=True):
+    """Start a second when doubt, attempts, and tokens allow it.
+
+    ``start=False`` still records a token-gate refusal, and otherwise leaves
+    the start for the before-reply hook.
+    """
     if not state.get("enabled"):
         return
     if state.get("started"):
@@ -196,6 +213,9 @@ def _maybe_start(session, rt, state, step):
             "doubt": value,
             "threshold": state["threshold"],
         })
+        return
+    if not start:
+        state["pending"] = True
         return
     reason = reasons[0] if reasons else "doubt crossed the threshold"
     start_attempt(session, rt, state, reason)
@@ -347,7 +367,12 @@ def _session_tokens(session, rt):
     used = int(totals.get("prompt_tokens") or 0) + int(totals.get("completion_tokens") or 0)
     state = rt.get("branch_state") or {}
     for attempt in state.get("attempts") or []:
-        used += int(attempt.get("tokens") or 0)
+        # After an attempt finishes, its receipt tokens and its live totals
+        # hold the same spend. Count one of them, never both.
+        recorded = int(attempt.get("tokens") or 0)
+        if recorded:
+            used += recorded
+            continue
         attempt_rt = attempt.get("rt") or {}
         at = attempt_rt.get("totals") or {}
         used += int(at.get("prompt_tokens") or 0) + int(at.get("completion_tokens") or 0)
