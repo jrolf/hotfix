@@ -115,6 +115,46 @@
         "rpc",
         "team"
       ]
+    },
+    {
+      "id": "neo-06",
+      "label": "NEO-06",
+      "status": "experimental",
+      "summary": "NEO-06 working folder: doubt-triggered branching and a blind referee. Not the default.",
+      "host_modes": [
+        "rpc",
+        "team"
+      ]
+    },
+    {
+      "id": "neo-06a",
+      "label": "NEO-06A",
+      "status": "experimental",
+      "summary": "NEO-06 Spark: low propensity to branch. Built from the neo-06 working folder.",
+      "host_modes": [
+        "rpc",
+        "team"
+      ]
+    },
+    {
+      "id": "neo-06b",
+      "label": "NEO-06B",
+      "status": "experimental",
+      "summary": "NEO-06 Flame: middle propensity to branch. Built from the neo-06 working folder.",
+      "host_modes": [
+        "rpc",
+        "team"
+      ]
+    },
+    {
+      "id": "neo-06c",
+      "label": "NEO-06C",
+      "status": "experimental",
+      "summary": "NEO-06 Blaze: high propensity to branch. Built from the neo-06 working folder.",
+      "host_modes": [
+        "rpc",
+        "team"
+      ]
     }
   ]
 }

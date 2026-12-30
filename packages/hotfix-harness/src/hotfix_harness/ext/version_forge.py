@@ -1037,11 +1037,8 @@ def read_generation_folder(folder):
     return doc
 
 
-def variant_parent_id(generation_id, generations_dir=None):
-    """Return ``neo-05`` when ``generation_id`` is one of its variants, else ``""``."""
-    wanted = str(generation_id or "").strip().lower()
-    if not wanted or wanted == "neo-05":
-        return ""
+def _generation_roots(generations_dir=None):
+    """Return candidate ``generations/`` directories, nearest first."""
     roots = []
     if generations_dir:
         roots.append(generations_dir)
@@ -1053,25 +1050,91 @@ def variant_parent_id(generation_id, generations_dir=None):
         if parent == current:
             break
         current = parent
+    seen = []
     for root in roots:
-        doc_path = os.path.join(root, "neo-05", GENERATION_FILE_NAME)
-        if not os.path.isfile(doc_path):
+        if root and root not in seen:
+            seen.append(root)
+    return seen
+
+
+def _read_generation_doc_file(path):
+    """Return a GENERATION.json dict, or ``{}`` when the file cannot be read."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    if isinstance(doc, dict):
+        return doc
+    return {}
+
+
+def _variant_rows(doc):
+    """Return ``(id, label)`` pairs from a generation document's ``variants`` list."""
+    rows = []
+    for row in doc.get("variants") or []:
+        if isinstance(row, dict):
+            vid = str(row.get("id") or "").strip().lower()
+            label = str(row.get("label") or vid.upper())
+        else:
+            vid = str(row or "").strip().lower()
+            label = vid.upper()
+        if vid:
+            rows.append((vid, label))
+    return rows
+
+
+def variant_parent_id(generation_id, generations_dir=None):
+    """Return the parent folder id of a variant, or ``""`` when it is not a variant.
+
+    The parent is whichever ``generations/<id>/GENERATION.json`` lists this id
+    in ``variants``. A parent id itself is not a variant.
+    """
+    wanted = str(generation_id or "").strip().lower()
+    if not wanted:
+        return ""
+    for root in _generation_roots(generations_dir):
+        if not os.path.isdir(root):
             continue
         try:
-            with open(doc_path, "r", encoding="utf-8") as handle:
-                doc = json.load(handle)
-        except (OSError, ValueError):
+            names = os.listdir(root)
+        except OSError:
             continue
-        variants = doc.get("variants") or []
-        ids = []
-        for row in variants:
-            if isinstance(row, dict):
-                ids.append(str(row.get("id") or "").lower())
-            else:
-                ids.append(str(row).lower())
-        if wanted in ids:
-            return "neo-05"
+        for name in names:
+            doc_path = os.path.join(root, name, GENERATION_FILE_NAME)
+            if not os.path.isfile(doc_path):
+                continue
+            doc = _read_generation_doc_file(doc_path)
+            parent_id = str(doc.get("id") or name).strip().lower()
+            if wanted == parent_id:
+                return ""
+            for vid, _label in _variant_rows(doc):
+                if vid == wanted:
+                    return parent_id
     return ""
+
+
+def variant_label(generation_id, generations_dir=None):
+    """Return the public label of a variant, or the id in uppercase."""
+    wanted = str(generation_id or "").strip().lower()
+    if not wanted:
+        return ""
+    for root in _generation_roots(generations_dir):
+        if not os.path.isdir(root):
+            continue
+        try:
+            names = os.listdir(root)
+        except OSError:
+            continue
+        for name in names:
+            doc_path = os.path.join(root, name, GENERATION_FILE_NAME)
+            if not os.path.isfile(doc_path):
+                continue
+            doc = _read_generation_doc_file(doc_path)
+            for vid, label in _variant_rows(doc):
+                if vid == wanted:
+                    return label
+    return wanted.upper()
 
 
 def stamp_variant_build(build_folder, profile_id):
@@ -1092,10 +1155,9 @@ def stamp_variant_build(build_folder, profile_id):
             break
     if not init_path:
         raise ValueError("No hotfix_harness/__init__.py in %s." % build_folder)
-    labels = {"neo-05a": "HFX-SPARK", "neo-05b": "HFX-FLAME", "neo-05c": "HFX-BLAZE"}
-    if profile_id not in labels:
+    if not variant_parent_id(profile_id):
         raise ValueError("Unknown variant %r." % profile_id)
-    label = labels[profile_id]
+    label = variant_label(profile_id)
     with open(init_path, "r", encoding="utf-8") as handle:
         text = handle.read()
     text = re.sub(r'(?m)^HARNESS_ID\s*=\s*"[^"]*"', 'HARNESS_ID = "%s"' % profile_id, text)
@@ -1142,14 +1204,14 @@ def forge_from_generation_folder(folder, home_dir=None, overwrite=False, version
             "parent_dirty": bool(source.get("dirty")),
         },
     )
-    # A variant is forged from the neo-05 folder, then stamped so the build
+    # A variant is forged from its parent folder, then stamped so the build
     # reports its own id. The parent hash stays on the folder; the stamp is
     # the identity the person and the eval see.
     if result.get("ok") and slug != gen and variant_parent_id(slug):
         build_root = (result.get("manifest") or {}).get("path") or ""
         if build_root:
             stamp_variant_build(build_root, slug)
-            result["manifest"]["generation"] = {"neo-05a": "HFX-SPARK", "neo-05b": "HFX-FLAME", "neo-05c": "HFX-BLAZE"}.get(slug, slug)
+            result["manifest"]["generation"] = variant_label(slug)
             result["manifest"]["harness_id"] = slug
             result["manifest"]["profile"] = slug
     return result

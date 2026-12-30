@@ -345,17 +345,34 @@ def freeze_tfc(generation_id, from_dir, note="", force=False, out_root=None, lab
     return doc
 
 
+def _variant_parent_folder(variant_id):
+    """Return ``(parent_folder, parent_doc)`` for a variant id, or raise."""
+    variant_id = str(variant_id or "").strip().lower()
+    generations = REPO / "generations"
+    if generations.is_dir():
+        for folder in sorted(generations.iterdir()):
+            doc_path = folder / GENERATION_FILE_NAME
+            if not doc_path.is_file():
+                continue
+            try:
+                doc = json.loads(doc_path.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            for row in doc.get("variants") or []:
+                named = row.get("id") if isinstance(row, dict) else row
+                if str(named or "").lower() == variant_id:
+                    return folder, doc
+    raise SystemExit("%s is not a variant of any working folder." % variant_id)
+
+
 def freeze_variant(variant_id, force=False, out_root=None, note=""):
-    """Stamp a copy of ``generations/neo-05`` and write ``generations/<variant_id>`` as a frozen folder.
+    """Stamp a copy of the parent working folder and write ``generations/<variant_id>``.
 
     The owner has not asked to freeze anything. This mode exists so a later
     freeze can preserve one variant without editing the working folder.
     """
     variant_id = str(variant_id or "").strip().lower()
-    parent = REPO / "generations" / "neo-05"
-    if not (parent / GENERATION_FILE_NAME).is_file():
-        raise SystemExit("generations/neo-05 is missing.")
-    parent_doc = json.loads((parent / GENERATION_FILE_NAME).read_text(encoding="utf-8"))
+    parent, parent_doc = _variant_parent_folder(variant_id)
     variants = parent_doc.get("variants") or []
     ids = []
     labels = {}
@@ -366,18 +383,18 @@ def freeze_variant(variant_id, force=False, out_root=None, note=""):
         else:
             ids.append(str(row).lower())
     if variant_id not in ids:
-        raise SystemExit("%s is not a neo-05 variant." % variant_id)
+        raise SystemExit("%s is not a variant of %s." % (variant_id, parent.name))
     sys.path.insert(0, str(REPO / "scripts"))
     import stamp_variant
 
     with tempfile.TemporaryDirectory(prefix="freeze-variant-") as tmp:
-        staging = Path(tmp) / "neo-05"
+        staging = Path(tmp) / parent.name
         shutil.copytree(parent, staging, ignore=_ignore_junk)
         stamp_variant.stamp_variant(str(staging), variant_id)
         return freeze(
             variant_id,
             from_packages=str(staging),
-            note=note or ("Variant of neo-05, stamped as %s." % variant_id),
+            note=note or ("Variant of %s, stamped as %s." % (parent.name, variant_id)),
             force=force,
             out_root=out_root,
             label=labels.get(variant_id) or variant_id.upper(),
@@ -409,7 +426,7 @@ def main(argv=None):
     parser.add_argument("--fallback-events", help="comma separated event types a healthy trial never contains")
     parser.add_argument("--eval-settings", help="JSON object of settings an eval adapter layers on")
     parser.add_argument("--out-root", help="folder that receives generations/<id>; defaults to this repo's generations/")
-    parser.add_argument("--variant", help="freeze a neo-05 variant by stamping a copy of generations/neo-05")
+    parser.add_argument("--variant", help="freeze a variant by stamping a copy of its parent working folder")
     args = parser.parse_args(argv)
     if args.variant:
         doc = freeze_variant(

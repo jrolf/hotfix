@@ -215,9 +215,13 @@ def interactive_problems(generation_id, folder, python_bin=None):
     parent = doc.get("interactive_frame_parent")
     if not parent:
         return []
-    # Variants are profiles of neo-05. Spark and Blaze change the interactive
-    # frame on purpose, so the neo-04b superset rule applies to the base only.
-    if generation_id in ("neo-05a", "neo-05b", "neo-05c"):
+    # Variants are profiles of a working folder. Spark and Blaze change the
+    # interactive frame on purpose, so the parent superset rule applies to
+    # the base only.
+    sys.path.insert(0, str(REPO / "packages" / "hotfix-harness" / "src"))
+    from hotfix_harness.ext.version_forge import variant_parent_id
+
+    if variant_parent_id(generation_id, str(REPO / "generations")):
         return []
     import render_interactive_frame
 

@@ -222,8 +222,12 @@ class CommittedGenerationInventoryTests(unittest.TestCase):
                 continue
             folder = os.path.join(REPO_ROOT, "generations", gen_id)
             with self.subTest(generation=gen_id):
-                if not os.path.isdir(folder) and gen_id in ("neo-05a", "neo-05b", "neo-05c"):
-                    folder = os.path.join(REPO_ROOT, "generations", "neo-05")
+                if not os.path.isdir(folder):
+                    from hotfix_harness.ext.version_forge import variant_parent_id
+
+                    parent_id = variant_parent_id(gen_id, os.path.join(REPO_ROOT, "generations"))
+                    if parent_id:
+                        folder = os.path.join(REPO_ROOT, "generations", parent_id)
                 self.assertTrue(os.path.isdir(folder), folder)
                 read_generation_folder(folder)
 

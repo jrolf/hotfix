@@ -1,0 +1,40 @@
+{
+  "eval_frame_changes": [],
+  "eval_frame_parent": "",
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-06",
+  "id": "neo-06",
+  "interactive_frame_parent": "neo-05",
+  "interactive_settings_changes": [],
+  "label": "NEO-06",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close",
+    "hotfix_neo_clock"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-06 working folder copied from neo-05, with doubt-triggered branching still to be wired.",
+    "ref": ""
+  },
+  "source_hash": "ce32194e7b71755dfcd2ed1d7d1f0d345f6b30849658d82ea21308fa823b008b",
+  "variants": [
+    {
+      "id": "neo-06a",
+      "label": "NEO-06A"
+    },
+    {
+      "id": "neo-06b",
+      "label": "NEO-06B"
+    },
+    {
+      "id": "neo-06c",
+      "label": "NEO-06C"
+    }
+  ],
+  "version": "0.1.0",
+  "working": true
+}

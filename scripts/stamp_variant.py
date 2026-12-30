@@ -1,14 +1,15 @@
-"""Stamp a neo-05 build as one named variant.
+"""Stamp a working-folder build as one named variant.
 
-A variant is not its own source tree. The forge builds from ``generations/neo-05/``
-and then this script writes the profile into the build::
+A variant is not its own source tree. The forge builds from the parent
+``generations/<id>/`` folder and then this script writes the profile into
+the build::
 
     python3 scripts/stamp_variant.py <build folder> neo-05a
 
 The script writes ``NEO_PROFILE.json`` and changes ``HARNESS_ID`` and
 ``HARNESS_GENERATION`` in the build's copy of ``hotfix_harness/__init__.py``.
-It refuses a profile id that ``PROFILES`` does not hold, and it refuses the
-base id ``neo-05`` because the base needs no stamp.
+It refuses a profile id that ``PROFILES`` does not hold, and it refuses a
+base id because the base needs no stamp.
 """
 
 import argparse
@@ -72,8 +73,8 @@ def stamp_variant(build_folder, profile_id):
     profiles, labels = load_profiles(build_folder)
     if profile_id not in profiles:
         raise SystemExit("Unknown profile %r. Known profiles: %s." % (profile_id, ", ".join(sorted(profiles))))
-    if profile_id == "neo-05":
-        raise SystemExit("neo-05 is the base and is not stamped.")
+    if profile_id not in labels:
+        raise SystemExit("%s is the base and is not stamped." % profile_id)
     label = labels.get(profile_id) or profile_id.upper()
     init_path = _init_module(build_folder)
     stamp_path = _stamp_path(build_folder)
@@ -90,7 +91,7 @@ def stamp_variant(build_folder, profile_id):
 
 def main(argv=None):
     """Command line: stamp one build folder as one variant."""
-    parser = argparse.ArgumentParser(description="Stamp a neo-05 build as one variant.")
+    parser = argparse.ArgumentParser(description="Stamp a working-folder build as one variant.")
     parser.add_argument("build_folder")
     parser.add_argument("profile_id")
     args = parser.parse_args(argv)

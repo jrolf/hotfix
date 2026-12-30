@@ -7,8 +7,8 @@ interactive settings. A later generation must keep every parent tool. This
 script is how that claim is checked.
 
 Each generation is rendered in its own subprocess, because two generations
-cannot share one Python process. Variant ids ``neo-05a``, ``neo-05b``, and
-``neo-05c`` render from the ``neo-05`` folder with that profile selected.
+cannot share one Python process. A variant id renders from its parent
+folder with that profile selected.
 
 Usage::
 
@@ -24,11 +24,29 @@ from pathlib import Path
 
 
 REPO = Path(__file__).resolve().parent.parent
-VARIANT_FOLDER = {
-    "neo-05a": "neo-05",
-    "neo-05b": "neo-05",
-    "neo-05c": "neo-05",
-}
+
+
+def _variant_folder_map():
+    """Return ``{variant_id: parent_folder_id}`` from every GENERATION.json."""
+    mapping = {}
+    generations = REPO / "generations"
+    if not generations.is_dir():
+        return mapping
+    for folder in generations.iterdir():
+        doc_path = folder / "GENERATION.json"
+        if not doc_path.is_file():
+            continue
+        try:
+            doc = json.loads(doc_path.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        parent_id = str(doc.get("id") or folder.name)
+        for row in doc.get("variants") or []:
+            named = row.get("id") if isinstance(row, dict) else row
+            vid = str(named or "").strip()
+            if vid:
+                mapping[vid] = parent_id
+    return mapping
 
 # Runs inside the generation under test. It builds an interactive owner,
 # attaches the extras tools a person sees, and prints one JSON object.
@@ -77,7 +95,7 @@ print(json.dumps({
 
 def folder_for(generation_id):
     """Return the generation folder that holds ``generation_id``'s source."""
-    return VARIANT_FOLDER.get(generation_id, generation_id)
+    return _variant_folder_map().get(generation_id, generation_id)
 
 
 def render(generation_id, python_bin=None):
@@ -96,7 +114,7 @@ def render(generation_id, python_bin=None):
     env = dict(os.environ)
     env["PYTHONPATH"] = str(src)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    if generation_id in VARIANT_FOLDER:
+    if generation_id in _variant_folder_map():
         env["NEO_PROFILE"] = generation_id
     else:
         env.pop("NEO_PROFILE", None)

@@ -542,23 +542,28 @@ def build_generation_bundles(root, version_str, python_bin=None, run_tests=False
 
 
 def _variant_parent_id(root, gen_id):
-    """Return ``neo-05`` when ``gen_id`` is listed as a variant of that working folder."""
-    doc_path = root / "generations" / "neo-05" / "GENERATION.json"
-    if not doc_path.is_file():
+    """Return the parent folder id when ``gen_id`` is listed as a variant."""
+    generations = root / "generations"
+    if not generations.is_dir():
         return ""
-    try:
-        doc = json.loads(doc_path.read_text(encoding="utf-8"))
-    except ValueError:
-        return ""
-    for row in doc.get("variants") or []:
-        named = row.get("id") if isinstance(row, dict) else row
-        if str(named or "").lower() == str(gen_id).lower():
-            return "neo-05"
+    wanted = str(gen_id or "").strip().lower()
+    for folder in sorted(generations.iterdir()):
+        doc_path = folder / "GENERATION.json"
+        if not doc_path.is_file():
+            continue
+        try:
+            doc = json.loads(doc_path.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        for row in doc.get("variants") or []:
+            named = row.get("id") if isinstance(row, dict) else row
+            if str(named or "").lower() == wanted:
+                return str(doc.get("id") or folder.name)
     return ""
 
 
 def _pack_variant_generation(root, gen_id, parent_id, version_str, release_commit, out_dir):
-    """Pack a variant by copying the neo-05 folder, stamping it, and writing a bundle."""
+    """Pack a variant by copying the parent folder, stamping it, and writing a bundle."""
     parent = root / "generations" / parent_id
     parent_doc = json.loads((parent / "GENERATION.json").read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory(prefix="pack-variant-") as tmp:
