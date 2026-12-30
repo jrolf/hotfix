@@ -43,10 +43,10 @@
     "commit": "",
     "dirty": false,
     "kind": "folder",
-    "note": "NEO-06 working folder copied from neo-05, with doubt-triggered branching still to be wired.",
+    "note": "NEO-06 working folder copied from neo-05, with doubt-triggered branching and a blind referee.",
     "ref": ""
   },
-  "source_hash": "483f097551b741ca4520fca6e8d3a94d632948b53ff729e9c69138ebee3768cb",
+  "source_hash": "6141b7555977abd7e35539fad41c35e419c27c97bc04a94fe5f938ed08e3fa83",
   "variants": [
     {
       "id": "neo-06a",

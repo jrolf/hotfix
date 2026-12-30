@@ -1,4 +1,6 @@
-# `neo/` - the NEO-04B kernel (NEO-04A with a per-profile frame)
+# `neo/` - the NEO-06 kernel (NEO-05 with a parameter surface, plus branch hooks)
+
+NEO-06 keeps the NEO-05 surface and adds two session hooks. `plays/branch.py` may start a second attempt when doubt crosses the profile threshold. `plays/reconcile.py` keeps the primary when the attempts agree, and otherwise asks a blind referee. The kernel itself still does not import `plays/`.
 
 The whole harness in one sentence: an owner agent runs one loop with seven tools (shown `delegate` first in interactive mode, and in the NEO-03A order in eval); slow commands and clones become jobs; finished jobs come back as notices at step boundaries; and a deterministic status render answers "what is it doing" without a model call.
 
