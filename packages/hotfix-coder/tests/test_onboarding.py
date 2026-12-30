@@ -1246,7 +1246,7 @@ class RemovalTests(unittest.TestCase):
 
     def test_uninstall_sh_keeps_or_purges_a_temporary_home(self):
         script = os.path.abspath(os.path.join(
-            os.path.dirname(__file__), "..", "..", "..", "site", "uninstall.sh"
+            os.path.dirname(__file__), "..", "..", "..", "installers", "uninstall.sh"
         ))
         self.assertTrue(os.path.isfile(script))
         syntax = subprocess_run(["sh", "-n", script])
@@ -1367,13 +1367,13 @@ class StudioDefaultTests(unittest.TestCase):
         return log_path, env
 
     def _run_install(self, *args, create_tool_python=False, local_bin_on_path=False):
-        """Run site/install.sh against the temporary HOME and return (proc, uv log).
+        """Run installers/install.sh against the temporary HOME and return (proc, uv log).
 
         ``local_bin_on_path`` controls whether the launching terminal's PATH
         already searches ``$HOME/.local/bin``, the way a configured machine does.
         """
         script = os.path.abspath(os.path.join(
-            os.path.dirname(__file__), "..", "..", "..", "site", "install.sh"
+            os.path.dirname(__file__), "..", "..", "..", "installers", "install.sh"
         ))
         log_path, env = self._install_env()
         if local_bin_on_path:
@@ -1398,7 +1398,7 @@ class StudioDefaultTests(unittest.TestCase):
 
     def test_install_sh_syntax_and_default_includes_studio(self):
         script = os.path.abspath(os.path.join(
-            os.path.dirname(__file__), "..", "..", "..", "site", "install.sh"
+            os.path.dirname(__file__), "..", "..", "..", "installers", "install.sh"
         ))
         syntax = subprocess_run(["sh", "-n", script])
         self.assertEqual(syntax.returncode, 0, syntax.stderr)
@@ -1446,7 +1446,7 @@ class StudioDefaultTests(unittest.TestCase):
             handle.write("#!/bin/sh\nprintf 'FAKE_SHELL args=%s path=%s\\n' \"$*\" \"$PATH\"\n")
         os.chmod(fake_shell, 0o755)
         script = os.path.abspath(os.path.join(
-            os.path.dirname(__file__), "..", "..", "..", "site", "install.sh"
+            os.path.dirname(__file__), "..", "..", "..", "installers", "install.sh"
         ))
         _, env = self._install_env()
         env["SHELL"] = fake_shell
@@ -1500,7 +1500,7 @@ class StudioDefaultTests(unittest.TestCase):
             if os.path.exists(log_path):
                 os.remove(log_path)
             script = os.path.abspath(os.path.join(
-                os.path.dirname(__file__), "..", "..", "..", "site", "install.sh"
+                os.path.dirname(__file__), "..", "..", "..", "installers", "install.sh"
             ))
             proc = subprocess_run(["sh", script], env=env)
             with open(log_path, "r", encoding="utf-8") as handle:

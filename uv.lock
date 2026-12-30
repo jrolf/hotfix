@@ -13,7 +13,7 @@ members = [
 
 [[package]]
 name = "hotfix-coder"
-version = "0.18.3"
+version = "0.18.4"
 source = { editable = "packages/hotfix-coder" }
 dependencies = [
     { name = "hotfix-harness", extra = ["embed"] },
@@ -57,7 +57,7 @@ provides-extras = ["studio"]
 
 [[package]]
 name = "hotfix-harness"
-version = "0.18.3"
+version = "0.18.4"
 source = { editable = "packages/hotfix-harness" }
 dependencies = [
     { name = "thoughtflow" },
@@ -77,7 +77,7 @@ provides-extras = ["embed"]
 
 [[package]]
 name = "hotfix-lite"
-version = "0.18.3"
+version = "0.18.4"
 source = { editable = "packages/hotfix-lite" }
 dependencies = [
     { name = "hotfix-harness" },
@@ -88,7 +88,7 @@ requires-dist = [{ name = "hotfix-harness", editable = "packages/hotfix-harness"
 
 [[package]]
 name = "hotfix-studio"
-version = "0.18.3"
+version = "0.18.4"
 source = { editable = "packages/hotfix-studio" }
 dependencies = [
     { name = "hotfix-harness" },

@@ -1,5 +1,11 @@
 # Changelog (`hotfix-harness`)
 
+## [0.18.4] - 2026-12-29
+
+### Changed
+
+- Live language now uses slice, auto-clone, stage, and agent headcount.
+
 ## [0.18.3] - 2026-12-29
 
 ### Changed

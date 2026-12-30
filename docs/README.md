@@ -77,6 +77,7 @@ To preserve it, merge the feature branch into `develop` and write the frozen fol
 - [`MODES.md`](MODES.md) - The interactive modes.
 - [`ROUTINES.md`](ROUTINES.md) - Saved agent work that runs on demand, on a schedule, or after another routine.
 - [`NEO_FAMILY.md`](NEO_FAMILY.md) - The NEO harness family and its frozen folders.
+- [`TERMINOLOGY.md`](TERMINOLOGY.md) - What slice, auto-clone, and stage mean, and which older window and wave phrases they replace.
 - [`HARNESS_MANIFEST.md`](HARNESS_MANIFEST.md) - What every default harness must do, and how one is approved.
 - [`TESTING.md`](TESTING.md) - Unit-test doctrine. The live three-package battery must finish in under 5 minutes.
 - [`LEAN_INSTALL.md`](LEAN_INSTALL.md) - One-generation install for serverless and other small runtimes. `hotfix generation pack` wrote a layer zip for all 29 registered generations on 2026-12-24. The `neo-03a` wheel installed in a clean Python 3.12 container and passed `--self-check --bare`.

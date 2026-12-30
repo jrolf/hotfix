@@ -24,7 +24,7 @@ EVAL_POLICY = {
     "max_parallel_clones": 3,
     "max_clones_per_request": 6,
     "delegate_wall_fraction": 0.75,
-    # NEO-01C: writable warm-spine clones, depth 2, harness-started waves.
+    # NEO-01C: writable warm-spine clones, depth 2, harness auto-clone.
     # Off restores neo-01a read-only depth-1 clones.
     "neo_force_clones": True,
     # NEO-01D land-write, ported onto the neo-02 base. Default ON.
@@ -39,7 +39,7 @@ EVAL_POLICY = {
     # What happens to running clones when the owner replies: "stop" ends them
     # (NEO-03A eval behavior), "collect" waits for them, "outlive" lets them run on.
     "clones_at_reply": "stop",
-    # NEO-04B switches, each off until a SAGE window shows it helps. See agent.py and tools.py.
+    # NEO-04B switches, each off until a SAGE slice shows it helps. See agent.py and tools.py.
     "look_before_delegate": False,
     "read_before_overwrite": False,
     "ledger_shell_reads": False,
@@ -69,7 +69,7 @@ INTERACTIVE_POLICY = {
     "frame": "delegate_first",
     # Interactive: clones may outlive the reply, and the session follows up.
     "clones_at_reply": "outlive",
-    # NEO-04B switches, each off until a SAGE window shows it helps.
+    # NEO-04B switches, each off until a SAGE slice shows it helps.
     "look_before_delegate": False,
     "read_before_overwrite": False,
     "ledger_shell_reads": False,

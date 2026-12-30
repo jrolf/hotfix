@@ -43,9 +43,9 @@ class ReleasePolicyTests(unittest.TestCase):
         """The install scripts, the uv command, and the Homebrew formula stay on Python 3.12."""
         from hotfix_coder.libraries import TESTED_PYTHON
 
-        install_sh = _read(os.path.join(ROOT, "site", "install.sh"))
-        install_ps1 = _read(os.path.join(ROOT, "site", "install.ps1"))
-        version_json = _read(os.path.join(ROOT, "site", "version.json"))
+        install_sh = _read(os.path.join(ROOT, "installers", "install.sh"))
+        install_ps1 = _read(os.path.join(ROOT, "installers", "install.ps1"))
+        version_json = _read(os.path.join(ROOT, "installers", "version.json"))
         formula = _read(os.path.join(SCRIPTS, "update_homebrew_formula.py"))
         self.assertIn('PYTHON_VERSION="%s"' % TESTED_PYTHON, install_sh)
         self.assertIn("$PythonVersion = \"%s\"" % TESTED_PYTHON, install_ps1)
