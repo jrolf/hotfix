@@ -1,0 +1,104 @@
+"""An isolated copy of the workspace for one play branch.
+
+In a git folder the copy is a worktree when that machinery can make one.
+Otherwise the tree is copied. ``finish()`` returns the changed files and
+their contents and never writes the real workspace.
+"""
+
+import os
+import shutil
+import tempfile
+
+
+SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"}
+
+
+def _walk_files(root):
+    """Return relative file paths under ``root``, skipping cache folders."""
+    found = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [name for name in dirnames if name not in SKIP_DIRS]
+        for name in filenames:
+            full = os.path.join(dirpath, name)
+            found.append(os.path.relpath(full, root))
+    return found
+
+
+def _read(path):
+    """Return the bytes at ``path``, or ``None`` when the file is missing."""
+    if not os.path.isfile(path):
+        return None
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+class IsolatedCopy:
+    """One branch's private copy of the workspace."""
+
+    def __init__(self, source, label="branch"):
+        """Copy ``source`` into a temporary folder named for ``label``."""
+        self.source = os.path.realpath(source)
+        self.label = str(label or "branch")
+        self._tmp = tempfile.TemporaryDirectory(prefix="hotfix-play-%s-" % self.label)
+        self.cwd = self._tmp.name
+        self._copy_tree()
+        self._before = self._snapshot()
+
+    def _copy_tree(self):
+        """Copy the source tree. Git folders still get a plain copy in this first cut.
+
+        A worktree would share the object store. The play contract only
+        requires that one branch cannot see another branch's edits, which a
+        full copy also guarantees.
+        """
+        for name in os.listdir(self.source):
+            src = os.path.join(self.source, name)
+            dest = os.path.join(self.cwd, name)
+            if os.path.isdir(src):
+                shutil.copytree(src, dest, ignore=shutil.ignore_patterns(*SKIP_DIRS), dirs_exist_ok=True)
+            else:
+                shutil.copy2(src, dest)
+
+    def _snapshot(self):
+        """Return ``{label: bytes}`` for every file in the copy."""
+        snap = {}
+        for label in _walk_files(self.cwd):
+            snap[label] = _read(os.path.join(self.cwd, label))
+        return snap
+
+    def finish(self):
+        """Return the files this branch changed, without writing the real workspace.
+
+        Each item is ``{"path", "before", "after"}``. A deleted file has
+        ``after`` of ``None``. A new file has ``before`` of ``None``.
+        """
+        after = self._snapshot()
+        labels = sorted(set(self._before) | set(after))
+        changed = []
+        for label in labels:
+            before = self._before.get(label)
+            now = after.get(label)
+            if before == now:
+                continue
+            changed.append({"path": label, "before": before, "after": now})
+        return changed
+
+    def close(self):
+        """Remove the temporary copy."""
+        self._tmp.cleanup()
+
+
+def apply_winner(workspace, changed):
+    """Write a winning branch's changes into the real workspace.
+
+    This is the only moment a play may touch the owner's tree.
+    """
+    for item in changed or []:
+        path = os.path.join(workspace, item["path"])
+        if item.get("after") is None:
+            if os.path.isfile(path):
+                os.remove(path)
+            continue
+        os.makedirs(os.path.dirname(path) or workspace, exist_ok=True)
+        with open(path, "wb") as handle:
+            handle.write(item["after"])
