@@ -423,6 +423,14 @@ def _generation_subcommand(rest):
         return 0 if action in ("-h", "--help", "help") else 2
 
     if action == "forge":
+        from hotfix_harness.generations import checkout_generation_folder, materialize_checkout_generation
+
+        # A working folder, or a variant of one, is forged from generations/<id>
+        # when that folder is in this checkout. A git ref is the older path.
+        if not _option_value(rest, "--ref") and checkout_generation_folder(target):
+            result = materialize_checkout_generation(target)
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 0 if result.get("ok") else 1
         default_ref = target.lower()[len("hfx-"):] if target.lower().startswith("hfx-") else target
         result = forge_generation(
             target,

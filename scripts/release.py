@@ -530,11 +530,53 @@ def build_generation_bundles(root, version_str, python_bin=None, run_tests=False
         # packed from its frozen folder.
         if gen_id == installed_id:
             continue
+        parent_id = _variant_parent_id(root, gen_id)
+        if parent_id:
+            rows.append(_pack_variant_generation(root, gen_id, parent_id, version_str, release_commit, out_dir))
+            continue
         doc, folder = _read_frozen_generation(root, gen_id)
         source = doc.get("source") or {}
         commit = str(source.get("commit") or release_commit)
         rows.append(_pack_frozen_generation(folder, gen_id, commit, version_str, doc, out_dir))
     return rows
+
+
+def _variant_parent_id(root, gen_id):
+    """Return ``neo-05`` when ``gen_id`` is listed as a variant of that working folder."""
+    doc_path = root / "generations" / "neo-05" / "GENERATION.json"
+    if not doc_path.is_file():
+        return ""
+    try:
+        doc = json.loads(doc_path.read_text(encoding="utf-8"))
+    except ValueError:
+        return ""
+    for row in doc.get("variants") or []:
+        named = row.get("id") if isinstance(row, dict) else row
+        if str(named or "").lower() == str(gen_id).lower():
+            return "neo-05"
+    return ""
+
+
+def _pack_variant_generation(root, gen_id, parent_id, version_str, release_commit, out_dir):
+    """Pack a variant by copying the neo-05 folder, stamping it, and writing a bundle."""
+    parent = root / "generations" / parent_id
+    parent_doc = json.loads((parent / "GENERATION.json").read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory(prefix="pack-variant-") as tmp:
+        staging = Path(tmp) / gen_id
+        shutil.copytree(parent, staging)
+        sys.path.insert(0, str(root / "scripts"))
+        import stamp_variant
+        stamp_variant.stamp_variant(str(staging), gen_id)
+        source = parent_doc.get("source") or {}
+        commit = str(source.get("commit") or release_commit)
+        doc = dict(parent_doc)
+        doc["id"] = gen_id
+        doc["harness_id"] = gen_id
+        doc["label"] = gen_id.upper()
+        for row in parent_doc.get("variants") or []:
+            if isinstance(row, dict) and str(row.get("id") or "").lower() == gen_id:
+                doc["label"] = row.get("label") or doc["label"]
+        return _pack_frozen_generation(staging, gen_id, commit, version_str, doc, out_dir)
 
 
 def _skip_caches(info):

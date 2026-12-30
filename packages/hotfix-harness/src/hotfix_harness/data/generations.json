@@ -70,6 +70,46 @@
         "rpc",
         "team"
       ]
+    },
+    {
+      "id": "neo-05",
+      "label": "NEO-05",
+      "status": "experimental",
+      "summary": "NEO-04B with every behavioral setting on one parameter surface. Working folder, not the default.",
+      "host_modes": [
+        "rpc",
+        "team"
+      ]
+    },
+    {
+      "id": "neo-05a",
+      "label": "NEO-05A",
+      "status": "experimental",
+      "summary": "NEO-05 Spark: lean and fast. Built from the neo-05 working folder.",
+      "host_modes": [
+        "rpc",
+        "team"
+      ]
+    },
+    {
+      "id": "neo-05b",
+      "label": "NEO-05B",
+      "status": "experimental",
+      "summary": "NEO-05 Flame: the balanced middle. Built from the neo-05 working folder.",
+      "host_modes": [
+        "rpc",
+        "team"
+      ]
+    },
+    {
+      "id": "neo-05c",
+      "label": "NEO-05C",
+      "status": "experimental",
+      "summary": "NEO-05 Blaze: deep, with a higher spend ceiling. Built from the neo-05 working folder.",
+      "host_modes": [
+        "rpc",
+        "team"
+      ]
     }
   ]
 }

@@ -351,6 +351,22 @@ def checkout_generation_folder(generation_id):
         marker = os.path.join(folder, "GENERATION.json")
         if os.path.isfile(marker) and os.path.isdir(packages):
             return folder
+        # A variant has no folder of its own. It is built from neo-05.
+        parent = os.path.join(current, "generations", "neo-05", "GENERATION.json")
+        if os.path.isfile(parent) and os.path.isdir(packages):
+            try:
+                with open(parent, "r", encoding="utf-8") as handle:
+                    doc = json.load(handle)
+            except (OSError, ValueError):
+                doc = {}
+            ids = []
+            for row in doc.get("variants") or []:
+                if isinstance(row, dict):
+                    ids.append(str(row.get("id") or "").lower())
+                else:
+                    ids.append(str(row).lower())
+            if str(generation_id).lower() in ids:
+                return os.path.join(current, "generations", "neo-05")
         parent = os.path.dirname(current)
         if parent == current:
             break

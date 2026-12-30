@@ -1037,6 +1037,78 @@ def read_generation_folder(folder):
     return doc
 
 
+def variant_parent_id(generation_id, generations_dir=None):
+    """Return ``neo-05`` when ``generation_id`` is one of its variants, else ``""``."""
+    wanted = str(generation_id or "").strip().lower()
+    if not wanted or wanted == "neo-05":
+        return ""
+    roots = []
+    if generations_dir:
+        roots.append(generations_dir)
+    here = os.path.dirname(os.path.abspath(__file__))
+    current = here
+    for _ in range(8):
+        roots.append(os.path.join(current, "generations"))
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    for root in roots:
+        doc_path = os.path.join(root, "neo-05", GENERATION_FILE_NAME)
+        if not os.path.isfile(doc_path):
+            continue
+        try:
+            with open(doc_path, "r", encoding="utf-8") as handle:
+                doc = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        variants = doc.get("variants") or []
+        ids = []
+        for row in variants:
+            if isinstance(row, dict):
+                ids.append(str(row.get("id") or "").lower())
+            else:
+                ids.append(str(row).lower())
+        if wanted in ids:
+            return "neo-05"
+    return ""
+
+
+def stamp_variant_build(build_folder, profile_id):
+    """Stamp a forged or packages build as ``profile_id``. Same work as ``scripts/stamp_variant.py``."""
+    script = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))), "scripts", "stamp_variant.py")
+    # A forged build has no scripts/ folder. Stamp in process so SAGE and Coder
+    # can do it without the checkout.
+    profile_id = str(profile_id or "").strip().lower()
+    init_candidates = [
+        os.path.join(build_folder, "src", "hotfix_harness", "__init__.py"),
+        os.path.join(build_folder, "packages", "hotfix-harness", "src", "hotfix_harness", "__init__.py"),
+        os.path.join(build_folder, "hotfix_harness", "__init__.py"),
+    ]
+    init_path = ""
+    for path in init_candidates:
+        if os.path.isfile(path):
+            init_path = path
+            break
+    if not init_path:
+        raise ValueError("No hotfix_harness/__init__.py in %s." % build_folder)
+    labels = {"neo-05a": "HFX-SPARK", "neo-05b": "HFX-FLAME", "neo-05c": "HFX-BLAZE"}
+    if profile_id not in labels:
+        raise ValueError("Unknown variant %r." % profile_id)
+    label = labels[profile_id]
+    with open(init_path, "r", encoding="utf-8") as handle:
+        text = handle.read()
+    text = re.sub(r'(?m)^HARNESS_ID\s*=\s*"[^"]*"', 'HARNESS_ID = "%s"' % profile_id, text)
+    text = re.sub(r'(?m)^HARNESS_GENERATION\s*=\s*"[^"]*"', 'HARNESS_GENERATION = "%s"' % label, text)
+    with open(init_path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    stamp_path = os.path.join(os.path.dirname(init_path), "NEO_PROFILE.json")
+    with open(stamp_path, "w", encoding="utf-8") as handle:
+        json.dump({"profile": profile_id, "label": label}, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    return {"profile": profile_id, "label": label, "stamp": stamp_path}
+
+
 def forge_from_generation_folder(folder, home_dir=None, overwrite=False, version_slug=None):
     """Build a runnable side-by-side folder from a frozen ``generations/<id>`` folder.
 
@@ -1055,7 +1127,7 @@ def forge_from_generation_folder(folder, home_dir=None, overwrite=False, version
     gen = str(doc["id"])
     slug = version_slug or (gen[len("hfx-"):] if gen.startswith("hfx-") else gen)
     source = doc.get("source") or {}
-    return fork_harness_version(
+    result = fork_harness_version(
         new_version=slug,
         summary="%s frozen from %s" % (doc.get("label") or gen, os.path.join("generations", gen)),
         home_dir=home_dir,
@@ -1070,3 +1142,14 @@ def forge_from_generation_folder(folder, home_dir=None, overwrite=False, version
             "parent_dirty": bool(source.get("dirty")),
         },
     )
+    # A variant is forged from the neo-05 folder, then stamped so the build
+    # reports its own id. The parent hash stays on the folder; the stamp is
+    # the identity the person and the eval see.
+    if result.get("ok") and slug != gen and variant_parent_id(slug):
+        build_root = (result.get("manifest") or {}).get("path") or ""
+        if build_root:
+            stamp_variant_build(build_root, slug)
+            result["manifest"]["generation"] = {"neo-05a": "HFX-SPARK", "neo-05b": "HFX-FLAME", "neo-05c": "HFX-BLAZE"}.get(slug, slug)
+            result["manifest"]["harness_id"] = slug
+            result["manifest"]["profile"] = slug
+    return result
