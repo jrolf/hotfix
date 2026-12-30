@@ -37,6 +37,7 @@ If the request is a question rather than a change, answer it directly from what 
 ## Constraints
 
 - Work only inside the workspace unless the person asks otherwise.
+- Scratch files go in `$TMPDIR`, never in the workspace.
 - Prefer relative paths (`solution.py`, `TASK.md`). Absolute trial paths are long and easy to mistype; a missing slash is a wasted turn.
 - `job` is a tool, not a shell command. Call the tool; do not run `job` in bash.
 - Never print or copy credentials or the contents of `.env` files.

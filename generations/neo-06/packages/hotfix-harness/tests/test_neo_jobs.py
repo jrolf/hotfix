@@ -131,7 +131,8 @@ class EnvPolicyTests(unittest.TestCase):
 
     def test_eval_env_points_home_at_the_workspace(self):
         env = child_env(policy_for({"profile": "eval"}), {"PATH": "/bin", "HOME": "/Users/someone"}, cwd="/trial")
-        self.assertEqual(env["HOME"], os.path.realpath("/trial"))
+        self.assertTrue(env.get("TMPDIR"))
+        self.assertEqual(env["HOME"], os.path.realpath(env["TMPDIR"]))
 
     def test_eval_env_points_home_at_a_private_tmpdir(self):
         # HOME=workspace made rustup write ``.rustup`` into the graded tree.

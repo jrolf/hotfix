@@ -199,6 +199,9 @@ def _model_step(agent, rt, llm, tools):
         return message
 
     params = dict(rt.get("params") or {})
+    reply_cap = int((rt.get("policy") or {}).get("max_reply_tokens") or 0)
+    if reply_cap > 0:
+        params["max_tokens"] = reply_cap
     try:
         return _ask()
     except Exception as exc:

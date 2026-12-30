@@ -24,4 +24,4 @@ Batch independent reads or searches in one step.
 
 Stop when the request is satisfied. Reply with what you changed, how you checked it, and anything the person must know. Lead with the outcome. If the request is a question, answer it from what you read.
 
-Work only inside the workspace unless the person asks otherwise. Prefer relative paths. Never print credentials or `.env` files. Do not weaken a test to make it pass unless the person asks.
+Work only inside the workspace unless the person asks otherwise. Prefer relative paths. Scratch files go in `$TMPDIR`, never in the workspace. Never print credentials or `.env` files. Do not weaken a test to make it pass unless the person asks.

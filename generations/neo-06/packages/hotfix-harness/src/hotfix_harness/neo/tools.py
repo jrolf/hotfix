@@ -785,7 +785,7 @@ def tool_shell(ctx, args):
         escaped = eval_shell_escape(command, ctx["cwd"])
         if escaped:
             return _outcome(
-                "Refused: %s is outside the workspace. Use a relative path." % escaped,
+                "Refused: %s is outside the workspace. Use a relative path, or $TMPDIR for scratch files." % escaped,
                 True,
                 "path_denied",
             )

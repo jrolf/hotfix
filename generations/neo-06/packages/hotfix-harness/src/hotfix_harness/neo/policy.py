@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 
 from hotfix_harness.neo.profile import BASE_EVAL, BASE_INTERACTIVE, resolve_settings
 
@@ -91,6 +92,10 @@ def child_env(policy, base_env=None, session_token="", cwd=""):
         env[name] = value
     if policy["scrub_env"] and cwd:
         home = os.path.realpath(cwd)
+        if not env.get("TMPDIR"):
+            scratch_dir = tempfile.mkdtemp(prefix="neo-eval-scratch-")
+            env["TMPDIR"] = scratch_dir
+            os.environ["TMPDIR"] = scratch_dir
         scratch = os.path.realpath(env["TMPDIR"]) if env.get("TMPDIR") else ""
         if scratch and home != scratch and not home.startswith(scratch + os.sep):
             home = scratch

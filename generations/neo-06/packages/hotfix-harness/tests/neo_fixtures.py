@@ -73,6 +73,7 @@ class ScriptedChat:
                 "messages": json.loads(json.dumps(messages)),
                 "tools": [t["function"]["name"] for t in (tools or [])],
                 "clone": is_clone,
+                "params": dict(params or {}),
             })
             queue = self.clone_script if is_clone else self.script
             entry = queue.pop(0) if queue else reply("done.")
