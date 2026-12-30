@@ -61,10 +61,18 @@ class NeoBoundaryTests(unittest.TestCase):
         self.assertLess(total, KERNEL_LINE_BUDGET)
 
     def test_prompt_stays_under_its_word_budget(self):
-        for name in ("prompt_classic.md", "prompt_delegate_first.md"):
+        budgets = {
+            "prompt_classic.md": PROMPT_WORD_BUDGET,
+            "prompt_delegate_first.md": PROMPT_WORD_BUDGET,
+            "prompt_lean.md": PROMPT_WORD_BUDGET,
+            "prompt_conductor.md": 1800,
+        }
+        for name, budget in budgets.items():
             with open(os.path.join(NEO_DIR, name), "r", encoding="utf-8") as handle:
                 words = len(handle.read().split())
-            self.assertLess(words, PROMPT_WORD_BUDGET, name)
+            self.assertLess(words, budget, name)
+        with open(os.path.join(NEO_DIR, "prompt_lean.md"), "r", encoding="utf-8") as handle:
+            self.assertLess(len(handle.read().split()), 450, "prompt_lean.md")
 
     def test_retired_subsystems_are_absent(self):
         for name in FORBIDDEN_IN_PACKAGE:

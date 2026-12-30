@@ -147,13 +147,12 @@ BASE_INTERACTIVE.update({
 })
 
 # ``neo-05`` is the base. The three variant rows list only their differences.
-# Until phase 5 writes the lean and conductor prompts, every profile keeps the
-# neo-04b frames: classic in eval, delegate_first in interactive.
+# Spark uses the lean frame. Flame keeps the neo-04b frames. Blaze uses conductor.
 PROFILES = {
     "neo-05": {"eval": {}, "interactive": {}},
     "neo-05a": {
         "eval": {
-            "frame": "classic",
+            "frame": "lean",
             "clock_write_deadline": 0.25,
             "clock_idle_notice": 0.07,
             "clock_idle_stop": 0.10,
@@ -164,7 +163,7 @@ PROFILES = {
             "spend_ceiling": 1.0,
         },
         "interactive": {
-            "frame": "delegate_first",
+            "frame": "lean",
             "skills_deck": "spark",
         },
     },
@@ -182,7 +181,7 @@ PROFILES = {
     },
     "neo-05c": {
         "eval": {
-            "frame": "classic",
+            "frame": "conductor",
             "clock_write_deadline": 0.45,
             "clock_idle_notice": 0.17,
             "clock_idle_stop": 0.25,
@@ -193,7 +192,7 @@ PROFILES = {
             "spend_ceiling": 4.0,
         },
         "interactive": {
-            "frame": "delegate_first",
+            "frame": "conductor",
             "skills_deck": "blaze",
         },
     },

@@ -148,7 +148,7 @@ def shown_name(kernel_name, frame):
         >>> shown_name("file_read", "classic"), shown_name("file_read", "delegate_first")
         ('read', 'file_read')
     """
-    if frame == "classic":
+    if frame in ("classic", "lean"):
         return CLASSIC_NAMES.get(kernel_name, kernel_name)
     return kernel_name
 
@@ -242,6 +242,11 @@ def tool_schemas(agent, denied=()):
         names = list(READ_TOOLS)
     elif frame == "classic":
         names = [TOOL_ALIASES.get(name, name) for name in CLASSIC_ORDER]
+    elif frame == "lean":
+        # Spark shows the six tools and does not offer delegate unless asked later.
+        names = [TOOL_ALIASES.get(name, name) for name in ("read", "search", "edit", "write", "shell", "job")]
+    elif frame == "conductor":
+        names = list(TOOL_ORDER)
     else:
         names = list(TOOL_ORDER)
     force = bool(agent.get("force_clones", True))
@@ -270,7 +275,7 @@ def _presented(schema, frame):
     kernel = schema["function"]["name"]
     shown = shown_name(kernel, frame)
     description = schema["function"]["description"]
-    if frame == "classic":
+    if frame in ("classic", "lean"):
         description = CLASSIC_DESCRIPTIONS.get(kernel, description)
     if shown == kernel and description == schema["function"]["description"]:
         return schema

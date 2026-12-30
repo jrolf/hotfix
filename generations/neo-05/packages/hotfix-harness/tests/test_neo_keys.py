@@ -56,7 +56,7 @@ class KeyTests(unittest.TestCase):
 
     def _session(self, script):
         chat = ScriptedChat(script)
-        config = {"profile": "interactive", "services": [dict(row) for row in SERVICES]}
+        config = {"profile": "interactive", "neo_profile": "neo-05", "services": [dict(row) for row in SERVICES]}
         session = build_session(self.root, config, home_dir=self.home)
         session.llm_builder = builder_for(chat)
         self.addCleanup(session.close)

@@ -144,7 +144,7 @@ class EngineSeamTests(unittest.TestCase):
         builder = session_factory.make_runtime_llm_builder
         session_factory.make_runtime_llm_builder = lambda config: builder_for(chat)
         self.addCleanup(setattr, session_factory, "make_runtime_llm_builder", builder)
-        config = {"profile": "interactive", "per_agent_context_cap_tokens": 128000}
+        config = {"profile": "interactive", "neo_profile": "neo-05", "per_agent_context_cap_tokens": 128000}
         session = session_factory.build_session(self.root, config, home_dir=self.home)
         self.engine = SessionEngine(session, sessions_dir=self.store_dir)
         self.engine.submit("switch and write")
@@ -164,7 +164,7 @@ class EngineSeamTests(unittest.TestCase):
         builder = session_factory.make_runtime_llm_builder
         session_factory.make_runtime_llm_builder = lambda config: builder_for(chat)
         self.addCleanup(setattr, session_factory, "make_runtime_llm_builder", builder)
-        config = {"profile": "interactive", "per_agent_context_cap_tokens": 128000}
+        config = {"profile": "interactive", "neo_profile": "neo-05", "per_agent_context_cap_tokens": 128000}
         session = session_factory.build_session(self.root, config, home_dir=self.home)
         self.engine = SessionEngine(session, sessions_dir=self.store_dir)
 

@@ -46,11 +46,11 @@ class EvalFrameTests(unittest.TestCase):
         self.assertIn("Prefer edit", write["function"]["description"])
 
     def test_profiles_pick_their_frames_and_clone_rules(self):
-        self.assertEqual(policy_for({"profile": "eval"})["frame"], "classic")
-        self.assertEqual(policy_for({"profile": "eval"})["clones_at_reply"], "stop")
-        self.assertEqual(policy_for({"profile": "interactive"})["frame"], "delegate_first")
-        self.assertEqual(policy_for({"profile": "interactive"})["clones_at_reply"], "outlive")
-        self.assertEqual(policy_for({"profile": "interactive", "one_shot": True})["clones_at_reply"], "collect")
+        self.assertEqual(policy_for({"profile": "eval", "neo_profile": "neo-05"})["frame"], "classic")
+        self.assertEqual(policy_for({"profile": "eval", "neo_profile": "neo-05"})["clones_at_reply"], "stop")
+        self.assertEqual(policy_for({"profile": "interactive", "neo_profile": "neo-05"})["frame"], "delegate_first")
+        self.assertEqual(policy_for({"profile": "interactive", "neo_profile": "neo-05"})["clones_at_reply"], "outlive")
+        self.assertEqual(policy_for({"profile": "interactive", "neo_profile": "neo-05", "one_shot": True})["clones_at_reply"], "collect")
 
     def test_the_two_prompts_differ_and_eval_uses_the_classic_one(self):
         self.assertNotEqual(load_prompt("classic"), load_prompt("delegate_first"))
@@ -58,7 +58,7 @@ class EvalFrameTests(unittest.TestCase):
         self.assertIn("Delegate first", load_prompt("delegate_first"))
 
     def test_eval_session_takes_no_interactive_extras(self):
-        config = {"profile": "eval", "skill_dirs": [os.path.join(self.root, "client")]}
+        config = {"profile": "eval", "neo_profile": "neo-05", "skill_dirs": [os.path.join(self.root, "client")]}
         session = build_session(self.root, config, home_dir=os.path.join(self.root, "home"))
         self.addCleanup(session.close)
         self.assertNotIn("tools", session.extras)

@@ -59,7 +59,7 @@ class _Base(unittest.TestCase):
         # Keys on the developer's machine must not leak into these tests.
         self.no_env = mock.patch.dict(os.environ, {"BRAVE_API_KEY": "", "JINA_API_KEY": "", "EXA_API_KEY": ""})
         self.no_env.start()
-        self.session = build_session(self.root, {"profile": "interactive"}, home_dir=self.home)
+        self.session = build_session(self.root, {"profile": "interactive", "neo_profile": "neo-05"}, home_dir=self.home)
         self.addCleanup(self.session.close)
 
     def tearDown(self):

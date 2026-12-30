@@ -17,7 +17,7 @@ class SelfTests(unittest.TestCase):
         self.root = make_workspace({"app.py": "x = 1\n"})
         self.home = tempfile.mkdtemp(prefix="neo-test-home-")
         self.events = []
-        self.session = build_session(self.root, {"profile": "interactive"}, home_dir=self.home, emit_event=self.events.append)
+        self.session = build_session(self.root, {"profile": "interactive", "neo_profile": "neo-05"}, home_dir=self.home, emit_event=self.events.append)
 
     def tearDown(self):
         self.session.close()

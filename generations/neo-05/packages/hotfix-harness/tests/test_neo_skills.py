@@ -13,7 +13,7 @@ def _session(root, **config):
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, "SKILL.md"), "w", encoding="utf-8") as handle:
         handle.write("---\nname: demo\ntrigger: Show a demo\n---\nDo the demo for $ARGUMENTS.\n")
-    settings = {"skill_dirs": [os.path.join(root, "client")]}
+    settings = {"skill_dirs": [os.path.join(root, "client")], "neo_profile": "neo-05"}
     settings.update(config)
     return build_session(root, settings, home_dir=os.path.join(root, "home"))
 

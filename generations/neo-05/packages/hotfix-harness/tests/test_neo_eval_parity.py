@@ -30,7 +30,7 @@ def render_here():
         handle.write("agents rule\n" + "x" * 7000)
     with open(os.path.join(root, "CLAUDE.md"), "w", encoding="utf-8") as handle:
         handle.write("claude rule\n")
-    policy = policy_for({"profile": "eval"})
+    policy = policy_for({"profile": "eval", "neo_profile": "neo-05"})
     prefix = build_system_prefix(root, frame=policy["frame"]).replace(root, "<workspace>")
     lines = [line for line in prefix.splitlines() if not line.startswith("- Date: ")]
     owner = new_agent("owner", "owner", prefix)
@@ -55,6 +55,9 @@ class EvalParityTests(unittest.TestCase):
     """A scored session of this generation sends the model the NEO-03A request, after the vocabulary rewrite."""
 
     def test_eval_frame_matches_neo_03a(self):
+        policy = policy_for({"profile": "eval", "neo_profile": "neo-05"})
+        if policy.get("frame") != "classic":
+            self.skipTest("only the base classic eval frame is compared with NEO-03A")
         with open(GOLDEN, "r", encoding="utf-8") as handle:
             golden = json.load(handle)
         frame = render_here()

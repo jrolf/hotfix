@@ -39,7 +39,7 @@ class _Base(unittest.TestCase):
         shutil.rmtree(self.home, ignore_errors=True)
 
     def _session(self, script=None, clone_script=None, **config):
-        settings = {"profile": "interactive"}
+        settings = {"profile": "interactive", "neo_profile": "neo-05"}
         settings.update(config)
         session = build_session(self.root, settings, home_dir=self.home, emit_event=lambda event: None)
         chat = ScriptedChat(script or [], clone_script or [])

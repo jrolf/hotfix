@@ -25,6 +25,8 @@ _NEO_DIR = os.path.dirname(os.path.abspath(__file__))
 PROMPT_FILES = {
     "classic": os.path.join(_NEO_DIR, "prompt_classic.md"),
     "delegate_first": os.path.join(_NEO_DIR, "prompt_delegate_first.md"),
+    "lean": os.path.join(_NEO_DIR, "prompt_lean.md"),
+    "conductor": os.path.join(_NEO_DIR, "prompt_conductor.md"),
 }
 
 

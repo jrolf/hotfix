@@ -146,6 +146,7 @@ class NeoProfileTests(unittest.TestCase):
     def test_variant_settings_match_the_table(self):
         """Each variant moves only the first-build settings from the plan table."""
         spark = resolve_settings({"profile": "eval", "neo_profile": "neo-05a"})
+        self.assertEqual(spark["frame"], "lean")
         self.assertEqual(spark["clock_write_deadline"], 0.25)
         self.assertEqual(spark["clock_idle_notice"], 0.07)
         self.assertEqual(spark["clock_idle_stop"], 0.10)
@@ -156,11 +157,13 @@ class NeoProfileTests(unittest.TestCase):
         self.assertEqual(spark["skills_deck"], "spark")
         self.assertEqual(spark["spend_ceiling"], 1.0)
         flame = resolve_settings({"profile": "eval", "neo_profile": "neo-05b"})
+        self.assertEqual(flame["frame"], "classic")
         self.assertEqual(flame["clock_write_deadline"], 0.35)
         self.assertFalse(flame["auto_clone"])
         self.assertEqual(flame["skills_deck"], "flame")
         self.assertEqual(flame["spend_ceiling"], 1.5)
         blaze = resolve_settings({"profile": "eval", "neo_profile": "neo-05c"})
+        self.assertEqual(blaze["frame"], "conductor")
         self.assertEqual(blaze["clock_write_deadline"], 0.45)
         self.assertEqual(blaze["clock_idle_stop"], 0.25)
         self.assertEqual(blaze["clock_cap_stop"], 0.80)
@@ -168,7 +171,7 @@ class NeoProfileTests(unittest.TestCase):
         self.assertEqual(blaze["skills_deck"], "blaze")
         self.assertEqual(blaze["spend_ceiling"], 4.0)
         spark_i = resolve_settings({"profile": "interactive", "neo_profile": "neo-05a"})
-        self.assertEqual(spark_i["frame"], "delegate_first")
+        self.assertEqual(spark_i["frame"], "lean")
         self.assertEqual(spark_i["skills_deck"], "spark")
         self.assertTrue(spark_i["auto_clone"])
 

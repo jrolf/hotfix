@@ -147,7 +147,7 @@ def make_session(root, script=None, clone_script=None, profile="interactive", ch
 
     chat = chat or ScriptedChat(script, clone_script)
     events = []
-    settings = {"profile": profile, "per_agent_context_cap_tokens": 128000}
+    settings = {"profile": profile, "per_agent_context_cap_tokens": 128000, "neo_profile": "neo-05"}
     settings.update(config)
     session = NeoSession(root, settings, builder_for(chat), session_id="t1", emit_event=events.append)
     return session, chat, events
