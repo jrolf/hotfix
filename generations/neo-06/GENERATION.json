@@ -6,7 +6,32 @@
   "harness_id": "neo-06",
   "id": "neo-06",
   "interactive_frame_parent": "neo-05",
-  "interactive_settings_changes": [],
+  "interactive_settings_changes": [
+    "assurance_authority",
+    "auto_clone",
+    "branch_budget_share",
+    "branch_max_attempts",
+    "branch_min_share",
+    "branch_min_token_fraction",
+    "branch_threshold",
+    "clone_context",
+    "cold_review",
+    "doubt_weights",
+    "max_reply_tokens",
+    "max_steps",
+    "play_draft",
+    "play_race",
+    "play_review",
+    "play_scout",
+    "play_split",
+    "profile",
+    "referee_max_steps",
+    "referee_min_token_fraction",
+    "reproduction_check",
+    "single_file_write_deadline",
+    "spend_ceiling",
+    "visible_check_required"
+  ],
   "label": "NEO-06",
   "signature_events": [
     "hotfix_neo_route",
@@ -20,7 +45,7 @@
     "note": "NEO-06 working folder copied from neo-05, with doubt-triggered branching still to be wired.",
     "ref": ""
   },
-  "source_hash": "0b1e227785161c44a4af2e887452e71d9ba2291fd808732d799eb40ad602cdc5",
+  "source_hash": "915a70298cb7d0ff83ef6d4045eea81dc5cc4f341acdd07053523c6253ed8eb2",
   "variants": [
     {
       "id": "neo-06a",

@@ -71,6 +71,9 @@ def finish(session, rt, state, result):
                     verdict = str((referee or {}).get("verdict") or "unsure").strip()
         kept = _choose(primary, candidates, referee)
     if kept is not primary and kept.get("changed"):
+        checkpoint = (rt.get("checkpoint") or session.extras.get("checkpoint"))
+        if checkpoint is not None:
+            checkpoint("adopt")
         apply_winner(session.cwd, kept["changed"])
         result = dict(result)
         result["reply"] = kept.get("reply") or result.get("reply")

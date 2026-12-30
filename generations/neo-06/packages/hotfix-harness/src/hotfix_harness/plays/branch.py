@@ -95,6 +95,11 @@ def start_attempt(session, rt, state, reason):
         state["not_possible"] = "contained workspace"
         session._emit({"type": "hotfix_play", "play": "branch", "phase": "not_possible", "reason": state["not_possible"]})
         return None
+    too_large = _workspace_too_large(session.cwd)
+    if too_large:
+        state["not_possible"] = too_large
+        session._emit({"type": "hotfix_play", "play": "branch", "phase": "not_possible", "reason": too_large})
+        return None
     number = len(state["attempts"]) + 2
     box = IsolatedCopy(session.cwd, "attempt-%d" % number, include_git=True)
     _make_pristine(box.cwd, state.get("snapshot") or {})
@@ -280,6 +285,25 @@ def _close_facts(rt, state):
         "files_changed": len(changed),
         "existing_test_ran_clean": existing_clean,
     }
+
+
+def _workspace_too_large(root):
+    """Return a reason when a non-git workspace is too large to copy, else ``""``."""
+    if os.path.isdir(os.path.join(root, ".git")):
+        return ""
+    files = 0
+    size = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [name for name in dirnames if name not in (".git", "__pycache__")]
+        for name in filenames:
+            files += 1
+            try:
+                size += os.path.getsize(os.path.join(dirpath, name))
+            except OSError:
+                continue
+            if files > 20000 or size > 2 * 1024 * 1024 * 1024:
+                return "workspace too large to copy"
+    return ""
 
 
 def _snapshot(root):
