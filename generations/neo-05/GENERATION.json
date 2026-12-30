@@ -5,6 +5,8 @@
   "fallback_events": [],
   "harness_id": "neo-05",
   "id": "neo-05",
+  "interactive_frame_parent": "neo-04b",
+  "interactive_settings_changes": [],
   "label": "NEO-05",
   "signature_events": [
     "hotfix_neo_route",

@@ -118,5 +118,6 @@
     }
   },
   "generation": "neo-05",
-  "manifest_version": "1.2"
+  "manifest_version": "1.2",
+  "note": "Automated test_manifest proofs ran on the neo-05 working folder. The interactive kernel and extra tool names match neo-04b. Live capability evidence is inherited from the neo-04b record because neo-05 keeps that interactive surface. Phase 12 playtests cover the pair launch."
 }
