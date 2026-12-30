@@ -72,7 +72,14 @@ def build_extras(session, cwd, config, home_dir, skills=None):
     selftools.register(session, home_dir)
 
     def _agents():
-        return agents.load_agents(cwd, home_dir=home_dir, trusted=session.trusted)
+        found = agents.load_agents(cwd, home_dir=home_dir, trusted=session.trusted)
+        from hotfix_harness.plays.specialists import roster_agents
+        roster = []
+        policy = getattr(session, "policy", None) or {}
+        if isinstance(policy, dict):
+            roster = policy.get("specialists") or []
+        found.update(roster_agents(roster))
+        return found
 
     session.prefix_parts.append(lambda mode: identity.prefix(session, home_dir, mode))
     session.prefix_parts.append(lambda mode: home.prefix(cwd))

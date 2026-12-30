@@ -1129,7 +1129,12 @@ def delegate(owner, rt, args, source="owner"):
             return _refuse(rt, owner, goal, "grandchildren cannot delegate.")
     elif owner["depth"] > 0:
         return _refuse(rt, owner, goal, "clones cannot delegate.")
-    chosen = str(args.get("agent") or "").strip()
+    chosen = str(args.get("specialist") or args.get("agent") or "").strip()
+    roster = list(policy.get("specialists") or [])
+    if args.get("specialist"):
+        if chosen not in roster:
+            names = ", ".join(roster) if roster else "none"
+            return _refuse(rt, owner, goal, "specialist %r is not on this profile's roster (%s)." % (chosen, names))
     definition = (rt.get("custom_agents") or {}).get(chosen)
     if chosen and definition is None:
         return _refuse(rt, owner, goal, "there is no custom agent named %r." % chosen)

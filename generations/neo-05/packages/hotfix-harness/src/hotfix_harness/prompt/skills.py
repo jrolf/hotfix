@@ -71,9 +71,31 @@ def _parse_skill_file(path, is_command=False):
         "context": str(meta.get("context") or "").strip().lower(),
         "agent": str(meta.get("agent") or "").strip().lower(),
         "interactive_only": bool(meta.get("interactive_only", False)),
+        "deck": str(meta.get("deck") or "").strip().lower(),
         "body": body_clean,
         "path": path,
     }
+
+
+def skill_in_deck(skill, deck):
+    """Return True when ``skill`` belongs to ``deck``.
+
+    ``none`` loads nothing. ``all`` loads every built-in. ``flame`` includes
+    spark. ``blaze`` includes spark and flame. A skill with no deck belongs
+    only to ``all``.
+    """
+    deck = str(deck or "all").strip().lower()
+    if deck == "none":
+        return False
+    if deck == "all":
+        return True
+    skill_deck = str((skill or {}).get("deck") or "").strip().lower()
+    if not skill_deck:
+        return False
+    order = ("spark", "flame", "blaze")
+    if deck not in order or skill_deck not in order:
+        return skill_deck == deck
+    return order.index(skill_deck) <= order.index(deck)
 
 
 def load_seed_skill(role):
@@ -133,7 +155,7 @@ def _load_skills_root(skills_root, by_name, source, errors=None):
             _add_skill(skill_md, source, by_name, errors)
 
 
-def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, skill_dirs=None, interactive=False, builtin_only=False, errors=None):
+def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bare=False, inline_skills=None, hermetic=False, skill_dirs=None, interactive=False, builtin_only=False, errors=None, skills_deck=None):
     """Return the skills this session may use, each with its ``source``.
 
     Load order is harness built-ins, then the client's ``skill_dirs``, then the
@@ -194,6 +216,8 @@ def discover_extra_skills(role=None, cwd=None, home_dir=None, trusted=False, bar
         if role and sk["roles"] and str(role).lower() not in sk["roles"]:
             continue
         if sk.get("interactive_only") and not interactive:
+            continue
+        if sk.get("source") == "harness" and not skill_in_deck(sk, skills_deck or "all"):
             continue
         found.append(sk)
     return found

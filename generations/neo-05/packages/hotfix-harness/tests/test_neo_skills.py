@@ -27,13 +27,13 @@ class SkillLoaderTests(unittest.TestCase):
         self.root = self._tmp.name
 
     def test_client_skill_is_listed_and_expands_from_a_slash(self):
-        session = _session(self.root, profile="interactive")
+        session = _session(self.root, profile="interactive", neo_profile="neo-05")
         self.assertIn("- demo: Show a demo", session._prefix_extra())
         self.assertIn("Do the demo for two cats.", session._expand("/demo two cats"))
         self.assertEqual(session._expand("/unknown x"), "/unknown x")
 
     def test_eval_and_bare_sessions_load_no_skills(self):
-        for config in ({"profile": "eval"}, {"profile": "interactive", "bare": True}):
+        for config in ({"profile": "eval", "neo_profile": "neo-05"}, {"profile": "interactive", "bare": True, "neo_profile": "neo-05"}):
             session = _session(self.root, **config)
             self.assertNotIn("demo", session._prefix_extra())
             self.assertEqual(session._expand("/demo x"), "/demo x")

@@ -125,7 +125,7 @@ BASE_EVAL.update({
     "neo_force_clones": True,
     "frame": "classic",
     "clones_at_reply": "stop",
-    "skills_deck": "none",
+    "skills_deck": "all",
 })
 
 BASE_INTERACTIVE = dict(_SHARED)
@@ -173,6 +173,7 @@ PROFILES = {
             "auto_clone": False,
             "skills_deck": "flame",
             "spend_ceiling": 1.5,
+            "specialists": ["scout", "reviewer"],
         },
         "interactive": {
             "frame": "delegate_first",
@@ -190,6 +191,7 @@ PROFILES = {
             "auto_clone": False,
             "skills_deck": "blaze",
             "spend_ceiling": 4.0,
+            "specialists": ["planner", "scout", "reviewer", "debugger", "judge"],
         },
         "interactive": {
             "frame": "conductor",

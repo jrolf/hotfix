@@ -17,7 +17,7 @@ from hotfix_harness.neo.profile import (
 # The table in the build plan, section 1.1. These are the neo-04b values.
 _EVAL_TABLE = {
     "frame": "classic",
-    "skills_deck": "none",
+    "skills_deck": "all",
     "convergence_clock": True,
     "clock_write_deadline": 0.35,
     "clock_write_grace_steps": 6,

@@ -98,6 +98,8 @@ def _skill_loader(cwd, config, home_dir):
 
     def _settings():
         interactive = str(config.get("profile") or "eval").lower() == "interactive"
+        from hotfix_harness.neo.policy import policy_for
+        deck = policy_for(config).get("skills_deck") or ("all" if interactive else "none")
         return {
             "cwd": cwd,
             "home_dir": home_dir,
@@ -105,10 +107,13 @@ def _skill_loader(cwd, config, home_dir):
             "skill_dirs": _client_skill_dirs(config),
             "interactive": interactive,
             "builtin_only": not interactive,
+            "skills_deck": deck,
         }
 
     def _expand(message):
-        invocation = resolve_slash_invocation(message, **_settings())
+        settings = dict(_settings())
+        settings.pop("skills_deck", None)
+        invocation = resolve_slash_invocation(message, **settings)
         return invocation["expanded_prompt"] if invocation else message
 
     def _file(alias):
