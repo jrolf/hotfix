@@ -5,6 +5,17 @@
 ### Added
 
 - The registry lists `neo-05`, `neo-05a`, `neo-05b`, `neo-05c`, `neo-06`, `neo-06a`, `neo-06b`, and `neo-06c` as experimental. `neo-04b` stays the default. None of the new ids is frozen.
+- Featherless and Venice are packaged cloud providers.
+- OpenRouter setup sends one tiny test call after the key is accepted.
+- The OpenRouter catalog lists DeepSeek V4.1 Flash 1214 first among recommended models.
+- Image-output models and batch or tee ids stay out of chat model lists.
+- A routine schedule may use in_minutes. A chain may use delay_minutes.
+- Interactive neo-04b reads certified thinking per model and prefers high.
+
+### Changed
+
+- The thinking ladder is high, then medium, then low.
+- A next-step object may carry an app action so a click can open Settings or another control.
 
 ## [0.18.4] - 2026-12-29
 

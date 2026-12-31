@@ -39,7 +39,18 @@ def nothing_to_do(home_dir, now):
             state = json.load(handle)
     except (OSError, ValueError):
         return True
-    if state.get("paused") or not state.get("earliest_next"):
+    if state.get("paused"):
+        return True
+    for entry in state.get("pending") or []:
+        try:
+            due = datetime.fromisoformat(str(entry.get("due") or ""))
+        except ValueError:
+            continue
+        if due.tzinfo is not None:
+            due = due.astimezone().replace(tzinfo=None)
+        if due <= now:
+            return False
+    if not state.get("earliest_next"):
         return True
     return now < datetime.fromisoformat(state["earliest_next"])
 
@@ -91,7 +102,57 @@ def tick(now, home_dir=None, start=None):
             results.append(start(
                 routine["id"], "schedule", source_ref=trigger["id"], note=note, now=now, home_dir=home_dir,
             ))
+    results.extend(_start_pending(now, home_dir, start, schedule, store))
     store.refresh_next(now, home_dir)
+    return results
+
+
+def _start_pending(now, home_dir, start, schedule, store):
+    """Start delayed chain followers that are due, and return those start results.
+
+    Each due entry is removed from the scheduler state before its run starts, so a
+    tick that dies half way never starts the same follower twice. ``missed_run``
+    and the 24-hour grace work the same way they do for a schedule.
+    """
+    taken = []
+
+    def _take(state):
+        kept = []
+        for entry in state.get("pending") or []:
+            due = store.read_time(entry.get("due") or "")
+            if due is not None and due <= now:
+                taken.append(entry)
+            else:
+                kept.append(entry)
+        state["pending"] = kept
+
+    store.update_scheduler(_take, home_dir)
+    results = []
+    for entry in taken:
+        routine = store.load_routine(entry.get("routine_id") or "", home_dir)
+        due = store.read_time(entry.get("due") or "")
+        if routine is None or not routine["enabled"] or due is None:
+            continue
+        missed_run = routine["advanced"]["missed_run"]
+        late = now - due
+        window = schedule.GRACE if missed_run == "run_once" else schedule.ON_TIME
+        if late > window:
+            store.append_run_event({
+                "run_id": "%s-%s-missed" % (routine["id"], due.strftime("%Y%m%d-%H%M%S")),
+                "routine_id": routine["id"], "name": routine["name"], "version": routine.get("version") or 0,
+                "source": "routine", "source_ref": entry.get("trigger_id") or "", "state": "skipped",
+                "summary": "Missed %s. The computer was asleep or off." % schedule.when_text(due, now),
+                "started_at": store.stamp(now), "started_ts": now.timestamp(), "ended_at": store.stamp(now),
+            }, home_dir)
+            continue
+        note = ""
+        if late > schedule.ON_TIME:
+            note = "Ran late. It was due %s." % schedule.when_text(due, now)
+        results.append(start(
+            routine["id"], "routine", source_ref=entry.get("trigger_id") or "",
+            input_text=entry.get("input") or "", parent_run=entry.get("parent_run") or "",
+            note=note, now=now, home_dir=home_dir,
+        ))
     return results
 
 

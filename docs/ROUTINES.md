@@ -6,7 +6,7 @@ Say what you want in Hotfix Coder:
 
 > every weekday at 8, check my three repos for failing CI and write a one-page summary in ~/briefings
 
-Hotfix asks for anything it is missing, then shows a card with what the routine does, when it runs, its next three times, its folder, and its model. **Approve** saves it. **Run Once** tries it first. **Edit** takes you back to the conversation. **Cancel** drops it.
+Hotfix asks for anything it is missing, then shows a card with what the routine does, when it runs, its next three times, its folder, and its model. **Approve** saves it. **Run Once** tries it first. **Edit** opens the prompt, name, folder, and schedule so you can change them by hand. **Ask Hotfix to Revise** takes you back to the conversation. **Cancel** drops it.
 
 ## The five words
 
@@ -20,7 +20,7 @@ Hotfix asks for anything it is missing, then shows a card with what the routine 
 
 ## The dashboard
 
-Open it with the Routines icon in the top bar, the side panel, or a slash command. Singular and plural mean the same: `/routine` or `/routines`, `/schedule` or `/schedules`, `/run` or `/runs`.
+Open it with the Routines icon in the top bar, the side panel, or a slash command. Singular and plural mean the same: `/routine` or `/routines`, `/schedule` or `/schedules`, `/run` or `/runs`. The standard top bar stays on screen. Under it, **Back**, the four page tabs, and the page actions are buttons. Letter keys still work as a second path.
 
 - **Overview**: what is running, what needs you, what is next, and what just ran.
 - **Routines**: every routine. Open one for its prompt, triggers, settings, runs, and versions.
@@ -70,7 +70,8 @@ Runs that use a model on this computer go one at a time. A routine never starts 
 ## Work with several steps
 
 - Put a condition in the prompt: "If nothing is new, stop."
-- Start one routine after another: "when the scan finds something relevant, run the digest writer." The first routine's prompt names its outcomes, it ends with `OUTCOME: relevant`, and its final message becomes the second run's input.
+- Start one routine after another: "when the scan finds something relevant, run the digest writer." The first routine's prompt names its outcomes, it ends with `OUTCOME: relevant`, and its final message becomes the second run's input. A chain can wait: `delay_minutes` counts from the moment the first run actually ended.
+- Run once after a delay from now: `in_minutes`. "In 10 minutes" stays 10 minutes from the moment you approve, not from when the draft was written.
 - Let a run start others itself with `hotfix routines run <id> --input "..."`.
 
 A chain stops after 5 routines, and a routine never runs twice in one chain. Stopping a run ends its chain.
@@ -93,7 +94,7 @@ hotfix routines scheduler on | off | status
 
 `hotfix routine` works too. `list`, `show`, and `log` take `--json`.
 
-An agent uses the same command. When an agent tries to save, change, or delete a routine, the command hands the change to the open Hotfix Coder window as a card. This makes approval the easy path. It is not a wall: an agent with an unrestricted shell can write any file.
+An agent uses the same command. When an agent tries to save, change, or delete a routine, the command hands the change to the open Hotfix Coder window as a card. This makes approval the easy path. It is not a wall: an agent with an unrestricted shell can write any file. An agent's draft must name `cwd`. Informal place names such as desktop become a real path before the card is shown.
 
 ## Files
 

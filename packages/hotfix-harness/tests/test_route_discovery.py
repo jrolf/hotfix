@@ -12,9 +12,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from hotfix_harness.config import DEFAULT_OPENROUTER_MODEL
 from hotfix_harness.llm_factory import load_models_catalog
-from hotfix_harness.onboarding import discover_ready_routes
+from hotfix_harness.onboarding import RECOMMENDED_OPENROUTER_MODELS, discover_ready_routes
 from hotfix_harness.sovereignty.secrets import set_secret
 
 
@@ -87,7 +86,7 @@ class RouteDiscoveryTests(unittest.TestCase):
             "ANTHROPIC_API_KEY": "sk-ant-test-not-a-real-key",
         })
         self.assertEqual([row["provider"] for row in rows], ["openrouter", "anthropic", "deepseek"])
-        self.assertEqual(rows[0]["model"], DEFAULT_OPENROUTER_MODEL)
+        self.assertEqual(rows[0]["model"], RECOMMENDED_OPENROUTER_MODELS[0])
 
     def test_the_keychain_is_never_asked(self):
         """Discovery must not query the Keychain, even when nothing else has a key."""

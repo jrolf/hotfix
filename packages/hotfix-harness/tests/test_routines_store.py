@@ -42,6 +42,16 @@ class RoutineStoreTests(unittest.TestCase):
         store.save_routine(self._draft(), now=NOW, home_dir=self.home)
         self.assertEqual(store.load_scheduler(self.home)["earliest_next"], "2026-12-29T09:00:00")
 
+    def test_saving_in_minutes_sets_at_from_now_and_keeps_the_delay(self):
+        routine = store.save_routine(
+            self._draft(triggers=[{"kind": "schedule", "in_minutes": 10}]),
+            now=NOW, home_dir=self.home,
+        )
+        trigger = routine["triggers"][0]
+        self.assertEqual(trigger["in_minutes"], 10)
+        self.assertEqual(trigger["at"], "2026-12-28T10:10:00")
+        self.assertEqual(store.load_scheduler(self.home)["earliest_next"], "2026-12-28T10:10:00")
+
     def test_problems_are_reported_together_in_words(self):
         draft = self._draft(name="", prompt="", cwd="/no/such/folder", triggers=[{"kind": "schedule", "cron": "nope"}])
         with self.assertRaises(ValueError) as caught:

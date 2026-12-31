@@ -12,17 +12,106 @@ import os
 import time
 
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, Static
+from textual.message import Message
+from textual.widgets import Button, Static, TextArea
 
 from hotfix_coder.app_actions import take_actions
 from hotfix_coder.neo_v7 import routines_view as view
 from hotfix_coder.neo_v7.i18n import t
+from hotfix_coder.neo_v7.kit import NeoInput
 from hotfix_coder.neo_v7.syntax import diff_content
 from hotfix_harness.routines import invoke, schedule, store, tick, waker
 
 
 # How long after a turn ends to keep looking for a card the agent asked for.
 PROPOSAL_TAIL_S = 5.0
+
+
+class RoutineEditor(Vertical):
+    """In-place editor for a routine draft or a saved routine.
+
+    The prompt is a text box, name and folder are fields, and the schedule is
+    the JSON form of the trigger list. Save Changes validates the draft.
+    Ask Hotfix to Revise keeps the old chat path. Cancel Edit leaves without saving.
+    """
+
+    class Saved(Message):
+        """The person saved a sound draft."""
+
+        def __init__(self, routine):
+            super().__init__()
+            self.routine = routine
+
+    class Revise(Message):
+        """The person asked Hotfix to revise the draft in the chat."""
+
+        def __init__(self, routine):
+            super().__init__()
+            self.routine = routine
+
+    class Cancelled(Message):
+        """The person left the editor without saving."""
+
+    def __init__(self, **kwargs):
+        super().__init__(classes="routine-editor", **kwargs)
+        self._routine = {}
+
+    def compose(self):
+        """Compose the name, folder, prompt, schedule, example, problem line, and buttons."""
+        yield Static(t("Name"), classes="routine-editor-label")
+        yield NeoInput(id="routine-edit-name")
+        yield Static(t("Folder"), classes="routine-editor-label")
+        yield NeoInput(id="routine-edit-folder")
+        yield Static(t("Prompt"), classes="routine-editor-label")
+        yield TextArea("", id="routine-edit-prompt")
+        yield Static(t("Schedule"), classes="routine-editor-label")
+        yield TextArea("", id="routine-edit-schedule")
+        yield Static(view.trigger_example(), classes="routine-editor-example", markup=False)
+        yield Static("", classes="routine-editor-problem", markup=False)
+        with Horizontal(classes="routine-editor-actions"):
+            yield Button(t("Save Changes"), id="routine-edit-save", classes="neo-pipe-btn")
+            yield Button(t("Ask Hotfix to Revise"), id="routine-edit-revise", classes="neo-pipe-btn")
+            yield Button(t("Cancel Edit"), id="routine-edit-cancel", classes="neo-pipe-btn")
+
+    def load(self, routine):
+        """Fill the fields from ``routine``."""
+        self._routine = dict(routine or {})
+        self.query_one("#routine-edit-name", NeoInput).value = str(self._routine.get("name") or "")
+        self.query_one("#routine-edit-folder", NeoInput).value = str(self._routine.get("cwd") or "")
+        self.query_one("#routine-edit-prompt", TextArea).text = str(self._routine.get("prompt") or "")
+        self.query_one("#routine-edit-schedule", TextArea).text = view.trigger_json(self._routine)
+        self.show_problem("")
+
+    def show_problem(self, text):
+        """Show one validation problem, or clear the line."""
+        box = self.query_one(".routine-editor-problem", Static)
+        box.update(text)
+        box.display = bool(text)
+
+    def on_button_pressed(self, event):
+        """Save, revise, or cancel."""
+        bid = event.button.id or ""
+        if bid not in ("routine-edit-save", "routine-edit-revise", "routine-edit-cancel"):
+            return
+        event.stop()
+        if bid == "routine-edit-cancel":
+            self.post_message(self.Cancelled())
+            return
+        if bid == "routine-edit-revise":
+            self.post_message(self.Revise(self._routine))
+            return
+        try:
+            edited = view.edited_routine(
+                self._routine,
+                self.query_one("#routine-edit-name", NeoInput).value,
+                self.query_one("#routine-edit-folder", NeoInput).value,
+                self.query_one("#routine-edit-prompt", TextArea).text,
+                self.query_one("#routine-edit-schedule", TextArea).text,
+            )
+        except (OSError, ValueError) as exc:
+            self.show_problem(str(exc))
+            return
+        self.post_message(self.Saved(edited))
 
 
 class RoutineCard(Vertical):
@@ -35,7 +124,7 @@ class RoutineCard(Vertical):
 
     can_focus = True
 
-    def __init__(self, title, name, lines, choices, on_answer, detail=None, note="", **kwargs):
+    def __init__(self, title, name, lines, choices, on_answer, detail=None, note="", routine=None, **kwargs):
         super().__init__(classes="neo-routine-card", **kwargs)
         self._title = title
         self._name = name
@@ -44,6 +133,8 @@ class RoutineCard(Vertical):
         self._on_answer = on_answer
         self._detail = detail
         self._note = note
+        self.routine = dict(routine) if routine else None
+        self._editing = False
         self.answered = False
 
     def compose(self):
@@ -64,6 +155,7 @@ class RoutineCard(Vertical):
         if self._detail is not None:
             yield Static(self._detail, classes="routine-card-detail", markup=False)
         yield Static("", classes="routine-card-result", markup=False)
+        yield RoutineEditor()
         with Horizontal(classes="routine-card-actions"):
             for index, (choice, label) in enumerate(self._choices):
                 first = " routine-card-first" if index == 0 else ""
@@ -71,7 +163,7 @@ class RoutineCard(Vertical):
 
     def on_mount(self):
         """Fold the detail and offer the first choice, unless the person is typing."""
-        for box in self.query(".routine-card-detail, .routine-card-result"):
+        for box in self.query(".routine-card-detail, .routine-card-result, RoutineEditor"):
             box.display = False
         composer = list(self.app.query("#neo-composer"))
         if not composer or not composer[0].text.strip():
@@ -89,6 +181,8 @@ class RoutineCard(Vertical):
 
     def on_key(self, event):
         """Left and Right move between the choices."""
+        if self._editing:
+            return
         if event.key not in ("left", "right"):
             return
         buttons = list(self.query(Button))
@@ -98,9 +192,69 @@ class RoutineCard(Vertical):
             buttons[(buttons.index(self.app.focused) + step) % len(buttons)].focus()
 
     def on_button_pressed(self, event):
-        """Answer with the clicked choice."""
+        """Answer with the clicked choice. Edit opens the in-place editor."""
+        bid = event.button.id or ""
+        if bid.startswith("routine-edit-"):
+            return
         event.stop()
-        self.answer((event.button.id or "").replace("routine-choice-", ""))
+        choice = bid.replace("routine-choice-", "")
+        if choice == "edit" and self.routine is not None:
+            self.enter_edit()
+            return
+        self.answer(choice)
+
+    def enter_edit(self):
+        """Turn this card into the in-place editor."""
+        if self.routine is None:
+            return
+        self._editing = True
+        for box in self.query(".routine-card-line, .routine-card-detail, .routine-card-actions"):
+            box.display = False
+        editor = self.query_one(RoutineEditor)
+        editor.display = True
+        editor.load(self.routine)
+        editor.query_one("#routine-edit-prompt", TextArea).focus()
+
+    def leave_edit(self):
+        """Show the facts and the original choices again."""
+        self._editing = False
+        self.query_one(RoutineEditor).display = False
+        for box in self.query(".routine-card-line, .routine-card-actions"):
+            box.display = True
+        if self._detail is not None:
+            self.query_one(".routine-card-detail").display = False
+
+    def on_routine_editor_saved(self, event):
+        """Keep the edited draft and offer Approve, Edit, Run Once, and Cancel again."""
+        event.stop()
+        self.routine = dict(event.routine)
+        self._name = self.routine.get("name") or self._name
+        self._detail = self.routine.get("prompt")
+        self._lines = view.card_lines(self.routine, datetime.now())
+        name_box = self.query(".routine-card-name")
+        if name_box:
+            name_box.first().update(self._name)
+        values = list(self.query(".routine-card-value"))
+        for widget, (_label, value) in zip(values, self._lines):
+            widget.update(value)
+        detail = list(self.query(".routine-card-detail"))
+        if detail:
+            detail[0].update(self._detail or "")
+        self.leave_edit()
+        self.show_result(t("Draft updated. Approve to save it."))
+        self.reopen()
+
+    def on_routine_editor_revise(self, event):
+        """Ask the agent what should change, the old Edit path."""
+        event.stop()
+        self.leave_edit()
+        self.answer("edit")
+
+    def on_routine_editor_cancelled(self, event):
+        """Leave the editor and offer the original choices."""
+        event.stop()
+        self.leave_edit()
+        self.reopen()
 
     def answer(self, choice):
         """Close the card and report the choice once."""
@@ -110,7 +264,11 @@ class RoutineCard(Vertical):
         self._on_answer(self, choice)
 
     def escape(self):
-        """Answer with the way out."""
+        """Leave the editor, or answer with the way out."""
+        if self._editing:
+            self.leave_edit()
+            self.reopen()
+            return
         self.answer(self._choices[-1][0])
 
     def close(self):
@@ -195,8 +353,9 @@ class RoutinesMixin:
     def _routines_sync_mark(self):
         """Color the top-bar icon while a problem is unseen. Reads one small file."""
         waiting = bool(store.load_scheduler().get("attention"))
-        for button in self.query("#neo-routines-btn"):
-            button.set_class(waiting, "attention")
+        for header in self._each_header():
+            for button in header.query("#neo-routines-btn"):
+                button.set_class(waiting, "attention")
 
     # -------------------------------------------------------------- opening the dashboard
 
@@ -314,7 +473,8 @@ class RoutinesMixin:
         self._routines_card(RoutineCard(
             t("Edit routine") if before is not None else t("New routine"), routine["name"],
             view.card_lines(routine, now, before), choices,
-            lambda card, choice: self._routines_answer_save(card, routine, choice), detail=detail,
+            lambda card, choice: self._routines_answer_save(card, card.routine or routine, choice),
+            detail=detail, routine=routine,
         ))
 
     def _routines_answer_save(self, card, routine, choice):
@@ -349,6 +509,7 @@ class RoutinesMixin:
                 result=summary,
             )
         elif choice == "edit":
+            # Manual Edit stays on the card. This path is Ask Hotfix to Revise.
             self._routines_notice(t("What should change?"))
             self._focus_composer()
         elif choice == "once":

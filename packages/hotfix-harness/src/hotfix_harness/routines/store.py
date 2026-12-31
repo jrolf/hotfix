@@ -165,7 +165,11 @@ def update_scheduler(change, home_dir=None):
 
 
 def refresh_next(now, home_dir=None):
-    """Recompute the earliest next time across every trigger, which the tick reads first."""
+    """Recompute the earliest next time across every trigger, which the tick reads first.
+
+    Pending chain starts count too, so a delayed follower wakes the tick even when
+    no schedule is due.
+    """
     from hotfix_harness.routines import schedule
 
     routines = list_routines(home_dir)
@@ -174,7 +178,25 @@ def refresh_next(now, home_dir=None):
         upcoming = []
         for _routine, _trigger, moment in schedule.upcoming(routines, state.get("baselines") or {}, now):
             upcoming.append(moment)
+        for entry in state.get("pending") or []:
+            moment = read_time(entry.get("due") or "")
+            if moment is not None:
+                upcoming.append(moment)
         state["earliest_next"] = min(upcoming).isoformat() if upcoming else ""
+
+    return update_scheduler(_change, home_dir)
+
+
+def queue_pending_start(entry, home_dir=None):
+    """Append one delayed chain start to the scheduler state and return the state.
+
+    ``entry`` names the routine, the trigger, the due time, the input text, and
+    the parent run. The tick starts it when the due time arrives.
+    """
+    def _change(state):
+        pending = list(state.get("pending") or [])
+        pending.append(dict(entry))
+        state["pending"] = pending
 
     return update_scheduler(_change, home_dir)
 
@@ -335,6 +357,13 @@ def free_id(name, home_dir=None):
     return candidate
 
 
+def schedule_resolve(trigger, now):
+    """Fill ``at`` on an ``in_minutes`` trigger. Imported late so store stays cheap."""
+    from hotfix_harness.routines.schedule import resolve_in_minutes
+
+    return resolve_in_minutes(trigger, now)
+
+
 def save_routine(routine, changed_by="person", now=None, home_dir=None):
     """Save a new version of ``routine`` and return it.
 
@@ -346,22 +375,37 @@ def save_routine(routine, changed_by="person", now=None, home_dir=None):
     """
     now = now or datetime.now()
     routine = normalize_routine(routine)
+    before = load_routine(routine["id"], home_dir)
+    # Resolve "in 10 minutes" at save time, so a card that waited for a click
+    # does not keep a clock time that was already guessed when the draft was written.
+    old_triggers = {}
+    if before is not None:
+        for trigger in before["triggers"]:
+            old_triggers[trigger["id"]] = trigger
+    resolved = []
+    for trigger in routine["triggers"]:
+        if trigger.get("kind") == "schedule" and trigger.get("in_minutes"):
+            previous = old_triggers.get(trigger.get("id"))
+            stale = (
+                previous is None
+                or previous.get("in_minutes") != trigger.get("in_minutes")
+                or not trigger.get("at")
+            )
+            if stale:
+                trigger = schedule_resolve(trigger, now)
+        resolved.append(trigger)
+    routine["triggers"] = resolved
     problems = check_routine(routine)
     if problems:
         raise ValueError(" ".join(problems))
-
-    before = load_routine(routine["id"], home_dir)
     versions = list_versions(routine["id"], home_dir)
     routine["version"] = (versions[-1]["version"] if versions else 0) + 1
     routine["saved_at"] = stamp(now)
     routine["changed_by"] = str(changed_by)
 
-    old_triggers = {}
     was_enabled = False
     if before is not None:
         was_enabled = before["enabled"]
-        for trigger in before["triggers"]:
-            old_triggers[trigger["id"]] = trigger
     fresh = []
     for trigger in routine["triggers"]:
         if trigger != old_triggers.get(trigger["id"]) or (routine["enabled"] and not was_enabled):

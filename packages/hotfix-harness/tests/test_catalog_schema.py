@@ -23,10 +23,14 @@ class CatalogSchemaTests(unittest.TestCase):
         catalog = _packaged_catalog()
         self.assertIn("cerebras", catalog)
         self.assertIn("groq", catalog)
+        self.assertIn("featherless", catalog)
+        self.assertIn("venice", catalog)
         for provider_id, entry in catalog.items():
             self.assertTrue(str(entry.get("shortName") or "").strip(), provider_id)
             models = entry.get("models") or []
-            self.assertTrue(models, provider_id)
+            # Featherless and Venice list models live after a key is saved.
+            if provider_id not in ("featherless", "venice"):
+                self.assertTrue(models, provider_id)
             for model in models:
                 self.assertNotIn("thinkingLevels", model, "%s/%s" % (provider_id, model.get("id")))
 

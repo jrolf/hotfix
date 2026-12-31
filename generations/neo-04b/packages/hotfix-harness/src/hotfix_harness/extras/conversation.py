@@ -76,14 +76,25 @@ def _suggest(session, args):
     seen = []
     for step in list(args.get("steps") or []):
         mode = ""
+        action = ""
+        arg = ""
         if isinstance(step, dict):
             mode = str(step.get("mode") or "").strip()
+            action = str(step.get("action") or "").strip()
+            arg = str(step.get("arg") or "").strip()
             step = step.get("label") or step.get("text") or ""
         label = scrub(" ".join(str(step or "").split()))[:80]
         if not label or label in seen:
             continue
         seen.append(label)
-        steps.append({"label": label, "mode": normalize_mode(mode)} if mode else label)
+        packed = {"label": label}
+        if mode:
+            packed["mode"] = normalize_mode(mode)
+        if action:
+            packed["action"] = action
+            if arg:
+                packed["arg"] = arg
+        steps.append(packed if (mode or action) else label)
     steps = steps[:5]
     if len(steps) < 2:
         return outcome("Give 2 to 5 short, concrete next steps (usually 3).", True, "bad_args")
@@ -180,8 +191,10 @@ def register(session, home_dir):
     suggest = entry(
         "suggest_next_steps",
         "After a meaningful answer or milestone, offer 2 to 5 short next moves as buttons (usually 3), in the "
-        "same step as your reply. Use it instead of listing next steps in prose.",
-        _schema(["steps"], steps={"type": "array", "items": {"anyOf": [string, _schema(["label"], label=string, mode=string)]}}),
+        "same step as your reply. Use it instead of listing next steps in prose. When a step only opens something "
+        "in the app, give its action (settings, routines, history, review, save-chat, model, mode, thinking, "
+        "harness, shortcuts, help, info, logs, theme) so the click is instant.",
+        _schema(["steps"], steps={"type": "array", "items": {"anyOf": [string, _schema(["label"], label=string, mode=string, action=string, arg=string)]}}),
         lambda ctx, args: _suggest(session, args),
     )
     plan = entry(

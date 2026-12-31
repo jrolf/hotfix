@@ -96,6 +96,28 @@
           "maxTokens": 131072
         },
         {
+          "id": "deepseek/deepseek-v4.1-flash-1214",
+          "name": "DeepSeek V4.1 Flash 1214",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "none": null
+          },
+          "input": [
+            "text"
+          ],
+          "compat": {
+            "thinkingFormat": "openrouter"
+          },
+          "cost": {
+            "input": 0.15,
+            "output": 0.6,
+            "cacheRead": 0.003,
+            "cacheWrite": 0
+          },
+          "contextWindow": 1048576,
+          "maxTokens": 393216
+        },
+        {
           "id": "deepseek/deepseek-v4.1-flash-1017",
           "name": "DeepSeek V4.1 Flash 1017 (DeepInfra FP8)",
           "reasoning": true,
@@ -786,6 +808,22 @@
           "maxTokens": 16384
         }
       ]
+    },
+    "featherless": {
+      "name": "Featherless (api.featherless.ai)",
+      "baseUrl": "https://api.featherless.ai/v1",
+      "api": "openai-completions",
+      "apiKey": "$FEATHERLESS_API_KEY",
+      "models": [],
+      "shortName": "Featherless"
+    },
+    "venice": {
+      "name": "Venice (api.venice.ai)",
+      "baseUrl": "https://api.venice.ai/api/v1",
+      "api": "openai-completions",
+      "apiKey": "$VENICE_API_KEY",
+      "models": [],
+      "shortName": "Venice"
     },
     "deepseek": {
       "name": "DeepSeek (api.deepseek.com)",

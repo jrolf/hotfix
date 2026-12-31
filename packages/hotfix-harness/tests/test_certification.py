@@ -302,6 +302,38 @@ class CertificationTests(unittest.TestCase):
         self.assertEqual(result["levels"], ["none", "medium"])
         self.assertEqual(len(bodies), 3)
 
+    def test_unlisted_id_that_answers_is_saved_with_its_record(self):
+        """A typed id that is not in the listed rows still saves after the wake check."""
+        base_url, _bodies = self._stub()
+        result = connect_provider(
+            "custom-box",
+            "typed-unlisted",
+            api_key="k-test",
+            base_url=base_url,
+            listed_models=[{"id": "other-listed"}],
+            home_dir=self._home.name,
+            cwd=self._cwd.name,
+        )
+        self.assertTrue(result["ok"], result.get("message"))
+        models = {row["id"]: row for row in self._home_doc()["providers"]["custom-box"]["models"]}
+        self.assertIn("typed-unlisted", models)
+        self.assertTrue(models["typed-unlisted"].get("certification"))
+
+    def test_failed_typed_id_saves_nothing(self):
+        """A typed id that never answers writes neither the provider nor the key."""
+        base_url, _bodies = self._stub(mode="no_twelve")
+        result = connect_provider(
+            "custom-box",
+            "typed-fail",
+            api_key="secret-should-not-save",
+            base_url=base_url,
+            api_key_slot="CUSTOM_BOX_API_KEY",
+            home_dir=self._home.name,
+            cwd=self._cwd.name,
+        )
+        self.assertFalse(result["ok"])
+        self.assertEqual(self._home_doc(), {})
+
     def test_connect_provider_saves_key_provider_name_model_and_record(self):
         base_url, _bodies = self._stub()
         result = self._connect_custom(base_url, name="")
