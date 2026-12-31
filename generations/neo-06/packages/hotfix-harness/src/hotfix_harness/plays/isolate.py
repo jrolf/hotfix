@@ -9,6 +9,8 @@ import os
 import shutil
 import tempfile
 
+from hotfix_harness.neo.workspace_cache import CACHE_FILE_BYTES, oversized_record
+
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"}
 SKIP_DIRS_WITH_GIT = {"node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"}
@@ -27,9 +29,20 @@ def _walk_files(root, skip=None):
 
 
 def _read(path):
-    """Return the bytes at ``path``, or ``None`` when the file is missing."""
+    """Return the bytes at ``path``, an oversized record, or ``None`` when missing.
+
+    A file of ``CACHE_FILE_BYTES`` or more is never read into one bytes
+    object. The record carries size and a streamed hash so two snapshots
+    can still tell whether the file changed.
+    """
     if not os.path.isfile(path):
         return None
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return None
+    if size >= CACHE_FILE_BYTES:
+        return oversized_record(path, size)
     with open(path, "rb") as handle:
         return handle.read()
 
@@ -103,17 +116,24 @@ class IsolatedCopy:
         self._tmp.cleanup()
 
 
-def apply_winner(workspace, changed):
+def apply_winner(workspace, changed, source_cwd=None):
     """Write a winning branch's changes into the real workspace.
 
-    This is the only moment a play may touch the owner's tree.
+    This is the only moment a play may touch the owner's tree. An oversized
+    file is copied from ``source_cwd`` rather than held as bytes.
     """
     for item in changed or []:
         path = os.path.join(workspace, item["path"])
-        if item.get("after") is None:
+        after = item.get("after")
+        if after is None:
             if os.path.isfile(path):
                 os.remove(path)
             continue
         os.makedirs(os.path.dirname(path) or workspace, exist_ok=True)
+        if isinstance(after, dict) and after.get("oversized"):
+            src = os.path.join(source_cwd or "", item["path"])
+            if source_cwd and os.path.isfile(src):
+                shutil.copy2(src, path)
+            continue
         with open(path, "wb") as handle:
-            handle.write(item["after"])
+            handle.write(after)

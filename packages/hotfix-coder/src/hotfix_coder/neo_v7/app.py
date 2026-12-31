@@ -4736,6 +4736,14 @@ class NeoV7App(RoutinesMixin, App):
                 self.open_save_chat_menu()
         elif action_id == "review":
             self.open_review_modal()
+        elif action_id == "workspace":
+            command = "/cd %s" % arg if arg else "/cd"
+            if self._engine is not None and hasattr(self._engine, "handle_slash"):
+                res = self._engine.handle_slash(command)
+                msg = res.get("output") if isinstance(res, dict) else str(res or "")
+                if msg:
+                    self._mount_to_stage(NoticeLine(msg))
+                self._refresh_from_engine()
         elif action_id == "routines":
             self.open_routines()
         elif action_id == "model":

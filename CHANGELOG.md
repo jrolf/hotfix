@@ -4,9 +4,13 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 ## [Unreleased]
 
+### Added
+
+- NEO-06 keeps an async breadth-first cache of the working folder. The walk records the top of the tree first, maps files of 10 MB or more by size without reading them, and stops at 10,000 cached bodies or 240 MB. A turn, a tool, and a reply never wait for that cache. `/cd` is on the Neo V7 slash list. `neo_confine_to_workspace` can confine an interactive session; eval stays confined.
+
 ### Fixed
 
-- NEO-06 no longer snapshots every file under the workspace at the start of a turn. Launching `hotfix` from the home folder and sending a greeting made `engine_host.py` read the whole home tree into memory. An unscoped workspace, or a tree past the snapshot caps, now skips that snapshot and leaves branching off.
+- NEO-06 no longer snapshots the workspace on the turn path. A second attempt copies only when it starts, and skips branching if that copy is unsafe.
 
 ## [0.18.5] - 2026-12-30
 

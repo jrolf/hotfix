@@ -12,50 +12,45 @@ import time
 from hotfix_harness.config import is_unscoped_workspace
 from hotfix_harness.neo.agent import make_land_state, new_agent, new_artifact_state, run_agent
 from hotfix_harness.neo.clock import new_clock_state
+from hotfix_harness.neo.workspace_cache import (
+    CACHE_FILE_BYTES,
+    CACHE_FILE_COUNT,
+    CACHE_SKIP_DIRS,
+    CACHE_TOTAL_BYTES,
+    walk_workspace,
+)
 from hotfix_harness.plays.doubt import doubt_now, new_doubt_state, note_close, note_step
 from hotfix_harness.plays.isolate import IsolatedCopy
 
 
 WRITE_TOOLS = ("file_edit", "file_write", "edit", "write")
 ATTEMPT_WAIT_S = 600
-# A turn-start snapshot holds every file body in memory. These caps keep a
-# home folder, a media library, or a giant tree from turning that snapshot
-# into a multi-gigabyte allocation inside engine_host.
-SNAPSHOT_SKIP_DIRS = {
-    ".git",
-    ".hg",
-    ".svn",
-    ".hotfix",
-    "__pycache__",
-    ".pytest_cache",
-    "node_modules",
-    ".venv",
-    "venv",
-}
-SNAPSHOT_FILE_BYTES = 8 * 1024 * 1024
-SNAPSHOT_TOTAL_BYTES = 256 * 1024 * 1024
-SNAPSHOT_FILE_COUNT = 20000
+# Branch copies reuse the cache caps so a second attempt cannot slurp a
+# tree the cache itself refused to hold.
+SNAPSHOT_SKIP_DIRS = CACHE_SKIP_DIRS
+SNAPSHOT_FILE_BYTES = CACHE_FILE_BYTES
+SNAPSHOT_TOTAL_BYTES = CACHE_TOTAL_BYTES
+SNAPSHOT_FILE_COUNT = CACHE_FILE_COUNT
 
 
 def attach(session, rt, message, system_text):
     """Attach the doubt hooks when the profile can branch, and return the turn state.
 
-    The turn-start snapshot is taken only when the workspace can be held in
-    memory. A home-directory launch, or a tree past the snapshot caps, skips
-    the snapshot and leaves branching off so a greeting cannot read the
-    whole home folder into the engine host.
+    The turn path never walks or reads the workspace. A greeting returns
+    whether or not the session cache has finished. When branching is on, a
+    background capture of turn-start bytes starts here and is consulted only
+    if a second attempt actually starts.
     """
     policy = rt.get("policy") or {}
     threshold = float(policy.get("branch_threshold") or 2.0)
-    blocked = snapshot_block_reason(session.cwd)
+    enabled = threshold <= 1.0
     snapshot = {}
-    enabled = threshold <= 1.0 and not blocked
-    if enabled:
-        snapshot = _snapshot(session.cwd)
-        if snapshot is None:
-            snapshot = {}
-            enabled = False
-            blocked = "workspace too large to snapshot"
+    frozen = False
+    cache = getattr(session, "workspace_cache", None)
+    if enabled and cache is not None and cache.complete:
+        if os.path.realpath(cache.cwd) == os.path.realpath(session.cwd):
+            snapshot = cache.bodies()
+            frozen = True
     state = {
         "enabled": enabled,
         "threshold": threshold,
@@ -65,14 +60,16 @@ def attach(session, rt, message, system_text):
         "attempts": [],
         "started": False,
         "not_affordable": False,
-        "not_possible": blocked,
+        "not_possible": "",
         "snapshot": snapshot,
+        "frozen": frozen,
         "primary_reply": "",
         "primary_result": None,
     }
     rt["branch_state"] = state
     if not state["enabled"]:
         return state
+    rt["freeze_branch_snapshot"] = lambda: freeze_turn_snapshot(session, state)
     rt["after_step"] = lambda agent, runtime, facts: after_owner_step(session, runtime, state, agent, facts)
     rt["before_reply"] = lambda agent, runtime: before_owner_reply(session, runtime, state, agent)
     return state
@@ -140,13 +137,18 @@ def start_attempt(session, rt, state, reason):
         state["not_possible"] = too_large
         session._emit({"type": "hotfix_play", "play": "branch", "phase": "not_possible", "reason": too_large})
         return None
+    snapshot = freeze_turn_snapshot(session, state)
+    if snapshot is None:
+        state["not_possible"] = "workspace too large to snapshot"
+        session._emit({"type": "hotfix_play", "play": "branch", "phase": "not_possible", "reason": state["not_possible"]})
+        return None
     number = len(state["attempts"]) + 2
     # Time the copy so a viability smoke can prove a large Docker tree
     # still forks in a few seconds. The clock covers IsolatedCopy and the
     # restore back to the turn-start bytes.
     copy_started = time.time()
     box = IsolatedCopy(session.cwd, "attempt-%d" % number, include_git=True)
-    _make_pristine(box.cwd, state.get("snapshot") or {})
+    _make_pristine(box.cwd, snapshot)
     box._before = box._snapshot()
     copy_seconds = round(time.time() - copy_started, 3)
     cancel = threading.Event()
@@ -262,7 +264,7 @@ def _attempt_runtime(session, rt, box, number):
     attempt_rt["tool_ctx"]["changed"] = set()
     attempt_rt["totals"] = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0, "cost_usd": 0.0}
     attempt_rt["started_s"] = time.time()
-    attempt_rt["land"] = make_land_state(box.cwd, rt.get("task_text") or "", rt.get("policy") or {})
+    attempt_rt["land"] = make_land_state(box.cwd, rt.get("task_text") or "", rt.get("policy") or {}, cache=None)
     attempt_rt["artifact"] = new_artifact_state(box.cwd, rt.get("policy") or {})
     attempt_rt["clock"] = new_clock_state(rt.get("policy") or {}, contained=False)
     attempt_rt["task_text"] = rt.get("task_text") or ""
@@ -341,12 +343,11 @@ def _close_facts(rt, state):
 
 
 def snapshot_block_reason(root):
-    """Return why ``root`` must not be snapshotted or copied, else ``""``.
+    """Return why ``root`` must not be copied for a second attempt, else ``""``.
 
-    The home folder and the filesystem root are unscoped: a person who
-    launches Hotfix there is looking around, not naming a project. Walking
-    those trees reads Photos, Library, and every other home file into the
-    engine host.
+    The home folder and the filesystem root are unscoped. The async cache
+    may still map them breadth-first. Copying them for a branch would
+    duplicate the whole home tree on disk.
     """
     if is_unscoped_workspace(root):
         return "unscoped workspace"
@@ -354,12 +355,10 @@ def snapshot_block_reason(root):
 
 
 def _workspace_too_large(root):
-    """Return a reason when a non-git workspace is too large to copy, else ``""``."""
+    """Return a reason when a workspace is too large to copy, else ``""``."""
     blocked = snapshot_block_reason(root)
     if blocked:
         return blocked
-    if os.path.isdir(os.path.join(root, ".git")):
-        return ""
     files = 0
     size = 0
     for dirpath, dirnames, filenames in os.walk(root):
@@ -370,49 +369,59 @@ def _workspace_too_large(root):
                 size += os.path.getsize(os.path.join(dirpath, name))
             except OSError:
                 continue
-            if files > SNAPSHOT_FILE_COUNT or size > 2 * 1024 * 1024 * 1024:
+            if files > SNAPSHOT_FILE_COUNT or size > CACHE_TOTAL_BYTES:
                 return "workspace too large to copy"
     return ""
 
 
-def _snapshot(root):
-    """Return ``{relative path: bytes or None}`` for files in the workspace.
+def freeze_turn_snapshot(session, state):
+    """Freeze turn-start bodies before the primary writes, and return them.
 
-    Returns ``None`` when the tree is unscoped or past the snapshot caps.
-    Callers must not treat that as an empty workspace: an empty dict means
-    the folder really had no files.
+    A greeting never calls this. The first mutating tool does, so the
+    frozen bytes are still the bytes from before that write. Returns
+    ``None`` when the tree cannot be held safely.
+    """
+    if state.get("frozen"):
+        return state.get("snapshot") or {}
+    cache = getattr(session, "workspace_cache", None)
+    if cache is not None:
+        cache.wait(2.0)
+        if cache.complete and os.path.realpath(cache.cwd) == os.path.realpath(session.cwd):
+            for rel in cache.paths():
+                record = cache.peek(rel) or {}
+                if record.get("oversized"):
+                    return None
+            state["snapshot"] = cache.bodies()
+            state["frozen"] = True
+            return state["snapshot"]
+    snapshot = _snapshot(session.cwd)
+    if snapshot is None:
+        return None
+    state["snapshot"] = snapshot
+    state["frozen"] = True
+    return snapshot
+
+
+def _snapshot(root):
+    """Return ``{relative path: bytes}`` for a bounded tree, or ``None`` when unsafe.
+
+    Used by reconcile only as a fallback. The turn path does not call this.
     """
     if snapshot_block_reason(root):
         return None
-    snap = {}
-    files = 0
-    total = 0
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [name for name in dirnames if name not in SNAPSHOT_SKIP_DIRS]
-        for name in filenames:
-            full = os.path.join(dirpath, name)
-            rel = os.path.relpath(full, root)
-            files += 1
-            if files > SNAPSHOT_FILE_COUNT:
-                return None
-            try:
-                size = os.path.getsize(full)
-            except OSError:
-                snap[rel] = None
-                continue
-            if size > SNAPSHOT_FILE_BYTES:
-                return None
-            try:
-                with open(full, "rb") as handle:
-                    data = handle.read()
-            except OSError:
-                snap[rel] = None
-                continue
-            total += len(data)
-            if total > SNAPSHOT_TOTAL_BYTES:
-                return None
-            snap[rel] = data
-    return snap
+    status = {"complete": False, "stopped": ""}
+    walked = walk_workspace(root, status=status)
+    if not status.get("complete"):
+        return None
+    bodies = {}
+    for rel, record in walked.items():
+        if record.get("oversized"):
+            return None
+        body = record.get("body")
+        if body is None:
+            continue
+        bodies[rel] = body
+    return bodies
 
 
 def _make_pristine(copy_root, snapshot):
