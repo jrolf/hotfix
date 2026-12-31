@@ -323,6 +323,23 @@ class NeoV7UnitTests(unittest.TestCase):
         NeoV7App.new_chat_here(app)
         self.assertEqual(started, [True])
 
+    def test_thinking_view_for_uses_engine_fields_or_the_legacy_auto_level(self):
+        """A hosted engine reports certified levels; a frozen one falls back to auto."""
+        from hotfix_coder.neo_v7.model import thinking_view_for
+
+        hosted = thinking_view_for(
+            {"thinking_effective": "high", "thinking_levels": ["low", "high"], "certified": True},
+            {},
+        )
+        self.assertEqual(hosted["thinking"], "high")
+        self.assertEqual(hosted["levels"], ["low", "high"])
+        self.assertFalse(hosted["legacy"])
+
+        legacy = thinking_view_for({}, {"default_thinking_level": "off"})
+        self.assertEqual(legacy["thinking"], "auto")
+        self.assertTrue(legacy["legacy"])
+        self.assertIn("high", legacy["levels"])
+
     def test_think_chip_label_shows_na_when_no_level_is_certified(self):
         from hotfix_coder.neo_v7.tokens import think_chip_label
 

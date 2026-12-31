@@ -444,6 +444,46 @@ def should_collapse_work(row_count):
     return int(row_count or 0) >= 2
 
 
+LEGACY_THINKING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def thinking_view_for(current, config):
+    """Return the thinking view the chip, picker, and rail should show.
+
+    When ``current`` carries ``thinking_effective``, the engine already resolved
+    the certified level. A frozen generation that reports no such field gets
+    the legacy view: the seven legacy names, the config's
+    ``default_thinking_level``, and ``auto`` when that level is ``off`` and
+    was never chosen, because nothing is sent and the model decides.
+
+    Returns ``{"thinking", "levels", "reason", "certified", "legacy"}``.
+    """
+    current = current or {}
+    config = config or {}
+    if "thinking_effective" in current:
+        return {
+            "thinking": str(current.get("thinking_effective") or "NA"),
+            "levels": list(current.get("thinking_levels") or []),
+            "reason": str(current.get("thinking_reason") or ""),
+            "certified": bool(current.get("certified")),
+            "legacy": False,
+        }
+    level = str(config.get("default_thinking_level") or "off")
+    if level == "off" and not config.get("thinking_explicit"):
+        shown = "auto"
+    elif level == "off":
+        shown = "none"
+    else:
+        shown = level
+    return {
+        "thinking": shown,
+        "levels": list(LEGACY_THINKING_LEVELS),
+        "reason": "legacy",
+        "certified": False,
+        "legacy": True,
+    }
+
+
 def work_runs_from_segments(segments, turn_id):
     """Return consecutive hop-0 thought/tool runs for ``turn_id``.
 

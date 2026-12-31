@@ -92,6 +92,7 @@ from hotfix_coder.neo_v7.model import (
     engine_turn_index,
     extend_segment_text,
     has_turn,
+    thinking_view_for,
     prose_text_for_segment,
     quote_from_model,
     replace_segment_with_blocks,
@@ -638,14 +639,14 @@ class NeoV7App(RoutinesMixin, App):
         self._state["model"] = str(current.get("model") or "")
         self._state["model_name"] = str(current.get("name") or current.get("model") or "")
         self._state["is_local"] = bool(current.get("is_local"))
-        if "thinking_effective" in current:
-            self._state["thinking"] = str(current.get("thinking_effective") or "NA")
-        if "thinking_levels" in current:
-            self._state["thinking_levels"] = list(current.get("thinking_levels") or [])
-        if "thinking_reason" in current:
-            self._state["thinking_reason"] = str(current.get("thinking_reason") or "")
-        if "certified" in current:
-            self._state["certified"] = bool(current.get("certified"))
+        cfg = {}
+        if self._engine is not None and getattr(self._engine, "session", None) is not None:
+            cfg = getattr(self._engine.session, "config", None) or {}
+        view = thinking_view_for(current, cfg)
+        self._state["thinking"] = view["thinking"]
+        self._state["thinking_levels"] = list(view["levels"])
+        self._state["thinking_reason"] = view["reason"]
+        self._state["certified"] = bool(view["certified"])
 
     def _initial_state(self):
         """Build initial state dict from ``self._engine`` when present."""
@@ -653,15 +654,16 @@ class NeoV7App(RoutinesMixin, App):
             sess = self._engine.session
             cfg = getattr(sess, "config", None) or {}
             current = self._engine_current_model() or {}
+            thinking = thinking_view_for(current, cfg)
             return {
                 "provider": str(current.get("provider") or "openrouter"),
                 "model": str(current.get("model") or ""),
                 "model_name": str(current.get("name") or current.get("model") or ""),
                 "is_local": bool(current.get("is_local")),
                 "mode": canonical_mode(getattr(sess, "mode", None) or "coder"),
-                "thinking": str(current.get("thinking_effective") or cfg.get("default_thinking_level") or "medium"),
-                "thinking_levels": list(current.get("thinking_levels") or []),
-                "thinking_reason": str(current.get("thinking_reason") or ""),
+                "thinking": thinking["thinking"],
+                "thinking_levels": list(thinking["levels"]),
+                "thinking_reason": thinking["reason"],
                 "cwd": str(getattr(sess, "cwd", None) or "."),
                 "session_id": str(getattr(sess, "session_id", None) or ""),
                 "tokens_used": 0,
@@ -1502,20 +1504,25 @@ class NeoV7App(RoutinesMixin, App):
             pinned = ", ".join(str(x) for x in pinned if x)
         self._state["openrouter_provider"] = str(pinned or "")
         self._state["mode"] = canonical_mode(getattr(sess, "mode", None) or self._state.get("mode") or "coder")
-        thinking = None
+        current = self._engine_current_model() or {}
+        engine_state = None
         if hasattr(self._engine, "state"):
             try:
                 engine_state = self._engine.state()
             except Exception:
                 engine_state = None
-            if isinstance(engine_state, dict) and engine_state.get("thinking_effective"):
-                thinking = str(engine_state.get("thinking_effective"))
-                self._state["thinking_levels"] = list(engine_state.get("thinking_levels") or [])
-                self._state["thinking_reason"] = str(engine_state.get("thinking_reason") or "")
-        if thinking is None:
-            current = self._engine_current_model() or {}
-            thinking = str(current.get("thinking_effective") or cfg.get("default_thinking_level") or self._state.get("thinking") or "medium")
-        self._state["thinking"] = thinking
+        if isinstance(engine_state, dict) and "thinking_effective" in engine_state:
+            current = dict(current)
+            current["thinking_effective"] = engine_state.get("thinking_effective")
+            current["thinking_levels"] = list(engine_state.get("thinking_levels") or [])
+            current["thinking_reason"] = str(engine_state.get("thinking_reason") or "")
+            if "certified" in engine_state:
+                current["certified"] = bool(engine_state.get("certified"))
+        view = thinking_view_for(current, cfg)
+        self._state["thinking"] = view["thinking"]
+        self._state["thinking_levels"] = list(view["levels"])
+        self._state["thinking_reason"] = view["reason"]
+        self._state["certified"] = bool(view["certified"])
         self._state["cwd"] = str(getattr(sess, "cwd", None) or ".")
         session_id = str(getattr(sess, "session_id", None) or "")
         # The edited-file list belongs to one chat. A harness switch or a rename keeps
@@ -2508,6 +2515,8 @@ class NeoV7App(RoutinesMixin, App):
                             track_turn=False,
                         )
             elif kind == "notice":
+                if data.get("hidden"):
+                    continue
                 notice = NoticeLine(data.get("text") or "")
                 notice.segment_id = segment["id"]
                 ensure_pipe().mount_block(notice)
@@ -5224,39 +5233,49 @@ class NeoV7App(RoutinesMixin, App):
 
         self.run_worker(_run, thread=True, exclusive=True, group="model-picker-refresh")
 
-    def _certify_active_model_if_needed(self):
+    def _certify_active_model_if_needed(self, force=False):
         """Certify the active model in the background when it has no record yet.
 
-        Runs once per route in this session. A visible status line reports the
-        start and the result. Fixture sessions and eval builders skip this.
+        Runs once per route in this session unless ``force`` is true. Successful
+        connection-check lines are recorded and logged, and stay out of the chat
+        view. A failure stays visible. Fixture sessions and eval builders skip this.
         """
         if self._engine is None:
+            if force:
+                self.notify(t("Certify again cannot run: no model is connected."))
             return
         try:
             from hotfix_harness.onboarding import check_model_readiness, uses_runtime_llm_builder
 
             if not uses_runtime_llm_builder(self._engine):
+                if force:
+                    self.notify(t("Certify again cannot run on this session."))
                 return
             readiness = check_model_readiness(self._engine, probe_local=False)
             if not readiness.get("ready", True):
+                if force:
+                    self.notify(t("Certify again cannot run until a model is connected."))
                 return
-        except Exception:
+        except Exception as exc:
+            if force:
+                self.notify(t("Certify again cannot run: %(reason)s", reason=str(exc)))
             return
         current = self._engine_current_model() or {}
-        if current.get("certified"):
+        if current.get("certified") and not force:
             return
         provider_id = str(current.get("provider") or "")
         model_id = str(current.get("model") or "")
         if not provider_id or not model_id:
+            if force:
+                self.notify(t("Certify again cannot run: no model is connected."))
             return
         route = (provider_id, model_id)
-        if route in self._certify_attempted:
+        if route in self._certify_attempted and not force:
             return
         self._certify_attempted.add(route)
         start = t("Checking %(model)s...", model=model_id)
-        line = NoticeLine(start)
-        self._bind_segment(line, self._record_segment("notice", {"text": start}, turn=0))
-        self._mount_to_stage(line)
+        self._record_segment("notice", {"text": start, "hidden": True}, turn=0)
+        self._log("model", start)
 
         def _run():
             try:
@@ -5283,15 +5302,18 @@ class NeoV7App(RoutinesMixin, App):
         level_text = ", ".join(levels) if levels else "NA"
         if result.get("ok"):
             text = t("%(model)s is ready. Thinking levels: %(levels)s.", model=model_id, levels=level_text)
+            self._record_segment("notice", {"text": text, "hidden": True}, turn=0)
+            self._log("model", text)
+            self.notify(text)
         else:
             text = t(
                 "%(model)s could not be certified: %(reason)s",
                 model=model_id,
                 reason=str(result.get("message") or "certification failed"),
             )
-        line = NoticeLine(text)
-        self._bind_segment(line, self._record_segment("notice", {"text": text}, turn=0))
-        self._mount_to_stage(line)
+            line = NoticeLine(text)
+            self._bind_segment(line, self._record_segment("notice", {"text": text}, turn=0))
+            self._mount_to_stage(line)
         self._refresh_from_engine()
         self._sync_chips()
         self._sync_rail()
@@ -5883,15 +5905,23 @@ class NeoV7App(RoutinesMixin, App):
             }
             for item in source
         ]
+        items.append({
+            "id": "certify",
+            "label": t("Certify again"),
+            "hint": t("Checking %(model)s...", model=self._state.get("model") or ""),
+            "on_select": lambda picked: self._certify_active_from_picker(),
+        })
         self.push_screen(OptionPickerModal(t("Thinking Depth"), items, active_id=self._state["thinking"], motion=self._settings["motion"]))
 
     def _certify_active_from_picker(self):
         """Certify again from the thinking picker, even if this session already tried."""
         current = self._engine_current_model() or {}
-        route = (str(current.get("provider") or ""), str(current.get("model") or ""))
+        model_id = str(current.get("model") or self._state.get("model") or "")
+        self.notify(t("Checking %(model)s...", model=model_id))
+        route = (str(current.get("provider") or ""), model_id)
         self._certify_attempted.discard(route)
         self._state["certified"] = False
-        self._certify_active_model_if_needed()
+        self._certify_active_model_if_needed(force=True)
 
     def open_shortcuts_modal(self):
         """Open the static Shortcuts guide modal."""
