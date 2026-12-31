@@ -24,9 +24,7 @@ NEO_GENERATION = "neo-04b"
 
 # Probe misses that are already understood. A miss outside this list fails the
 # release gate. Remove a row once its probe is repaired or the product miss is fixed.
-KNOWN_MISSES = {
-    ("setup-cards-fit", "narrow"): "At 80 by 24 the Connect Local Server button is below the fold of the route step.",
-}
+KNOWN_MISSES = {}
 
 
 def run_probes(cache_dir="", vault_dir=""):
@@ -868,14 +866,14 @@ def _check_wordmark(record_dir, size):
             opening = handle.read()
     # The tagline sits right under the wordmark. The word Hotfix alone would
     # also match the brand in the top bar, which is always on screen.
-    if "Move fast" not in opening:
+    if "Move FAST" not in opening:
         return False, "The opening screen did not show the Hotfix wordmark."
-    scrolled = _viewport_after(record_dir, "") 
+    scrolled = _viewport_after(record_dir, "")
     # The scroll action stores its own viewport. Find it.
     for row in _actions(record_dir):
         if row.get("action") == "scroll":
             scrolled = str(row.get("viewport") or "")
-    if "Move fast" not in scrolled:
+    if "Move FAST" not in scrolled:
         return False, "After scrolling up, the wordmark was not on screen."
     return True, "The wordmark was on the opening screen and after scrolling up."
 
