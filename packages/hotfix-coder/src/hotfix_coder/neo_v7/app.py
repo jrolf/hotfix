@@ -413,24 +413,24 @@ class NeoV7App(RoutinesMixin, App):
     ORDERED_EVENT_KINDS = LATE_EVENT_KINDS + ("turn_end",)
 
     BINDINGS = [
-        Binding("ctrl+p", "open_model_modal", "Models", priority=True),
-        Binding("ctrl+m", "open_mode_modal", "Mode", priority=True),
-        Binding("shift+tab", "cycle_mode", "Cycle Mode", priority=True),
+        Binding("ctrl+p", "open_model_modal", "Models", priority=True, id="model"),
+        Binding("ctrl+m", "open_mode_modal", "Mode", priority=True, id="mode-picker"),
+        Binding("shift+tab", "cycle_mode", "Cycle Mode", priority=True, id="mode"),
         # Cmd+T on macOS terminals that forward it (super+t) and Ctrl+T everywhere both
         # cycle the theme; the Thinking picker moved to Ctrl+R (and the Think chip).
-        Binding("ctrl+t,super+t", "cycle_theme", "Theme", priority=True),
+        Binding("ctrl+t,super+t", "cycle_theme", "Theme", priority=True, id="theme"),
         # Ctrl+L is already View Logs (and Cmd+L is intercepted by macOS terminals), so Ctrl+O cycles languages.
-        Binding("ctrl+o", "cycle_language", "Language", priority=True),
-        Binding("ctrl+r", "open_think_modal", "Thinking", priority=True),
-        Binding("ctrl+b", "toggle_rail", "Panel", priority=True),
-        Binding("ctrl+k", "open_shortcuts_modal", "Shortcuts", priority=True),
-        Binding("ctrl+l", "open_logs_modal", "Logs", priority=True),
-        Binding("ctrl+s", "open_settings_modal", "Settings", priority=True),
-        Binding("ctrl+y", "copy_full_chat", "Copy Chat", priority=True),
-        Binding("ctrl+g", "quote_selection", "Quote Selection", priority=True),
-        Binding("end", "jump_latest", "Jump to latest"),
-        Binding("ctrl+q", "quit_app", "Quit", priority=True),
-        Binding("escape", "handle_escape", "Stop / Close", priority=True),
+        Binding("ctrl+o", "cycle_language", "Language", priority=True, id="language"),
+        Binding("ctrl+r", "open_think_modal", "Thinking", priority=True, id="thinking"),
+        Binding("ctrl+b", "toggle_rail", "Panel", priority=True, id="rail"),
+        Binding("ctrl+k", "open_shortcuts_modal", "Shortcuts", priority=True, id="shortcuts"),
+        Binding("ctrl+l", "open_logs_modal", "Logs", priority=True, id="logs"),
+        Binding("ctrl+s", "open_settings_modal", "Settings", priority=True, id="settings"),
+        Binding("ctrl+y", "copy_full_chat", "Copy Chat", priority=True, id="save-chat"),
+        Binding("ctrl+g", "quote_selection", "Quote Selection", priority=True, id="quote"),
+        Binding("end", "jump_latest", "Jump to latest", id="end"),
+        Binding("ctrl+q", "quit_app", "Quit", priority=True, id="quit"),
+        Binding("escape", "handle_escape", "Stop / Close", priority=True, id="escape"),
     ]
 
     def __init__(
@@ -476,8 +476,14 @@ class NeoV7App(RoutinesMixin, App):
                 self._settings["rail"] = saved_rail
             if cfg.get("yolo_acknowledged"):
                 self._settings["yolo_acknowledged"] = True
+            saved_keymap = cfg.get("keymap")
+            if isinstance(saved_keymap, dict):
+                self._settings["keymap"] = dict(saved_keymap)
         if settings:
             self._settings.update(settings)
+        from hotfix_coder.neo_v7.tokens import current_keymap
+
+        self._keymap = current_keymap(self._settings.get("keymap"))
         active_lang = normalize_language(self._settings.get("language")) or self._saved_language or "en"
         self._settings["language"] = active_lang
         set_language(active_lang)
@@ -795,6 +801,7 @@ class NeoV7App(RoutinesMixin, App):
             self.register_theme(build_textual_theme(name))
         self._sync_model_ready(probe_local=True)
         self._apply_settings()
+        self.apply_keymap()
         self._sync_rail()
         self._sync_responsive()
         # The welcome card has no "end of chat" to mark, so the tail pad starts hidden.
@@ -1759,9 +1766,15 @@ class NeoV7App(RoutinesMixin, App):
         if not stack:
             return
         base = stack[0]
+        from hotfix_coder.neo_v7.tokens import key_text
+
         for widget_id, entry in HEADER_TOOLTIPS.items():
+            painted = dict(entry)
+            action_id = str(entry.get("action") or "")
+            if action_id:
+                painted["keys"] = key_text(action_id, self._keymap)
             for widget in base.query("#" + widget_id):
-                widget.tooltip = header_tooltip(entry)
+                widget.tooltip = header_tooltip(painted)
 
     def _sync_rail(self):
         """Refresh the left rail, and the Review icon beside it, from ``self._state``."""
@@ -4692,7 +4705,9 @@ class NeoV7App(RoutinesMixin, App):
     def open_menu_modal(self):
         """Open the Menu of every action, with Logs last."""
         items = []
-        for row in APP_ACTIONS:
+        from hotfix_coder.neo_v7.tokens import actions_with_live_keys
+
+        for row in actions_with_live_keys(self._keymap):
             if row["id"] == "info":
                 continue
             hint = t(row["hint"])
@@ -4744,7 +4759,9 @@ class NeoV7App(RoutinesMixin, App):
         elif action_id == "shortcuts":
             self.open_shortcuts_modal()
         elif action_id == "help":
-            self._mount_to_stage(NoticeLine(format_help_text(APP_ACTIONS)))
+            from hotfix_coder.neo_v7.tokens import actions_with_live_keys
+
+            self._mount_to_stage(NoticeLine(format_help_text(actions_with_live_keys(self._keymap))))
         elif action_id == "info":
             self._mount_to_stage(NoticeLine(format_info_report(self._info_facts())))
         elif action_id == "logs":
@@ -6038,9 +6055,66 @@ class NeoV7App(RoutinesMixin, App):
         self._state["certified"] = False
         self._certify_active_model_if_needed(force=True)
 
+    def apply_keymap(self):
+        """Install the live keymap on the Textual bindings."""
+        live = {}
+        for action_id, key in (self._keymap or {}).items():
+            live[action_id] = key
+        self.set_keymap(live)
+        self._sync_tooltips()
+
+    def save_keymap(self, saved):
+        """Persist ``saved`` under ``keymap`` and apply it."""
+        from hotfix_coder.neo_v7.tokens import current_keymap
+
+        payload = dict(saved or {})
+        self._settings["keymap"] = payload
+        self._keymap = current_keymap(payload)
+        if callable(self._save_settings):
+            self._save_settings({"keymap": payload})
+        self.apply_keymap()
+
+    def run_shortcut_row(self, action_id):
+        """Run one Shortcuts guide row after the guide closes."""
+        action_id = str(action_id or "")
+        if action_id == "rail":
+            self.action_toggle_rail()
+            return
+        if action_id == "theme":
+            self.action_cycle_theme()
+            return
+        if action_id == "language":
+            self.action_cycle_language()
+            return
+        if action_id == "quote":
+            self.action_quote_selection()
+            return
+        if action_id == "quit":
+            self.action_quit_app()
+            return
+        if action_id == "mode-picker":
+            self.open_mode_modal()
+            return
+        if action_id:
+            self.run_app_action(action_id)
+
     def open_shortcuts_modal(self):
-        """Open the static Shortcuts guide modal."""
-        self.push_screen(ShortcutsModal(motion=self._settings["motion"]))
+        """Open the Shortcuts command browser."""
+        def _done(result):
+            if not isinstance(result, dict):
+                return
+            kind = result.get("kind")
+            if kind == "run":
+                self.run_shortcut_row(result.get("id"))
+            elif kind == "save":
+                self.save_keymap(result.get("keymap") or {})
+            elif kind == "reset":
+                self.save_keymap({})
+
+        self.push_screen(
+            ShortcutsModal(motion=self._settings["motion"], keymap=self._keymap),
+            _done,
+        )
 
     def open_settings_modal(self, initial_tab="tab-model"):
         """Open the unified tabbed Settings modal.

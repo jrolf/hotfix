@@ -134,17 +134,17 @@ def header_icon_width():
 
 
 HEADER_TOOLTIPS = {
-    "neo-rail-btn": {"name": mark("Side Panel"), "keys": "Ctrl+B", "text": mark("Show or hide the side panel")},
+    "neo-rail-btn": {"name": mark("Side Panel"), "keys": "Ctrl+B", "action": "rail", "text": mark("Show or hide the side panel")},
     "neo-brand": {"name": mark("Website"), "keys": "", "text": mark("Open hotfixcoder.com in your browser")},
     "neo-harness-btn": {"name": mark("Harness"), "keys": "", "text": mark("Switch harness")},
     "neo-header-name": {"name": mark("Chat Name"), "keys": "", "text": mark("Rename this chat")},
-    "neo-shortcuts-btn": {"name": mark("Shortcuts"), "keys": "Ctrl+K", "text": mark("Lists every keyboard shortcut.")},
+    "neo-shortcuts-btn": {"name": mark("Shortcuts"), "keys": "Ctrl+K", "action": "shortcuts", "text": mark("Lists every keyboard shortcut.")},
     "neo-history-btn": {"name": mark("Chat History"), "keys": "", "text": mark("Opens past chats, and can start a new chat.")},
     "neo-save-btn": {"name": mark("Save / Export Chat"), "keys": "", "text": mark("Copies this chat or saves it as a file.")},
     "neo-routines-btn": {"name": mark("Routines Dashboard"), "keys": "", "text": mark("Saved work that runs on demand or on a schedule.")},
     "neo-keys-btn": {"name": mark("Keys, Credentials, and Vars"), "keys": "", "text": mark("Add, test, or delete stored keys.")},
     "neo-review-btn": {"name": mark("Inspect Diffs"), "keys": "", "text": mark("Shows the files Hotfix edited in this chat, with diffs.")},
-    "neo-settings-btn": {"name": mark("Settings Menu"), "keys": "Ctrl+S", "text": mark("Model, keys, customize, environment, and theme.")},
+    "neo-settings-btn": {"name": mark("Settings Menu"), "keys": "Ctrl+S", "action": "settings", "text": mark("Model, keys, customize, environment, and theme.")},
 }
 
 MODES = [
@@ -877,3 +877,159 @@ def slash_commands():
             if command not in names:
                 names.append(command)
     return names
+
+
+# Default keys for remappable app commands. Esc and End stay fixed.
+DEFAULT_KEYMAP = {
+    "model": "ctrl+p",
+    "mode-picker": "ctrl+m",
+    "mode": "shift+tab",
+    "theme": "ctrl+t,super+t",
+    "language": "ctrl+o",
+    "thinking": "ctrl+r",
+    "rail": "ctrl+b",
+    "shortcuts": "ctrl+k",
+    "logs": "ctrl+l",
+    "settings": "ctrl+s",
+    "save-chat": "ctrl+y",
+    "quote": "ctrl+g",
+    "quit": "ctrl+q",
+}
+
+# Keys a remap may never take. Shift+Tab stays the mode cycle default, but a
+# person cannot assign it to a different command.
+RESERVED_REMAP_KEYS = {
+    "enter", "escape", "tab", "shift+tab",
+    "up", "down", "left", "right",
+}
+
+# One command browser for the Shortcuts guide. ``fixed`` rows cannot be remapped.
+SHORTCUT_ROWS = (
+    {"group": "Chat", "id": "new-chat", "label": mark("New Chat"), "slash": "/new", "run": "new-chat"},
+    {"group": "Chat", "id": "history", "label": mark("Chat History"), "slash": "/history", "run": "history"},
+    {"group": "Chat", "id": "rename", "label": mark("Rename Chat"), "slash": "/rename", "run": "rename"},
+    {"group": "Chat", "id": "save-chat", "label": mark("Save / Export Chat"), "slash": "/save", "run": "save-chat"},
+    {"group": "Chat", "id": "quote", "label": mark("Quote highlighted text"), "slash": "", "run": "quote"},
+    {"group": "Composer", "id": "", "label": mark("Send prompt or steer active run"), "keys": "Enter", "slash": "", "fixed": True},
+    {"group": "Composer", "id": "", "label": mark("Insert a newline in the composer"), "keys": "Shift+Enter / Ctrl+J", "slash": "", "fixed": True},
+    {"group": "Composer", "id": "", "label": mark("Walk prompt history"), "keys": "Up / Down", "slash": "", "fixed": True},
+    {"group": "Model and thinking", "id": "model", "label": mark("Model"), "slash": "/model", "run": "model"},
+    {"group": "Model and thinking", "id": "mode-picker", "label": mark("Open Mode picker"), "slash": "/mode", "run": "mode"},
+    {"group": "Model and thinking", "id": "mode", "label": mark("Cycle to next interaction mode"), "slash": "", "run": "mode"},
+    {"group": "Model and thinking", "id": "thinking", "label": mark("Thinking"), "slash": "/thinking", "run": "thinking"},
+    {"group": "Model and thinking", "id": "harness", "label": mark("Harness"), "slash": "/harness", "run": "harness"},
+    {"group": "Look", "id": "theme", "label": mark("Cycle to the next theme"), "slash": "/theme", "run": "theme"},
+    {"group": "Look", "id": "language", "label": mark("Cycle to the next language"), "slash": "", "run": ""},
+    {"group": "Look", "id": "settings", "label": mark("Settings"), "slash": "/settings", "run": "settings"},
+    {"group": "Panels", "id": "rail", "label": mark("Toggle left control rail"), "slash": "", "run": "rail"},
+    {"group": "Panels", "id": "review", "label": mark("Inspect Diffs"), "slash": "", "run": "review"},
+    {"group": "Panels", "id": "logs", "label": mark("Logs"), "slash": "", "run": "logs"},
+    {"group": "Routines", "id": "routines", "label": mark("Routines"), "slash": "/routines", "run": "routines"},
+    {"group": "Help", "id": "shortcuts", "label": mark("Shortcuts"), "slash": "", "run": "shortcuts"},
+    {"group": "Help", "id": "help", "label": mark("Help"), "slash": "/help", "run": "help"},
+    {"group": "Help", "id": "info", "label": mark("Info"), "slash": "/info", "run": "info"},
+    {"group": "Help", "id": "quit", "label": mark("Quit"), "slash": "", "run": "quit"},
+    {"group": "Help", "id": "", "label": mark("Stop active run or close current popup"), "keys": "Esc", "slash": "", "fixed": True},
+    {"group": "Help", "id": "", "label": mark("Jump to latest message in transcript"), "keys": "End", "slash": "", "fixed": True},
+)
+
+
+def normalize_key(key):
+    """Return a Textual-style key string: lowercase, trimmed, plus signs kept.
+
+    Example: ``normalize_key("Ctrl+P") == "ctrl+p"``.
+    """
+    raw = str(key or "").strip().lower().replace(" ", "")
+    raw = raw.replace("control+", "ctrl+").replace("cmd+", "super+").replace("command+", "super+")
+    return raw
+
+
+def key_display(key):
+    """Return a short display spelling such as ``Ctrl+P`` or ``Ctrl+T / Cmd+T``."""
+    parts = []
+    for piece in str(key or "").split(","):
+        token = normalize_key(piece)
+        if not token:
+            continue
+        bits = []
+        for bit in token.split("+"):
+            if bit in ("ctrl", "alt", "shift", "super"):
+                bits.append({"ctrl": "Ctrl", "alt": "Alt", "shift": "Shift", "super": "Cmd"}[bit])
+            elif bit == "tab":
+                bits.append("Tab")
+            elif len(bit) == 1:
+                bits.append(bit.upper())
+            else:
+                bits.append(bit[:1].upper() + bit[1:])
+        parts.append("+".join(bits))
+    return " / ".join(parts)
+
+
+def current_keymap(saved=None):
+    """Return the live keymap: defaults, then any saved remaps for known actions."""
+    merged = dict(DEFAULT_KEYMAP)
+    if isinstance(saved, dict):
+        for action, key in saved.items():
+            action_id = str(action or "")
+            wanted = normalize_key(key)
+            if action_id in DEFAULT_KEYMAP and wanted:
+                merged[action_id] = wanted
+    return merged
+
+
+def key_text(action_id, keymap=None):
+    """Return the display key for ``action_id`` from ``keymap`` or the defaults."""
+    live = current_keymap(keymap)
+    raw = live.get(str(action_id or "")) or ""
+    return key_display(raw)
+
+
+def shortcut_row_key(row, keymap=None):
+    """Return the key text shown for one Shortcuts guide row."""
+    if row.get("fixed"):
+        return str(row.get("keys") or "")
+    action_id = str(row.get("id") or "")
+    if action_id in DEFAULT_KEYMAP:
+        return key_text(action_id, keymap)
+    return str(row.get("keys") or "")
+
+
+def validate_keymap_change(action_id, new_key, keymap=None):
+    """Return ``(ok, message)`` for a proposed remap of ``action_id`` to ``new_key``.
+
+    Refuses reserved keys, a bare printable character, and a key another action
+    already uses. The message names the conflict when there is one.
+    """
+    action_id = str(action_id or "")
+    if action_id not in DEFAULT_KEYMAP:
+        return False, "That command cannot be remapped."
+    wanted = normalize_key(new_key)
+    if not wanted:
+        return False, "Press a key with a modifier, such as Ctrl or Alt."
+    if wanted in RESERVED_REMAP_KEYS:
+        return False, "That key is reserved."
+    if len(wanted) == 1 and wanted.isprintable():
+        return False, "A single letter or symbol needs a modifier."
+    live = current_keymap(keymap)
+    for other, key in live.items():
+        if other == action_id:
+            continue
+        owned = [normalize_key(part) for part in str(key).split(",")]
+        if wanted in owned or wanted == normalize_key(key):
+            return False, "That key is already used by %s." % other
+    return True, ""
+
+
+def actions_with_live_keys(keymap=None):
+    """Return ``APP_ACTIONS`` copies whose ``keys`` text follows the live keymap."""
+    rows = []
+    live = current_keymap(keymap)
+    for row in APP_ACTIONS:
+        copy = dict(row)
+        action_id = str(row.get("id") or "")
+        if action_id in live:
+            copy["keys"] = key_text(action_id, live)
+        elif action_id == "mode":
+            copy["keys"] = key_text("mode", live)
+        rows.append(copy)
+    return rows

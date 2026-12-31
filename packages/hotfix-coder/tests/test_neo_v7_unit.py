@@ -1346,6 +1346,53 @@ class RouteCardLayoutTests(unittest.TestCase):
         self.assertEqual(clone_group_label(3, 2), "Parallel . 3 clones . 2 running")
         self.assertEqual(clone_group_label(3, 0), "Parallel . 3 clones . all done")
 
+    def test_key_text_reads_defaults_and_a_saved_remap(self):
+        """The display key follows the default map, then a saved remap."""
+        from hotfix_coder.neo_v7.tokens import key_text
+
+        self.assertEqual(key_text("settings"), "Ctrl+S")
+        self.assertEqual(key_text("settings", {"settings": "ctrl+e"}), "Ctrl+E")
+        self.assertEqual(key_text("theme"), "Ctrl+T / Cmd+T")
+
+    def test_validate_keymap_change_refuses_reserved_bare_and_taken_keys(self):
+        """Enter, a bare letter, and a key another command owns are all refused."""
+        from hotfix_coder.neo_v7.tokens import validate_keymap_change
+
+        ok, message = validate_keymap_change("settings", "enter")
+        self.assertFalse(ok)
+        self.assertIn("reserved", message.lower())
+
+        ok, message = validate_keymap_change("settings", "a")
+        self.assertFalse(ok)
+
+        ok, message = validate_keymap_change("settings", "ctrl+p")
+        self.assertFalse(ok)
+        self.assertIn("model", message)
+
+        ok, message = validate_keymap_change("settings", "ctrl+e")
+        self.assertTrue(ok)
+        self.assertEqual(message, "")
+
+        ok, message = validate_keymap_change("escape", "ctrl+e")
+        self.assertFalse(ok)
+
+    def test_save_user_settings_keeps_the_keymap_key(self):
+        """A keymap dict round-trips through settings.json."""
+        import json
+        import tempfile
+        from hotfix_harness.config import save_user_settings
+
+        home = tempfile.mkdtemp(prefix="hotfix-keymap-")
+        try:
+            save_user_settings({"keymap": {"settings": "ctrl+e"}}, home_dir=home)
+            path = home + "/settings.json"
+            with open(path, encoding="utf-8") as handle:
+                data = json.loads(handle.read())
+            self.assertEqual(data.get("keymap"), {"settings": "ctrl+e"})
+        finally:
+            import shutil
+            shutil.rmtree(home, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

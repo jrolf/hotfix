@@ -1478,7 +1478,7 @@ CenteredModal {
 .modal-shell-shortcuts {
     width: 72;
     max-width: 92%;
-    height: auto;
+    height: 86%;
     max-height: 86%;
     padding: 1 3;
     background: $neo-surface;
@@ -1506,11 +1506,38 @@ CenteredModal {
 .modal-shell-shortcuts {
     width: 88;
     max-width: 94%;
-    height: auto;
-    max-height: 88%;
+    height: 86%;
+    max-height: 86%;
     padding: 1 3;
     background: $neo-surface;
     border: round $neo-heat-0;
+}
+
+.modal-shell-shortcuts #sc-list {
+    height: 1fr;
+    min-height: 6;
+}
+
+.modal-shell-shortcuts .modal-footer {
+    height: 3;
+}
+
+Screen.narrow .modal-shell-shortcuts {
+    height: 96%;
+    max-height: 96%;
+}
+
+Screen.narrow .modal-shell-shortcuts #sc-list {
+    min-height: 4;
+}
+
+Screen.narrow .modal-shell-shortcuts .neo-pipe-btn {
+    height: 1;
+    border: none;
+}
+
+Screen.narrow .modal-shell-shortcuts .modal-footer {
+    height: 1;
 }
 
 .modal-title {

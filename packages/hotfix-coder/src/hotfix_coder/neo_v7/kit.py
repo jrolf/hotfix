@@ -26,7 +26,11 @@ from hotfix_coder.neo_v7.tokens import (
     PALETTES,
     SETTLE,
     SHORTCUT_GROUPS,
+    SHORTCUT_ROWS,
     SNAP,
+    current_keymap,
+    shortcut_row_key,
+    validate_keymap_change,
     cyclic_gradient,
     get_palette,
     is_newline_key,
@@ -3253,37 +3257,201 @@ class LogsModal(CenteredModal):
             self.dismiss(None)
 
 
-class ShortcutsModal(CenteredModal):
-    """Static, clean two-column shortcut guide grouped by Navigation, Composer, and Panels."""
+class KeyCaptureModal(CenteredModal):
+    """Ask for the next key press and return it without running the old action."""
+
+    def __init__(self, action_label, motion="full"):
+        super().__init__(motion=motion)
+        self._action_label = str(action_label or "")
 
     def compose(self):
-        """Compose grouped shortcut tables and Close button."""
+        """Compose the prompt and a Cancel button."""
+        with Vertical(classes="modal-shell-shortcuts"):
+            yield Static(t("Press the new key for %(action)s", action=self._action_label), classes="modal-title")
+            with Horizontal(classes="modal-footer"):
+                yield Button(t("Cancel"), id="kc-cancel", classes="neo-pipe-btn")
+
+    def on_mount(self):
+        """Focus Cancel so a click can leave without capturing."""
+        super().on_mount()
+        self.query_one("#kc-cancel", Button).focus()
+
+    def on_key(self, event):
+        """Capture the next key and stop it so a priority binding cannot fire."""
+        key = str(getattr(event, "key", "") or "")
+        if key in ("escape",):
+            event.stop()
+            event.prevent_default()
+            self.dismiss(None)
+            return
+        if not key or key in ("tab", "shift+tab"):
+            return
+        event.stop()
+        event.prevent_default()
+        self.dismiss(key)
+
+    def on_button_pressed(self, event):
+        """Cancel leaves the keymap unchanged."""
+        if event.button.id == "kc-cancel":
+            self.dismiss(None)
+
+
+class ShortcutsModal(CenteredModal):
+    """Command browser: filter, grouped rows, click to run, change key, reset."""
+
+    def __init__(self, motion="full", keymap=None):
+        super().__init__(motion=motion)
+        self._keymap = current_keymap(keymap)
+        self._filter = ""
+        self._selected = None
+        self._visible = []
+
+    def compose(self):
+        """Compose the filter, the scrolling command list, and the pinned buttons."""
         with Vertical(classes="modal-shell-shortcuts"):
             yield Static(GLYPHS["bolt"] + " " + t("Shortcuts"), classes="modal-title")
-            with VerticalScroll(classes="shortcuts-scroll"):
-                for gidx, (heading, rows) in enumerate(SHORTCUT_GROUPS):
-                    yield Static(t(heading).upper(), classes="settings-label")
-                    tbl = DataTable(id="sc-tbl-%d" % gidx, classes="settings-kv", show_header=False)
-                    tbl.can_focus = False
-                    yield tbl
-            yield Static(t("Esc close"), classes="modal-hints")
+            yield Input(placeholder=t("Filter commands"), id="sc-filter", classes="modal-filter")
+            yield OptionList(id="sc-list", classes="modal-options")
+            yield Static("", id="sc-status", classes="modal-hints")
             with Horizontal(classes="modal-footer"):
+                yield Button(t("Change Key"), id="sc-change", classes="neo-pipe-btn")
+                yield Button(t("Reset to Defaults"), id="sc-reset", classes="neo-pipe-btn")
                 yield Button(t("Close"), id="sc-close", classes="modal-close-btn")
 
     def on_mount(self):
-        """Populate each shortcut group table."""
+        """Fill the list and focus the filter."""
         super().on_mount()
-        for gidx, (_heading, rows) in enumerate(SHORTCUT_GROUPS):
-            tbl = self.query_one("#sc-tbl-%d" % gidx, DataTable)
-            tbl.add_columns(t("Keys"), t("Action"))
-            for keys, action in rows:
-                tbl.add_row(keys, t(action))
-        self.query_one("#sc-close", Button).focus()
+        self._rebuild()
+        self.query_one("#sc-filter", Input).focus()
+
+    def _matches(self, row):
+        """Return True when the filter text appears in the row's label, key, or slash."""
+        needle = self._filter.strip().lower()
+        if not needle:
+            return True
+        hay = " ".join([
+            t(row.get("label") or ""),
+            shortcut_row_key(row, self._keymap),
+            str(row.get("slash") or ""),
+            str(row.get("group") or ""),
+        ]).lower()
+        return needle in hay
+
+    def _rebuild(self):
+        """Redraw grouped rows that match the filter."""
+        listing = self.query_one("#sc-list", OptionList)
+        listing.clear_options()
+        self._visible = []
+        last_group = None
+        for index, row in enumerate(SHORTCUT_ROWS):
+            if not self._matches(row):
+                continue
+            group = str(row.get("group") or "")
+            if group != last_group:
+                listing.add_option(Option(t(group).upper(), id="group-%s" % group, disabled=True))
+                last_group = group
+            key = shortcut_row_key(row, self._keymap)
+            slash = str(row.get("slash") or "")
+            label = t(row.get("label") or "")
+            line = label
+            if key:
+                line += "  " + key
+            if slash:
+                line += "  " + slash
+            listing.add_option(Option(line, id="row-%d" % index))
+            self._visible.append(index)
+        if self._visible:
+            listing.highlighted = 1 if listing.option_count > 1 else 0
+
+    def on_input_changed(self, event):
+        """Narrow the rows as the person types in the filter."""
+        if event.input.id == "sc-filter":
+            self._filter = str(event.value or "")
+            self._rebuild()
+
+    def _row_from_option(self, option_id):
+        """Return the SHORTCUT_ROWS entry for an option id, or None."""
+        raw = str(option_id or "")
+        if not raw.startswith("row-"):
+            return None
+        try:
+            index = int(raw[4:])
+        except ValueError:
+            return None
+        if index < 0 or index >= len(SHORTCUT_ROWS):
+            return None
+        return SHORTCUT_ROWS[index]
+
+    def on_option_list_option_highlighted(self, event):
+        """Remember the highlighted command for Change Key."""
+        if event.option_list.id != "sc-list":
+            return
+        self._selected = self._row_from_option(getattr(event.option, "id", ""))
+
+    def on_option_list_option_selected(self, event):
+        """Close the guide and run a row that has an action."""
+        if event.option_list.id != "sc-list":
+            return
+        row = self._row_from_option(getattr(event.option, "id", ""))
+        if row is None:
+            return
+        run = str(row.get("run") or "")
+        if run:
+            self.dismiss({"kind": "run", "id": run})
+
+    def _change_selected(self):
+        """Open the capture dialog for the selected remappable row."""
+        row = self._selected
+        if row is None or row.get("fixed") or str(row.get("id") or "") not in current_keymap():
+            self.query_one("#sc-status", Static).update(t("Select a remappable command first."))
+            return
+        action_id = str(row.get("id") or "")
+        label = t(row.get("label") or action_id)
+
+        def _captured(key):
+            if not key:
+                return
+            ok, message = validate_keymap_change(action_id, key, self._keymap)
+            if not ok:
+                shown = message
+                if message == "That command cannot be remapped.":
+                    shown = t("That command cannot be remapped.")
+                elif message == "Press a key with a modifier, such as Ctrl or Alt.":
+                    shown = t("Press a key with a modifier, such as Ctrl or Alt.")
+                elif message == "That key is reserved.":
+                    shown = t("That key is reserved.")
+                elif message == "A single letter or symbol needs a modifier.":
+                    shown = t("A single letter or symbol needs a modifier.")
+                elif message.startswith("That key is already used by "):
+                    other = message[len("That key is already used by "):].rstrip(".")
+                    shown = t("That key is already used by %(action)s.", action=other)
+                self.query_one("#sc-status", Static).update(shown)
+                return
+            saved = dict(getattr(self.app, "_settings", {}).get("keymap") or {})
+            saved[action_id] = key
+            saver = getattr(self.app, "save_keymap", None)
+            if callable(saver):
+                saver(saved)
+            self._keymap = current_keymap(saved)
+            self.query_one("#sc-status", Static).update(t("Saved."))
+            self._rebuild()
+
+        self.app.push_screen(KeyCaptureModal(label, motion=self._motion), _captured)
 
     def on_button_pressed(self, event):
-        """Close on Close button."""
-        if event.button.id == "sc-close":
+        """Change Key, Reset to Defaults, or Close."""
+        button_id = str(event.button.id or "")
+        if button_id == "sc-close":
             self.dismiss(None)
+        elif button_id == "sc-reset":
+            saver = getattr(self.app, "save_keymap", None)
+            if callable(saver):
+                saver({})
+            self._keymap = current_keymap({})
+            self.query_one("#sc-status", Static).update(t("Saved."))
+            self._rebuild()
+        elif button_id == "sc-change":
+            self._change_selected()
 
 
 class RestoreFilesModal(CenteredModal):
