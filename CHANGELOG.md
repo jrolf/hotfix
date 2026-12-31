@@ -2,6 +2,26 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- First launch asks for a theme right after language, then walks What Hotfix Can Do, Make Hotfix Yours, and the YOLO warning.
+- Choose a Model is a table. Chat with Hotfix closes setup only after the highlighted model is certified.
+- Featherless and Venice are named cloud providers.
+- The header has seven icons. Settings opens on Model. Chat History can start a new chat or rename this one.
+- Shortcuts is a command browser. A remapped key is saved.
+- Routines keeps the top bar, a Back button, and an in-place editor. A schedule can say in 10 minutes, and a chain can wait.
+- Long messages collapse. Clone lanes say Clone and group as Parallel.
+- A next-step chip can open Settings or another app action at once.
+
+### Changed
+
+- The default theme is Flame. The welcome line is Move FAST and FIX things.
+- Interactive thinking on the default harness is certified per model and prefers high.
+- Successful connection checks stay in View Logs and leave the chat.
+- Dialogs, Stop, and the composer no longer recommend Esc.
+
 ## [0.18.4] - 2026-12-29
 
 ### Changed

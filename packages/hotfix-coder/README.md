@@ -8,7 +8,7 @@ irm https://hotfixcoder.com/install.ps1 | iex
 brew install jrolf/tap/hotfix
 uv tool install --python 3.12 hotfix-coder
 hotfix          # launches the full-screen TUI (opens guided Step-0 model setup when unconfigured)
-hotfix setup    # interactive wizard: OpenRouter, Anthropic, Gemini, OpenAI, Cerebras, Groq, DeepSeek, a custom API, or a local server
+hotfix setup    # interactive wizard: OpenRouter, Gemini, Claude, GPT, Cerebras, Groq, Featherless, Venice, DeepSeek, a custom API, or a local server
 hotfix doctor   # check Python, the libraries, PATH, secrets.json permissions, and the model connection
 hotfix update   # upgrade hotfix-coder using the installer that owns this environment
 hfx --repl      # scrolling terminal REPL (/setup re-opens model & credential onboarding anytime)
@@ -21,7 +21,7 @@ Each isolated install gives Hotfix its own Python 3.12 environment with the libr
 
 On a fresh installation without API keys or a running local endpoint, `hotfix-coder` never exposes raw HTTP `401` JSON errors. Instead, it guides you through setup via `hotfix setup`, `/setup`, or `Ctrl+K`, and Neo V7 offers the same flow any time from Settings -> Model -> Add a model, or `+ Add Model` in the model picker. First launch in Neo V7 also walks a short tour and asks once before YOLO mode. Every path starts with one choice, Cloud API or Local, and never assumes a provider:
 
-- **Cloud API**: OpenRouter (recommended, one key for hundreds of models), Anthropic, Google Gemini, OpenAI, Cerebras, Groq, DeepSeek, or any OpenAI-compatible URL and key (Z.ai, a company gateway). Anthropic, Gemini, and OpenAI run on native adapters, so a direct key gets full tool use, thinking, and Stop. The key is entered in a masked field and checked live, and the models that key can use are listed (or type any id).
+- **Cloud API**: OpenRouter (recommended, one key for hundreds of models), Google Gemini, Anthropic Claude, OpenAI GPT, Cerebras, Groq, Featherless, Venice, DeepSeek, or any OpenAI-compatible URL and key (Z.ai, a company gateway). Anthropic, Gemini, and OpenAI run on native adapters, so a direct key gets full tool use, thinking, and Stop. The key is entered in a masked field and checked live, and the models that key can use are listed (or type any id). Featherless and Venice save the key after a model list; picking a model is the proof.
 - **Local Model Server**: Passively detect live OpenAI-compatible local servers (MLX, vLLM, SGLang, llama.cpp, Ollama, or a custom `http://host:port/v1` endpoint) within user policy (`disallowed_local_backends` and `allowed_local_ports` in `~/.hotfix/settings.json`), show each one's status (ready, needs an API key, running with no model loaded, not running), and list the models it serves.
 
 Only a connection that checks out is saved: the model to `~/.hotfix/models.json` and the key to `~/.hotfix/secrets.json` (`0600`). Added mid-session, Hotfix asks "Switch to it now" or "Keep current", then reopens the model picker on the new row. The picker lists models for providers that are set up, and the model on the chip is the model the next turn calls. See [Models, Providers, and Local Servers](../../docs/LOCAL_MODELS_AND_QWEN.md) for routes, the picker, and how typed model ids resolve.
@@ -34,11 +34,13 @@ Modules: `cli`, `onboarding`, `interface`, `panels`, `workbench`, `repl`, `rich_
 
 `hotfix` opens Neo V7 (`neo_v7/app.py`; `hotfix neo-v7` opens the same interface). See [neo_v7/README.md](src/hotfix_coder/neo_v7/README.md) and [neo_v6/README.md](src/hotfix_coder/neo_v6/README.md) for the full design. Key parts a person interacts with:
 
-- **Live turns and quiet Stop.** Specialist lanes, tool rows, diffs, and streamed prose render in order inside a turn pipe. Send stays Send for the whole run; Stop lives as a muted `Stop  esc` link inside the running turn's live row (and `Esc` stops at any time).
+- **Live turns and quiet Stop.** Clone lanes, tool rows, diffs, and streamed prose render in order inside a turn pipe. Send stays Send for the whole run; Stop lives as a muted `Stop` link inside the running turn's live row. Escape still stops a run.
 - **Live steering.** A message sent while a turn runs becomes a steer card inside the turn, streams the strategist's side reply even while specialists are running, and can recall specialists so the strategist replans without ending the turn.
-- **Next-step chips.** Neo V7 declares the `next_steps` capability on attach, so clickable chips appear below finished turns only when the interface can draw them.
-- **Welcome, themes, and fork.** The Forge welcome screen shows the seven modes on one line or in a fixed 4 + 3 split, `Ctrl+T` cycles themes, and each turn footer can fork the conversation into a new terminal window.
+- **Next-step chips.** Neo V7 declares the `next_steps` capability on attach, so clickable chips appear below finished turns only when the interface can draw them. A chip that only opens something in the app runs that action at once and shows a bolt mark.
+- **Welcome, themes, and fork.** The Forge welcome screen prefers the stacked wordmark, shows `Move FAST and FIX things.`, lists the seven modes on one line or in a fixed 4 + 3 split, `Ctrl+T` cycles themes, and each turn footer can fork the conversation into a new terminal window. The default theme is Flame.
+- **Header and Settings.** Seven icons: Shortcuts, Chat History, Save / Export Chat, Routines Dashboard, Keys, Inspect Diffs, and Settings. Settings opens on Model. Tabs are Model, Keys, Customize, Environment, Appearance.
 - **Languages (`Ctrl+O`).** Neo V7 supports seven languages (`en`, `es-419`, `pt-BR`, `fr`, `de`, `ja`, `zh-Hans`) across the interface and the agent's replies. `Ctrl+O` cycles languages, `Settings` -> `Appearance` picks one directly, first-run onboarding greets and asks once, and `--language <code>` overrides it from the CLI.
+- **First launch.** After language comes Choose Your Theme, then What Hotfix Can Do, Make Hotfix Yours, and the YOLO warning, then the connection steps. Choose a Model is the last setup step.
 
 ## Classic interface (`hotfix --classic`)
 

@@ -94,7 +94,7 @@ hotfix routines scheduler on | off | status
 
 `hotfix routine` works too. `list`, `show`, and `log` take `--json`.
 
-An agent uses the same command. When an agent tries to save, change, or delete a routine, the command hands the change to the open Hotfix Coder window as a card. This makes approval the easy path. It is not a wall: an agent with an unrestricted shell can write any file.
+An agent uses the same command. When an agent tries to save, change, or delete a routine, the command hands the change to the open Hotfix Coder window as a card. This makes approval the easy path. It is not a wall: an agent with an unrestricted shell can write any file. An agent's draft must name `cwd`. Informal place names such as desktop become a real path before the card is shown.
 
 ## Files
 
