@@ -9,6 +9,7 @@ import os
 import threading
 import time
 
+from hotfix_harness.config import is_unscoped_workspace
 from hotfix_harness.neo.agent import make_land_state, new_agent, new_artifact_state, run_agent
 from hotfix_harness.neo.clock import new_clock_state
 from hotfix_harness.plays.doubt import doubt_now, new_doubt_state, note_close, note_step
@@ -17,14 +18,46 @@ from hotfix_harness.plays.isolate import IsolatedCopy
 
 WRITE_TOOLS = ("file_edit", "file_write", "edit", "write")
 ATTEMPT_WAIT_S = 600
+# A turn-start snapshot holds every file body in memory. These caps keep a
+# home folder, a media library, or a giant tree from turning that snapshot
+# into a multi-gigabyte allocation inside engine_host.
+SNAPSHOT_SKIP_DIRS = {
+    ".git",
+    ".hg",
+    ".svn",
+    ".hotfix",
+    "__pycache__",
+    ".pytest_cache",
+    "node_modules",
+    ".venv",
+    "venv",
+}
+SNAPSHOT_FILE_BYTES = 8 * 1024 * 1024
+SNAPSHOT_TOTAL_BYTES = 256 * 1024 * 1024
+SNAPSHOT_FILE_COUNT = 20000
 
 
 def attach(session, rt, message, system_text):
-    """Attach the doubt hooks when the profile can branch, and return the turn state."""
+    """Attach the doubt hooks when the profile can branch, and return the turn state.
+
+    The turn-start snapshot is taken only when the workspace can be held in
+    memory. A home-directory launch, or a tree past the snapshot caps, skips
+    the snapshot and leaves branching off so a greeting cannot read the
+    whole home folder into the engine host.
+    """
     policy = rt.get("policy") or {}
     threshold = float(policy.get("branch_threshold") or 2.0)
+    blocked = snapshot_block_reason(session.cwd)
+    snapshot = {}
+    enabled = threshold <= 1.0 and not blocked
+    if enabled:
+        snapshot = _snapshot(session.cwd)
+        if snapshot is None:
+            snapshot = {}
+            enabled = False
+            blocked = "workspace too large to snapshot"
     state = {
-        "enabled": threshold <= 1.0,
+        "enabled": enabled,
         "threshold": threshold,
         "request": str(message or ""),
         "system_text": system_text,
@@ -32,8 +65,8 @@ def attach(session, rt, message, system_text):
         "attempts": [],
         "started": False,
         "not_affordable": False,
-        "not_possible": "",
-        "snapshot": _snapshot(session.cwd),
+        "not_possible": blocked,
+        "snapshot": snapshot,
         "primary_reply": "",
         "primary_result": None,
     }
@@ -102,7 +135,7 @@ def start_attempt(session, rt, state, reason):
         state["not_possible"] = "contained workspace"
         session._emit({"type": "hotfix_play", "play": "branch", "phase": "not_possible", "reason": state["not_possible"]})
         return None
-    too_large = _workspace_too_large(session.cwd)
+    too_large = snapshot_block_reason(session.cwd) or _workspace_too_large(session.cwd)
     if too_large:
         state["not_possible"] = too_large
         session._emit({"type": "hotfix_play", "play": "branch", "phase": "not_possible", "reason": too_large})
@@ -307,44 +340,84 @@ def _close_facts(rt, state):
     }
 
 
+def snapshot_block_reason(root):
+    """Return why ``root`` must not be snapshotted or copied, else ``""``.
+
+    The home folder and the filesystem root are unscoped: a person who
+    launches Hotfix there is looking around, not naming a project. Walking
+    those trees reads Photos, Library, and every other home file into the
+    engine host.
+    """
+    if is_unscoped_workspace(root):
+        return "unscoped workspace"
+    return ""
+
+
 def _workspace_too_large(root):
     """Return a reason when a non-git workspace is too large to copy, else ``""``."""
+    blocked = snapshot_block_reason(root)
+    if blocked:
+        return blocked
     if os.path.isdir(os.path.join(root, ".git")):
         return ""
     files = 0
     size = 0
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [name for name in dirnames if name not in (".git", "__pycache__")]
+        dirnames[:] = [name for name in dirnames if name not in SNAPSHOT_SKIP_DIRS]
         for name in filenames:
             files += 1
             try:
                 size += os.path.getsize(os.path.join(dirpath, name))
             except OSError:
                 continue
-            if files > 20000 or size > 2 * 1024 * 1024 * 1024:
+            if files > SNAPSHOT_FILE_COUNT or size > 2 * 1024 * 1024 * 1024:
                 return "workspace too large to copy"
     return ""
 
 
 def _snapshot(root):
-    """Return ``{relative path: bytes or None}`` for files in the workspace."""
+    """Return ``{relative path: bytes or None}`` for files in the workspace.
+
+    Returns ``None`` when the tree is unscoped or past the snapshot caps.
+    Callers must not treat that as an empty workspace: an empty dict means
+    the folder really had no files.
+    """
+    if snapshot_block_reason(root):
+        return None
     snap = {}
+    files = 0
+    total = 0
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [name for name in dirnames if name not in (".git", "__pycache__", ".pytest_cache")]
+        dirnames[:] = [name for name in dirnames if name not in SNAPSHOT_SKIP_DIRS]
         for name in filenames:
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, root)
+            files += 1
+            if files > SNAPSHOT_FILE_COUNT:
+                return None
             try:
-                with open(full, "rb") as handle:
-                    snap[rel] = handle.read()
+                size = os.path.getsize(full)
             except OSError:
                 snap[rel] = None
+                continue
+            if size > SNAPSHOT_FILE_BYTES:
+                return None
+            try:
+                with open(full, "rb") as handle:
+                    data = handle.read()
+            except OSError:
+                snap[rel] = None
+                continue
+            total += len(data)
+            if total > SNAPSHOT_TOTAL_BYTES:
+                return None
+            snap[rel] = data
     return snap
 
 
 def _make_pristine(copy_root, snapshot):
     """Restore the copy to the turn-start snapshot."""
-    current = _snapshot(copy_root)
+    current = _snapshot(copy_root) or {}
     for path, data in snapshot.items():
         full = os.path.join(copy_root, path)
         if data is None:

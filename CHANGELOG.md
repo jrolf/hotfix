@@ -2,6 +2,12 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- NEO-06 no longer snapshots every file under the workspace at the start of a turn. Launching `hotfix` from the home folder and sending a greeting made `engine_host.py` read the whole home tree into memory. An unscoped workspace, or a tree past the snapshot caps, now skips that snapshot and leaves branching off.
+
 ## [0.18.5] - 2026-12-30
 
 ### Added

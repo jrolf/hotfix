@@ -10,7 +10,7 @@ import re
 import tempfile
 
 from hotfix_harness.neo.agent import new_agent, run_agent
-from hotfix_harness.plays.branch import start_attempt, tokens_allow, wait_for_attempts
+from hotfix_harness.plays.branch import _snapshot, start_attempt, tokens_allow, wait_for_attempts
 from hotfix_harness.plays.doubt import doubt_now
 from hotfix_harness.plays.isolate import apply_winner
 
@@ -185,17 +185,9 @@ def _primary_candidate(session, rt, result):
     state = rt.get("branch_state") or {}
     snapshot = state.get("snapshot") or {}
     changed = []
-    current = {}
-    for dirpath, dirnames, filenames in os.walk(session.cwd):
-        dirnames[:] = [name for name in dirnames if name not in (".git", "__pycache__", ".pytest_cache")]
-        for name in filenames:
-            full = os.path.join(dirpath, name)
-            rel = os.path.relpath(full, session.cwd)
-            try:
-                with open(full, "rb") as handle:
-                    current[rel] = handle.read()
-            except OSError:
-                current[rel] = None
+    current = _snapshot(session.cwd)
+    if current is None:
+        current = {}
     labels = sorted(set(snapshot) | set(current))
     for label in labels:
         before = snapshot.get(label)
