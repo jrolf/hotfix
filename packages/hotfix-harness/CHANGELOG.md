@@ -1,10 +1,10 @@
 # Changelog (`hotfix-harness`)
 
-## [Unreleased]
+## [0.18.5] - 2026-12-30
 
 ### Added
 
-- The registry lists `neo-05`, `neo-05a`, `neo-05b`, `neo-05c`, `neo-06`, `neo-06a`, `neo-06b`, and `neo-06c` as experimental. `neo-04b` stays the default. None of the new ids is frozen.
+- The registry lists `neo-05`, `neo-05a`, `neo-05b`, `neo-05c`, `neo-06`, `neo-06a`, `neo-06b`, and `neo-06c`. `neo-06b` is the default. `neo-04b` stays selectable. None of the new ids is frozen.
 - Featherless and Venice are packaged cloud providers.
 - OpenRouter setup sends one tiny test call after the key is accepted.
 - The OpenRouter catalog lists DeepSeek V4.1 Flash 1214 first among recommended models.

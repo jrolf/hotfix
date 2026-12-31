@@ -25,6 +25,7 @@ Usage::
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -181,24 +182,57 @@ def frame_problems(generation_id, folder, python_bin=None):
     return problems
 
 
+def _variant_parent(generation_id):
+    """Return the working-folder id a variant is stamped from, or ``""``."""
+    sys.path.insert(0, str(REPO / "packages" / "hotfix-harness" / "src"))
+    from hotfix_harness.ext.version_forge import variant_parent_id
+
+    return variant_parent_id(generation_id, str(REPO / "generations"))
+
+
 def check(generation_id, folder=None, packages_dir=None, python_bin=None):
     """Return every reason ``generation_id`` does not satisfy the manifest (empty when it does).
 
     ``folder`` holds the record and defaults to ``generations/<id>``.
     ``packages_dir`` is the tree to test and defaults to that folder's
     ``packages``; a freeze passes the staged copy it is about to write.
+
+    A variant such as ``neo-06b`` has no folder of its own. Its record is the
+    parent working folder's record, and the proof tests run on a stamped copy
+    of that parent so the tree under test declares the variant id.
     """
-    folder = Path(folder) if folder else REPO / "generations" / generation_id
+    parent_id = "" if folder else _variant_parent(generation_id)
+    if parent_id:
+        folder = REPO / "generations" / parent_id
+    else:
+        folder = Path(folder) if folder else REPO / "generations" / generation_id
     path = folder / RECORD_NAME
     if not path.is_file():
-        return ["%s has no %s." % (generation_id, RECORD_NAME)]
+        missing = parent_id or generation_id
+        return ["%s has no %s." % (missing, RECORD_NAME)]
     record = json.loads(path.read_text(encoding="utf-8"))
     problems = record_problems(record)
-    results = run_manifest_tests(packages_dir or folder / "packages", python_bin=python_bin)
+    if packages_dir:
+        results = run_manifest_tests(packages_dir, python_bin=python_bin)
+    elif parent_id:
+        with tempfile.TemporaryDirectory(prefix="hotfix-variant-manifest-") as tmp:
+            stamped = Path(tmp) / generation_id
+            shutil.copytree(folder, stamped, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            sys.path.insert(0, str(REPO / "scripts"))
+            import stamp_variant
+
+            stamp_variant.stamp_variant(str(stamped), generation_id)
+            results = run_manifest_tests(stamped / "packages", python_bin=python_bin)
+    else:
+        results = run_manifest_tests(folder / "packages", python_bin=python_bin)
+    # Frame checks read the parent working folder. A variant has no folder of
+    # its own, and neo-06 names no eval parent, so an empty parent key skips
+    # the eval comparison. The interactive superset rule already skips variants.
+    frame_id = parent_id or generation_id
     return (
         problems
         + test_problems(results)
-        + frame_problems(generation_id, folder, python_bin=python_bin)
+        + frame_problems(frame_id, folder, python_bin=python_bin)
         + interactive_problems(generation_id, folder, python_bin=python_bin)
     )
 
