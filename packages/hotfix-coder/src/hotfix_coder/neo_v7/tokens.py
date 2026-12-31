@@ -857,6 +857,7 @@ APP_ACTIONS = [
     {"id": "shortcuts", "label": mark("Shortcuts"), "hint": mark("List every shortcut."), "keys": "Ctrl+K", "slash": [], "group": "Keys and tools"},
     {"id": "help", "label": mark("Help"), "hint": mark("Show commands by task."), "keys": "", "slash": ["/help"], "group": "Help"},
     {"id": "info", "label": mark("Info"), "hint": mark("Show this session's setup."), "keys": "", "slash": ["/info"], "group": "Help"},
+    {"id": "hyperlog", "label": mark("Hyperlog"), "hint": mark("Show the diagnostic record, or mark a moment."), "keys": "", "slash": ["/hyperlog"], "group": "Help"},
     {"id": "logs", "label": mark("Logs"), "hint": mark("Events from this session."), "keys": "Ctrl+L", "slash": [], "group": "Help"},
 ]
 
@@ -928,6 +929,7 @@ SHORTCUT_ROWS = (
     {"group": "Help", "id": "shortcuts", "label": mark("Shortcuts"), "slash": "", "run": "shortcuts"},
     {"group": "Help", "id": "help", "label": mark("Help"), "slash": "/help", "run": "help"},
     {"group": "Help", "id": "info", "label": mark("Info"), "slash": "/info", "run": "info"},
+    {"group": "Help", "id": "hyperlog", "label": mark("Hyperlog"), "slash": "/hyperlog", "run": "hyperlog"},
     {"group": "Help", "id": "quit", "label": mark("Quit"), "slash": "", "run": "quit"},
     {"group": "Help", "id": "", "label": mark("Stop active run or close current popup"), "keys": "Esc", "slash": "", "fixed": True},
     {"group": "Help", "id": "", "label": mark("Jump to latest message in transcript"), "keys": "End", "slash": "", "fixed": True},

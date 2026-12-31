@@ -242,10 +242,22 @@ def _send_session_if_changed(channel, engine):
         _write_line(channel, text)
 
 
+def _hyperlog_mark(name, **facts):
+    """Write one Hyperlog mark when the probe was loaded for this host."""
+    marker = getattr(_answer, "hyperlog_mark", None)
+    if marker is None:
+        return
+    try:
+        marker(name, **facts)
+    except Exception:
+        pass
+
+
 def _answer(channel, engine, request):
     """Run one requested engine call and reply with its value or its error."""
     reply = {"id": request.get("id")}
     name = request.get("call")
+    _hyperlog_mark("call_begin", call=name, id=request.get("id"))
     try:
         if name not in ENGINE_MEMBERS:
             raise AttributeError("%s is not part of the hosted engine contract." % name)
@@ -257,6 +269,13 @@ def _answer(channel, engine, request):
         reply["ok"] = False
         reply["error"] = str(exc)
         reply["error_type"] = type(exc).__name__
+    _hyperlog_mark(
+        "call_end",
+        call=name,
+        id=request.get("id"),
+        ok=bool(reply.get("ok")),
+        error_type=reply.get("error_type") or "",
+    )
     # The view goes first, so the caller reads fresh session state on return.
     _send_session_if_changed(channel, engine)
     _send(channel, reply)
@@ -337,8 +356,31 @@ def claim_protocol_channel():
     return reader, writer
 
 
+def load_hyperlog_probe():
+    """Load the Hyperlog probe by path when the parent asked for a record.
+
+    The host must not import ``hotfix_coder``. The probe file is standard
+    library only, so loading it by path keeps that boundary.
+    """
+    path = os.environ.get("HOTFIX_HYPERLOG_PROBE") or ""
+    if not path or not os.path.isfile(path):
+        return None
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("hotfix_hyperlog_probe", path)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.install(role="engine_host")
+    _answer.hyperlog_mark = module.mark
+    module.mark("serve_start")
+    return module
+
+
 def main():
     """Entry point of the child process."""
+    load_hyperlog_probe()
     reader, writer = claim_protocol_channel()
     return serve(reader, writer)
 
