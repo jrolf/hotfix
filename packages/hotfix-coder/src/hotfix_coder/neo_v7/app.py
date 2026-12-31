@@ -83,6 +83,9 @@ from hotfix_coder.neo_v7.onboarding import (
     WelcomeForge,
     _shorten_home,
 )
+from hotfix_coder.neo_v7.header import NeoHeader
+from hotfix_coder.neo_v7.header import format_header_date as _format_header_date
+from hotfix_coder.neo_v7.header import format_header_time as _format_header_time
 from hotfix_coder.neo_v7.rail import NeoRail
 from hotfix_coder.neo_v7.routines_ui import RoutineCard, RoutinesMixin
 from hotfix_coder.neo_v7.model import (
@@ -112,10 +115,8 @@ from hotfix_coder.neo_v7.tokens import (
     DEFAULT_SETTINGS,
     GLYPHS,
     APP_ACTIONS,
-    HEADER_ICONS,
     HEADER_TOOLTIPS,
     header_icon_width,
-    HOTFIX_URL,
     LINKEDIN_URL,
     MODES,
     PALETTE_ALIASES,
@@ -166,19 +167,6 @@ def _format_header_clock(dt=None):
     now = dt or datetime.now()
     text = now.strftime("%a %b %d ~ %H:%M:%S")
     return text.replace(" Sep ", " Sept ")
-
-
-def _format_header_date(dt=None):
-    """Format the clickable header date as ``Mon Sept 03``."""
-    now = dt or datetime.now()
-    text = now.strftime("%a %b %d")
-    return text.replace(" Sep ", " Sept ")
-
-
-def _format_header_time(dt=None):
-    """Format the live header clock, for example ``14:05:09``."""
-    now = dt or datetime.now()
-    return now.strftime("%H:%M:%S")
 
 
 def client_versions():
@@ -344,14 +332,6 @@ def _model_picker_row(item, live=False):
         "thinking_levels": list(item.get("thinking_levels") or []),
         "shortName": str(item.get("shortName") or item.get("provider_name") or provider),
     }
-
-
-class _BrandLink(Static):
-    """Clickable flame brand that opens ``https://hotfixcoder.com`` in a new tab."""
-
-    def on_click(self):
-        """Open Hotfix Coder website."""
-        self.app.open_url(HOTFIX_URL)
 
 
 class _CreditLink(Static):
@@ -736,19 +716,7 @@ class NeoV7App(RoutinesMixin, App):
 
     def compose(self):
         """Compose top bar with centered clock, heat line, left rail, stage, and aligned dock."""
-        with Horizontal(id="neo-header"):
-            yield Button(GLYPHS["panel"], id="neo-rail-btn")
-            yield _BrandLink("", id="neo-brand")
-            yield Button(running_harness(self._engine)["label"], id="neo-harness-btn")
-            yield Button(_format_header_date(), id="neo-header-name")
-            yield Static(_format_header_time(), id="neo-header-clock")
-            yield NeoInput(id="neo-header-rename", classes="neo-header-rename")
-            for row in HEADER_ICONS:
-                classes = "neo-hdr-btn"
-                # ``idle`` dims Inspect Diffs until this chat has an edited file.
-                if row["id"] == "neo-review-btn":
-                    classes += " idle"
-                yield Button(row["glyph"], id=row["id"], classes=classes)
+        yield NeoHeader()
         yield HeatLine(id="neo-heatline")
         with Horizontal(id="neo-body"):
             yield NeoRail(id="neo-rail")
@@ -807,9 +775,10 @@ class NeoV7App(RoutinesMixin, App):
         # The welcome card has no "end of chat" to mark, so the tail pad starts hidden.
         self._stage_widget = self.query_one("#neo-stage", TranscriptScroll)
         self._stage_widget.on_scroll = self.schedule_transcript_window
-        self._header_name_btn = self.query_one("#neo-header-name", Button)
-        self._header_clock = self.query_one("#neo-header-clock", Static)
-        self._header_rename = self.query_one("#neo-header-rename", NeoInput)
+        header = self._chat_header()
+        self._header_name_btn = header.name_button()
+        self._header_clock = header.clock()
+        self._header_rename = header.rename_field()
         self._rail = self.query_one("#neo-rail")
         self._stage_widget.set_tail_pad(all(card.has_class("condensed") for card in self.query("#neo-empty")))
         self._tick_clock()
@@ -1253,6 +1222,25 @@ class NeoV7App(RoutinesMixin, App):
         self._flash_header(t("Theme: %(name)s", name=label))
         self._log("settings", "Theme -> %s" % following)
 
+    def _chat_header(self):
+        """Return the top bar on the chat screen, never the Routines copy."""
+        stack = getattr(self, "_screen_stack", None)
+        if stack:
+            found = list(stack[0].query(NeoHeader))
+            if found:
+                return found[0]
+        return self.query_one(NeoHeader)
+
+    def _each_header(self):
+        """Yield every mounted top bar, chat first, then any Routines copy."""
+        stack = getattr(self, "_screen_stack", None) or []
+        seen = []
+        for screen in stack:
+            for header in screen.query(NeoHeader):
+                if header not in seen:
+                    seen.append(header)
+                    yield header
+
     def _header_renaming(self):
         """Return True while the header name field is open."""
         field = self._header_rename
@@ -1287,8 +1275,15 @@ class NeoV7App(RoutinesMixin, App):
         shown, shown_clock = header_fit(width - fixed, label, _format_header_time())
         # A custom Coder from ``hotfix launch --coder`` says which one is on screen.
         coder = os.environ.get("HOTFIX_CODER_NAME", "")
-        button.label = "%s [%s]" % (shown, coder) if coder else shown
+        painted = "%s [%s]" % (shown, coder) if coder else shown
+        button.label = painted
         clock.update(shown_clock)
+        # The Routines copy shows the same name and clock. Rename stays on the chat bar.
+        for header in self._each_header():
+            if header is self._chat_header():
+                continue
+            header.name_button().label = painted
+            header.clock().update(shown_clock)
 
     def _begin_header_rename(self):
         """Swap the header label for an inline field."""
@@ -1568,12 +1563,8 @@ class NeoV7App(RoutinesMixin, App):
         motion = self._settings["motion"]
         self.theme = "neov7-" + pal_name
 
-        brand = Text(no_wrap=True)
-        # The fire emoji is 2 cells wide; Rich measures it so the gradient label stays aligned.
-        brand.append(GLYPHS["flame"] + " ")
-        brand.append_text(gradient_text("Hotfix Coder", BRAND_GRADIENT, bold=True))
-        for b in self.query("#neo-brand"):
-            b.update(brand)
+        for header in self._each_header():
+            header.paint_brand()
 
         for heat in self.query("#neo-heatline"):
             heat.configure(pal_name, motion)
@@ -1765,7 +1756,6 @@ class NeoV7App(RoutinesMixin, App):
         stack = getattr(self, "_screen_stack", None)
         if not stack:
             return
-        base = stack[0]
         from hotfix_coder.neo_v7.tokens import key_text
 
         for widget_id, entry in HEADER_TOOLTIPS.items():
@@ -1773,8 +1763,9 @@ class NeoV7App(RoutinesMixin, App):
             action_id = str(entry.get("action") or "")
             if action_id:
                 painted["keys"] = key_text(action_id, self._keymap)
-            for widget in base.query("#" + widget_id):
-                widget.tooltip = header_tooltip(painted)
+            for header in self._each_header():
+                for widget in header.query("#" + widget_id):
+                    widget.tooltip = header_tooltip(painted)
 
     def _sync_rail(self):
         """Refresh the left rail, and the Review icon beside it, from ``self._state``."""
@@ -1793,8 +1784,9 @@ class NeoV7App(RoutinesMixin, App):
         stack = getattr(self, "_screen_stack", None)
         if not stack:
             return
-        for button in stack[0].query("#neo-review-btn"):
-            button.set_class(not self._state["files"], "idle")
+        for header in self._each_header():
+            for button in header.query("#neo-review-btn"):
+                button.set_class(not self._state["files"], "idle")
 
     def _note_file_change(self, path, added, removed, lines, replaced=False, track_turn=True):
         """Merge one file change into ``self._state["files"]`` for Review Changes."""
@@ -4950,11 +4942,12 @@ class NeoV7App(RoutinesMixin, App):
         stack = getattr(self, "_screen_stack", None)
         if not stack:
             return
-        icons = list(stack[0].query(".neo-hdr-btn"))
-        labels = [str(icon.label) for icon in icons]
+        chat_icons = list(stack[0].query(".neo-hdr-btn"))
+        labels = [str(icon.label) for icon in chat_icons]
         collapsed = header_icons_collapsed(width, running_harness(self._engine)["label"], labels)
-        for icon in icons:
-            icon.display = (not collapsed) or icon.id == "neo-settings-btn"
+        for header in self._each_header():
+            for icon in header.query(".neo-hdr-btn"):
+                icon.display = (not collapsed) or icon.id == "neo-settings-btn"
 
     def new_chat_here(self):
         """Start a fresh chat in this window, unless a turn is still running.
@@ -5993,8 +5986,9 @@ class NeoV7App(RoutinesMixin, App):
     def _paint_harness_badge(self):
         """Put the running harness on the top-bar badge."""
         label = running_harness(self._engine)["label"]
-        for button in self.query("#neo-harness-btn"):
-            button.label = label
+        for header in self._each_header():
+            for button in header.query("#neo-harness-btn"):
+                button.label = label
         self._paint_header_identity()
 
     def open_think_modal(self):
@@ -6527,6 +6521,25 @@ class NeoV7App(RoutinesMixin, App):
         if event.button.has_class("neo-hdr-btn") or bid == "neo-primary-btn":
             flash_press(event.button, mot)
 
+        from hotfix_coder.neo_v7.routines_screen import RoutinesScreen
+
+        header_ids = {
+            "neo-rail-btn", "neo-harness-btn", "neo-header-name", "neo-history-btn",
+            "neo-review-btn", "neo-routines-btn", "neo-save-btn", "neo-keys-btn",
+            "neo-shortcuts-btn", "neo-settings-btn",
+        }
+        if isinstance(self.screen, RoutinesScreen) and bid in header_ids:
+            event.stop()
+            if bid in ("neo-routines-btn", "neo-header-name"):
+                return
+            self.screen.dismiss(None)
+            self.call_after_refresh(lambda chosen=bid: self._run_header_button(chosen))
+            return
+
+        self._run_header_button(bid, event)
+
+    def _run_header_button(self, bid, event=None):
+        """Run one header or chrome button. ``event`` is present on a live click."""
         if bid == "neo-rail-btn":
             self.action_toggle_rail()
         elif bid == "neo-history-btn":

@@ -246,11 +246,12 @@ class NeoV7UiRulesTests(unittest.TestCase):
     def test_header_tooltips_name_real_top_bar_widgets(self):
         """Every tooltip id is a widget the top bar actually composes."""
         from hotfix_coder.neo_v7.app import NeoV7App
+        from hotfix_coder.neo_v7.header import NeoHeader
         from hotfix_coder.neo_v7.tokens import HEADER_TOOLTIPS
 
         from hotfix_coder.neo_v7.tokens import HEADER_ICONS
 
-        source = inspect.getsource(NeoV7App.compose)
+        source = inspect.getsource(NeoV7App.compose) + inspect.getsource(NeoHeader.compose)
         composed = set(row["id"] for row in HEADER_ICONS)
         for widget_id in HEADER_TOOLTIPS:
             if widget_id in composed:

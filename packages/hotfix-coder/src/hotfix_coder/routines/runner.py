@@ -240,9 +240,20 @@ def _save_transcript(engine, folder):
         handle.write(clean_transcript(text, steps))
 
 
-def start_followers(routine, record, home_dir=None, start=invoke.invoke):
-    """Start every routine that is triggered by this one ending this way; return their results."""
+def start_followers(routine, record, home_dir=None, start=invoke.invoke, now=None):
+    """Start every routine that is triggered by this one ending this way; return their results.
+
+    A trigger with no delay starts at once, as before. A trigger with
+    ``delay_minutes`` is queued on the scheduler instead: the due time is counted
+    from the moment this run actually ended, so a late finish still waits the
+    stated delay.
+    """
+    from datetime import timedelta
+
+    now = now or datetime.now()
+    ended = store.read_time(record.get("ended_at") or "") or now
     started = []
+    queued = False
     for other in store.list_routines(home_dir):
         if not other["enabled"]:
             continue
@@ -252,11 +263,29 @@ def start_followers(routine, record, home_dir=None, start=invoke.invoke):
             wanted = str(trigger.get("on") or "always").lower().replace(" ", "_")
             if wanted not in ("always", record["state"], record.get("outcome") or ""):
                 continue
-            started.append(start(
-                other["id"], "routine", source_ref=trigger["id"], input_text=record.get("summary") or "",
-                parent_run=record["run_id"], home_dir=home_dir,
-            ))
+            delay = 0
+            try:
+                delay = int(trigger.get("delay_minutes") or 0)
+            except (TypeError, ValueError):
+                delay = 0
+            if delay >= 1:
+                due = ended + timedelta(minutes=delay)
+                store.queue_pending_start({
+                    "routine_id": other["id"],
+                    "trigger_id": trigger["id"],
+                    "due": due.replace(microsecond=0).isoformat(),
+                    "input": record.get("summary") or "",
+                    "parent_run": record["run_id"],
+                }, home_dir)
+                queued = True
+            else:
+                started.append(start(
+                    other["id"], "routine", source_ref=trigger["id"], input_text=record.get("summary") or "",
+                    parent_run=record["run_id"], home_dir=home_dir,
+                ))
             break
+    if queued:
+        store.refresh_next(now, home_dir)
     return started
 
 

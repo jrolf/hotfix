@@ -1,6 +1,7 @@
 """What the routines card and dashboard say. Pure functions: no widget is mounted."""
 
 from datetime import datetime, timedelta
+import os
 import unittest
 
 from rich.cells import cell_len
@@ -89,15 +90,17 @@ class PageTests(unittest.TestCase):
         pages = [("overview", ""), ("routines", ""), ("runs", ""), ("schedule", ""), ("schedule_off", ""),
                  ("routine", "prompt"), ("routine", "version"), ("run", ""), ("delete", "")]
         labels = {}
+        self.assertEqual(view.back_label(), "Back")
+        self.assertNotIn("esc", view.back_label().lower())
         for page, tab in pages:
             for live in (False, True):
                 keys = view.key_line(page, tab, live=live)
-                self.assertEqual(keys[-1][0], "esc")
+                self.assertTrue(view.back_label())
+                self.assertNotEqual(view.back_label().lower(), "esc")
+                self.assertFalse(any(key == "esc" or label.lower() == "esc" for key, label in keys))
                 self.assertEqual(len({key for key, _label in keys}), len(keys))
                 for key, label in keys:
-                    # The dashboard names Left/Right in full, which is three words.
-                    if label != "Left/Right switch tabs":
-                        self.assertLessEqual(len(label.split()), 2)
+                    self.assertLessEqual(len(label.split()), 2)
                     self.assertEqual(key, key.lower())
                     labels.setdefault(label, set()).add(key)
         self.assertTrue(all(len(keys) == 1 for keys in labels.values()), labels)
@@ -116,6 +119,18 @@ class PageTests(unittest.TestCase):
         self.assertEqual(routine["advanced"]["agent_start"], "allowed")
         with self.assertRaises(ValueError):
             view.with_setting(routine, "time_limit_minutes", "soon")
+
+    def test_edited_routine_reads_the_hand_fields(self):
+        folder = os.path.dirname(os.path.abspath(__file__))
+        routine = view.edited_routine(
+            _routine(cwd=folder), "Nightly", folder, "Check it twice.",
+            '[{"kind": "schedule", "in_minutes": 10}]',
+        )
+        self.assertEqual(routine["name"], "Nightly")
+        self.assertEqual(routine["prompt"], "Check it twice.")
+        self.assertEqual(routine["triggers"][0]["in_minutes"], 10)
+        with self.assertRaises(ValueError):
+            view.edited_routine(_routine(), "Nightly", "/work", "Go.", "not json")
 
     def test_version_diff_names_each_change(self):
         lines = view.version_diff(_routine(), _routine(prompt="Check it twice.", notify="never"))

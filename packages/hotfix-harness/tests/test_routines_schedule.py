@@ -59,6 +59,10 @@ class ScheduleTests(unittest.TestCase):
             ({"kind": "schedule", "at": "2026-12-28T16:05"}, "Once on Mon Dec 28 at 4:05 PM"),
             (_cron("0 9 * * *", skip=["2026-12-31"]), "Every day at 9:00 AM, except Thu Dec 31"),
             ({"kind": "routine", "after": "scan", "on": "relevant"}, "After scan, when relevant"),
+            ({"kind": "schedule", "in_minutes": 10}, "In 10 minutes"),
+            ({"kind": "schedule", "in_minutes": 10, "at": "2026-12-28T18:12"}, "In 10 minutes (about 6:12 PM)"),
+            ({"kind": "routine", "after": "scan-news", "on": "succeeded", "delay_minutes": 120},
+             "2 hours after scan-news succeeded"),
         )
         for trigger, words in cases:
             with self.subTest(words=words):
@@ -67,9 +71,15 @@ class ScheduleTests(unittest.TestCase):
 
     def test_bad_triggers_say_what_is_wrong(self):
         for trigger in ({}, _cron("0 9 * *"), _cron("0 9 * * *", at="2026-12-28"), {"kind": "schedule"},
-                        {"kind": "routine"}, {"kind": "schedule", "every_minutes": 0}):
+                        {"kind": "routine"}, {"kind": "schedule", "every_minutes": 0},
+                        {"kind": "schedule", "in_minutes": 0},
+                        {"kind": "routine", "after": "scan", "delay_minutes": 0}):
             with self.subTest(trigger=trigger):
                 self.assertTrue(schedule.check_trigger(trigger))
+
+    def test_in_minutes_and_delay_minutes_are_accepted(self):
+        self.assertEqual(schedule.check_trigger({"kind": "schedule", "in_minutes": 10}), "")
+        self.assertEqual(schedule.check_trigger({"kind": "routine", "after": "scan", "delay_minutes": 15}), "")
 
 
 if __name__ == "__main__":
