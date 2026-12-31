@@ -1193,6 +1193,56 @@ class RouteCardLayoutTests(unittest.TestCase):
             ["language", "theme", "tour_what", "tour_more", "tour_yolo", "route", "provider", "config", "models"],
         )
 
+    def test_named_cloud_providers_leave_custom_off_the_list(self):
+        """Custom Connection is a button, so the named list has no custom_api row."""
+        from hotfix_coder.neo_v7.onboarding import named_cloud_providers
+        from hotfix_coder.neo_v7.tokens import API_PROVIDERS
+
+        ids = [row["id"] for row in named_cloud_providers()]
+        self.assertNotIn("custom_api", ids)
+        self.assertIn("custom_api", [row["id"] for row in API_PROVIDERS])
+        self.assertEqual(ids[0], "openrouter")
+
+    def test_centered_label_pads_a_short_name(self):
+        """A language name shorter than the row is padded on the left."""
+        from hotfix_coder.neo_v7.onboarding import centered_label
+
+        self.assertEqual(centered_label("English", 11), "  English")
+        self.assertEqual(centered_label("English", 7), "English")
+        self.assertEqual(centered_label("English", 3), "English")
+
+    def test_link_choice_label_starts_with_the_chevron(self):
+        """Connect-page helper rows start with the chevron and a space."""
+        from hotfix_coder.neo_v7.onboarding import link_choice_label
+        from hotfix_coder.neo_v7.tokens import GLYPHS
+
+        self.assertEqual(link_choice_label("How do I get a key?"), GLYPHS["chevron"] + " How do I get a key?")
+
+    def test_key_help_steps_are_numbered_for_openrouter_and_others(self):
+        """OpenRouter key help includes credit; another provider skips that step."""
+        from hotfix_coder.neo_v7.onboarding import key_help_instruction_lines
+
+        openrouter = key_help_instruction_lines("openrouter")
+        other = key_help_instruction_lines("anthropic")
+        self.assertEqual(len(openrouter), 5)
+        self.assertTrue(openrouter[1].startswith("2. Add a small amount of credit."))
+        self.assertIn("sk-or-", openrouter[3])
+        self.assertEqual(len(other), 4)
+        self.assertTrue(other[1].startswith("2. Choose Create Key."))
+        self.assertNotIn("credit", " ".join(other).lower())
+
+    def test_tour_capability_rows_use_four_mode_colors(self):
+        """What Hotfix Can Do names four capabilities in four different hues."""
+        from hotfix_coder.neo_v7.onboarding import tour_capability_rows
+        from hotfix_coder.neo_v7.tokens import MODE_COLORS
+
+        rows = tour_capability_rows()
+        self.assertEqual(len(rows), 4)
+        labels = [row[0] for row in rows]
+        self.assertEqual(labels, ["Build and fix", "Research", "Connect", "Automate"])
+        colors = [MODE_COLORS[row[1]] for row in rows]
+        self.assertEqual(len(set(colors)), 4)
+
     def test_secret_service_entry_matches_a_known_key_name(self):
         """A Brave key name finds the Brave registry row; an unknown name does not."""
         from hotfix_coder.neo_v7.kit import secret_service_entry
