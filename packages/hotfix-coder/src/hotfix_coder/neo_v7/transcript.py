@@ -42,24 +42,20 @@ def local_hhmmss_cc():
 
 
 def user_message_action_buttons(allow_undo):
-    """Return the user-card action buttons in Undo, Edit, Copy order.
+    """Return the user-card action buttons: Edit as a word, Copy as a glyph.
 
-    Each button is icon-only. The English action name lives on the tooltip so
-    hover still names Undo, Edit, and Copy Msg, and a language change can
-    refresh those names. Edit and Undo appear only when ``allow_undo`` is true.
+    Undo lives on the rail, not on the card. Edit appears only when
+    ``allow_undo`` is true, because a question-card answer is not rewritten.
+    Copy keeps its glyph and the Copy Msg tooltip.
 
     Example::
 
         buttons = user_message_action_buttons(True)
-        [button.tooltip for button in buttons]  # Undo, Edit, Copy Msg
+        [str(button.label) for button in buttons]  # Edit, copy glyph
     """
     buttons = []
     if allow_undo:
-        undo = Button(GLYPHS["undo"], classes="neo-inline-btn neo-icon-btn neo-undo-msg")
-        undo.tooltip = t("Undo")
-        undo.i18n_tooltip = "Undo"
-        buttons.append(undo)
-        edit = Button(GLYPHS["edit"], classes="neo-inline-btn neo-icon-btn neo-edit-msg")
+        edit = Button(t("Edit"), classes="neo-inline-btn neo-edit-msg")
         edit.tooltip = t("Edit")
         edit.i18n_tooltip = "Edit"
         buttons.append(edit)

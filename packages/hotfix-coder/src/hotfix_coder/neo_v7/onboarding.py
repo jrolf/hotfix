@@ -24,7 +24,7 @@ from hotfix_coder.neo_v7.i18n import (
 )
 
 from hotfix_coder.environment_notice import NOTICE_HEADER
-from hotfix_coder.neo_v7.kit import CenteredModal, NeoInput, TablePickerModal, fade_in, friendly_time, refresh_text_backgrounds
+from hotfix_coder.neo_v7.kit import CenteredModal, NeoInput, PickerTable, TablePickerModal, fade_in, friendly_time, refresh_text_backgrounds
 from hotfix_coder.neo_v7.syntax import diff_content
 from hotfix_coder.neo_v7.tokens import (
     API_PROVIDERS,
@@ -2711,13 +2711,40 @@ class ResumeSessionModal(TablePickerModal):
             turns = str(sess.get("turn_count") or sess.get("turns") or "-")
             rows.append({"id": sid, "cells": [when, name, title, turns], "search": sid})
         super().__init__(
-            t("Resume Session"),
+            t("Chat History"),
             [t("When"), t("Name"), t("Title"), t("Turns")],
             rows,
             active_id=active_id,
             on_select=lambda row: on_select(row["id"]),
             motion=motion,
         )
+
+    def compose(self):
+        """Compose Chat History: New Chat and Rename above the table, then Close."""
+        with Vertical(classes="modal-shell-picker"):
+            yield Static(self._title, classes="modal-title")
+            with Horizontal(classes="modal-footer -tall"):
+                yield Button(t("New Chat"), id="history-new", classes="neo-pipe-btn")
+                yield Button(t("Rename This Chat"), id="history-rename", classes="neo-pipe-btn")
+            yield NeoInput(placeholder=t("Filter..."), id="tbl-filter", classes="modal-filter")
+            yield PickerTable(id="tbl-picker", classes="modal-table", cursor_type="row")
+            yield Static(
+                t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter or click select"),
+                classes="modal-hints",
+            )
+            with Horizontal(classes="modal-footer"):
+                yield Button(t("Close"), id="tbl-close", classes="modal-close-btn")
+
+    def on_button_pressed(self, event):
+        """Start a new chat, rename this chat, or close."""
+        bid = event.button.id or ""
+        if bid == "history-new":
+            self.dismiss("new-chat")
+            return
+        if bid == "history-rename":
+            self.dismiss("rename")
+            return
+        super().on_button_pressed(event)
 
 
 def _shorten_home(path):
@@ -2798,7 +2825,7 @@ class WelcomeForge(Vertical):
     # (button id, label) for the action row, in display order.
     _ACTIONS = [
         ("neo-welcome-new", mark("New chat")),
-        ("neo-welcome-resume", mark("Resume a session")),
+        ("neo-welcome-resume", mark("Switch Session")),
         ("neo-welcome-connect", mark("Connect a model")),
     ]
 

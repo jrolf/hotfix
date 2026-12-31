@@ -90,7 +90,7 @@ class NeoRail(VerticalScroll):
 
         with Vertical(classes="rail-section"):
             yield localized(Static("", classes="rail-heading"), "ROUTINES")
-            yield localized(_RailLink("", "open_routines", id="rail-routines-link"), "Dashboard")
+            yield Button(t("Go To Dashboard"), id="rail-routines-btn", classes="rail-dash-btn")
 
         with Vertical(classes="rail-section"):
             yield localized(Static("", classes="rail-heading"), "MODEL")
@@ -117,22 +117,16 @@ class NeoRail(VerticalScroll):
             yield Static("", id="rail-cost-avg", classes="rail-muted")
 
         with Vertical(classes="rail-section"):
-            yield localized(Static("", classes="rail-heading"), "TEAM")
-            # One Static rebuilt as text (not a row widget per member), so the app's
-            # animation clock can turn the spinners without remounting anything.
-            yield Static("", id="rail-team-list", classes="rail-list")
-
-        with Vertical(classes="rail-section"):
             yield localized(Static("", classes="rail-heading"), "CHANGES")
             yield Vertical(id="rail-files-list", classes="rail-list")
             with Horizontal(classes="rail-action-row"):
-                yield localized(Button("", id="rail-undo-btn", classes="rail-mini-btn"), "Undo")
+                yield localized(Button("", id="rail-undo-btn", classes="rail-mini-btn"), "Undo Last Turn")
 
     def refresh_from_state(self, state, palette_name="flame", motion="full"):
         """Update every rail widget from the shared demo state dict."""
         pal = get_palette(palette_name)
         self.query_one("#rail-new-link", _RailLink).update(t("New chat"))
-        self.query_one("#rail-resume-link", _RailLink).update(t("Resume a session"))
+        self.query_one("#rail-resume-link", _RailLink).update(t("Switch Session"))
         self.query_one("#rail-model-link", _RailLink).update(
             model_chip_label(state) + "  " + GLYPHS["caret"]
         )
@@ -168,12 +162,13 @@ class NeoRail(VerticalScroll):
         cost_known = bool(state.get("session_cost_known", True))
         self.query_one("#rail-cost-section").display = cost_known
         if cost_known:
-            self.query_one("#rail-cost-num", CountingNumber).set_value(state["cost_total"], motion=motion)
-            self.query_one("#rail-cost-spark", Static).update("  " + _sparkline(state["cost_history"]))
+            self.query_one("#rail-cost-num", CountingNumber).display = False
+            self.query_one("#rail-cost-spark", Static).display = False
             avg = (state["cost_total"] / float(turns)) if turns > 0 else 0.0
-            self.query_one("#rail-cost-avg", Static).update(t("Avg/turn: %(amount)s", amount="$%.4f" % avg))
-
-        self.paint_team(state, palette_name, motion)
+            total = _fmt_dollars(state["cost_total"])
+            self.query_one("#rail-cost-avg", Static).update(
+                t("Total Session Cost:") + "\n" + total + "\n" + t("Average Turn Cost:") + "\n" + ("$%.4f" % avg)
+            )
 
         files_box = self.query_one("#rail-files-list", Vertical)
         files_box.remove_children()
@@ -192,30 +187,8 @@ class NeoRail(VerticalScroll):
                 files_box.mount(_RailFileRow(row, path, full_file_path(path, cwd)))
 
     def paint_team(self, state, palette_name="flame", motion="full"):
-        """Paint the TEAM list: a spinner per running member, a check (or square) per finished one.
-
-        Example row while running: ``\u280b Scout  Scan auth.py``; when done:
-        ``\u2713 Scout  mapped tests/``. ``Idle`` when no specialist has run yet.
-        """
-        pal = get_palette(palette_name)
-        team = state["team"]
-        if not team:
-            self.query_one("#rail-team-list", Static).update(Text(t("Idle"), style=pal["muted"]))
-            return
-        text = Text(no_wrap=True, overflow="ellipsis")
-        for index, member in enumerate(team):
-            if index:
-                text.append("\n")
-            if not member["done"]:
-                status = "running"
-            else:
-                status = "ok" if member.get("ok", True) else "failed"
-            glyph_color = {"running": role_color(member["role"]), "ok": pal["ok"]}.get(status, pal["warn"])
-            indent = "  " * int(member.get("depth", 0))
-            text.append(indent + status_glyph(status, motion=motion) + " ", style=glyph_color)
-            text.append(member["role"].capitalize(), style=pal["body"])
-            text.append("  %s" % member["status"], style=pal["faint"])
-        self.query_one("#rail-team-list", Static).update(text)
+        """TEAM left the rail. Clone lanes in the transcript show that work."""
+        del state, palette_name, motion
 
     def on_button_pressed(self, event):
         """Route the Undo button click."""
@@ -223,3 +196,8 @@ class NeoRail(VerticalScroll):
         if bid == "rail-undo-btn":
             event.stop()
             self.app.undo_last_turn()
+        elif bid == "rail-routines-btn":
+            event.stop()
+            opener = getattr(self.app, "open_routines", None)
+            if callable(opener):
+                opener()

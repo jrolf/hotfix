@@ -250,7 +250,7 @@ def _question_reopen():
     return _script([
         {"action": "say", "text": "pick a color"},
         {"action": "press", "key": "ctrl+b"},
-        {"action": "click", "match": "Resume a session"},
+        {"action": "click", "match": "Switch Session"},
         {"action": "press", "key": "enter"},
         {"action": "click", "match": "blue"},
         {"action": "stop", "reason": "goal_met"},
@@ -424,7 +424,7 @@ def _topbar():
 def _icon_tooltip():
     """Rest the pointer on the History icon."""
     return _script([
-        {"action": "hover", "match": "\u25f7"},
+        {"action": "hover", "match": "\U0001F4AC"},
         {"action": "stop", "reason": "goal_met"},
     ], world={"fixture": "calc", "tooltips": True})
 
@@ -434,7 +434,8 @@ def _new_chat_menu():
     agent = _replies(("hello", [{"text": "Hello."}]))
     return _script([
         {"action": "say", "text": "hello"},
-        {"action": "click", "match": "+"},
+        {"action": "click", "match": "\U0001F4AC"},
+        {"action": "click", "match": "New Chat"},
         {"action": "click", "match": "Open in a new window"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=agent, world={"fixture": "calc", "notifications": True})
@@ -443,7 +444,7 @@ def _new_chat_menu():
 def _history_icon():
     """Click the History icon."""
     return _script([
-        {"action": "click", "match": "\u25f7"},
+        {"action": "click", "match": "\U0001F4AC"},
         {"action": "stop", "reason": "goal_met"},
     ])
 
@@ -456,10 +457,11 @@ def _history_click():
     )
     return _script([
         {"action": "say", "text": "first chat"},
-        {"action": "click", "match": "+"},
+        {"action": "click", "match": "\U0001F4AC"},
+        {"action": "click", "match": "New Chat"},
         {"action": "click", "match": "Yes, start new chat"},
         {"action": "say", "text": "second chat"},
-        {"action": "click", "match": "\u25f7"},
+        {"action": "click", "match": "\U0001F4AC"},
         # The earlier chat is titled from its first line, so History shows
         # "first chat". The check then looks for the earlier reply.
         {"action": "click", "match": "first chat"},
@@ -480,10 +482,10 @@ def _review_icon():
         }],
     }
     return _script([
-        {"action": "click", "match": "\u00b1"},
+        {"action": "click", "match": "\U0001F52C"},
         {"action": "press", "key": "escape"},
         {"action": "say", "text": "write a note"},
-        {"action": "click", "match": "\u00b1"},
+        {"action": "click", "match": "\U0001F52C"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=agent)
 
@@ -547,9 +549,9 @@ def _save_chat_menu():
     """Send a message, then save the chat from the menu as Markdown and as JSON."""
     return _script([
         {"action": "say", "text": "hello"},
-        {"action": "click", "match": "\u2913"},
+        {"action": "click", "match": "\U0001F4BE"},
         {"action": "click", "match": "Save as Markdown"},
-        {"action": "click", "match": "\u2913"},
+        {"action": "click", "match": "\U0001F4BE"},
         {"action": "click", "match": "Save full record"},
         {"action": "stop", "reason": "goal_met"},
     ], world={"fixture": "calc", "notifications": True})
@@ -916,7 +918,7 @@ def _check_topbar(record_dir, size):
     """All seven icons should be on the first row, in order, ending at the right edge."""
     del size
     top = (_screen(record_dir).splitlines() or [""])[0]
-    icons = ("\u21af", "+", "\u25f7", "\u00b1", "\u2913", "\u2630", "\u2699")
+    icons = ("\u26a1", "\U0001F4AC", "\U0001F4BE", "\U0001F501", "\U0001F511", "\U0001F52C", "\u2699")
     places = [top.find(icon) for icon in icons]
     if -1 in places or places != sorted(places):
         return False, "The top row did not show the seven icons in order: %r" % top
@@ -1263,8 +1265,8 @@ def _check_rail_beside_chat(record_dir, size):
                 break
     if not has_model:
         return False, "The open panel did not show the MODEL heading."
-    if "Resume a session" not in text:
-        return False, "The open panel did not show Resume a session."
+    if "Switch Session" not in text:
+        return False, "The open panel did not show Switch Session."
     if you_column < 26:
         return False, "YOU started at column %s, so the panel was not beside the chat." % you_column
     presses = [row for row in _actions(record_dir) if row.get("key") == "ctrl+b"]
@@ -1274,10 +1276,10 @@ def _check_rail_beside_chat(record_dir, size):
 
 
 def _rail_resume():
-    """Open the side panel and click Resume a session."""
+    """Open the side panel and click Switch Session."""
     return _script([
         {"action": "press", "key": "ctrl+b"},
-        {"action": "click", "match": "Resume a session"},
+        {"action": "click", "match": "Switch Session"},
         {"action": "stop", "reason": "goal_met"},
     ])
 
@@ -1287,10 +1289,10 @@ def _check_rail_resume(record_dir, size):
     del size
     clicks = [row for row in _actions(record_dir) if row.get("action") == "click"]
     if not clicks:
-        return False, "Resume a session was not on screen to click."
+        return False, "Switch Session was not on screen to click."
     if clicks[0].get("settle") != "modal":
-        return False, "Clicking Resume a session did not open a dialog."
-    return True, "Clicking Resume a session opened the resume dialog."
+        return False, "Clicking Switch Session did not open a dialog."
+    return True, "Clicking Switch Session opened the resume dialog."
 
 
 def _settings_saved():

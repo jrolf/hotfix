@@ -36,8 +36,14 @@ GLYPHS = {
     "stop": "\u25a0",
     "rail_toggle": "\u25e7",
     "panel": "\u25e7",
-    "gear": "\u2699",
+    "gear": "\u2699\ufe0f",
     "logs": "\u2630",
+    "chat": "\U0001F4AC",
+    "floppy": "\U0001F4BE",
+    "repeat": "\U0001F501",
+    "key": "\U0001F511",
+    "inspect": "\U0001F52C",
+    "zap": "\u26a1",
     "copy": "\u29c9",
     # User-card actions: reverse circular arrow, pencil, and the same copy squares.
     "undo": "\u21ba",
@@ -96,19 +102,46 @@ MODE_PROMISE_SOURCES = {
 # (empty when it has none), and one line saying what it does. ``mark`` puts the words
 # in the translation catalogs; app._sync_tooltips applies them in the active language.
 # Key names are not translated.
+# Right-hand header icons, in paint order. Glyphs live here so a terminal that
+# disagrees about one character can be fixed in a single place. The gear carries
+# U+FE0F so it paints two cells wide, matching the other emoji.
+HEADER_ICONS = (
+    {"id": "neo-shortcuts-btn", "glyph": GLYPHS["zap"], "name": mark("Shortcuts"), "action": "shortcuts"},
+    {"id": "neo-history-btn", "glyph": GLYPHS["chat"], "name": mark("Chat History"), "action": "history"},
+    {"id": "neo-save-btn", "glyph": GLYPHS["floppy"], "name": mark("Save / Export Chat"), "action": "save-chat"},
+    {"id": "neo-routines-btn", "glyph": GLYPHS["repeat"], "name": mark("Routines Dashboard"), "action": "routines"},
+    {"id": "neo-keys-btn", "glyph": GLYPHS["key"], "name": mark("Keys, Credentials, and Vars"), "action": "keys"},
+    {"id": "neo-review-btn", "glyph": GLYPHS["inspect"], "name": mark("Inspect Diffs"), "action": "review"},
+    {"id": "neo-settings-btn", "glyph": GLYPHS["gear"], "name": mark("Settings Menu"), "action": "settings"},
+)
+
+
+def header_icon_width():
+    """Return the shared header-button width: the widest glyph plus one cell each side.
+
+    Every right-hand button uses this width so a one-cell disagreement about the
+    gear cannot shift the rest of the row.
+    """
+    from rich.cells import cell_len
+
+    widest = 1
+    for row in HEADER_ICONS:
+        widest = max(widest, cell_len(row["glyph"]))
+    return widest + 2
+
+
 HEADER_TOOLTIPS = {
     "neo-rail-btn": {"name": mark("Side Panel"), "keys": "Ctrl+B", "text": mark("Show or hide the side panel")},
     "neo-brand": {"name": mark("Website"), "keys": "", "text": mark("Open hotfixcoder.com in your browser")},
     "neo-harness-btn": {"name": mark("Harness"), "keys": "", "text": mark("Switch harness")},
     "neo-header-name": {"name": mark("Chat Name"), "keys": "", "text": mark("Rename this chat")},
     "neo-shortcuts-btn": {"name": mark("Shortcuts"), "keys": "Ctrl+K", "text": mark("Lists every keyboard shortcut.")},
-    "neo-new-btn": {"name": mark("New Chat"), "keys": "", "text": mark("Starts a fresh chat here or in a new window.")},
-    "neo-history-btn": {"name": mark("History"), "keys": "", "text": mark("Opens your past chats so you can pick one up again.")},
-    "neo-review-btn": {"name": mark("Review Changes"), "keys": "", "text": mark("Shows the files Hotfix edited in this chat, with diffs.")},
-    "neo-routines-btn": {"name": mark("Routines"), "keys": "", "text": mark("Saved work that runs on demand or on a schedule.")},
-    "neo-save-btn": {"name": mark("Save Chat"), "keys": "", "text": mark("Copies this chat or saves it as a file.")},
-    "neo-logs-btn": {"name": mark("Menu"), "keys": "", "text": mark("Every action by name. Ctrl+L still opens Logs.")},
-    "neo-settings-btn": {"name": mark("Settings"), "keys": "Ctrl+S", "text": mark("Theme, language, model, API keys, and layout.")},
+    "neo-history-btn": {"name": mark("Chat History"), "keys": "", "text": mark("Opens past chats, and can start a new chat.")},
+    "neo-save-btn": {"name": mark("Save / Export Chat"), "keys": "", "text": mark("Copies this chat or saves it as a file.")},
+    "neo-routines-btn": {"name": mark("Routines Dashboard"), "keys": "", "text": mark("Saved work that runs on demand or on a schedule.")},
+    "neo-keys-btn": {"name": mark("Keys, Credentials, and Vars"), "keys": "", "text": mark("Add, test, or delete stored keys.")},
+    "neo-review-btn": {"name": mark("Inspect Diffs"), "keys": "", "text": mark("Shows the files Hotfix edited in this chat, with diffs.")},
+    "neo-settings-btn": {"name": mark("Settings Menu"), "keys": "Ctrl+S", "text": mark("Model, keys, customize, environment, and theme.")},
 }
 
 MODES = [
@@ -805,10 +838,10 @@ def build_textual_theme(name):
 # ``slash`` is the command and its aliases. ``keys`` is shortcut text, or empty.
 APP_ACTIONS = [
     {"id": "new-chat", "label": mark("New Chat"), "hint": mark("Start a fresh chat."), "keys": "", "slash": ["/new"], "group": "Chats"},
-    {"id": "history", "label": mark("History"), "hint": mark("Open a past chat."), "keys": "", "slash": ["/history", "/sessions", "/resume"], "group": "Chats"},
+    {"id": "history", "label": mark("Chat History"), "hint": mark("Open a past chat."), "keys": "", "slash": ["/history", "/sessions", "/resume"], "group": "Chats"},
     {"id": "rename", "label": mark("Rename Chat"), "hint": mark("Name this chat."), "keys": "", "slash": ["/name", "/rename"], "group": "Chats"},
-    {"id": "save-chat", "label": mark("Save Chat"), "hint": mark("Copy or save this chat."), "keys": "Ctrl+Y", "slash": ["/save", "/export", "/copy"], "group": "Chats"},
-    {"id": "review", "label": mark("Review Changes"), "hint": mark("See files this chat edited."), "keys": "", "slash": [], "group": "Your work"},
+    {"id": "save-chat", "label": mark("Save / Export Chat"), "hint": mark("Copy or save this chat."), "keys": "Ctrl+Y", "slash": ["/save", "/export", "/copy"], "group": "Chats"},
+    {"id": "review", "label": mark("Inspect Diffs"), "hint": mark("See files this chat edited."), "keys": "", "slash": [], "group": "Your work"},
     {"id": "routines", "label": mark("Routines"), "hint": mark("Saved work on a schedule."), "keys": "", "slash": ["/routines"], "group": "Your work"},
     {"id": "model", "label": mark("Model"), "hint": mark("Pick the model."), "keys": "Ctrl+P", "slash": ["/model"], "group": "Model and mode"},
     {"id": "mode", "label": mark("Mode"), "hint": mark("Pick the mode."), "keys": "Shift+Tab", "slash": ["/mode"], "group": "Model and mode"},

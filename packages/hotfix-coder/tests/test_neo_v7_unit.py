@@ -1122,22 +1122,13 @@ class RouteCardLayoutTests(unittest.TestCase):
         self.assertIn("/export", unknown)
 
     def test_header_icons_collapse_only_when_the_row_cannot_hold_them(self):
-        """A wide window keeps every icon; a very narrow one keeps only the Menu."""
+        """A wide window keeps every icon; a very narrow one keeps only Settings."""
         from hotfix_coder.neo_v7.app import header_icons_collapsed
-        from hotfix_coder.neo_v7.tokens import GLYPHS
+        from hotfix_coder.neo_v7.tokens import HEADER_ICONS
 
-        icons = [
-            GLYPHS["bolt"],
-            GLYPHS["new_chat"],
-            GLYPHS["history"],
-            GLYPHS["review"],
-            GLYPHS["routines"],
-            GLYPHS["save"],
-            GLYPHS["logs"],
-            GLYPHS["gear"],
-        ]
+        icons = [row["glyph"] for row in HEADER_ICONS]
         self.assertFalse(header_icons_collapsed(130, "NEO-04B", icons))
-        self.assertFalse(header_icons_collapsed(80, "NEO-04B", icons))
+        self.assertTrue(header_icons_collapsed(80, "NEO-04B", icons))
         self.assertTrue(header_icons_collapsed(60, "NEO-04B", icons))
         self.assertTrue(header_icons_collapsed(40, "NEO-04B", icons))
 

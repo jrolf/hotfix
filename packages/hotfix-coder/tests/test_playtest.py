@@ -767,8 +767,7 @@ class ScreenTests(unittest.TestCase):
             {"id": "dialogs", "size": "narrow", "ok": True, "detail": "Each dialog opened and Escape closed it."},
         ]
         unexpected = unexpected_misses(rows)
-        self.assertEqual(len(unexpected), 1)
-        self.assertEqual(unexpected[0]["id"], "mode-click")
+        self.assertEqual([row["id"] for row in unexpected], ["mode-click", "setup-cards-fit"])
 
     def test_inventory_includes_a_mode_and_a_binding(self):
         """The coverage map is read from the product registries."""

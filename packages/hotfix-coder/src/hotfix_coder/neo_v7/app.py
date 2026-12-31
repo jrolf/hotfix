@@ -112,7 +112,9 @@ from hotfix_coder.neo_v7.tokens import (
     DEFAULT_SETTINGS,
     GLYPHS,
     APP_ACTIONS,
+    HEADER_ICONS,
     HEADER_TOOLTIPS,
+    header_icon_width,
     HOTFIX_URL,
     LINKEDIN_URL,
     MODES,
@@ -216,7 +218,7 @@ def header_fit(room, label, clock):
 def header_icons_collapsed(width, badge_label, icon_labels):
     """Return True when the right-hand icons cannot all fit on the header row.
 
-    The menu icon stays, because it reaches every action the hidden icons open.
+    Settings stays, because it is the catch-all for every action the hidden icons open.
     """
     icons = 0
     for label in icon_labels or []:
@@ -241,8 +243,9 @@ def header_fixed_cells(badge_label, icon_labels):
         header_fixed_cells("NEO-04B", ["+", "☰"])  # a small integer
     """
     icons = 0
+    slot = header_icon_width()
     for label in icon_labels or []:
-        icons += max(3, cell_len(str(label)) + 2)
+        icons += max(slot, cell_len(str(label)) + 2)
     badge = cell_len(str(badge_label or "")) + 5
     # Edge padding 2, rail 6, brand 16, badge, name margins 2. Room is for the
     # label itself; the name button is 18 cells so those 16 characters paint.
@@ -734,15 +737,12 @@ class NeoV7App(RoutinesMixin, App):
             yield Button(_format_header_date(), id="neo-header-name")
             yield Static(_format_header_time(), id="neo-header-clock")
             yield NeoInput(id="neo-header-rename", classes="neo-header-rename")
-            yield Button(GLYPHS["bolt"], id="neo-shortcuts-btn", classes="neo-hdr-btn")
-            yield Button(GLYPHS["new_chat"], id="neo-new-btn", classes="neo-hdr-btn")
-            yield Button(GLYPHS["history"], id="neo-history-btn", classes="neo-hdr-btn")
-            # ``idle`` dims Review until this chat has an edited file (``_sync_review_icon``).
-            yield Button(GLYPHS["review"], id="neo-review-btn", classes="neo-hdr-btn idle")
-            yield Button(GLYPHS["routines"], id="neo-routines-btn", classes="neo-hdr-btn")
-            yield Button(GLYPHS["save"], id="neo-save-btn", classes="neo-hdr-btn")
-            yield Button(GLYPHS["logs"], id="neo-logs-btn", classes="neo-hdr-btn")
-            yield Button(GLYPHS["gear"], id="neo-settings-btn", classes="neo-hdr-btn")
+            for row in HEADER_ICONS:
+                classes = "neo-hdr-btn"
+                # ``idle`` dims Inspect Diffs until this chat has an edited file.
+                if row["id"] == "neo-review-btn":
+                    classes += " idle"
+                yield Button(row["glyph"], id=row["id"], classes=classes)
         yield HeatLine(id="neo-heatline")
         with Horizontal(id="neo-body"):
             yield NeoRail(id="neo-rail")
@@ -2820,10 +2820,7 @@ class NeoV7App(RoutinesMixin, App):
                 widget.paint_head()
             elif isinstance(widget, ToolRow) and widget.running() and widget.region.overlaps(window):
                 widget.refresh_spinner()
-        if any(not member["done"] for member in self._state["team"]):
-            rail = self._rail
-            if rail is not None and rail.display:
-                rail.paint_team(self._state, self._settings["palette"], self._settings["motion"])
+        # TEAM left the rail. Clone lanes in the transcript carry that work now.
 
     def _advance_user_border(self, window):
         """Step the border phase and repaint only the user cards inside ``window``."""
@@ -3189,13 +3186,21 @@ class NeoV7App(RoutinesMixin, App):
     def open_resume_modal(self):
         """Open the ``ResumeSessionModal`` dialog backed by ``engine.list_sessions()``."""
         sessions = self._recent_sessions()
+
+        def _after_history(choice):
+            if choice == "new-chat":
+                self.confirm_new_chat()
+            elif choice == "rename":
+                self._begin_header_rename()
+
         self.push_screen(
             ResumeSessionModal(
                 sessions,
                 on_select=self._load_session,
                 active_id=self._state.get("session_id"),
                 motion=self._settings["motion"],
-            )
+            ),
+            _after_history,
         )
 
     def _load_session(self, session_id):
@@ -4637,7 +4642,7 @@ class NeoV7App(RoutinesMixin, App):
         elif action_id == "harness":
             self.open_harness_modal()
         elif action_id == "settings":
-            tab = "tab-keys" if arg == "keys" else "tab-appearance"
+            tab = "tab-keys" if arg == "keys" else "tab-model"
             self.open_settings_modal(initial_tab=tab)
         elif action_id == "shortcuts":
             self.open_shortcuts_modal()
@@ -4826,7 +4831,7 @@ class NeoV7App(RoutinesMixin, App):
             self._sync_command_list()
 
     def _sync_header_icons(self):
-        """Hide every right-hand icon except the Menu when the window is too narrow."""
+        """Hide every right-hand icon except Settings when the window is too narrow."""
         width = int(self.size.width or 80)
         stack = getattr(self, "_screen_stack", None)
         if not stack:
@@ -4835,7 +4840,7 @@ class NeoV7App(RoutinesMixin, App):
         labels = [str(icon.label) for icon in icons]
         collapsed = header_icons_collapsed(width, running_harness(self._engine)["label"], labels)
         for icon in icons:
-            icon.display = (not collapsed) or icon.id == "neo-logs-btn"
+            icon.display = (not collapsed) or icon.id == "neo-settings-btn"
 
     def new_chat_here(self):
         """Start a fresh chat in this window, unless a turn is still running.
@@ -5940,10 +5945,11 @@ class NeoV7App(RoutinesMixin, App):
         """Open the static Shortcuts guide modal."""
         self.push_screen(ShortcutsModal(motion=self._settings["motion"]))
 
-    def open_settings_modal(self, initial_tab="tab-appearance"):
+    def open_settings_modal(self, initial_tab="tab-model"):
         """Open the unified tabbed Settings modal.
 
-        ``initial_tab`` is a ``TabPane`` id. ``/customize`` opens ``tab-customize``.
+        ``initial_tab`` is a ``TabPane`` id. Settings opens on Model. ``/theme``
+        opens Appearance, ``/keys`` opens Keys, and ``/customize`` opens Customize.
         """
         def _on_update(key, value):
             if key == "palette":
@@ -5961,6 +5967,23 @@ class NeoV7App(RoutinesMixin, App):
             self._log("settings", "Updated %s -> %s" % (key, value))
 
         def _after_settings(action):
+            if isinstance(action, dict):
+                kind = str(action.get("action") or "")
+                name = str(action.get("name") or "")
+                if kind in ("edit_credential", "test_credential") and name:
+                    def _on_cred_done(res):
+                        if isinstance(res, dict) and res.get("action"):
+                            self.notify("%s %s" % (res["name"], res["action"]))
+
+                    self.push_screen(
+                        CredentialEditModal(
+                            cwd=self._state.get("cwd"),
+                            motion=self._settings["motion"],
+                            name=name,
+                        ),
+                        _on_cred_done,
+                    )
+                    return
             if action == "open_model":
                 self.open_model_modal()
             elif action == "open_mode":
@@ -5982,6 +6005,8 @@ class NeoV7App(RoutinesMixin, App):
                     CredentialEditModal(cwd=self._state.get("cwd"), motion=self._settings["motion"]),
                     _on_cred_done,
                 )
+            elif action in ("help", "info", "logs", "shortcuts", "rename"):
+                self.run_app_action(action)
             else:
                 self._focus_composer()
 
@@ -6333,8 +6358,6 @@ class NeoV7App(RoutinesMixin, App):
 
         if bid == "neo-rail-btn":
             self.action_toggle_rail()
-        elif bid == "neo-new-btn":
-            self.confirm_new_chat()
         elif bid == "neo-history-btn":
             self.open_resume_modal()
         elif bid == "neo-review-btn":
@@ -6343,8 +6366,8 @@ class NeoV7App(RoutinesMixin, App):
             self.open_routines()
         elif bid == "neo-save-btn":
             self.open_save_chat_menu()
-        elif bid == "neo-logs-btn":
-            self.open_menu_modal()
+        elif bid == "neo-keys-btn":
+            self.open_settings_modal(initial_tab="tab-keys")
         elif bid == "neo-shortcuts-btn":
             self.open_shortcuts_modal()
         elif bid == "neo-settings-btn":
