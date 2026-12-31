@@ -1,5 +1,11 @@
 # Changelog (`hotfix-studio`)
 
+## [0.18.6] - 2026-12-31
+
+### Changed
+
+- Version moves with the workspace. No Studio behavior changed.
+
 ## [0.18.5] - 2026-12-30
 
 ### Changed

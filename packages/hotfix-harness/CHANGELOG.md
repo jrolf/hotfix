@@ -1,5 +1,15 @@
 # Changelog (`hotfix-harness`)
 
+## [0.18.6] - 2026-12-31
+
+### Added
+
+- NEO-06 caches the working folder in the background, breadth-first, and stops at 10,000 bodies or 240 MB.
+
+### Fixed
+
+- NEO-06 no longer snapshots the workspace on the turn path. A second attempt copies only when it starts.
+
 ## [0.18.5] - 2026-12-30
 
 ### Added

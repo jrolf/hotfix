@@ -1,5 +1,16 @@
 # Changelog (`hotfix-coder`)
 
+## [0.18.6] - 2026-12-31
+
+### Added
+
+- Hyperlog: `hotfix hyperlog on`, `hotfix --hyperlog`, and `HOTFIX_HYPERLOG=1` record one local diagnostic zip. Ordinary launches record nothing.
+- `/cd` is on the Neo V7 slash list.
+
+### Fixed
+
+- A greeting no longer waits while NEO-06 walks the working folder.
+
 ## [0.18.5] - 2026-12-30
 
 ### Fixed
