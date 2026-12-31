@@ -210,8 +210,10 @@ class RemoteEngine:
             request_id = self._next_id
             self._pending[request_id] = slot
 
+        _hyperlog_mark("call_sent", call=name, id=request_id)
         self._send({"id": request_id, "call": name, "args": list(args), "kwargs": kwargs})
         slot["done"].wait()
+        _hyperlog_mark("reply_received", call=name, id=request_id)
 
         reply = slot["reply"]
         if reply is None:
@@ -283,6 +285,7 @@ class RemoteEngine:
             if self.stopped:
                 return
             self.stopped = "The %s harness stopped." % self.harness["label"]
+            _hyperlog_mark("host_stopped", reason=self.stopped)
             waiting = list(self._pending.values())
             self._pending.clear()
             unexpected = not self._closing and bool(self._members)
@@ -312,6 +315,17 @@ class RemoteEngine:
                     pass
 
 
+def _hyperlog_mark(name, **facts):
+    """Write one Hyperlog mark from the interface process. A no-op when recording is off."""
+    if not os.environ.get("HOTFIX_HYPERLOG_DIR"):
+        return
+    try:
+        from hotfix_coder.hyperlog.probe import mark
+    except ImportError:
+        return
+    mark(name, **facts)
+
+
 def spawn_host(pythonpath, log_path):
     """Start an engine host that imports from ``pythonpath`` first; return its ``Popen``.
 
@@ -325,7 +339,7 @@ def spawn_host(pythonpath, log_path):
 
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
     with open(log_path, "a", encoding="utf-8") as log:
-        return subprocess.Popen(
+        process = subprocess.Popen(
             [sys.executable, HOST_PATH],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -335,6 +349,8 @@ def spawn_host(pythonpath, log_path):
             encoding="utf-8",
             start_new_session=True,
         )
+    _hyperlog_mark("host_spawned", pid=process.pid, log_path=log_path)
+    return process
 
 
 def open_engine(generation_id, cwd, overrides=None, resume="", session_id="default", sessions_dir=""):

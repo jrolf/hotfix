@@ -6,6 +6,7 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 ### Added
 
+- Hyperlog: `hotfix hyperlog on`, `hotfix --hyperlog`, and `HOTFIX_HYPERLOG=1` record one local diagnostic zip under `~/.hotfix/hyperlog/`. The sidecar samples the Hotfix process tree, the probe records Python stacks and file opens, and packing redacts secrets before the zip is written. Ordinary launches record nothing.
 - NEO-06 keeps an async breadth-first cache of the working folder. The walk records the top of the tree first, maps files of 10 MB or more by size without reading them, and stops at 10,000 cached bodies or 240 MB. A turn, a tool, and a reply never wait for that cache. `/cd` is on the Neo V7 slash list. `neo_confine_to_workspace` can confine an interactive session; eval stays confined.
 
 ### Fixed

@@ -58,6 +58,7 @@ APP_ACTION_IDS = (
     "help",
     "info",
     "logs",
+    "hyperlog",
     "theme",
 )
 

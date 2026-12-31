@@ -111,6 +111,66 @@ def exec_pending_switch(engine, cwd):
     os.execv(argv[0], argv)
 
 
+def _strip_hyperlog(args):
+    """Return ``args`` without the Hyperlog launch flag."""
+    from hotfix_coder.hyperlog.bundle import strip_hyperlog_flag
+
+    return strip_hyperlog_flag(args)
+
+
+def _hyperlog_wanted(args, launch_args):
+    """Return True when this session launch should start Hyperlog."""
+    from hotfix_coder.hyperlog.bundle import opted_in
+    from hotfix_harness.config import hotfix_home
+
+    if getattr(args, "hyperlog", False):
+        return True
+    return opted_in(launch_args, hotfix_home())
+
+
+def _start_hyperlog(args, launch_args, cwd):
+    """Start the Hyperlog sidecar for this launch and return the session dict."""
+    from hotfix_coder.hyperlog.bundle import start_session
+    from hotfix_coder.onboarding import detect_install_method
+    from hotfix_harness.config import hotfix_home, load_config
+
+    config = load_config(cwd=cwd)
+    provider = str(config.get("default_provider") or "")
+    harness = ""
+    try:
+        choice, _rc = _launch_choice(getattr(args, "harness", "") or "")
+        harness = str((choice or {}).get("id") or "")
+    except Exception:
+        harness = ""
+    versions = {
+        "hotfix_version": __version__,
+        "harness_version": _harness_version(),
+        "harness": harness,
+        "install_path": sys.executable,
+        "install_method": detect_install_method(),
+        "provider": provider,
+        "model": str(config.get("default_model") or ""),
+        "key_present": bool(provider),
+    }
+    return start_session(hotfix_home(), cwd, launch_args, versions)
+
+
+def _finish_hyperlog(session):
+    """Stop the recorder and print the zip path a person can send."""
+    if not session:
+        return
+    from hotfix_coder.hyperlog.bundle import finish_session
+
+    zip_path = finish_session(session)
+    if zip_path:
+        sys.stderr.write("Diagnostics record: %s\n" % zip_path)
+        sys.stderr.write("Review the README and redaction report before sending.\n")
+        sys.stderr.write("Do not send ~/.hotfix/secrets.json or environment files.\n")
+    else:
+        sys.stderr.write("Hyperlog record: %s\n" % session.get("record_dir"))
+        sys.stderr.write("No zip was written. Run hotfix hyperlog pack.\n")
+
+
 def _without_option(args, flag):
     """Return ``args`` with ``flag VALUE`` and ``flag=VALUE`` removed.
 
@@ -347,6 +407,11 @@ def build_arg_parser():
         default="",
         help="Run one launch on a side-by-side harness generation (neo-01c) without changing the pin.",
     )
+    parser.add_argument(
+        "--hyperlog",
+        action="store_true",
+        help="Record a local Hyperlog diagnostic bundle for this launch.",
+    )
     return parser
 
 
@@ -532,6 +597,12 @@ def main(argv=None):
         cfg = load_config(cwd=cwd)
         return run_cli_doctor(config=cfg, cwd=cwd, current_version=__version__)
 
+    if raw_args and raw_args[0] == "hyperlog":
+        from hotfix_coder.hyperlog.bundle import run_cli as run_hyperlog_cli
+        from hotfix_harness.config import hotfix_home
+
+        return run_hyperlog_cli(raw_args[1:], home_dir=hotfix_home())
+
     if raw_args and raw_args[0] in ("uninstall", "nuke"):
         return _dispatch_removal(raw_args[0], raw_args[1:])
 
@@ -553,6 +624,9 @@ def main(argv=None):
 
     parser = build_arg_parser()
     args = parser.parse_args(raw_args)
+    # Older generation trees reject unknown flags. The recorder follows this
+    # pid across ``os.execv``, so the flag can leave the forwarded argv.
+    launch_args = _strip_hyperlog(launch_args)
 
     # Session launches only: setup, doctor, update, and management commands above
     # always run in the built-in install, so `hotfix generation use default` can
@@ -565,6 +639,13 @@ def main(argv=None):
             return rc
         print(_version_line(choice))
         return 0
+
+    hyperlog_session = None
+    if not args.self_check and _hyperlog_wanted(args, launch_args):
+        hyperlog_session = _start_hyperlog(args, launch_args, os.path.abspath(args.cwd))
+        import atexit
+
+        atexit.register(_finish_hyperlog, hyperlog_session)
 
     hosted = _is_hosted_launch(args, neo_package)
     hosted_id = ""

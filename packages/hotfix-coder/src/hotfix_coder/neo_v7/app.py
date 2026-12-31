@@ -203,6 +203,19 @@ def header_fit(room, label, clock):
     return shown, clock
 
 
+def hyperlog_recording():
+    """Return True when this launch is writing a Hyperlog record."""
+    return bool(os.environ.get("HOTFIX_HYPERLOG_DIR"))
+
+
+def header_badge_label(harness_label):
+    """Return the top-bar badge, with HYPERLOG appended while recording."""
+    label = str(harness_label or "")
+    if hyperlog_recording():
+        return (label + " HYPERLOG").strip()
+    return label
+
+
 def header_icons_collapsed(width, badge_label, icon_labels):
     """Return True when the right-hand icons cannot all fit on the header row.
 
@@ -1271,7 +1284,7 @@ class NeoV7App(RoutinesMixin, App):
         width = int(self.size.width or 80)
         base = self._screen_stack[0]
         icons = [str(icon.label) for icon in base.query(".neo-hdr-btn") if icon.display]
-        fixed = header_fixed_cells(running_harness(self._engine)["label"], icons)
+        fixed = header_fixed_cells(header_badge_label(running_harness(self._engine)["label"]), icons)
         shown, shown_clock = header_fit(width - fixed, label, _format_header_time())
         # A custom Coder from ``hotfix launch --coder`` says which one is on screen.
         coder = os.environ.get("HOTFIX_CODER_NAME", "")
@@ -4765,6 +4778,8 @@ class NeoV7App(RoutinesMixin, App):
             self._mount_to_stage(NoticeLine(format_help_text(actions_with_live_keys(self._keymap))))
         elif action_id == "info":
             self._mount_to_stage(NoticeLine(format_info_report(self._info_facts())))
+        elif action_id == "hyperlog":
+            self._show_hyperlog(arg)
         elif action_id == "logs":
             self.open_logs_modal()
         elif action_id == "theme":
@@ -4816,6 +4831,9 @@ class NeoV7App(RoutinesMixin, App):
             return True
         if command == "/help":
             self.run_app_action("help")
+            return True
+        if command == "/hyperlog":
+            self.run_app_action("hyperlog", arg)
             return True
         if command == "/info":
             self.run_app_action("info")
@@ -4953,7 +4971,7 @@ class NeoV7App(RoutinesMixin, App):
             return
         chat_icons = list(stack[0].query(".neo-hdr-btn"))
         labels = [str(icon.label) for icon in chat_icons]
-        collapsed = header_icons_collapsed(width, running_harness(self._engine)["label"], labels)
+        collapsed = header_icons_collapsed(width, header_badge_label(running_harness(self._engine)["label"]), labels)
         for header in self._each_header():
             for icon in header.query(".neo-hdr-btn"):
                 icon.display = (not collapsed) or icon.id == "neo-settings-btn"
@@ -5992,9 +6010,34 @@ class NeoV7App(RoutinesMixin, App):
         self._switching_harness = ""
         self.notify(t("Now running %(harness)s.", harness=running_harness(engine)["label"]))
 
+    def _show_hyperlog(self, arg):
+        """Show Hyperlog status, or drop a user mark into the record."""
+        record = os.environ.get("HOTFIX_HYPERLOG_DIR") or ""
+        words = str(arg or "").split(None, 1)
+        if words and words[0].lower() == "mark":
+            note = words[1] if len(words) > 1 else ""
+            if not record:
+                self.notify(t("Hyperlog is off for this launch."))
+                return
+            try:
+                from hotfix_coder.hyperlog import probe
+
+                getattr(probe, "mark")("user_mark", note=note)
+                with open(os.path.join(record, "user.mark"), "w", encoding="utf-8") as handle:
+                    handle.write(note + "\n")
+            except OSError:
+                self.notify(t("Hyperlog could not write the mark."), severity="error")
+                return
+            self.notify(t("Hyperlog mark recorded."))
+            return
+        if not record:
+            self.notify(t("Hyperlog is off. Start Hotfix with hotfix hyperlog on, or hotfix --hyperlog."))
+            return
+        self.notify(t("Hyperlog is recording. The record is %(path)s.", path=record))
+
     def _paint_harness_badge(self):
         """Put the running harness on the top-bar badge."""
-        label = running_harness(self._engine)["label"]
+        label = header_badge_label(running_harness(self._engine)["label"])
         for header in self._each_header():
             for button in header.query("#neo-harness-btn"):
                 button.label = label
