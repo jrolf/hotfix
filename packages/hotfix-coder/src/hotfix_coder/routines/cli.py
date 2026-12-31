@@ -17,6 +17,10 @@ from hotfix_harness.routines import invoke, schedule, store
 
 
 SHOWN = "Shown to the person. Stop and wait for their answer."
+AGENT_CWD_PROBLEM = (
+    "Name the folder this routine works in (cwd). Use the folder the person named, "
+    "or this project's folder."
+)
 NO_WINDOW = (
     "This needs the person's approval, and no Hotfix Coder window is open to show it. "
     "Ask them to make this change in Hotfix Coder or with `hotfix routines` in a terminal."
@@ -46,8 +50,13 @@ def read_when(text, now):
     return moment.isoformat()
 
 
-def draft_from_args(args, now, base=None):
-    """Return a draft routine from ``--file`` and flags, laid over ``base`` for an edit."""
+def draft_from_args(args, now, base=None, require_cwd=False):
+    """Return a draft routine from ``--file`` and flags, laid over ``base`` for an edit.
+
+    A person who leaves ``cwd`` empty gets the current folder. An agent create
+    with ``require_cwd`` must name the folder, so a silent default cannot put
+    the card's Folder line on the wrong place.
+    """
     draft = dict(base or {})
     if args.file:
         try:
@@ -79,6 +88,8 @@ def draft_from_args(args, now, base=None):
         # The id names the history of runs and versions, so an edit never changes it.
         draft["id"] = base["id"]
     if not draft.get("cwd"):
+        if require_cwd:
+            raise ValueError(AGENT_CWD_PROBLEM)
         draft["cwd"] = os.getcwd()
     draft["cwd"] = os.path.abspath(os.path.expanduser(draft["cwd"]))
     return draft
@@ -283,7 +294,10 @@ def _cmd_edit(args, now):
 
 def _cmd_propose(args, now):
     base = _need(args.edit) if args.edit else None
-    draft = draft_from_args(args, now, base)
+    # An agent create must name the folder. An edit keeps the saved folder when
+    # the file leaves cwd out.
+    require_cwd = caller()[0] == "agent" and base is None
+    draft = draft_from_args(args, now, base, require_cwd=require_cwd)
     if base is None:
         draft["id"] = store.free_id(draft.get("name"))
     routine = _checked(draft)

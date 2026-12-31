@@ -88,6 +88,19 @@ class CardTests(_Base):
         session.client_capabilities = {"next_steps"}
         session.run_turn("go")
         self.assertEqual([e["steps"] for e in events if e["type"] == "hotfix_next_steps"], [["Run the tests", "Show the diff"]])
+
+    def test_suggest_next_steps_passes_action_and_arg(self):
+        """A step that names an app action keeps that action on the chip event."""
+        call = ("suggest_next_steps", {"steps": [
+            {"label": "Open Settings", "action": "settings"},
+            {"label": "Arcade theme", "action": "theme", "arg": "arcade"},
+        ]})
+        session, chat, events = self._session([reply("Done.", calls=[call]), reply("")])
+        session.client_capabilities = {"next_steps"}
+        session.run_turn("go")
+        steps = [e["steps"] for e in events if e["type"] == "hotfix_next_steps"][0]
+        self.assertEqual(steps[0], {"label": "Open Settings", "action": "settings"})
+        self.assertEqual(steps[1], {"label": "Arcade theme", "action": "theme", "arg": "arcade"})
         # Buttons that came with the reply end the turn: no second model call, and the reply stands.
         self.assertEqual(len(chat.requests), 1)
         self.assertIn("[Harness notice]", str(chat.requests[0]["messages"]))

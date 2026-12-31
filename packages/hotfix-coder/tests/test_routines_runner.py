@@ -103,6 +103,26 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(start.call_args.kwargs["input_text"], "Yes.")
         self.assertEqual(start.call_args.kwargs["parent_run"], "scan-1")
 
+    def test_a_delayed_follower_is_queued_instead_of_started(self):
+        store.save_routine({"name": "Digest", "prompt": "Write.", "cwd": self.home,
+                            "triggers": [{"kind": "routine", "after": "scan", "on": "succeeded",
+                                          "delay_minutes": 15}]},
+                           now=datetime(2026, 12, 28, 10, 0), home_dir=self.home)
+        start = mock.Mock()
+        self._run(FakeEngine({"reply": "Done."}), start=start)
+        start.assert_not_called()
+        pending = store.load_scheduler(self.home).get("pending") or []
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]["routine_id"], "digest")
+        self.assertEqual(pending[0]["parent_run"], "scan-1")
+
+    def test_an_agent_draft_without_a_folder_is_refused(self):
+        args = mock.Mock(file=None, name=None, summary=None, prompt=None, cwd=None, model=None,
+                         notify=None, cron=None, every=None, at=None, after=None, on="always")
+        with self.assertRaises(ValueError) as caught:
+            cli.draft_from_args(args, datetime(2026, 12, 28), require_cwd=True)
+        self.assertEqual(str(caught.exception), cli.AGENT_CWD_PROBLEM)
+
     def test_an_agent_is_told_apart_from_a_person(self):
         self.assertEqual(cli.caller({}), ("cli", "", ""))
         self.assertEqual(cli.caller({"HOTFIX_CLIENT_ID": "w1"}), ("agent", "w1", ""))

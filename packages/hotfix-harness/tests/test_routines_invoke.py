@@ -91,6 +91,19 @@ class InvokeTests(unittest.TestCase):
         self.assertEqual(tick.tick(NOW + timedelta(minutes=1), self.home), [])
         self.assertEqual(store.load_scheduler(self.home)["earliest_next"], "2026-12-29T08:00:00")
 
+    def test_tick_starts_a_due_pending_entry_once(self):
+        self._save("Digest")
+        store.queue_pending_start({
+            "routine_id": "digest", "trigger_id": "t1", "due": NOW.isoformat(),
+            "input": "scan notes", "parent_run": "scan-1",
+        }, self.home)
+        self.assertFalse(tick.nothing_to_do(self.home, NOW))
+        first = tick.tick(NOW, self.home, start=lambda *args, **kwargs: {"ok": True, "run_id": "digest-1"})
+        self.assertEqual(len(first), 1)
+        self.assertEqual(store.load_scheduler(self.home).get("pending") or [], [])
+        second = tick.tick(NOW + timedelta(minutes=1), self.home, start=lambda *args, **kwargs: {"ok": True})
+        self.assertEqual(second, [])
+
     def test_tick_records_a_missed_time_that_should_be_skipped(self):
         self._save("Daily", triggers=[{"kind": "schedule", "cron": "0 8 * * *"}], advanced={"missed_run": "skip"})
         self.assertEqual(tick.tick(NOW + timedelta(hours=2), self.home), [])

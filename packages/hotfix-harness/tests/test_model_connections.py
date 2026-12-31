@@ -638,6 +638,20 @@ class CatalogTests(_IsolatedHome):
         self.assertFalse(complete_saved_providers(home_dir=self._home.name))
         self.assertEqual(self._home_doc(), before)
 
+    def test_complete_saved_providers_fills_a_venice_entry(self):
+        """A saved venice row with no endpoint gets the packaged baseUrl."""
+        self._write_user_models({
+            "providers": {
+                "venice": {
+                    "apiKey": "$VENICE_API_KEY",
+                    "models": [],
+                }
+            }
+        })
+        self.assertTrue(complete_saved_providers(home_dir=self._home.name))
+        entry = self._home_doc()["providers"]["venice"]
+        self.assertEqual(entry["baseUrl"], "https://api.venice.ai/api/v1")
+
     def test_build_raw_llm_refuses_an_empty_generic_endpoint(self):
         spec = {
             "provider": "cerebras",
@@ -871,10 +885,47 @@ class OnboardingVerifyTests(_IsolatedHome):
 
     def test_openrouter_verify_returns_the_live_model_list(self):
         answers = [(200, {"data": {"label": "k"}}, ""), (200, {"data": [{"id": "x-ai/grok-5"}]}, "")]
+        proof = {"ok": True, "warning": False, "message": "OpenRouter key verified. A test call answered."}
         with mock.patch.object(onboarding, "_http_get_json", side_effect=answers):
-            check = onboarding.verify_provider_connection("openrouter", api_key="sk-or-v1-test")
+            with mock.patch.object(onboarding, "prove_openrouter_key", return_value=proof):
+                check = onboarding.verify_provider_connection("openrouter", api_key="sk-or-v1-test")
         self.assertTrue(check["ok"])
         self.assertEqual(check["models"], ["x-ai/grok-5"])
+        self.assertIn("test call answered", check["message"])
+
+    def test_openrouter_test_call_reports_answer_credit_and_network(self):
+        """The three prove_openrouter_key outcomes stay distinct."""
+        answered = (200, {"choices": [{"message": {"content": "12"}}]}, "")
+        with_answer = onboarding.prove_openrouter_key("sk-or-v1-test", http_post=lambda *a, **k: answered)
+        self.assertTrue(with_answer["ok"])
+        self.assertEqual(with_answer["message"], "OpenRouter key verified. A test call answered.")
+
+        no_credit = (402, {"error": {"message": "Insufficient credits"}}, "")
+        warned = onboarding.prove_openrouter_key("sk-or-v1-test", http_post=lambda *a, **k: no_credit)
+        self.assertTrue(warned["warning"])
+        self.assertIn("no credit yet", warned["message"])
+
+        failed = (0, None, "timed out")
+        missed = onboarding.prove_openrouter_key("sk-or-v1-test", http_post=lambda *a, **k: failed)
+        self.assertFalse(missed["ok"])
+        self.assertIn("could not finish", missed["message"])
+        self.assertIn("timed out", missed["message"])
+
+    def test_featherless_lists_every_model_and_does_not_claim_the_key(self):
+        listing = {"data": [{"id": "Qwen/Qwen3.8-27B"}]}
+        with mock.patch.object(onboarding, "_http_get_json", return_value=(200, listing, "")) as fake_get:
+            check = onboarding.verify_provider_connection("featherless", api_key="fl-test")
+        self.assertTrue(check["ok"])
+        self.assertEqual(check["message"], "Key saved. Pick a model to test it.")
+        self.assertIn("all=true", fake_get.call_args[0][0])
+
+    def test_venice_lists_text_models_and_does_not_claim_the_key(self):
+        listing = {"data": [{"id": "zai-org-glm-5"}]}
+        with mock.patch.object(onboarding, "_http_get_json", return_value=(200, listing, "")) as fake_get:
+            check = onboarding.verify_provider_connection("venice", api_key="vn-test")
+        self.assertTrue(check["ok"])
+        self.assertEqual(check["message"], "Key saved. Pick a model to test it.")
+        self.assertTrue(fake_get.call_args[0][0].endswith("/models"))
 
     def test_gemini_key_alias_resolves_to_google_api_key(self):
         set_secret("GOOGLE_API_KEY", "g-test-value", home_dir=self._home.name)

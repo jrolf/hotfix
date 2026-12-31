@@ -26,7 +26,11 @@ from hotfix_coder.neo_v7.tokens import (
     PALETTES,
     SETTLE,
     SHORTCUT_GROUPS,
+    SHORTCUT_ROWS,
     SNAP,
+    current_keymap,
+    shortcut_row_key,
+    validate_keymap_change,
     cyclic_gradient,
     get_palette,
     is_newline_key,
@@ -390,7 +394,7 @@ class HeatLine(Static):
         self._timer = None
         self._idle_timer = None
         self._motion = "full"
-        self._palette_name = "crimson"
+        self._palette_name = "flame"
 
     def on_mount(self):
         """Start the low-frequency ambient drift when mounted in ``full`` motion."""
@@ -583,7 +587,7 @@ class ThinkingPulse(Static):
 
     _SCRAMBLE_CHARS = "0123456789abcdef\u280b\u2819\u2839\u2838\u283c\u2834\u2826\u2827\u2591\u2592\u2593"
 
-    def __init__(self, palette_name="crimson", motion="full", **kwargs):
+    def __init__(self, palette_name="flame", motion="full", **kwargs):
         """Initialize the pulse; the clock starts now."""
         super().__init__("", classes="neo-thinking-pulse neo-quiet", **kwargs)
         self._palette_name = palette_name
@@ -676,15 +680,16 @@ class ThinkingPulse(Static):
 
 
 class StopLink(Static):
-    """Quiet ``\u25a0 Stop  esc`` text control at the right end of the running turn's live row.
+    """Quiet ``\u25a0 Stop`` text control at the right end of the running turn's live row.
 
     Stop is deliberately not a button and never red: it is muted text that brightens
     to ``paper`` under the pointer, because the Send button must keep meaning Send
     (during a run it steers). A click calls ``app.stop_run``; from then on the link
     reads ``Stopping...`` in ``faint`` and ignores clicks until the turn ends.
+    Escape still stops a run, but the link itself never names that key.
     """
 
-    def __init__(self, palette_name="crimson", **kwargs):
+    def __init__(self, palette_name="flame", **kwargs):
         """Initialize an idle (not yet stopping, not hovered) link."""
         super().__init__("", classes="neo-stop-link", **kwargs)
         self._palette_name = palette_name
@@ -716,7 +721,6 @@ class StopLink(Static):
         else:
             word = pal["paper"] if self._hover else pal["muted"]
             out.append("\u25a0 " + t("Stop"), style=word)
-            out.append("  esc", style=pal["faint"])
         self.update(out)
 
     def on_enter(self, event):
@@ -748,7 +752,7 @@ class TurnLiveRow(Horizontal):
     prose streams, leaving only the faint Stop link on the row.
     """
 
-    def __init__(self, palette_name="crimson", **kwargs):
+    def __init__(self, palette_name="flame", **kwargs):
         """Initialize an empty-slot row."""
         super().__init__(classes="neo-live-row", **kwargs)
         self._palette_name = palette_name
@@ -1160,9 +1164,9 @@ class NeoGauge(Static):
         super().__init__("", **kwargs)
         self._used = 0
         self._limit = 128000
-        self._palette_name = "crimson"
+        self._palette_name = "flame"
 
-    def set_usage(self, used, limit, palette_name="crimson"):
+    def set_usage(self, used, limit, palette_name="flame"):
         """Update token counts and redraw the gauge."""
         self._used = max(int(used), 0)
         self._limit = max(int(limit), 1)
@@ -1661,10 +1665,10 @@ class NewChatConfirmModal(CenteredModal):
         with Vertical(classes="modal-shell-shortcuts"):
             yield Static(t("Start a new chat?"), classes="modal-title")
             yield Static(t("Your current chat is saved and stays in History."))
-            with Horizontal(classes="modal-footer"):
-                yield Button(t("Yes, start new chat"), id="new-chat-yes", classes="modal-close-btn")
-                yield Button(t("Open in a new window"), id="new-chat-window", classes="modal-close-btn")
-                yield Button(t("Cancel"), id="new-chat-cancel", classes="modal-close-btn")
+            with Horizontal(classes="modal-footer -tall"):
+                yield Button(t("Yes, start new chat"), id="new-chat-yes", classes="neo-pipe-btn")
+                yield Button(t("Open in a new window"), id="new-chat-window", classes="neo-pipe-btn")
+                yield Button(t("Cancel"), id="new-chat-cancel", classes="neo-pipe-btn")
 
     def on_mount(self):
         """Focus Yes, so Enter starts the new chat."""
@@ -1696,7 +1700,7 @@ class OptionPickerModal(CenteredModal):
         with Vertical(classes="modal-shell-picker"):
             yield Static(self._title, classes="modal-title")
             yield OptionList(id="opt-picker-list", classes="modal-options")
-            yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
+            yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select"), classes="modal-hints")
             with Horizontal(classes="modal-footer"):
                 yield Button(t("Close"), id="opt-picker-close", classes="modal-close-btn")
 
@@ -1847,10 +1851,10 @@ def format_self_report(engine):
     lines.extend([
         "",
         t("Customize: /customize"),
-        t("Fast: skills, MCP, identity overlays, palettes. No relaunch."),
-        t("Relaunch: harness or interface through the Version Forge."),
-        t("Switch: named generations with /harness."),
-        t("Ask Hotfix to change this. The live install stays read-only."),
+        t("Changes that apply immediately") + ": " + t("Skills, MCP servers, identity files, and themes. These apply without restarting Hotfix."),
+        t("Changes that need a restart") + ": " + t("Copy a harness, edit the copy, test it, then turn it on. Hotfix must restart."),
+        t("Switching harness generations") + ": " + t("Pick a named harness generation with /harness or the harness badge."),
+        t("Ask Hotfix in this chat. This tab only shows what is installed."),
     ])
     return "\n".join(lines)
 
@@ -1941,14 +1945,17 @@ def customize_inventory_rows(engine):
     overlay_bits = []
     try:
         soul_src = identity_doc_source("SOUL.md", home_dir=home_dir)
-        overlay_bits.append("SOUL.md:%s" % ("override" if soul_src and home_dir and str(soul_src).startswith(str(home_dir)) else "shipped"))
+        if soul_src and home_dir and str(soul_src).startswith(str(home_dir)):
+            overlay_bits.append(t("Using an override SOUL.md"))
+        else:
+            overlay_bits.append(t("Using the shipped SOUL.md"))
         for name in IDENTITY_REFERENCE_DOCS:
             src = identity_doc_source(name, home_dir=home_dir)
             if src and home_dir and str(src).startswith(str(home_dir)):
-                overlay_bits.append("%s:override" % name)
+                overlay_bits.append(t("Using an override %(name)s", name=name))
     except Exception:
         overlay_bits = []
-    rows.append((t("Identity overlays"), ", ".join(overlay_bits) if overlay_bits else t("shipped")))
+    rows.append((t("Identity files"), ", ".join(overlay_bits) if overlay_bits else t("Using the shipped SOUL.md")))
 
     forge_ids = []
     for item in versions.get("forged_versions") or []:
@@ -1957,11 +1964,11 @@ def customize_inventory_rows(engine):
         elif item:
             forge_ids.append(str(item))
     forge_ids = [fid for fid in forge_ids if fid]
-    rows.append((t("Forge builds"), ", ".join(forge_ids) if forge_ids else t("none")))
-    rows.append((t("Fast loop"), t("skills, MCP, identity overlays, palettes. No relaunch.")))
-    rows.append((t("Relaunch loop"), t("fork, edit @forge/<version>/, test, activate.")))
-    rows.append((t("Switch loop"), t("named generations with /harness.")))
-    rows.append((t("How to change"), t("Ask Hotfix. This tab is read-only.")))
+    rows.append((t("Custom harness builds"), ", ".join(forge_ids) if forge_ids else t("No custom harness builds yet")))
+    rows.append((t("Changes that apply immediately"), t("Skills, MCP servers, identity files, and themes. These apply without restarting Hotfix.")))
+    rows.append((t("Changes that need a restart"), t("Copy a harness, edit the copy, test it, then turn it on. Hotfix must restart.")))
+    rows.append((t("Switching harness generations"), t("Pick a named harness generation with /harness or the harness badge.")))
+    rows.append((t("How to change"), t("Ask Hotfix in this chat. This tab only shows what is installed.")))
     return rows
 
 
@@ -2046,7 +2053,7 @@ class TablePickerModal(CenteredModal):
             yield Static(self._title, classes="modal-title")
             yield NeoInput(placeholder=t("Filter..."), id="tbl-filter", classes="modal-filter")
             yield PickerTable(id="tbl-picker", classes="modal-table", cursor_type="row")
-            yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter or click select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
+            yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter or click select"), classes="modal-hints")
             with Horizontal(classes="modal-footer"):
                 if self._add_label:
                     yield Button(self._add_label, id="tbl-add", classes="modal-add-btn")
@@ -2168,11 +2175,13 @@ class TablePickerModal(CenteredModal):
 # Local servers and custom providers follow, then Add provider.
 MODEL_PICKER_CLOUD_ORDER = (
     "openrouter",
-    "anthropic",
     "google",
+    "anthropic",
     "openai",
     "cerebras",
     "groq",
+    "featherless",
+    "venice",
     "deepseek",
 )
 
@@ -2358,7 +2367,7 @@ def model_row_label(name, is_current, certified):
     return text
 
 
-def model_mark_text(name, is_current, certified, palette_name="crimson"):
+def model_mark_text(name, is_current, certified, palette_name="flame"):
     """Return the picker name cell with a green check or a muted ``x``.
 
     The words stay the same as ``model_row_label``. Only the mark is colored:
@@ -2477,7 +2486,7 @@ class ModelPickerModal(CenteredModal):
                 classes="modal-hints",
             )
             yield Static(
-                t("Left/Right switch") + "  " + GLYPHS["dot"] + "  " + t("Enter or click select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
+                t("Left/Right switch") + "  " + GLYPHS["dot"] + "  " + t("Enter or click select"),
                 classes="modal-hints",
             )
             with Horizontal(classes="modal-footer"):
@@ -2598,7 +2607,7 @@ class ModelPickerModal(CenteredModal):
         for index, item in enumerate(self._providers):
             label = str(item.get("shortName") or item.get("id") or "")
             certified = bool(item.get("certified"))
-            pal = get_palette(getattr(self.app, "_settings", {}).get("palette") or "crimson")
+            pal = get_palette(getattr(self.app, "_settings", {}).get("palette") or "flame")
             painted = Text()
             painted.append(GLYPHS["check"] if certified else "x", style=pal["ok"] if certified else pal["faint"])
             painted.append(" " + label)
@@ -2626,6 +2635,7 @@ class ModelPickerModal(CenteredModal):
                 continue
             rows.append(row)
             known_ids.add(str(row.get("model") or ""))
+        rows.sort(key=lambda item: (0 if item.get("certified") else 1, str(item.get("name") or item.get("model") or "")))
         if needle and needle not in known_ids:
             short = self._provider_id
             for item in self._providers:
@@ -2658,7 +2668,7 @@ class ModelPickerModal(CenteredModal):
             is_current = row_id == current_id
             if is_current:
                 active_row = index
-            pal_name = getattr(self.app, "_settings", {}).get("palette") or "crimson"
+            pal_name = getattr(self.app, "_settings", {}).get("palette") or "flame"
             name = model_mark_text(name, is_current, bool(row.get("certified")), pal_name)
             if want_cursor and row_id == want_cursor:
                 cursor_row = index
@@ -2865,13 +2875,13 @@ class ModelPickerModal(CenteredModal):
 class SettingsModal(CenteredModal):
     """Unified keyboard-navigable tabbed settings hub."""
 
-    def __init__(self, state, settings, on_update, engine=None, initial_tab="tab-appearance"):
+    def __init__(self, state, settings, on_update, engine=None, initial_tab="tab-model"):
         super().__init__(motion=settings.get("motion", "full"))
         self._state = state
         self._settings = settings
         self._on_update = on_update
         self._engine = engine
-        self._initial_tab = initial_tab or "tab-appearance"
+        self._initial_tab = initial_tab or "tab-model"
         # Highlighting a theme row only previews it; this is what Esc and Close go back to.
         settings.setdefault("saved_palette", settings.get("palette"))
 
@@ -2880,38 +2890,44 @@ class SettingsModal(CenteredModal):
         with Vertical(classes="modal-shell-settings"):
             yield localized(Static("", classes="modal-title"), "Settings", prefix=GLYPHS["gear"] + " ")
             with TabbedContent(initial=self._initial_tab, classes="settings-tabs"):
-                with TabPane(t("1 Appearance"), id="tab-appearance"):
+                with TabPane(t("1 Model"), id="tab-model"):
                     with VerticalScroll(classes="settings-pane"):
-                        yield localized(Static("", classes="settings-label"), "LANGUAGE")
-                        yield OptionList(id="set-language-list", classes="modal-options")
+                        yield DataTable(id="set-model-kv", classes="settings-kv", show_header=False)
+                        yield localized(Static("", classes="settings-label"), "ACTIONS")
+                        yield OptionList(id="set-model-actions", classes="modal-options")
+                with TabPane(t("2 Keys"), id="tab-keys"):
+                    with VerticalScroll(classes="settings-pane"):
+                        with Horizontal(id="set-keys-buttons", classes="modal-footer -tall"):
+                            yield Button(t("Add Key"), id="set-keys-add", classes="neo-pipe-btn")
+                            yield Button(t("Edit Selected"), id="set-keys-edit", classes="neo-pipe-btn")
+                            yield Button(t("Test Selected"), id="set-keys-test", classes="neo-pipe-btn")
+                            yield Button(t("Delete Selected"), id="set-keys-delete", classes="neo-pipe-btn")
+                        yield DataTable(id="set-keys-table", classes="modal-table", cursor_type="row")
+                        yield OptionList(id="set-keys-actions", classes="modal-options")
+                with TabPane(t("3 Customize"), id="tab-customize"):
+                    with VerticalScroll(classes="settings-pane"):
+                        yield localized(Static("", classes="settings-label"), "CUSTOMIZE")
+                        yield DataTable(id="set-customize-kv", classes="settings-kv", show_header=False)
+                with TabPane(t("4 Environment"), id="tab-env"):
+                    with VerticalScroll(classes="settings-pane"):
+                        yield DataTable(id="set-env-kv", classes="settings-kv", show_header=False)
+                        yield localized(Static("", classes="settings-label"), "ACTIONS")
+                        yield OptionList(id="set-env-actions", classes="modal-options")
+                with TabPane(t("5 Appearance"), id="tab-appearance"):
+                    with VerticalScroll(classes="settings-pane"):
                         yield localized(Static("", classes="settings-label"), "THEME")
                         yield OptionList(id="set-palette-list", classes="modal-options")
+                        yield localized(Static("", classes="settings-label"), "LANGUAGE")
+                        yield OptionList(id="set-language-list", classes="modal-options")
                         yield localized(Static("", classes="settings-label"), "CONTROL RAIL")
                         yield OptionList(id="set-rail-list", classes="modal-options")
                         yield localized(Static("", classes="settings-label"), "ACTIVITY DENSITY")
                         yield OptionList(id="set-density-list", classes="modal-options")
                         yield localized(Static("", classes="settings-label"), "MOTION LEVEL")
                         yield OptionList(id="set-motion-list", classes="modal-options")
-                with TabPane(t("2 Model"), id="tab-model"):
-                    with VerticalScroll(classes="settings-pane"):
-                        yield DataTable(id="set-model-kv", classes="settings-kv", show_header=False)
-                        yield localized(Static("", classes="settings-label"), "ACTIONS")
-                        yield OptionList(id="set-model-actions", classes="modal-options")
-                with TabPane(t("3 Keys"), id="tab-keys"):
-                    with VerticalScroll(classes="settings-pane"):
-                        yield DataTable(id="set-keys-table", classes="modal-table", cursor_type="row")
-                        yield localized(Static("", classes="settings-label"), "ACTIONS")
-                        yield OptionList(id="set-keys-actions", classes="modal-options")
-                with TabPane(t("4 Environment"), id="tab-env"):
-                    with VerticalScroll(classes="settings-pane"):
-                        yield DataTable(id="set-env-kv", classes="settings-kv", show_header=False)
-                with TabPane(t("5 Customize"), id="tab-customize"):
-                    with VerticalScroll(classes="settings-pane"):
-                        yield localized(Static("", classes="settings-label"), "CUSTOMIZE")
-                        yield DataTable(id="set-customize-kv", classes="settings-kv", show_header=False)
             yield Static("", id="set-status", classes="modal-hints")
             yield Static(
-                t("Left/Right switch tabs") + "  " + GLYPHS["dot"] + "  " + t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
+                t("Left/Right switch tabs") + "  " + GLYPHS["dot"] + "  " + t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select"),
                 classes="modal-hints",
             )
             with Horizontal(classes="modal-footer"):
@@ -2925,10 +2941,7 @@ class SettingsModal(CenteredModal):
         self._populate_keys()
         self._populate_env()
         self._populate_customize()
-        if self._initial_tab == "tab-customize":
-            self.query_one("#set-customize-kv", DataTable).focus()
-        else:
-            self.query_one("#set-language-list", OptionList).focus()
+        self._focus_active_tab()
 
     def _fill_radio_list(self, list_id, options, current):
         """Fill an ``OptionList`` with radio-marked choices."""
@@ -2946,14 +2959,14 @@ class SettingsModal(CenteredModal):
     def _populate_appearance(self):
         """Fill Appearance radio lists."""
         self._fill_radio_list(
-            "set-language-list",
-            [(entry["id"], entry["native"]) for entry in LANGUAGES],
-            self._settings.get("language") or "en",
-        )
-        self._fill_radio_list(
             "set-palette-list",
             [(k, v["label"]) for k, v in PALETTES.items()],
             self._settings["saved_palette"],
+        )
+        self._fill_radio_list(
+            "set-language-list",
+            [(entry["id"], entry["native"]) for entry in LANGUAGES],
+            self._settings.get("language") or "en",
         )
         self._fill_radio_list(
             "set-rail-list",
@@ -3014,14 +3027,12 @@ class SettingsModal(CenteredModal):
             for row in rows:
                 status = (t("Set") + " (" + row["hint"] + ")") if row.get("configured") and row.get("hint") else (t("Set") if row.get("configured") else t("Missing"))
                 group = {"Models": t("Models"), "Web": t("Web"), "Integrations": t("Integrations")}.get(row.get("category"), str(row.get("category") or "-"))
-                tbl.add_row(group, str(row.get("name") or ""), status, str(row.get("source") or "-"))
+                tbl.add_row(group, str(row.get("name") or ""), status, str(row.get("source") or "-"), key=str(row.get("name") or ""))
         except Exception:
-            tbl.add_row(t("Models"), "OPENROUTER_API_KEY", t("Unknown"), "-")
+            tbl.add_row(t("Models"), "OPENROUTER_API_KEY", t("Unknown"), "-", key="OPENROUTER_API_KEY")
         acts = self.query_one("#set-keys-actions", OptionList)
         acts.clear_options()
-        acts.add_option(Option(t("Add or test model connection..."), id="replay_onboarding"))
-        acts.add_option(Option(t("Add key..."), id="add_key"))
-        acts.add_option(Option(t("Edit / clear stored credential..."), id="edit_credential"))
+        acts.add_option(Option(t("Add or test a model connection..."), id="replay_onboarding"))
 
     def _populate_env(self):
         """Fill Environment key-value table with live session and Shift+Enter layer info."""
@@ -3033,6 +3044,13 @@ class SettingsModal(CenteredModal):
         tbl.add_row(t("Session ID"), str(self._state.get("session_id") or "-"))
         tbl.add_row(t("Enter / Newline"), active_enter_layer_summary())
         tbl.add_row(t("Reading width"), t("140 columns max"))
+        acts = self.query_one("#set-env-actions", OptionList)
+        acts.clear_options()
+        acts.add_option(Option(t("Show help"), id="help"))
+        acts.add_option(Option(t("Show session info"), id="info"))
+        acts.add_option(Option(t("View logs"), id="logs"))
+        acts.add_option(Option(t("Shortcuts"), id="shortcuts"))
+        acts.add_option(Option(t("Rename chat"), id="rename"))
 
     def _populate_customize(self):
         """Fill the read-only Customize inventory from the live session."""
@@ -3083,15 +3101,15 @@ class SettingsModal(CenteredModal):
             self._on_update("motion", oid)
             self._populate_appearance()
             self._mark_saved()
-        elif lid in ("set-model-actions", "set-keys-actions"):
+        elif lid in ("set-model-actions", "set-keys-actions", "set-env-actions"):
             self.dismiss("replay_onboarding" if oid.startswith("replay_onboarding") else oid)
 
     def _mark_saved(self):
         """Tell the person the choice was kept and how to return to the chat."""
         for node in self.query("#set-status"):
-            node.update(t("Saved. Esc returns to the chat."))
+            node.update(t("Saved."))
 
-    TAB_ORDER = ("tab-appearance", "tab-model", "tab-keys", "tab-env", "tab-customize")
+    TAB_ORDER = ("tab-model", "tab-keys", "tab-customize", "tab-env", "tab-appearance")
 
     def on_key(self, event):
         """Left/Right move between tabs, as the hint line promises, unless a text field has focus."""
@@ -3108,16 +3126,69 @@ class SettingsModal(CenteredModal):
     def _focus_active_tab(self):
         """Put focus on the first focusable list or table of the active tab."""
         tabs = self.query_one(TabbedContent)
+        if tabs.active == "tab-appearance":
+            self.query_one("#set-palette-list", OptionList).focus()
+            return
         pane = tabs.get_pane(tabs.active)
         for widget in pane.query("OptionList, DataTable"):
             if widget.can_focus:
                 widget.focus()
                 return
 
+    def _selected_key_name(self):
+        """Return the credential name on the highlighted Keys table row, or ``""``."""
+        tables = list(self.query("#set-keys-table"))
+        if not tables:
+            return ""
+        table = tables[0]
+        try:
+            return str(table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value or "")
+        except Exception:
+            return ""
+
     def on_button_pressed(self, event):
-        """Close on Close button."""
-        if event.button.id == "set-close":
+        """Close Settings, or run a Keys manager action."""
+        bid = event.button.id or ""
+        if bid == "set-close":
             self.dismiss(None)
+            return
+        if bid == "set-keys-add":
+            self.dismiss("add_key")
+            return
+        name = self._selected_key_name()
+        if bid == "set-keys-edit":
+            if not name:
+                self.query_one("#set-status", Static).update(t("Select a key in the table first."))
+                return
+            self.dismiss({"action": "edit_credential", "name": name})
+            return
+        if bid == "set-keys-test":
+            if not name:
+                self.query_one("#set-status", Static).update(t("Select a key in the table first."))
+                return
+            self.dismiss({"action": "test_credential", "name": name})
+            return
+        if bid == "set-keys-delete":
+            if not name:
+                self.query_one("#set-status", Static).update(t("Select a key in the table first."))
+                return
+            self.app.push_screen(
+                KeyDeleteConfirmModal(name, motion=self._settings.get("motion", "full")),
+                lambda confirmed: self._after_key_delete(name, confirmed),
+            )
+
+    def _after_key_delete(self, name, confirmed):
+        """Clear ``name`` after the confirm dialog, then repaint the Keys table."""
+        if not confirmed:
+            return
+        try:
+            from hotfix_harness.sovereignty.credentials import clear_credential
+
+            clear_credential(name)
+            self._populate_keys()
+            self.query_one("#set-status", Static).update(t("Deleted %(name)s.", name=name))
+        except Exception as exc:
+            self.query_one("#set-status", Static).update(t("Error: %(detail)s", detail=exc))
 
 
 class LogsModal(CenteredModal):
@@ -3135,7 +3206,7 @@ class LogsModal(CenteredModal):
             yield NeoInput(placeholder=t("Filter events..."), id="logs-filter", classes="modal-filter")
             yield DataTable(id="logs-table", classes="modal-table", cursor_type="row")
             yield Static("", id="logs-detail", classes="modal-detail")
-            yield Static(t("Up/Down inspect") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
+            yield Static(t("Up/Down inspect"), classes="modal-hints")
             with Horizontal(classes="modal-footer"):
                 yield Button(t("Close"), id="logs-close", classes="modal-close-btn")
 
@@ -3186,37 +3257,201 @@ class LogsModal(CenteredModal):
             self.dismiss(None)
 
 
-class ShortcutsModal(CenteredModal):
-    """Static, clean two-column shortcut guide grouped by Navigation, Composer, and Panels."""
+class KeyCaptureModal(CenteredModal):
+    """Ask for the next key press and return it without running the old action."""
+
+    def __init__(self, action_label, motion="full"):
+        super().__init__(motion=motion)
+        self._action_label = str(action_label or "")
 
     def compose(self):
-        """Compose grouped shortcut tables and Close button."""
+        """Compose the prompt and a Cancel button."""
+        with Vertical(classes="modal-shell-shortcuts"):
+            yield Static(t("Press the new key for %(action)s", action=self._action_label), classes="modal-title")
+            with Horizontal(classes="modal-footer"):
+                yield Button(t("Cancel"), id="kc-cancel", classes="neo-pipe-btn")
+
+    def on_mount(self):
+        """Focus Cancel so a click can leave without capturing."""
+        super().on_mount()
+        self.query_one("#kc-cancel", Button).focus()
+
+    def on_key(self, event):
+        """Capture the next key and stop it so a priority binding cannot fire."""
+        key = str(getattr(event, "key", "") or "")
+        if key in ("escape",):
+            event.stop()
+            event.prevent_default()
+            self.dismiss(None)
+            return
+        if not key or key in ("tab", "shift+tab"):
+            return
+        event.stop()
+        event.prevent_default()
+        self.dismiss(key)
+
+    def on_button_pressed(self, event):
+        """Cancel leaves the keymap unchanged."""
+        if event.button.id == "kc-cancel":
+            self.dismiss(None)
+
+
+class ShortcutsModal(CenteredModal):
+    """Command browser: filter, grouped rows, click to run, change key, reset."""
+
+    def __init__(self, motion="full", keymap=None):
+        super().__init__(motion=motion)
+        self._keymap = current_keymap(keymap)
+        self._filter = ""
+        self._selected = None
+        self._visible = []
+
+    def compose(self):
+        """Compose the filter, the scrolling command list, and the pinned buttons."""
         with Vertical(classes="modal-shell-shortcuts"):
             yield Static(GLYPHS["bolt"] + " " + t("Shortcuts"), classes="modal-title")
-            with VerticalScroll(classes="shortcuts-scroll"):
-                for gidx, (heading, rows) in enumerate(SHORTCUT_GROUPS):
-                    yield Static(t(heading).upper(), classes="settings-label")
-                    tbl = DataTable(id="sc-tbl-%d" % gidx, classes="settings-kv", show_header=False)
-                    tbl.can_focus = False
-                    yield tbl
-            yield Static(t("Esc close"), classes="modal-hints")
+            yield Input(placeholder=t("Filter commands"), id="sc-filter", classes="modal-filter")
+            yield OptionList(id="sc-list", classes="modal-options")
+            yield Static("", id="sc-status", classes="modal-hints")
             with Horizontal(classes="modal-footer"):
+                yield Button(t("Change Key"), id="sc-change", classes="neo-pipe-btn")
+                yield Button(t("Reset to Defaults"), id="sc-reset", classes="neo-pipe-btn")
                 yield Button(t("Close"), id="sc-close", classes="modal-close-btn")
 
     def on_mount(self):
-        """Populate each shortcut group table."""
+        """Fill the list and focus the filter."""
         super().on_mount()
-        for gidx, (_heading, rows) in enumerate(SHORTCUT_GROUPS):
-            tbl = self.query_one("#sc-tbl-%d" % gidx, DataTable)
-            tbl.add_columns(t("Keys"), t("Action"))
-            for keys, action in rows:
-                tbl.add_row(keys, t(action))
-        self.query_one("#sc-close", Button).focus()
+        self._rebuild()
+        self.query_one("#sc-filter", Input).focus()
+
+    def _matches(self, row):
+        """Return True when the filter text appears in the row's label, key, or slash."""
+        needle = self._filter.strip().lower()
+        if not needle:
+            return True
+        hay = " ".join([
+            t(row.get("label") or ""),
+            shortcut_row_key(row, self._keymap),
+            str(row.get("slash") or ""),
+            str(row.get("group") or ""),
+        ]).lower()
+        return needle in hay
+
+    def _rebuild(self):
+        """Redraw grouped rows that match the filter."""
+        listing = self.query_one("#sc-list", OptionList)
+        listing.clear_options()
+        self._visible = []
+        last_group = None
+        for index, row in enumerate(SHORTCUT_ROWS):
+            if not self._matches(row):
+                continue
+            group = str(row.get("group") or "")
+            if group != last_group:
+                listing.add_option(Option(t(group).upper(), id="group-%s" % group, disabled=True))
+                last_group = group
+            key = shortcut_row_key(row, self._keymap)
+            slash = str(row.get("slash") or "")
+            label = t(row.get("label") or "")
+            line = label
+            if key:
+                line += "  " + key
+            if slash:
+                line += "  " + slash
+            listing.add_option(Option(line, id="row-%d" % index))
+            self._visible.append(index)
+        if self._visible:
+            listing.highlighted = 1 if listing.option_count > 1 else 0
+
+    def on_input_changed(self, event):
+        """Narrow the rows as the person types in the filter."""
+        if event.input.id == "sc-filter":
+            self._filter = str(event.value or "")
+            self._rebuild()
+
+    def _row_from_option(self, option_id):
+        """Return the SHORTCUT_ROWS entry for an option id, or None."""
+        raw = str(option_id or "")
+        if not raw.startswith("row-"):
+            return None
+        try:
+            index = int(raw[4:])
+        except ValueError:
+            return None
+        if index < 0 or index >= len(SHORTCUT_ROWS):
+            return None
+        return SHORTCUT_ROWS[index]
+
+    def on_option_list_option_highlighted(self, event):
+        """Remember the highlighted command for Change Key."""
+        if event.option_list.id != "sc-list":
+            return
+        self._selected = self._row_from_option(getattr(event.option, "id", ""))
+
+    def on_option_list_option_selected(self, event):
+        """Close the guide and run a row that has an action."""
+        if event.option_list.id != "sc-list":
+            return
+        row = self._row_from_option(getattr(event.option, "id", ""))
+        if row is None:
+            return
+        run = str(row.get("run") or "")
+        if run:
+            self.dismiss({"kind": "run", "id": run})
+
+    def _change_selected(self):
+        """Open the capture dialog for the selected remappable row."""
+        row = self._selected
+        if row is None or row.get("fixed") or str(row.get("id") or "") not in current_keymap():
+            self.query_one("#sc-status", Static).update(t("Select a remappable command first."))
+            return
+        action_id = str(row.get("id") or "")
+        label = t(row.get("label") or action_id)
+
+        def _captured(key):
+            if not key:
+                return
+            ok, message = validate_keymap_change(action_id, key, self._keymap)
+            if not ok:
+                shown = message
+                if message == "That command cannot be remapped.":
+                    shown = t("That command cannot be remapped.")
+                elif message == "Press a key with a modifier, such as Ctrl or Alt.":
+                    shown = t("Press a key with a modifier, such as Ctrl or Alt.")
+                elif message == "That key is reserved.":
+                    shown = t("That key is reserved.")
+                elif message == "A single letter or symbol needs a modifier.":
+                    shown = t("A single letter or symbol needs a modifier.")
+                elif message.startswith("That key is already used by "):
+                    other = message[len("That key is already used by "):].rstrip(".")
+                    shown = t("That key is already used by %(action)s.", action=other)
+                self.query_one("#sc-status", Static).update(shown)
+                return
+            saved = dict(getattr(self.app, "_settings", {}).get("keymap") or {})
+            saved[action_id] = key
+            saver = getattr(self.app, "save_keymap", None)
+            if callable(saver):
+                saver(saved)
+            self._keymap = current_keymap(saved)
+            self.query_one("#sc-status", Static).update(t("Saved."))
+            self._rebuild()
+
+        self.app.push_screen(KeyCaptureModal(label, motion=self._motion), _captured)
 
     def on_button_pressed(self, event):
-        """Close on Close button."""
-        if event.button.id == "sc-close":
+        """Change Key, Reset to Defaults, or Close."""
+        button_id = str(event.button.id or "")
+        if button_id == "sc-close":
             self.dismiss(None)
+        elif button_id == "sc-reset":
+            saver = getattr(self.app, "save_keymap", None)
+            if callable(saver):
+                saver({})
+            self._keymap = current_keymap({})
+            self.query_one("#sc-status", Static).update(t("Saved."))
+            self._rebuild()
+        elif button_id == "sc-change":
+            self._change_selected()
 
 
 class RestoreFilesModal(CenteredModal):
@@ -3254,21 +3489,43 @@ class RestoreFilesModal(CenteredModal):
         self.dismiss(event.button.id == "restore-yes")
 
 
+class KeyDeleteConfirmModal(CenteredModal):
+    """Ask before deleting one stored credential. Dismisses True or False."""
+
+    def __init__(self, name, motion="full"):
+        """Remember the credential name the confirm sentence will show."""
+        super().__init__(motion=motion)
+        self._name = str(name or "")
+
+    def compose(self):
+        """Compose the question and piped Delete / Cancel buttons."""
+        with Vertical(classes="modal-shell-picker"):
+            yield Static(t("Delete %(name)s?", name=self._name), classes="modal-title")
+            with Horizontal(classes="modal-footer -tall"):
+                yield Button(t("Delete"), id="key-delete-yes", classes="neo-pipe-btn")
+                yield Button(t("Cancel"), id="key-delete-no", classes="neo-pipe-btn")
+
+    def on_button_pressed(self, event):
+        """Return True only when Delete was clicked."""
+        self.dismiss(event.button.id == "key-delete-yes")
+
+
 class CredentialEditModal(CenteredModal):
     """Masked credential editor backed by ``save_credential`` and ``clear_credential``."""
 
-    def __init__(self, cwd=None, motion="full", service=None):
+    def __init__(self, cwd=None, motion="full", service=None, name=""):
         """Initialize the credential editor modal; ``service`` is an optional registry entry that pre-fills the name."""
         super().__init__(motion=motion)
         self._cwd = cwd
         self._service = service
+        self._name = str(name or "")
 
     def compose(self):
         """Compose key-name input, masked secret input, and Save / Clear / Cancel buttons."""
         with Vertical(classes="modal-shell-picker"):
             yield Static(t("Edit Stored Credential"), classes="modal-title")
             yield Static(t("ENV VAR NAME"), classes="settings-label")
-            first = ((self._service or {}).get("secrets") or ["OPENROUTER_API_KEY"])[0]
+            first = self._name or ((self._service or {}).get("secrets") or ["OPENROUTER_API_KEY"])[0]
             yield NeoInput(value=first, id="cred-name", classes="onb-input")
             yield Static(t("SECRET VALUE (LEAVE BLANK TO KEEP)"), classes="settings-label")
             yield NeoInput(placeholder=t("Paste API key (sk-...)"), password=True, id="cred-value", classes="onb-input")
@@ -3305,7 +3562,7 @@ class CredentialEditModal(CenteredModal):
             try:
                 from hotfix_harness.sovereignty.credentials import save_credential
 
-                save_credential(name, val, cwd=self._cwd)
+                save_credential(name, val)
                 self.dismiss({"action": "saved", "name": name})
             except Exception as exc:
                 self.query_one("#cred-status", Static).update(t("Error: %(detail)s", detail=exc))
@@ -3313,7 +3570,7 @@ class CredentialEditModal(CenteredModal):
             try:
                 from hotfix_harness.sovereignty.credentials import clear_credential
 
-                clear_credential(name, cwd=self._cwd)
+                clear_credential(name)
                 self.dismiss({"action": "cleared", "name": name})
             except Exception as exc:
                 self.query_one("#cred-status", Static).update(t("Error: %(detail)s", detail=exc))
@@ -3381,6 +3638,7 @@ def service_picker_items():
     """Return ``OptionPickerModal`` items: every registry service, then a custom-name entry."""
     from hotfix_coder.skills.capabilities import load_services
 
-    items = [{"id": e["id"], "label": e["name"], "hint": e.get("purpose") or ""} for e in load_services()]
-    items.append({"id": "custom", "label": t("Custom name..."), "hint": ""})
+    items = [{"id": "custom", "label": t("Custom name..."), "hint": ""}]
+    for entry in load_services():
+        items.append({"id": entry["id"], "label": entry["name"], "hint": entry.get("purpose") or ""})
     return items

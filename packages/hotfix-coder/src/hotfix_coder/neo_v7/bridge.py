@@ -311,9 +311,9 @@ class EngineBridge:
             self._emit_ui({"type": "prose_end"})
         if name in HIDDEN_TOOLS:
             return
-        if name == "delegate_task" and hop == 0:
+        if name in ("delegate_task", "delegate") and hop == 0:
             # The delegation itself is drawn as lanes (grouped when parallel), so the raw
-            # ``delegate_task`` row with its contract XML is replaced by a structural event.
+            # tool row with its contract XML is replaced by a structural event.
             args_d = args if isinstance(args, dict) else {}
             assignments = args_d.get("assignments")
             count = len(assignments) if isinstance(assignments, list) else 1
@@ -385,7 +385,7 @@ class EngineBridge:
             args = event.get("args")
         if name in HIDDEN_TOOLS:
             return
-        if name == "delegate_task" and hop == 0:
+        if name in ("delegate_task", "delegate") and hop == 0:
             self._emit_ui({"type": "delegation_close", "id": tcid})
             return
         result = str(event.get("result") or "")
@@ -455,7 +455,21 @@ class EngineBridge:
             return
         self._seen_runs.add(marker)
         role = str(event.get("role") or "specialist")
-        if phase == "started":
+        if phase in ("queued", "pending"):
+            self._flush_buffers()
+            contract = event.get("contract") or {}
+            label = str(contract.get("objective") or event.get("task_id") or run_id)[:2000]
+            self._emit_ui(
+                {
+                    "type": "lane_open",
+                    "id": run_id,
+                    "role": role,
+                    "label": label,
+                    "parent": event.get("parent_run_id") or None,
+                    "status": "pending",
+                }
+            )
+        elif phase == "started":
             self._flush_buffers()
             contract = event.get("contract") or {}
             # Pass the whole objective; ``LaneCard`` picks its first meaningful line.

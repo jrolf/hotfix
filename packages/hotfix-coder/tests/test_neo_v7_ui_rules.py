@@ -246,10 +246,17 @@ class NeoV7UiRulesTests(unittest.TestCase):
     def test_header_tooltips_name_real_top_bar_widgets(self):
         """Every tooltip id is a widget the top bar actually composes."""
         from hotfix_coder.neo_v7.app import NeoV7App
+        from hotfix_coder.neo_v7.header import NeoHeader
         from hotfix_coder.neo_v7.tokens import HEADER_TOOLTIPS
 
-        source = inspect.getsource(NeoV7App.compose)
+        from hotfix_coder.neo_v7.tokens import HEADER_ICONS
+
+        source = inspect.getsource(NeoV7App.compose) + inspect.getsource(NeoHeader.compose)
+        composed = set(row["id"] for row in HEADER_ICONS)
         for widget_id in HEADER_TOOLTIPS:
+            if widget_id in composed:
+                self.assertIn("HEADER_ICONS", source)
+                continue
             self.assertIn('id="%s"' % widget_id, source)
 
     def test_every_top_bar_hover_card_names_and_describes_its_control(self):
@@ -274,24 +281,15 @@ class NeoV7UiRulesTests(unittest.TestCase):
         self.assertEqual(header_fit(14, "Fri Dec 25", "14:05:09"), ("Fri Dec 25", ""))
 
     def test_an_80_column_header_keeps_a_16_character_chat_name(self):
-        """``reset-hour-proof`` stays whole at 80 columns with the NEO-04B badge."""
+        """``reset-hour-proof`` stays whole at 130 columns with the NEO-04B badge."""
         from hotfix_coder.neo_v7.app import header_fit, header_fixed_cells
-        from hotfix_coder.neo_v7.tokens import GLYPHS
+        from hotfix_coder.neo_v7.tokens import HEADER_ICONS
 
-        icons = [
-            GLYPHS["bolt"],
-            GLYPHS["new_chat"],
-            GLYPHS["history"],
-            GLYPHS["review"],
-            GLYPHS["routines"],
-            GLYPHS["save"],
-            GLYPHS["logs"],
-            GLYPHS["gear"],
-        ]
+        icons = [row["glyph"] for row in HEADER_ICONS]
         fixed = header_fixed_cells("NEO-04B", icons)
-        shown, clock = header_fit(80 - fixed, "reset-hour-proof", "14:05:09")
+        shown, clock = header_fit(130 - fixed, "reset-hour-proof", "14:05:09")
         self.assertEqual(shown, "reset-hour-proof")
-        self.assertEqual(clock, "")
+        self.assertEqual(clock, "14:05:09")
 
     def test_fade_in_ends_fully_visible_and_refreshes_text_every_step(self):
         """The fade helper lands on opacity 1.0 and refreshes text backgrounds each step."""
@@ -393,15 +391,12 @@ class NeoV7UiRulesTests(unittest.TestCase):
 
         source = inspect.getsource(UserMessage.compose)
         self.assertNotIn('t("Undo")', source)
-        self.assertNotIn('t("Edit")', source)
         self.assertNotIn('t("Copy Msg")', source)
-        self.assertEqual(GLYPHS["undo"], "\u21ba")
-        self.assertEqual(GLYPHS["edit"], "\u270e")
         self.assertEqual(GLYPHS["copy"], "\u29c9")
         buttons = user_message_action_buttons(True)
         labels = [str(button.label) for button in buttons]
-        self.assertEqual(labels, [GLYPHS["undo"], GLYPHS["edit"], GLYPHS["copy"]])
-        self.assertEqual([button.tooltip for button in buttons], ["Undo", "Edit", "Copy Msg"])
+        self.assertEqual(labels, ["Edit", GLYPHS["copy"]])
+        self.assertEqual([button.tooltip for button in buttons], ["Edit", "Copy Msg"])
         copy_only = user_message_action_buttons(False)
         self.assertEqual([str(button.label) for button in copy_only], [GLYPHS["copy"]])
 

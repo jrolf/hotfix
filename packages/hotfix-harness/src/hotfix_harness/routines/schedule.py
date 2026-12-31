@@ -6,10 +6,17 @@ times and a ``skip`` list of dates::
     {"kind": "schedule", "cron": "0 8 * * 1-5"}
     {"kind": "schedule", "every_minutes": 45, "start": "2026-12-28T09:00"}
     {"kind": "schedule", "at": "2026-12-28T16:05"}
+    {"kind": "schedule", "in_minutes": 10}
 
-A chain trigger fires when another routine finishes::
+``in_minutes`` is a one-shot delay from the moment the routine is saved. Saving
+writes ``at`` as that moment plus the delay, and keeps ``in_minutes`` so the
+card can still say "In 10 minutes".
+
+A chain trigger fires when another routine finishes. ``delay_minutes`` waits
+that long after the first run actually ends::
 
     {"kind": "routine", "after": "scan-news", "on": "relevant"}
+    {"kind": "routine", "after": "scan-news", "on": "succeeded", "delay_minutes": 120}
 
 Times are naive local wall-clock times. "9 AM" therefore stays 9 AM when the clocks
 change, and a time the change skips fires at the first minute after it.
@@ -33,6 +40,25 @@ def _moment(text):
     return read_time(text) if text else None
 
 
+def whole_minutes(value):
+    """Return ``value`` as a whole number of minutes, or ``None`` when it is not one.
+
+    ``10``, ``"10"``, and ``10.0`` all count. ``10.5``, ``True``, and ``"soon"`` do not.
+    """
+    if isinstance(value, bool) or value in (None, ""):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    try:
+        if float(value) != number:
+            return None
+    except (TypeError, ValueError):
+        return None
+    return number
+
+
 def check_trigger(trigger):
     """Return what is wrong with a trigger in plain words, or ``""``."""
     from thoughtflow.chron import parse_cron
@@ -40,13 +66,22 @@ def check_trigger(trigger):
     if not isinstance(trigger, dict):
         return "A trigger must be an object."
     if trigger.get("kind") == "routine":
-        return "" if trigger.get("after") else "A routine trigger needs the id of the routine it follows (after)."
+        if not trigger.get("after"):
+            return "A routine trigger needs the id of the routine it follows (after)."
+        if trigger.get("delay_minutes") not in (None, ""):
+            minutes = whole_minutes(trigger.get("delay_minutes"))
+            if minutes is None or minutes < 1:
+                return "delay_minutes must be 1 or more."
+        return ""
     if trigger.get("kind") != "schedule":
         return "A trigger is a schedule or a routine, not %r." % trigger.get("kind")
 
-    given = [key for key in ("cron", "every_minutes", "at") if trigger.get(key)]
+    given = [key for key in ("cron", "every_minutes", "at", "in_minutes") if trigger.get(key)]
+    # Saving an in_minutes trigger writes ``at`` and keeps ``in_minutes`` for display.
+    if "in_minutes" in given and "at" in given and "cron" not in given and "every_minutes" not in given:
+        given = ["in_minutes"]
     if len(given) != 1:
-        return "A schedule needs exactly one of cron, every_minutes, or at."
+        return "A schedule needs exactly one of cron, every_minutes, at, or in_minutes."
     if given[0] == "cron":
         try:
             parse_cron(str(trigger["cron"]))
@@ -59,6 +94,10 @@ def check_trigger(trigger):
             minutes = 0
         if minutes < 1:
             return "every_minutes must be 1 or more."
+    if given[0] == "in_minutes":
+        minutes = whole_minutes(trigger.get("in_minutes"))
+        if minutes is None or minutes < 1:
+            return "in_minutes must be 1 or more."
     for key in ("at", "start", "end"):
         if trigger.get(key) and _moment(trigger[key]) is None:
             return "%s must look like 2026-12-28T16:05." % key
@@ -66,6 +105,32 @@ def check_trigger(trigger):
         if _moment(date) is None:
             return "Each skip date must look like 2026-12-28."
     return ""
+
+
+def resolve_in_minutes(trigger, now):
+    """Return a copy of ``trigger`` with ``at`` set from ``in_minutes`` and ``now``.
+
+    A trigger that is not a one-shot delay is returned unchanged. Seconds are
+    dropped so the saved time matches the clock the person sees.
+    """
+    trigger = dict(trigger or {})
+    if trigger.get("kind") != "schedule" or not trigger.get("in_minutes"):
+        return trigger
+    minutes = whole_minutes(trigger.get("in_minutes")) or 0
+    moment = (now + timedelta(minutes=minutes)).replace(second=0, microsecond=0)
+    trigger["at"] = moment.isoformat()
+    return trigger
+
+
+def preview_trigger(trigger, now):
+    """Return a trigger a card can ask for next times, filling ``at`` from ``in_minutes``.
+
+    An unsaved draft has ``in_minutes`` and no ``at`` yet. The preview uses ``now``
+    so the card can say when it would run if the person approved this moment.
+    """
+    if trigger.get("kind") == "schedule" and trigger.get("in_minutes") and not trigger.get("at"):
+        return resolve_in_minutes(trigger, now)
+    return trigger
 
 
 def _next_raw(trigger, after):
@@ -236,12 +301,38 @@ def _cron_words(expression):
     return "%s at %s" % (days, at) if days else raw
 
 
+def _delay_words(minutes):
+    """Return ``"1 minute"``, ``"10 minutes"``, ``"1 hour"``, or ``"2 hours"``."""
+    minutes = int(minutes)
+    if minutes % 60 == 0:
+        hours = minutes // 60
+        return "1 hour" if hours == 1 else "%d hours" % hours
+    return "1 minute" if minutes == 1 else "%d minutes" % minutes
+
+
 def describe(trigger):
     """Return a trigger in plain words, such as ``"Weekdays at 8:00 AM"``."""
     if trigger.get("kind") == "routine":
         result = str(trigger.get("on") or "always").lower()
+        delay = whole_minutes(trigger.get("delay_minutes")) or 0
+        after = trigger.get("after")
+        if delay:
+            wait = _delay_words(delay)
+            if result == "always":
+                return "%s after %s" % (wait, after)
+            if result in ("succeeded", "failed"):
+                return "%s after %s %s" % (wait, after, result)
+            return "%s after %s, when %s" % (wait, after, result)
         ending = "" if result == "always" else ", when %s" % result
-        return "After %s%s" % (trigger.get("after"), ending)
+        return "After %s%s" % (after, ending)
+
+    if trigger.get("in_minutes"):
+        minutes = whole_minutes(trigger.get("in_minutes")) or 0
+        words = "In %s" % _delay_words(minutes)
+        moment = _moment(trigger.get("at"))
+        if moment is not None:
+            words += " (about %s)" % clock_text(moment)
+        return words
 
     if trigger.get("at"):
         moment = _moment(trigger["at"])

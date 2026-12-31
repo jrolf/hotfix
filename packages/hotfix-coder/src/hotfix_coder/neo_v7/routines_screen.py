@@ -15,13 +15,15 @@ from rich.text import Text
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import OptionList, Static
+from textual.widgets import Button, OptionList, Static
 from textual.widgets.option_list import Option
 
 from hotfix_coder.neo_v7 import routines_view as view
+from hotfix_coder.neo_v7.header import NeoHeader
 from hotfix_coder.neo_v7.i18n import t
 from hotfix_coder.neo_v7.kit import NeoInput
 from hotfix_coder.neo_v7.markdown import NeoMarkdown
+from hotfix_coder.neo_v7.routines_ui import RoutineEditor
 from hotfix_coder.neo_v7.syntax import diff_content
 from hotfix_coder.neo_v7.tokens import get_palette, status_glyph
 from hotfix_harness.routines import invoke, store, waker
@@ -59,19 +61,20 @@ def read_run_text(run):
     return "markdown", text or t("The full transcript is no longer kept.")
 
 
-class _KeyHint(Static):
-    """One entry of the key line. A click does what the key does."""
+class _ActionButton(Button):
+    """One Routines action. The label is the click target; the key is a dim suffix."""
 
     def __init__(self, key, label):
-        super().__init__("", classes="routines-key")
-        self._key = key
         text = Text(no_wrap=True)
-        text.append(key, style="bold")
-        text.append(" " + label)
-        self.update(text)
+        text.append(label)
+        if key:
+            text.append("  ")
+            text.append(key, style="dim")
+        super().__init__(text, classes="neo-pipe-btn routines-action")
+        self._key = key
 
-    def on_click(self, event):
-        """Press this key."""
+    def on_button_pressed(self, event):
+        """Press this action's key."""
         event.stop()
         self.screen.press(self._key)
 
@@ -100,7 +103,7 @@ class RoutinesScreen(Screen):
 
     def check_action(self, action, parameters):
         """Leave Left and Right to the edit field while it is open."""
-        return not (action == "step_tab" and self._editing)
+        return not (action == "step_tab" and (self._editing or self._editing_routine))
 
     def __init__(self, page="overview", routine_id="", run_id=""):
         super().__init__()
@@ -111,6 +114,7 @@ class RoutinesScreen(Screen):
         self._advanced = False
         self._confirm_delete = False
         self._editing = ""
+        self._editing_routine = False
         self._message = ""
         self._drawn = {}
         # What each line of the list opens. One routine can have several lines.
@@ -118,11 +122,13 @@ class RoutinesScreen(Screen):
         self._loading = False
 
     def compose(self):
-        """Compose the frame. Everything in it is filled by ``_draw``."""
-        with Horizontal(id="routines-top"):
-            yield Static(t("ROUTINES"), id="routines-title")
-            yield Static("", id="routines-health", markup=False)
-        yield Horizontal(id="routines-tabs")
+        """Compose the standard top bar, the Routines toolbar, and the framed body."""
+        yield NeoHeader(rename=False, routines_copy=True)
+        with Horizontal(id="routines-toolbar"):
+            yield Button(view.back_label(), id="routines-back", classes="routines-back")
+            yield Horizontal(id="routines-tabs")
+        yield Static("", id="routines-health", markup=False)
+        yield Horizontal(id="routines-actions")
         yield Static("", id="routines-head", markup=False)
         yield Horizontal(id="routines-subtabs")
         with Vertical(id="routines-body"):
@@ -131,14 +137,20 @@ class RoutinesScreen(Screen):
             with VerticalScroll(id="routines-text"):
                 yield Static("", id="routines-plain", markup=False)
                 yield NeoMarkdown("", id="routines-markdown")
+            yield RoutineEditor(id="routines-editor")
         yield NeoInput(id="routines-field")
         yield Static("", id="routines-message", markup=False)
-        yield Horizontal(id="routines-keys")
 
     def on_mount(self):
         """Show the frame at once, then load."""
-        for selector in ("#routines-list", "#routines-text", "#routines-field", "#routines-head", "#routines-subtabs"):
+        if int(self.app.size.width or 120) < 120:
+            self.add_class("narrow")
+        for selector in ("#routines-list", "#routines-text", "#routines-field", "#routines-head",
+                         "#routines-subtabs", "#routines-editor"):
             self.query_one(selector).display = False
+        self.app._sync_header_icons()
+        self.app._paint_header_identity()
+        self.app._sync_tooltips()
         self.set_interval(REFRESH_S, self.reload)
         self.reload()
 
@@ -214,9 +226,13 @@ class RoutinesScreen(Screen):
             return self._draw()
 
         self.query_one("#routines-loading").display = False
+        self.query_one("#routines-editor").display = False
         self.query_one("#routines-health", Static).update(view.scheduler_text(self._data))
         self._draw_tabs("#routines-tabs", [(name, t(view.PAGE_NAMES[name])) for name in view.PAGES],
                         page if page in view.PAGES else "")
+        if self._editing_routine:
+            self._draw_editor()
+            return
 
         head = []
         rows = None
@@ -375,13 +391,25 @@ class RoutinesScreen(Screen):
         )
 
     def _draw_keys(self):
-        """Rebuild the key line when it changed."""
+        """Rebuild the action buttons when they changed."""
         keys = self._keys()
         if not self._once("keys", keys):
             return
-        bar = self.query_one("#routines-keys", Horizontal)
+        bar = self.query_one("#routines-actions", Horizontal)
         bar.remove_children()
-        bar.mount(*[_KeyHint(key, label) for key, label in keys])
+        bar.mount(*[_ActionButton(key, label) for key, label in keys])
+
+    def _draw_editor(self):
+        """Show the in-place editor for the routine on screen."""
+        routine = self._routine()
+        self.query_one("#routines-list").display = False
+        self.query_one("#routines-text").display = False
+        editor = self.query_one("#routines-editor", RoutineEditor)
+        editor.display = True
+        # Reload would otherwise refill the fields every few seconds and wipe typing.
+        if routine is not None and self._once("editor", routine.get("id") or ""):
+            editor.load(routine)
+        self._draw_keys()
 
     def _say(self, text):
         """Show one line above the keys."""
@@ -430,7 +458,9 @@ class RoutinesScreen(Screen):
 
     def action_back(self):
         """Close the field, take back a delete, go one step back, or return to the chat."""
-        if self._editing:
+        if self._editing_routine:
+            self._close_editor()
+        elif self._editing:
             self._close_field()
         elif self._confirm_delete:
             self._confirm_delete = False
@@ -474,7 +504,7 @@ class RoutinesScreen(Screen):
 
     def on_key(self, event):
         """Run the action a key names, when this page offers it."""
-        if self._editing or self._data is None:
+        if self._editing or self._editing_routine or self._data is None:
             return
         if event.key in [key for key, _label in self._keys()]:
             event.stop()
@@ -485,7 +515,7 @@ class RoutinesScreen(Screen):
         if self._data is None:
             return
         actions = {
-            "esc": self.action_back, "n": self._new, "r": self._run_now, "s": self._stop, "p": self._pause,
+            "n": self._new, "r": self._run_now, "s": self._stop, "p": self._pause,
             "e": self._edit, "d": self._delete, "f": self._next_filter, "c": self._continue,
             "o": self._open_or_turn_on, "y": self._copy, "v": self._restore,
             "left/right": lambda: self.action_step_tab(1),
@@ -522,9 +552,17 @@ class RoutinesScreen(Screen):
         self._hand_to_agent(t("Help me create a routine. Ask me what it should do and when."))
 
     def _edit(self):
+        """Open the in-place editor for the routine on screen."""
         routine = self._routine()
-        self._hand_to_agent(t("I want to change the routine \"%(name)s\" (%(id)s). Ask me what should change.",
-                              name=routine["name"], id=routine["id"]))
+        if routine is None:
+            routine_id = self._target_routine()
+            routine = store.load_routine(routine_id) if routine_id else None
+        if routine is None:
+            return
+        if self._place["page"] != "routine":
+            self._go(page="routine", routine=routine["id"], tab="prompt")
+        self._editing_routine = True
+        self._draw()
 
     def _run_now(self):
         routine_id = self._target_routine()
@@ -663,6 +701,45 @@ class RoutinesScreen(Screen):
         self._editing = ""
         self.query_one("#routines-field").display = False
         self.query_one("#routines-list").focus()
+
+    def _close_editor(self):
+        """Leave the in-place editor and redraw the routine."""
+        self._editing_routine = False
+        editor = self.query_one("#routines-editor", RoutineEditor)
+        editor.display = False
+        self._drawn.pop("keys", None)
+        self._drawn.pop("editor", None)
+        self._draw()
+
+    def on_routine_editor_saved(self, event):
+        """Save the edited routine as a new version."""
+        event.stop()
+        try:
+            saved = store.save_routine(event.routine, "person")
+        except (OSError, ValueError) as exc:
+            self.query_one("#routines-editor", RoutineEditor).show_problem(str(exc))
+            return
+        self._editing_routine = False
+        self._say(t("Saved as version %(number)d.", number=saved["version"]))
+        self.reload()
+
+    def on_routine_editor_revise(self, event):
+        """Hand the change back to the agent, as Edit used to do."""
+        event.stop()
+        routine = self._routine() or event.routine
+        self._hand_to_agent(t("I want to change the routine \"%(name)s\" (%(id)s). Ask me what should change.",
+                              name=routine["name"], id=routine["id"]))
+
+    def on_routine_editor_cancelled(self, event):
+        """Leave the editor without saving."""
+        event.stop()
+        self._close_editor()
+
+    def on_button_pressed(self, event):
+        """Back is the filled button. Header buttons are handled by the app."""
+        if (event.button.id or "") == "routines-back":
+            event.stop()
+            self.action_back()
 
     def on_input_submitted(self, event):
         """Save the field, or say what is wrong and keep it open."""

@@ -10,6 +10,7 @@ A row is a dict: ``{"key", "cells", "state"}``, or ``{"heading"}`` for a section
 """
 
 import difflib
+import json
 import os
 from datetime import timedelta
 
@@ -164,7 +165,7 @@ def _card_facts(routine, now):
     moments = []
     for trigger in routine["triggers"]:
         if trigger["enabled"]:
-            moments.extend(schedule.next_times(trigger, now, 3))
+            moments.extend(schedule.next_times(schedule.preview_trigger(trigger, now), now, 3))
     moments = sorted(set(moments))[:3]
     if moments:
         # Dates prove a weekly rule. A rule that fires today needs clock times.
@@ -303,7 +304,7 @@ def overview_rows(data):
         for run in recent:
             rows.append(_recent_row(run, names, now))
     if not rows:
-        rows.append({"key": "", "state": "", "cells": [t("No routines yet. Press n, or just ask in the chat, for example: Every weekday at 8, check CI and write me a summary.")]})
+        rows.append({"key": "", "state": "", "cells": [t("No routines yet. Click New, or just ask in the chat, for example: Every weekday at 8, check CI and write me a summary.")]})
     return rows
 
 
@@ -320,7 +321,7 @@ def routine_rows(data):
     now = data["now"]
     week_ago = (now - timedelta(days=7)).timestamp()
     if not data["routines"]:
-        return [{"key": "", "state": "", "cells": [t("No routines yet. Press n, or just ask in the chat, for example: Every weekday at 8, check CI and write me a summary.")]}]
+        return [{"key": "", "state": "", "cells": [t("No routines yet. Click New, or just ask in the chat, for example: Every weekday at 8, check CI and write me a summary.")]}]
     rows = [{"heading": "", "cells": [t("NAME"), t("WHEN"), t("LAST"), t("NEXT"), t("7 DAYS")]}]
     for routine in data["routines"]:
         mine = [run for run in data["runs"] if run["routine_id"] == routine["id"]]
@@ -406,14 +407,14 @@ def trigger_rows(routine, data):
     """Return a routine's triggers in words, each with its next times."""
     now = data["now"]
     if not routine["triggers"]:
-        return [{"key": "", "state": "", "cells": [t("On demand. Press e to give it a schedule.")]}]
+        return [{"key": "", "state": "", "cells": [t("On demand. Click Edit to give it a schedule.")]}]
     names = _named(data)
     rows = [{"heading": "", "cells": [t("WHEN"), t("STATE"), t("NEXT")]}]
     for trigger in routine["triggers"]:
         shown = dict(trigger)
         if trigger["kind"] == "routine":
             shown["after"] = names.get(trigger["after"], trigger["after"])
-        moments = [schedule.when_text(moment, now) for moment in schedule.next_times(trigger, now, 3)]
+        moments = [schedule.when_text(moment, now) for moment in schedule.next_times(schedule.preview_trigger(trigger, now), now, 3)]
         rows.append({"key": "trigger:" + trigger["id"], "state": "", "cells": [
             schedule.describe(shown), t("On") if trigger["enabled"] else t("Paused"), ", ".join(moments) or "-",
         ]})
@@ -567,35 +568,80 @@ def run_header(run, data):
 
 
 def key_line(page, tab="", live=False, paused=False, enabled=True):
-    """Return ``[(key, label)]`` for one page. One action has one name and one key everywhere."""
-    back = ("esc", t("Back"))
+    """Return ``[(key, label)]`` for one page. One action has one name and one key everywhere.
+
+    Back is a filled button on the toolbar, not a key-line entry, and it is never
+    labeled with Esc. Letter keys still run these actions as a second path.
+    """
     if page == "overview":
         return [
             ("n", t("New")),
             ("s", t("Stop")),
             ("p", t("Resume All") if paused else t("Pause All")),
-            ("left/right", t("Left/Right switch tabs")),
-            back,
         ]
     if page == "routines":
-        return [("n", t("New")), ("r", t("Run")), ("p", t("Pause")), back]
+        return [("n", t("New")), ("r", t("Run")), ("p", t("Pause"))]
     if page == "runs":
-        return [("f", t("Filter")), ("r", t("Rerun")), ("s", t("Stop")), back]
+        return [("f", t("Filter")), ("r", t("Rerun")), ("s", t("Stop"))]
     if page == "schedule":
-        return [("n", t("New")), ("p", t("Pause")), back]
+        return [("n", t("New")), ("p", t("Pause"))]
     if page == "schedule_off":
-        return [("o", t("Turn On")), ("n", t("New")), ("p", t("Pause")), back]
+        return [("o", t("Turn On")), ("n", t("New")), ("p", t("Pause"))]
     if page == "routine":
         if tab == "version":
-            return [("v", t("Restore")), back]
-        return [("r", t("Run")), ("e", t("Edit")), ("p", t("Pause") if enabled else t("Resume")), ("d", t("Delete")), back]
+            return [("v", t("Restore"))]
+        return [("r", t("Run")), ("e", t("Edit")), ("p", t("Pause") if enabled else t("Resume")), ("d", t("Delete"))]
     if page == "run":
         if live:
-            return [("s", t("Stop")), back]
-        return [("c", t("Continue")), ("r", t("Rerun")), ("o", t("Folder")), ("y", t("Copy")), back]
+            return [("s", t("Stop"))]
+        return [("c", t("Continue")), ("r", t("Rerun")), ("o", t("Folder")), ("y", t("Copy"))]
     if page == "delete":
-        return [("d", t("Delete")), ("esc", t("Cancel"))]
-    return [back]
+        return [("d", t("Delete"))]
+    return []
+
+
+def back_label():
+    """Return the always-visible Back button label. It is never named Esc."""
+    return t("Back")
+
+
+def trigger_json(routine):
+    """Return the routine's trigger list as editable JSON text."""
+    return json.dumps(routine.get("triggers") or [], indent=2)
+
+
+def trigger_example():
+    """Return the one-line example shown under the schedule field."""
+    return t('Example: [{"kind": "schedule", "in_minutes": 10}]')
+
+
+def edited_routine(routine, name, cwd, prompt, trigger_text):
+    """Return a normalized routine built from the in-place editor fields.
+
+    Raises ``ValueError`` with a plain sentence when the schedule is not JSON,
+    a trigger is unsound, or the routine fails ``store.check_routine``.
+    """
+    try:
+        triggers = json.loads(trigger_text)
+    except ValueError:
+        raise ValueError(t("The schedule must be a JSON list of triggers."))
+    if not isinstance(triggers, list):
+        raise ValueError(t("The schedule must be a JSON list of triggers."))
+    changed = dict(routine or {})
+    changed["name"] = str(name or "").strip()
+    folder = str(cwd or "").strip()
+    changed["cwd"] = os.path.abspath(os.path.expanduser(folder)) if folder else ""
+    changed["prompt"] = str(prompt or "")
+    changed["triggers"] = triggers
+    normalized = store.normalize_routine(changed)
+    for trigger in normalized["triggers"]:
+        problem = schedule.check_trigger(trigger)
+        if problem:
+            raise ValueError(problem)
+    problems = store.check_routine(normalized)
+    if problems:
+        raise ValueError(" ".join(problems))
+    return normalized
 
 
 # ------------------------------------------------------------------ layout

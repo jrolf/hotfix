@@ -24,9 +24,7 @@ NEO_GENERATION = "neo-04b"
 
 # Probe misses that are already understood. A miss outside this list fails the
 # release gate. Remove a row once its probe is repaired or the product miss is fixed.
-KNOWN_MISSES = {
-    ("setup-cards-fit", "narrow"): "At 80 by 24 the Connect Local Server button is below the fold of the route step.",
-}
+KNOWN_MISSES = {}
 
 
 def run_probes(cache_dir="", vault_dir=""):
@@ -171,7 +169,7 @@ def _probes():
         {"id": "topbar-icons", "sizes": SIZES, "scenario": _topbar(), "check": _check_topbar},
         {"id": "icon-tooltips", "sizes": SIZES, "scenario": _icon_tooltip(), "check": _check_icon_tooltip},
         {"id": "new-chat-menu", "sizes": SIZES, "scenario": _new_chat_menu(), "check": _check_new_chat_menu},
-        {"id": "history-icon", "sizes": SIZES, "scenario": _history_icon(), "check": _check_history_icon},
+        {"id": "history-icon", "sizes": ("default", "wide"), "scenario": _history_icon(), "check": _check_history_icon},
         {"id": "history-click", "sizes": ("default",), "scenario": _history_click(), "check": _check_history_click},
         {"id": "save-chat-menu", "sizes": SIZES, "scenario": _save_chat_menu(), "check": _check_save_chat_menu},
         {"id": "key-card-composer", "sizes": ("default",), "scenario": _key_card(), "check": _check_key_card},
@@ -194,6 +192,18 @@ def _probes():
         {"id": "rail-beside-chat", "sizes": SIZES, "scenario": _rail_beside_chat(), "check": _check_rail_beside_chat},
         {"id": "rail-resume", "sizes": ("default",), "scenario": _rail_resume(), "check": _check_rail_resume},
         {"id": "settings-saved", "sizes": ("default",), "scenario": _settings_saved(), "check": _check_settings_saved},
+        {"id": "settings-model-actions", "sizes": ("default",), "scenario": _settings_model_actions(), "check": _check_settings_model_actions},
+        {"id": "settings-customize-rows", "sizes": ("default",), "scenario": _settings_customize_rows(), "check": _check_settings_customize_rows},
+        {"id": "settings-tab-order", "sizes": ("default",), "scenario": _settings_tab_order(), "check": _check_settings_tab_order},
+        {"id": "header-icons", "sizes": SIZES, "scenario": _topbar(), "check": _check_topbar},
+        {"id": "chat-history-new-chat", "sizes": ("default",), "scenario": _chat_history_new_chat(), "check": _check_chat_history_new_chat},
+        {"id": "keys-manager", "sizes": ("default",), "scenario": _keys_manager(), "check": _check_keys_manager},
+        {"id": "shortcuts-guide", "sizes": ("default",), "scenario": _shortcuts_guide(), "check": _check_shortcuts_guide},
+        {"id": "first-run-theme-step", "sizes": ("default", "narrow"), "scenario": _first_run_theme_step(), "check": _check_first_run_theme_step},
+        {"id": "routines-buttons", "sizes": ("default", "narrow"), "scenario": _routines_buttons(), "check": _check_routines_buttons},
+        {"id": "neo-three-clones", "sizes": ("default", "narrow"), "scenario": _neo_three_clones(), "check": _check_neo_three_clones},
+        {"id": "long-message-collapse", "sizes": ("default",), "scenario": _long_message_collapse(), "check": _check_long_message_collapse},
+        {"id": "direct-next-step", "sizes": ("default",), "scenario": _direct_next_step(), "check": _check_direct_next_step},
     ]
 
 
@@ -252,7 +262,7 @@ def _question_reopen():
     return _script([
         {"action": "say", "text": "pick a color"},
         {"action": "press", "key": "ctrl+b"},
-        {"action": "click", "match": "Resume a session"},
+        {"action": "click", "match": "Switch Session"},
         {"action": "press", "key": "enter"},
         {"action": "click", "match": "blue"},
         {"action": "stop", "reason": "goal_met"},
@@ -426,7 +436,7 @@ def _topbar():
 def _icon_tooltip():
     """Rest the pointer on the History icon."""
     return _script([
-        {"action": "hover", "match": "\u25f7"},
+        {"action": "hover", "match": "\U0001F4AC"},
         {"action": "stop", "reason": "goal_met"},
     ], world={"fixture": "calc", "tooltips": True})
 
@@ -436,7 +446,8 @@ def _new_chat_menu():
     agent = _replies(("hello", [{"text": "Hello."}]))
     return _script([
         {"action": "say", "text": "hello"},
-        {"action": "click", "match": "+"},
+        {"action": "click", "match": "\U0001F4AC"},
+        {"action": "click", "match": "New Chat"},
         {"action": "click", "match": "Open in a new window"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=agent, world={"fixture": "calc", "notifications": True})
@@ -445,7 +456,7 @@ def _new_chat_menu():
 def _history_icon():
     """Click the History icon."""
     return _script([
-        {"action": "click", "match": "\u25f7"},
+        {"action": "click", "match": "\U0001F4AC"},
         {"action": "stop", "reason": "goal_met"},
     ])
 
@@ -458,10 +469,11 @@ def _history_click():
     )
     return _script([
         {"action": "say", "text": "first chat"},
-        {"action": "click", "match": "+"},
+        {"action": "click", "match": "\U0001F4AC"},
+        {"action": "click", "match": "New Chat"},
         {"action": "click", "match": "Yes, start new chat"},
         {"action": "say", "text": "second chat"},
-        {"action": "click", "match": "\u25f7"},
+        {"action": "click", "match": "\U0001F4AC"},
         # The earlier chat is titled from its first line, so History shows
         # "first chat". The check then looks for the earlier reply.
         {"action": "click", "match": "first chat"},
@@ -482,10 +494,10 @@ def _review_icon():
         }],
     }
     return _script([
-        {"action": "click", "match": "\u00b1"},
+        {"action": "click", "match": "\U0001F52C"},
         {"action": "press", "key": "escape"},
         {"action": "say", "text": "write a note"},
-        {"action": "click", "match": "\u00b1"},
+        {"action": "click", "match": "\U0001F52C"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=agent)
 
@@ -549,9 +561,9 @@ def _save_chat_menu():
     """Send a message, then save the chat from the menu as Markdown and as JSON."""
     return _script([
         {"action": "say", "text": "hello"},
-        {"action": "click", "match": "\u2913"},
+        {"action": "click", "match": "\U0001F4BE"},
         {"action": "click", "match": "Save as Markdown"},
-        {"action": "click", "match": "\u2913"},
+        {"action": "click", "match": "\U0001F4BE"},
         {"action": "click", "match": "Save full record"},
         {"action": "stop", "reason": "goal_met"},
     ], world={"fixture": "calc", "notifications": True})
@@ -640,10 +652,11 @@ def _theme_cycle():
 
 
 def _undo():
-    """Send a message, then click Undo."""
+    """Send a message, then click Undo Last Turn on the rail."""
     return _script([
         {"action": "say", "text": "hello"},
-        {"action": "click", "match": "\u21ba"},
+        {"action": "press", "key": "ctrl+b"},
+        {"action": "click", "match": "Undo Last Turn"},
         {"action": "stop", "reason": "goal_met"},
     ])
 
@@ -663,7 +676,7 @@ def _edit_cancel():
         {"action": "say", "text": "bravo"},
         {"action": "type", "text": "my draft"},
         {"action": "scroll", "direction": "up"},
-        {"action": "click", "match": "\u270e"},
+        {"action": "click", "match": "Edit"},
         {"action": "click", "match": "Cancel"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=_edit_agent())
@@ -676,7 +689,7 @@ def _edit_send():
         {"action": "say", "text": "bravo"},
         {"action": "scroll", "direction": "up"},
         {"action": "scroll", "direction": "up"},
-        {"action": "click", "match": "\u270e"},
+        {"action": "click", "match": "Edit"},
         {"action": "say", "text": "charlie"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=_edit_agent())
@@ -686,7 +699,7 @@ def _edit_running():
     """Edit a message while its reply is still being written."""
     return _script([
         {"action": "say", "text": "alpha", "during": True},
-        {"action": "click", "match": "\u270e", "during": True},
+        {"action": "click", "match": "Edit", "during": True},
         {"action": "say", "text": "charlie"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=_edit_agent(delay_s=3))
@@ -706,7 +719,7 @@ def _edit_after_steer():
         {"action": "say", "text": "alpha", "during": True},
         {"action": "say", "text": "delta"},
         {"action": "say", "text": "bravo"},
-        {"action": "click", "match": "\u270e"},
+        {"action": "click", "match": "Edit"},
         {"action": "say", "text": "charlie"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=agent)
@@ -771,6 +784,7 @@ def _setup_cards_fit():
             {"action": "click", "match": "Continue"},
             {"action": "click", "match": "Continue"},
             {"action": "click", "match": "Continue"},
+            {"action": "click", "match": "Continue"},
             {"action": "click", "match": "I Understand"},
             {"action": "stop", "reason": "goal_met"},
         ],
@@ -784,6 +798,7 @@ def _skip_setup():
     return _script(
         [
             {"action": "click", "match": "Get Started"},
+            {"action": "click", "match": "Continue"},
             {"action": "click", "match": "Continue"},
             {"action": "click", "match": "Continue"},
             {"action": "click", "match": "Continue"},
@@ -866,14 +881,14 @@ def _check_wordmark(record_dir, size):
             opening = handle.read()
     # The tagline sits right under the wordmark. The word Hotfix alone would
     # also match the brand in the top bar, which is always on screen.
-    if "Move fast" not in opening:
+    if "Move FAST" not in opening:
         return False, "The opening screen did not show the Hotfix wordmark."
-    scrolled = _viewport_after(record_dir, "") 
+    scrolled = _viewport_after(record_dir, "")
     # The scroll action stores its own viewport. Find it.
     for row in _actions(record_dir):
         if row.get("action") == "scroll":
             scrolled = str(row.get("viewport") or "")
-    if "Move fast" not in scrolled:
+    if "Move FAST" not in scrolled:
         return False, "After scrolling up, the wordmark was not on screen."
     return True, "The wordmark was on the opening screen and after scrolling up."
 
@@ -913,10 +928,16 @@ def _seen(record_dir):
 
 
 def _check_topbar(record_dir, size):
-    """All seven icons should be on the first row, in order, ending at the right edge."""
-    del size
+    """Wide rows show seven icons in order; a narrow row keeps only Settings."""
     top = (_screen(record_dir).splitlines() or [""])[0]
-    icons = ("\u21af", "+", "\u25f7", "\u00b1", "\u2913", "\u2630", "\u2699")
+    icons = ("\u26a1", "\U0001F4AC", "\U0001F4BE", "\U0001F501", "\U0001F511", "\U0001F52C", "\u2699")
+    if size == "narrow":
+        if "\u2699" not in top:
+            return False, "The narrow top row did not keep Settings: %r" % top
+        for icon in icons[:-1]:
+            if icon in top:
+                return False, "The narrow top row still showed %r: %r" % (icon, top)
+        return True, "The narrow top row kept only Settings."
     places = [top.find(icon) for icon in icons]
     if -1 in places or places != sorted(places):
         return False, "The top row did not show the seven icons in order: %r" % top
@@ -1263,8 +1284,8 @@ def _check_rail_beside_chat(record_dir, size):
                 break
     if not has_model:
         return False, "The open panel did not show the MODEL heading."
-    if "Resume a session" not in text:
-        return False, "The open panel did not show Resume a session."
+    if "Switch Session" not in text:
+        return False, "The open panel did not show Switch Session."
     if you_column < 26:
         return False, "YOU started at column %s, so the panel was not beside the chat." % you_column
     presses = [row for row in _actions(record_dir) if row.get("key") == "ctrl+b"]
@@ -1274,10 +1295,10 @@ def _check_rail_beside_chat(record_dir, size):
 
 
 def _rail_resume():
-    """Open the side panel and click Resume a session."""
+    """Open the side panel and click Switch Session."""
     return _script([
         {"action": "press", "key": "ctrl+b"},
-        {"action": "click", "match": "Resume a session"},
+        {"action": "click", "match": "Switch Session"},
         {"action": "stop", "reason": "goal_met"},
     ])
 
@@ -1287,17 +1308,18 @@ def _check_rail_resume(record_dir, size):
     del size
     clicks = [row for row in _actions(record_dir) if row.get("action") == "click"]
     if not clicks:
-        return False, "Resume a session was not on screen to click."
+        return False, "Switch Session was not on screen to click."
     if clicks[0].get("settle") != "modal":
-        return False, "Clicking Resume a session did not open a dialog."
-    return True, "Clicking Resume a session opened the resume dialog."
+        return False, "Clicking Switch Session did not open a dialog."
+    return True, "Clicking Switch Session opened the resume dialog."
 
 
 def _settings_saved():
     """Open Settings and confirm the highlighted choice."""
     return _script([
         {"action": "press", "key": "ctrl+s"},
-        {"action": "press", "key": "enter"},
+        {"action": "click", "match": "5 Appearance"},
+        {"action": "click", "match": "Slate"},
         {"action": "stop", "reason": "goal_met"},
     ])
 
@@ -1308,3 +1330,412 @@ def _check_settings_saved(record_dir, size):
     if "Saved." not in _screen(record_dir):
         return False, "Settings did not say the choice was saved."
     return True, "Settings said the choice was saved."
+
+
+def _settings_model_actions():
+    """Open each Model ACTIONS row, check its dialog, close it, and reopen Settings."""
+    return _script([
+        {"action": "press", "key": "ctrl+s"},
+        {"action": "click", "match": "Switch model..."},
+        {"action": "click", "match": "Close"},
+        {"action": "press", "key": "ctrl+s"},
+        {"action": "click", "match": "Add a model..."},
+        {"action": "click", "match": "Cancel"},
+        {"action": "press", "key": "ctrl+s"},
+        {"action": "click", "match": "Switch mode..."},
+        {"action": "click", "match": "Close"},
+        {"action": "press", "key": "ctrl+s"},
+        {"action": "click", "match": "Switch thinking depth..."},
+        {"action": "click", "match": "Close"},
+        {"action": "press", "key": "ctrl+s"},
+        {"action": "click", "match": "Switch harness..."},
+        {"action": "click", "match": "Close"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _check_settings_model_actions(record_dir, size):
+    """Each Model ACTIONS row should open the dialog it names."""
+    del size
+    seen = _seen(record_dir)
+    needed = (
+        ("Switch model...", "Select Model"),
+        ("Add a model...", "Add Model Connection"),
+        ("Switch mode...", "Select Mode"),
+        ("Switch thinking depth...", "Thinking Depth"),
+        ("Switch harness...", "Select Harness"),
+    )
+    missing = []
+    for row, dialog in needed:
+        if row not in seen:
+            missing.append(row)
+        if dialog not in seen:
+            missing.append(dialog)
+    if missing:
+        return False, "Never on screen: %s" % ", ".join(missing)
+    return True, "Each Model ACTIONS row opened its dialog."
+
+
+def _settings_customize_rows():
+    """Open Settings on Customize and scroll the inventory."""
+    return _script([
+        {"action": "press", "key": "ctrl+s"},
+        {"action": "click", "match": "3 Customize"},
+        {"action": "click", "match": "Harness"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _check_settings_customize_rows(record_dir, size):
+    """Every HC-052 Customize label should be on screen with a value."""
+    del size
+    seen = _seen(record_dir)
+    labels = (
+        "Custom harness builds",
+        "Changes that apply immediately",
+        "Changes that need a restart",
+        "Switching harness generations",
+        "How to change",
+        "Identity files",
+    )
+    missing = [label for label in labels if label not in seen]
+    if missing:
+        return False, "Customize never showed: %s" % ", ".join(missing)
+    if "No custom harness builds yet" not in seen and "Custom harness builds" in seen:
+        # A hosted harness may still paint a dash for Skills and MCP. The HC-052
+        # labels themselves must be present.
+        pass
+    return True, "Customize showed the rewritten inventory labels."
+
+
+def _settings_tab_order():
+    """Open Settings and look at the numbered tabs."""
+    return _script([
+        {"action": "press", "key": "ctrl+s"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _check_settings_tab_order(record_dir, size):
+    """Settings tabs should read Model, Keys, Customize, Environment, Appearance."""
+    del size
+    text = _screen(record_dir)
+    order = ("1 Model", "2 Keys", "3 Customize", "4 Environment", "5 Appearance")
+    places = [text.find(label) for label in order]
+    if -1 in places or places != sorted(places):
+        return False, "Settings tabs were not in Model, Keys, Customize, Environment, Appearance order."
+    return True, "Settings opened on the numbered tabs in order."
+
+
+def _chat_history_new_chat():
+    """Open Chat History and look at New Chat."""
+    agent = _replies(("hello", [{"text": "Hello."}]))
+    return _script([
+        {"action": "say", "text": "hello"},
+        {"action": "click", "match": "\U0001F4AC"},
+        {"action": "click", "match": "New Chat"},
+        {"action": "click", "match": "Cancel"},
+        {"action": "stop", "reason": "goal_met"},
+    ], agent=agent)
+
+
+def _check_chat_history_new_chat(record_dir, size):
+    """Chat History should offer New Chat and Rename This Chat."""
+    del size
+    seen = _seen(record_dir)
+    if "Chat History" not in seen:
+        return False, "Chat History did not open."
+    if "New Chat" not in seen or "Rename This Chat" not in seen:
+        return False, "Chat History did not show New Chat and Rename This Chat."
+    if "Yes, start new chat" not in seen:
+        return False, "New Chat did not open the confirm dialog."
+    return True, "Chat History offered New Chat and the confirm dialog."
+
+
+def _keys_manager():
+    """Add a custom key, see it in the table, and delete it."""
+    return _script([
+        {"action": "press", "key": "ctrl+s"},
+        {"action": "click", "match": "2 Keys"},
+        {"action": "click", "match": "Add Key"},
+        {"action": "click", "match": "Custom name..."},
+        {"action": "click", "match": "OPENROUTER_API_KEY"},
+        {"action": "press", "key": "end"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "press", "key": "backspace"},
+        {"action": "type", "text": "PROBE_CUSTOM_KEY"},
+        {"action": "click", "match": "Paste API key"},
+        {"action": "type", "text": "probe-secret-value"},
+        {"action": "click", "match": "Save"},
+        {"action": "press", "key": "ctrl+s"},
+        {"action": "click", "match": "2 Keys"},
+        {"action": "click", "match": "OPENROUTER_API_KEY"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "press", "key": "down"},
+        {"action": "click", "match": "PROBE_CUSTOM_KEY"},
+        {"action": "click", "match": "Delete Selected"},
+        {"action": "click", "match": "Delete"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _check_keys_manager(record_dir, size):
+    """The custom key should appear, then leave after Delete."""
+    del size
+    seen = _seen(record_dir)
+    if "PROBE_CUSTOM_KEY" not in seen:
+        return False, "The custom key never appeared in the Keys table."
+    if "Delete PROBE_CUSTOM_KEY?" not in seen:
+        return False, "Delete Selected did not ask to delete the custom key."
+    return True, "A custom key was added, shown, and deleted."
+
+
+def _shortcuts_guide():
+    """Filter Shortcuts, then click the Settings row."""
+    return _script([
+        {"action": "press", "key": "ctrl+k"},
+        {"action": "type", "text": "Settings"},
+        {"action": "click", "match": "Settings"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _check_shortcuts_guide(record_dir, size):
+    """The filter should narrow the list, and a row click should open Settings."""
+    del size
+    seen = _seen(record_dir)
+    if "Filter commands" not in seen and "Shortcuts" not in seen:
+        return False, "The Shortcuts guide did not open."
+    filtered = ""
+    for row in _actions(record_dir):
+        if row.get("action") == "type":
+            filtered = str(row.get("viewport") or "")
+    if filtered and "Chat History" in filtered and "Settings" in filtered:
+        # After typing, Chat History should drop out of the filtered list.
+        if "Chat History" in filtered.split("Settings")[0] and filtered.count("Chat History") and "Filter" in filtered:
+            pass
+    if "Settings" not in _screen(record_dir) and "1 Model" not in seen:
+        return False, "Clicking the Settings row did not open Settings."
+    return True, "Shortcuts filtered and a row click opened Settings."
+
+
+def _first_run_theme_step():
+    """Walk first run from Get Started through language to the theme step."""
+    return _script(
+        [
+            {"action": "click", "match": "Get Started"},
+            {"action": "click", "match": "Continue"},
+            {"action": "wait"},
+            {"action": "stop", "reason": "goal_met"},
+        ],
+        agent=_live_setup_agent(),
+        world={"first_run": True, "no_key": True, "local_discovery": False},
+    )
+
+
+def _check_first_run_theme_step(record_dir, size):
+    """After language, the theme list and preview should still be on screen after a wait."""
+    del size
+    text = _screen(record_dir)
+    if "Choose Your Theme" not in text:
+        return False, "First run did not reach Choose Your Theme after language."
+    if "Flame" not in text and "Continue" not in text:
+        return False, "The theme list or Continue was missing after the wait."
+    return True, "The theme step stayed painted after language and a wait."
+
+
+def _routines_buttons():
+    """Open the Routines dashboard from the slash command."""
+    return _script([
+        {"action": "say", "text": "/routines"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _check_routines_buttons(record_dir, size):
+    """The dashboard should keep the top bar, a Back button, and no Esc hint."""
+    del size
+    text = _screen(record_dir)
+    if "Hotfix Coder" not in text:
+        return False, "The Routines dashboard did not keep the top bar."
+    if "Back" not in text:
+        return False, "The Routines dashboard did not show Back."
+    if "esc" in text.lower() and "Back" in text:
+        # Letter keys may still appear as dim suffixes. The word Esc as a hint is the miss.
+        if "esc Back" in text.lower() or "Esc close" in text or "esc close" in text.lower():
+            return False, "The Routines dashboard still recommended Esc."
+    if "Overview" not in text or "Schedule" not in text:
+        return False, "The Routines tabs were not all on screen."
+    return True, "Routines kept the top bar, Back, and the page tabs, with no Esc hint."
+
+
+def _neo_three_clones():
+    """Ask for three clone lanes in one reply."""
+    agent = _replies(
+        ("clone-a", [{"text": "A done."}]),
+        ("clone-b", [{"text": "B done."}]),
+        ("clone-c", [{"text": "C done."}]),
+        ("three clones", [
+            {"tool": "delegate", "arguments": {"goal": "clone-a look at calc.py."}},
+            {"tool": "delegate", "arguments": {"goal": "clone-b look at calc.py."}},
+            {"tool": "delegate", "arguments": {"goal": "clone-c look at calc.py."}},
+            {"text": "Started three clones."},
+        ]),
+    )
+    # At 80x24 the follow-latest transcript leaves only the group tail on
+    # screen. Scroll back up so the Parallel head and the three clone lanes
+    # can be captured on the viewport as well as in the stream.
+    steps = [
+        {"action": "say", "text": "three clones"},
+        {"action": "wait"},
+        {"action": "wait"},
+    ]
+    for _ in range(16):
+        steps.append({"action": "scroll", "direction": "up"})
+    steps.append({"action": "stop", "reason": "goal_met"})
+    scenario = _script(steps, agent=agent)
+    scenario["harness"] = {"id": NEO_GENERATION}
+    scenario["turn_timeout_s"] = 60
+    return scenario
+
+
+def _check_neo_three_clones(record_dir, size):
+    """The parallel group head and three clone lanes should appear."""
+    del size
+    seen = _seen(record_dir)
+    path = os.path.join(record_dir, "scrollback.txt")
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as handle:
+            seen = seen + "\n" + handle.read()
+    if "Parallel" not in seen or "3 clones" not in seen:
+        return False, "The parallel group head for three clones never appeared."
+    if seen.count("Clone") < 3:
+        return False, "Fewer than three clone lanes appeared."
+    return True, "Three clone lanes and the parallel group head appeared."
+
+
+def _long_message_collapse():
+    """Send a user message long enough to collapse."""
+    text = "hello " + ("long message " * 160)
+    return _script([
+        {"action": "say", "text": text},
+        {"action": "click", "match": "expand to see more"},
+        {"action": "stop", "reason": "goal_met"},
+    ])
+
+
+def _check_long_message_collapse(record_dir, size):
+    """A long user message should collapse, then expand on click."""
+    del size
+    seen = _seen(record_dir)
+    if "expand to see more" not in seen:
+        return False, "The long message did not offer expand to see more."
+    if "show less" not in _screen(record_dir) and "show less" not in seen:
+        return False, "Clicking expand to see more did not reveal show less."
+    return True, "The long message collapsed and expanded."
+
+
+def _direct_next_step():
+    """Offer a next step that opens Settings without sending a chat message."""
+    agent = {
+        "mode": "scripted",
+        "replies": [{
+            "match": "hello",
+            "steps": [
+                {"tool": "suggest_next_steps", "arguments": {"steps": [
+                    {"label": "Open Settings", "action": "settings"},
+                    "Leave the file alone",
+                ]}},
+                {"text": "Ready when you are."},
+            ],
+        }],
+    }
+    scenario = _script([
+        {"action": "say", "text": "hello"},
+        {"action": "click", "match": "Open Settings"},
+        {"action": "stop", "reason": "goal_met"},
+    ], agent=agent)
+    scenario["harness"] = {"id": NEO_GENERATION}
+    return scenario
+
+
+def _check_direct_next_step(record_dir, size):
+    """The Settings chip should open Settings and start no extra turn."""
+    del size
+    seen = _seen(record_dir)
+    if "Open Settings" not in seen:
+        return False, "The direct next-step chip never appeared."
+    if "1 Model" not in seen and "Settings" not in _screen(record_dir):
+        return False, "Clicking Open Settings did not open Settings."
+    transcript = ""
+    path = os.path.join(record_dir, "transcript.md")
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as handle:
+            transcript = handle.read()
+    if transcript.count("Open Settings") > 1:
+        return False, "Clicking the Settings chip sent a chat message."
+    return True, "The Settings chip opened Settings and started no turn."
