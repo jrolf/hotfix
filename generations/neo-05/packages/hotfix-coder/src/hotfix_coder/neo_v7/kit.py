@@ -1,0 +1,1653 @@
+"""Reusable UI primitives, terminal input guard, and keyboard-first modals for Neo V7."""
+
+import ctypes
+import ctypes.util
+import math
+import os
+import random
+import sys
+import time
+
+from rich.text import Text
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.message import Message
+from textual.screen import ModalScreen
+from textual.widgets import Button, DataTable, Input, OptionList, Static, TabbedContent, TabPane, TextArea
+from textual.widgets.option_list import Option
+
+from hotfix_coder.neo_v7.i18n import LANGUAGES, localized, relabel, t
+from hotfix_coder.neo_v7.tokens import (
+    EASE,
+    GLYPHS,
+    PALETTES,
+    SETTLE,
+    SHORTCUT_GROUPS,
+    SNAP,
+    cyclic_gradient,
+    get_palette,
+    is_newline_key,
+    lerp_hex,
+    model_chip_label,
+)
+
+ENABLE_KEYS_SEQ = "\x1b[>4;2m"
+DISABLE_KEYS_SEQ = "\x1b[>4;0m"
+
+_CG_LIB = None
+_CG_SHIFT_MASK = 0x20000
+_CG_OPTION_MASK = 0x80000
+
+
+def probe_macos_newline_modifier():
+    """Return True when Shift or Option is physically held on a local macOS session.
+
+    Terminal.app and unconfigured iTerm2 collapse Shift+Enter and Option+Enter to
+    a bare carriage return, hiding the modifier from Textual. Querying CoreGraphics
+    ``CGEventSourceFlagsState`` via stdlib ``ctypes`` recovers the held modifier
+    without requiring terminal-specific config. Skipped over SSH and non-macOS.
+    """
+    global _CG_LIB
+    if sys.platform != "darwin" or os.environ.get("SSH_CONNECTION"):
+        return False
+    try:
+        if _CG_LIB is None:
+            lib_path = ctypes.util.find_library("CoreGraphics")
+            if not lib_path:
+                return False
+            lib = ctypes.CDLL(lib_path)
+            lib.CGEventSourceFlagsState.restype = ctypes.c_uint64
+            lib.CGEventSourceFlagsState.argtypes = [ctypes.c_int32]
+            _CG_LIB = lib
+        flags = int(_CG_LIB.CGEventSourceFlagsState(0))
+        return bool(flags & (_CG_SHIFT_MASK | _CG_OPTION_MASK))
+    except Exception:
+        return False
+
+
+def active_enter_layer_summary():
+    """Return a concise description of the active Shift+Enter detection layers."""
+    if sys.platform == "darwin" and not os.environ.get("SSH_CONNECTION"):
+        return "Protocol (kitty / modifyOtherKeys) + macOS CoreGraphics probe + \\+Enter"
+    return "Protocol (kitty / modifyOtherKeys) + Ctrl+J + \\+Enter"
+
+
+def native_clipboard_command(platform=None, which=None, environ=None):
+    """Return the argv of the OS clipboard writer for this machine, or None.
+
+    macOS uses ``pbcopy``, Windows ``clip``, Wayland ``wl-copy``, and X11 ``xclip`` or
+    ``xsel``. Only tools that are actually on ``PATH`` are returned.
+
+    Example: ``native_clipboard_command("darwin", which=lambda name: "/usr/bin/" + name)``
+    returns ``["pbcopy"]``.
+    """
+    import shutil
+
+    platform = platform or sys.platform
+    which = which or shutil.which
+    environ = os.environ if environ is None else environ
+    if platform == "darwin":
+        candidates = [["pbcopy"]]
+    elif platform.startswith("win"):
+        candidates = [["clip"]]
+    else:
+        candidates = []
+        if environ.get("WAYLAND_DISPLAY"):
+            candidates.append(["wl-copy"])
+        candidates.append(["xclip", "-selection", "clipboard"])
+        candidates.append(["xsel", "--clipboard", "--input"])
+    for argv in candidates:
+        if which(argv[0]):
+            return argv
+    return None
+
+
+def copy_native_clipboard(text, command=None, run=None, timeout=2.0):
+    """Write ``text`` to the OS clipboard through its native tool; return True on success.
+
+    Textual's ``copy_to_clipboard`` only sends the OSC 52 escape, which macOS Terminal.app
+    and several other terminals ignore, so Copy buttons silently did nothing there. This
+    fallback always works on a local machine. It never raises: a missing tool, a timeout,
+    or a non-zero exit just returns False. ``command`` and ``run`` exist for tests.
+    """
+    import subprocess
+
+    argv = command if command is not None else native_clipboard_command()
+    if not argv:
+        return False
+    run = run or subprocess.run
+    try:
+        result = run(
+            argv,
+            input=str(text).encode("utf-8"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return getattr(result, "returncode", 1) == 0
+
+
+def _applescript_string(text):
+    """Quote ``text`` as an AppleScript string literal."""
+    return '"' + str(text).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def terminal_window_commands(argv, cwd, environ=None, platform=None, which=None):
+    """Return ``[(label, launcher_argv), ...]`` that open ``argv`` in a new terminal window.
+
+    Candidates are ordered best first and only include launchers whose program is on
+    ``PATH``. ``argv`` runs inside ``cwd``.
+
+    - macOS: the terminal you are in (``TERM_PROGRAM``) when it can be scripted
+      (iTerm2 through AppleScript, WezTerm and kitty through their CLIs), then
+      Terminal.app, which every Mac has. Ghostty and others fall back to Terminal.app.
+    - Linux and other Unix: ``$TERMINAL``, ``x-terminal-emulator``, GNOME Terminal,
+      Konsole, kitty, WezTerm, then xterm.
+    - Windows: Windows Terminal (``wt``), then a new ``cmd`` console.
+
+    Example: ``terminal_window_commands(["hotfix"], "/repo", platform="darwin",
+    environ={}, which=lambda name: name)[0][0] == "Terminal"``.
+    """
+    import shlex
+    import shutil
+    import subprocess
+
+    environ = os.environ if environ is None else environ
+    platform = platform or sys.platform
+    which = which or shutil.which
+    shell_line = "cd %s && %s" % (shlex.quote(cwd), shlex.join([str(part) for part in argv]))
+    candidates = []
+    if platform == "darwin":
+        program = str(environ.get("TERM_PROGRAM") or "")
+        if program == "iTerm.app":
+            script = (
+                'tell application "iTerm2" to create window with default profile command '
+                + _applescript_string("/bin/sh -lc " + shlex.quote(shell_line))
+            )
+            candidates.append(("iTerm2", ["osascript", "-e", script]))
+        elif program == "WezTerm":
+            candidates.append(("WezTerm", ["wezterm", "start", "--cwd", cwd, "--"] + list(argv)))
+        elif program == "kitty" or environ.get("KITTY_WINDOW_ID"):
+            candidates.append(("kitty", ["kitty", "--directory", cwd] + list(argv)))
+        script_lines = [
+            'tell application "Terminal"',
+            "do script " + _applescript_string(shell_line),
+            "activate",
+            "end tell",
+        ]
+        terminal_app = ["osascript"]
+        for line in script_lines:
+            terminal_app += ["-e", line]
+        candidates.append(("Terminal", terminal_app))
+    elif platform.startswith("win"):
+        candidates.append(("Windows Terminal", ["wt", "-d", cwd] + list(argv)))
+        command_line = subprocess.list2cmdline([str(part) for part in argv])
+        candidates.append(("Command Prompt", ["cmd", "/c", "start", "", "cmd", "/k", command_line]))
+    else:
+        shell = ["sh", "-c", shell_line]
+        preferred = str(environ.get("TERMINAL") or "").strip()
+        if preferred:
+            candidates.append((preferred, [preferred, "-e"] + shell))
+        candidates.append(("x-terminal-emulator", ["x-terminal-emulator", "-e"] + shell))
+        candidates.append(("GNOME Terminal", ["gnome-terminal", "--"] + shell))
+        candidates.append(("Konsole", ["konsole", "-e"] + shell))
+        candidates.append(("kitty", ["kitty", "--directory", cwd] + list(argv)))
+        candidates.append(("WezTerm", ["wezterm", "start", "--cwd", cwd, "--"] + list(argv)))
+        candidates.append(("xterm", ["xterm", "-e"] + shell))
+    return [(label, command) for label, command in candidates if which(command[0])]
+
+
+def open_terminal_window(argv, cwd, environ=None, platform=None, which=None, run=None):
+    """Open ``argv`` (run in ``cwd``) in a new terminal window; return ``(ok, detail)``.
+
+    Tries each launcher from ``terminal_window_commands`` until one starts. ``detail``
+    names the terminal on success, or explains why nothing opened, so the caller can
+    fall back (Neo copies the command to the clipboard). Never raises. ``run`` starts
+    a launcher and exists for tests; by default it is a detached ``subprocess.Popen``
+    so closing Neo never closes the new window.
+    """
+    import subprocess
+
+    def _spawn(command):
+        subprocess.Popen(
+            command,
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=not sys.platform.startswith("win"),
+        )
+
+    run = run or _spawn
+    commands = terminal_window_commands(argv, cwd, environ=environ, platform=platform, which=which)
+    if not commands:
+        return False, "No terminal launcher was found on PATH."
+    failures = []
+    for label, command in commands:
+        try:
+            run(command)
+        except (OSError, subprocess.SubprocessError) as exc:
+            failures.append("%s: %s" % (label, exc))
+            continue
+        return True, label
+    return False, "; ".join(failures)
+
+
+class TerminalInputGuard:
+    """Enable ``modifyOtherKeys`` level 2 so macOS terminals report Shift+Enter distinctly.
+
+    Without ``>4;2m``, Terminal.app and iTerm2 collapse Shift+Enter into a plain CR
+    byte, which looks identical to Enter. Best-effort when stdin/stdout are TTYs.
+    """
+
+    def __init__(self):
+        self._tty = False
+
+    def __enter__(self):
+        try:
+            if sys.stdout and sys.stdout.isatty():
+                sys.stdout.write(ENABLE_KEYS_SEQ)
+                sys.stdout.flush()
+                self._tty = True
+        except Exception:
+            self._tty = False
+        return self
+
+    def __exit__(self, *_exc):
+        if self._tty:
+            try:
+                sys.stdout.write(DISABLE_KEYS_SEQ)
+                sys.stdout.flush()
+            except Exception:
+                pass
+            self._tty = False
+
+
+def flash_press(widget, motion="full"):
+    """Briefly darken ``widget`` to acknowledge a click before its action runs."""
+    if motion == "off":
+        return
+    widget.add_class("pressed")
+    widget.set_timer(SNAP, lambda: widget.remove_class("pressed"))
+
+
+class HeatLine(Static):
+    """One-row energy bar beneath the header: calm ambient drift at rest, fast sweep while running."""
+
+    def __init__(self, **kwargs):
+        super().__init__("", **kwargs)
+        self._state = "idle"
+        # Single continuous phase across idle and running so state flips never jump the glow.
+        self._phase = 0.0
+        self._timer = None
+        self._idle_timer = None
+        self._motion = "full"
+        self._palette_name = "crimson"
+
+    def on_mount(self):
+        """Start the low-frequency ambient drift when mounted in ``full`` motion."""
+        self._sync_idle_timer()
+        self._paint()
+
+    def _sync_idle_timer(self):
+        """Run a smooth 10 Hz ambient pulse only when idle and ``full`` motion is active."""
+        want_idle = self._state == "idle" and self._motion == "full"
+        if want_idle and self._idle_timer is None:
+            self._idle_timer = self.set_interval(0.1, self._advance_idle)
+        elif not want_idle and self._idle_timer is not None:
+            self._idle_timer.stop()
+            self._idle_timer = None
+
+    def configure(self, palette_name, motion):
+        """Update palette and motion level without resetting active state."""
+        self._palette_name = palette_name
+        self._motion = motion
+        if self._state == "running":
+            if motion == "full" and self._timer is None:
+                self._timer = self.set_interval(1.0 / 30.0, self._advance)
+            elif motion != "full" and self._timer is not None:
+                self._timer.stop()
+                self._timer = None
+        self._sync_idle_timer()
+        self._paint()
+
+    def start_run(self):
+        """Enter the active running state and start the 30 fps sweep timer in ``full`` motion."""
+        self._state = "running"
+        self._sync_idle_timer()
+        if self._timer is not None:
+            self._timer.stop()
+            self._timer = None
+        if self._motion == "full":
+            self._timer = self.set_interval(1.0 / 30.0, self._advance)
+        self._paint()
+
+    def finish_run(self, ok=True):
+        """Flash once in ``ok`` or ``error`` and drain back to idle over ``SETTLE``."""
+        if self._timer is not None:
+            self._timer.stop()
+            self._timer = None
+        if self._motion == "off":
+            self._state = "idle"
+            self._sync_idle_timer()
+            self._paint()
+            return
+        self._state = "flash_ok" if ok else "flash_err"
+        self._paint()
+        self.set_timer(SETTLE, self._end_flash)
+
+    def _end_flash(self):
+        """Return to idle after the completion flash if no new run started."""
+        if self._state in ("flash_ok", "flash_err"):
+            self._state = "idle"
+            self._sync_idle_timer()
+            self._paint()
+
+    def _advance_idle(self):
+        """Advance the smooth 10 Hz ambient idle drift (+25% over V5)."""
+        if self._state != "idle" or not self.is_attached:
+            return
+        self._phase = (self._phase + 0.0109375) % 1.0
+        self._paint()
+
+    def _advance(self):
+        """Advance the smooth 30 fps running gradient phase."""
+        if self._state != "running" or not self.is_attached:
+            return
+        self._phase = (self._phase + 0.04) % 1.0
+        self._paint()
+
+    def on_resize(self):
+        """Repaint to match the new terminal width."""
+        self._paint()
+
+    def _paint_cosine_bell(self, width, base_color, span, color_at_glow):
+        """Render one smooth cosine bell centered at ``self._phase``."""
+        bar = Text(no_wrap=True)
+        center = int(self._phase * width)
+        for col in range(width):
+            dist = min(abs(col - center), width - abs(col - center))
+            if dist < span:
+                glow = 0.5 * (1.0 + math.cos(math.pi * dist / float(span)))
+                bar.append(GLYPHS["heat_full"], style=color_at_glow(glow))
+            else:
+                bar.append(GLYPHS["heat_full"], style=base_color)
+        self.update(bar)
+
+    def _paint(self):
+        """Render the current heat line into a Rich ``Text`` object."""
+        width = max(int(self.size.width or 80), 10)
+        pal = get_palette(self._palette_name)
+        heat = pal["heat"]
+        if self._state == "idle":
+            if self._motion != "full":
+                self.update(Text(GLYPHS["heat_full"] * width, style=pal["line"], no_wrap=True))
+                return
+            peak = lerp_hex(heat[0], heat[2], 0.45)
+            self._paint_cosine_bell(
+                width,
+                pal["line"],
+                max(width // 5, 10),
+                lambda glow: lerp_hex(pal["line"], peak, glow),
+            )
+            return
+        if self._state == "flash_ok":
+            self.update(Text(GLYPHS["heat_full"] * width, style=pal["ok"], no_wrap=True))
+            return
+        if self._state == "flash_err":
+            self.update(Text(GLYPHS["heat_full"] * width, style=pal["error"], no_wrap=True))
+            return
+        if self._motion == "off":
+            self.update(Text(GLYPHS["heat_full"] * width, style=heat[0], no_wrap=True))
+            return
+        if self._motion == "subtle":
+            bar = Text(no_wrap=True)
+            bar.append(GLYPHS["heat_full"] * (width // 2), style=heat[0])
+            bar.append(GLYPHS["heat_full"] * (width - width // 2), style=heat[2])
+            self.update(bar)
+            return
+
+        def _heat_at(glow):
+            ramp_pos = glow * (len(heat) - 1)
+            lo = int(ramp_pos)
+            hi = min(len(heat) - 1, lo + 1)
+            hue = lerp_hex(heat[lo], heat[hi], ramp_pos - lo)
+            return lerp_hex(pal["line"], hue, min(1.0, glow * 1.25))
+
+        self._paint_cosine_bell(width, pal["line"], max(width // 3, 12), _heat_at)
+
+
+# Thinking pulse motion, per motion setting. Glyphs churn quickly (the "busy" signal)
+# while color drifts slowly (the calm part): color is a pure function of cell position
+# and time, never random, so nothing strobes. The gradient spans two widths of cells,
+# so neighbouring cells differ by a small step and the loop glides past in 2.5 s.
+PULSE_CELLS = 10
+PULSE_TICK_SECONDS = {"full": 0.05, "subtle": 0.12}
+PULSE_DRIFT_LOOPS_PER_SECOND = {"full": 0.4, "subtle": 0.2}
+PULSE_BIRTH_SECONDS = 0.5
+
+
+def pulse_stops(palette_name):
+    """Return the pulse's closed-loop gradient stops: one hue family from the theme's heat ramp.
+
+    Example (Crimson): deep red, coral, pale rose. The secondary ``ice`` hue is never
+    mixed in, which is what made the old pulse read as a police light.
+    """
+    heat = get_palette(palette_name)["heat"]
+    return (heat[1], heat[3], heat[4])
+
+
+def pulse_colors(width, elapsed, palette_name, motion="full"):
+    """Return the ``#rrggbb`` color of each of ``width`` pulse cells ``elapsed`` seconds in.
+
+    Pure and deterministic: cell ``x`` sits at ``x / (2 * width)`` along the loop, and
+    the whole pattern drifts right at ``PULSE_DRIFT_LOOPS_PER_SECOND``. Example: with
+    motion off the drift is 0, so every frame returns the same colors.
+    """
+    stops = pulse_stops(palette_name)
+    drift = PULSE_DRIFT_LOOPS_PER_SECOND.get(motion, 0.0)
+    phase = float(elapsed) * drift
+    span = 2.0 * max(int(width), 1)
+    colors = []
+    for x in range(int(width)):
+        colors.append(cyclic_gradient(x / span - phase, stops))
+    return colors
+
+
+class ThinkingPulse(Static):
+    """Crush-style thinking row: churning glyphs under a slowly drifting gradient.
+
+    Layout: ``[10 scramble cells] Thinking...  12s``. The cells ease in left to right
+    over ``PULSE_BIRTH_SECONDS``, then their glyphs change every tick while their
+    colors come from ``pulse_colors`` (smooth in space and time). The label stays in
+    body color with a calm 2 Hz ellipsis. Motion subtle slows both; motion off shows
+    static ``Thinking...  12s``.
+    """
+
+    _SCRAMBLE_CHARS = "0123456789abcdef\u280b\u2819\u2839\u2838\u283c\u2834\u2826\u2827\u2591\u2592\u2593"
+
+    def __init__(self, palette_name="crimson", motion="full", **kwargs):
+        """Initialize the pulse; the clock starts now."""
+        super().__init__("", classes="neo-thinking-pulse neo-quiet", **kwargs)
+        self._palette_name = palette_name
+        self._motion = motion
+        self._started = time.monotonic()
+        self._timer = None
+        self._stopped = False
+
+    def on_mount(self):
+        """Paint once and start the animation timer when motion is enabled."""
+        self._paint()
+        self._restart_timer()
+
+    def _restart_timer(self):
+        """(Re)start the tick timer at the current motion's rate, or stop it when off."""
+        if self._timer is not None:
+            self._timer.stop()
+            self._timer = None
+        tick = PULSE_TICK_SECONDS.get(self._motion)
+        if tick is not None and not self._stopped and self.is_attached:
+            self._timer = self.set_interval(tick, self._paint)
+
+    def stop(self):
+        """Stop the animation timer immediately."""
+        self._stopped = True
+        if self._timer is not None:
+            try:
+                self._timer.stop()
+            except Exception:
+                pass
+            self._timer = None
+
+    def on_unmount(self):
+        """Stop the animation timer on removal."""
+        self.stop()
+
+    def configure(self, palette_name, motion):
+        """Update palette and motion settings."""
+        self._palette_name = palette_name
+        self._motion = motion
+        self._restart_timer()
+        self._paint()
+
+    def _paint(self):
+        """Render the scramble cells, the label, and elapsed seconds for this moment."""
+        if not self.is_attached:
+            return
+        pal = get_palette(self._palette_name)
+        elapsed = max(time.monotonic() - self._started, 0.0)
+        seconds = "  %ds" % int(elapsed)
+        out = Text(no_wrap=True)
+        if self._motion not in PULSE_TICK_SECONDS:
+            out.append(t("Thinking..."), style=pal["muted"])
+            out.append(seconds, style=pal["faint"])
+            self.update(out)
+            return
+        colors = pulse_colors(PULSE_CELLS, elapsed, self._palette_name, self._motion)
+        born = int(PULSE_CELLS * elapsed / PULSE_BIRTH_SECONDS)
+        for x, color in enumerate(colors):
+            if x < born:
+                out.append(random.choice(self._SCRAMBLE_CHARS), style=color)
+            else:
+                out.append(" ")
+        dots = int(elapsed * 2.0) % 4
+        out.append(" Thinking" + "." * dots + " " * (3 - dots), style=pal["body"])
+        out.append(seconds, style=pal["faint"])
+        self.update(out)
+
+
+class StopLink(Static):
+    """Quiet ``\u25a0 Stop  esc`` text control at the right end of the running turn's live row.
+
+    Stop is deliberately not a button and never red: it is muted text that brightens
+    to ``paper`` under the pointer, because the Send button must keep meaning Send
+    (during a run it steers). A click calls ``app.stop_run``; from then on the link
+    reads ``Stopping...`` in ``faint`` and ignores clicks until the turn ends.
+    """
+
+    def __init__(self, palette_name="crimson", **kwargs):
+        """Initialize an idle (not yet stopping, not hovered) link."""
+        super().__init__("", classes="neo-stop-link", **kwargs)
+        self._palette_name = palette_name
+        self._hover = False
+        self.stopping = False
+
+    def on_mount(self):
+        """Paint the idle label."""
+        self.paint()
+
+    def restyle(self, palette_name):
+        """Repaint for ``palette_name``."""
+        self._palette_name = palette_name
+        self.paint()
+
+    def mark_stopping(self):
+        """Switch to the ``Stopping...`` label (Stop was requested from any source)."""
+        self.stopping = True
+        self.paint()
+
+    def paint(self):
+        """Render the label for the current hover and stopping state."""
+        if not self.is_attached:
+            return
+        pal = get_palette(self._palette_name)
+        out = Text(no_wrap=True)
+        if self.stopping:
+            out.append(t("Stopping..."), style=pal["faint"])
+        else:
+            word = pal["paper"] if self._hover else pal["muted"]
+            out.append("\u25a0 " + t("Stop"), style=word)
+            out.append("  esc", style=pal["faint"])
+        self.update(out)
+
+    def on_enter(self, event):
+        """Brighten under the pointer."""
+        self._hover = True
+        self.paint()
+
+    def on_leave(self, event):
+        """Return to muted when the pointer leaves."""
+        self._hover = False
+        self.paint()
+
+    def on_click(self, event):
+        """Ask the app to stop the running turn (once)."""
+        event.stop()
+        if self.stopping:
+            return
+        stop = getattr(self.app, "stop_run", None)
+        if callable(stop):
+            stop()
+
+
+class TurnLiveRow(Horizontal):
+    """The running turn's last line: a slot for ``ThinkingPulse`` on the left, ``StopLink`` on the right.
+
+    The row lives for the whole turn (mounted as the ``TurnPipe`` live row at turn
+    start, removed at turn end), so Stop is always where the activity is. The pulse
+    comes and goes inside the slot: it is shown during silence and removed while
+    prose streams, leaving only the faint Stop link on the row.
+    """
+
+    def __init__(self, palette_name="crimson", **kwargs):
+        """Initialize an empty-slot row."""
+        super().__init__(classes="neo-live-row", **kwargs)
+        self._palette_name = palette_name
+        self._pending_pulse = None
+        self._ready = False
+        self._stopping = False
+
+    def compose(self):
+        """Compose the pulse slot and the Stop link."""
+        yield Horizontal(classes="neo-live-slot")
+        yield StopLink(palette_name=self._palette_name)
+
+    def on_mount(self):
+        """Attach a pulse that was set before the row mounted, and any early Stop."""
+        self._ready = True
+        if self._stopping:
+            self.mark_stopping()
+        if self._pending_pulse is not None:
+            pulse = self._pending_pulse
+            self._pending_pulse = None
+            self.set_pulse(pulse)
+
+    def stop_link(self):
+        """Return the row's ``StopLink`` (None before the row has composed)."""
+        links = list(self.query(StopLink))
+        return links[0] if links else None
+
+    def mark_stopping(self):
+        """Show ``Stopping...`` on the Stop link, even if Stop arrives before the row mounts."""
+        self._stopping = True
+        link = self.stop_link()
+        if link is not None:
+            link.mark_stopping()
+
+    def set_pulse(self, pulse):
+        """Show ``pulse`` in the slot (buffered until the row mounts)."""
+        if not self._ready:
+            self._pending_pulse = pulse
+            return
+        self.query_one(".neo-live-slot").mount(pulse)
+
+    def clear_pulse(self, pulse):
+        """Remove ``pulse`` from the slot (or forget it if it never mounted)."""
+        if self._pending_pulse is pulse:
+            self._pending_pulse = None
+            return
+        if pulse.parent is not None:
+            pulse.remove()
+
+
+class TailSpacer(Static):
+    """Blank rows at the end of the transcript that say "this is the end of the chat"."""
+
+    def __init__(self, rows, **kwargs):
+        """Build an empty spacer exactly ``rows`` tall."""
+        super().__init__("", id="neo-tail-spacer", **kwargs)
+        self.styles.height = int(rows)
+
+
+# Rows moved per mouse-wheel or trackpad scroll event (Textual's
+# ``App.scroll_sensitivity_y``, default 2). One row per event halves the jump per notch;
+# fast flicks still travel far because terminals send more events the faster you scroll.
+WHEEL_LINES = 1.0
+
+
+class TranscriptScroll(VerticalScroll):
+    """Transcript scroller that follows the action unless the person scrolls away.
+
+    Following is a flag driven only by user intent, never by content growth:
+
+    - Sending a message (``resume_follow``) turns it on and jumps to the end.
+    - While on, every growth in virtual height (new widgets, streamed text, Markdown
+      reflow) scrolls to the end after layout, so the newest text is always visible.
+    - Any upward user scroll (wheel, PageUp, Home, Up, scrollbar drag upward) turns it
+      off, so reading older content is never interrupted.
+    - A downward user scroll that brings any of the empty tail-pad lines into view
+      turns it back on.
+
+    Wheel steps are one row per event (``WHEEL_LINES``, applied by the app through
+    ``scroll_sensitivity_y``) and never animated, so the text moves in small, immediate
+    steps instead of 4-row jumps.
+
+    The tail pad is a real ``TailSpacer`` widget kept as the last child, not bottom
+    padding: Textual draws a scroll container's padding as a fixed blank band that
+    content never scrolls into, so padding would steal ``TAIL_PAD`` rows from the
+    reader even while they scroll through history. The spacer is content, so it is
+    only visible at the very end. Callers therefore add entries with ``mount_entry``
+    (which mounts before the spacer) and clear with ``clear_entries`` (which keeps it).
+
+    ``on_follow_change(follow)`` lets the app show or hide the Jump to latest pill.
+    """
+
+    TAIL_PAD = 7
+
+    def __init__(self, *children, on_follow_change=None, **kwargs):
+        """Start in follow mode."""
+        super().__init__(*children, **kwargs)
+        self.follow = True
+        self._on_follow_change = on_follow_change
+        self._spacer = TailSpacer(self.TAIL_PAD)
+
+    def on_mount(self):
+        """Append the tail spacer after any composed children."""
+        self.mount(self._spacer)
+
+    def mount_entry(self, widget):
+        """Mount ``widget`` as the newest transcript entry (just above the tail spacer)."""
+        if self._spacer.parent is self:
+            self.mount(widget, before=self._spacer)
+        else:
+            self.mount(widget)
+        return widget
+
+    def clear_entries(self):
+        """Remove every transcript entry but keep the tail spacer."""
+        for child in list(self.children):
+            if child is not self._spacer:
+                child.remove()
+
+    def set_tail_pad(self, visible):
+        """Show or hide the tail spacer (hidden under the welcome card, which has no tail)."""
+        self._spacer.display = bool(visible)
+
+    def _set_follow(self, value):
+        """Update the follow flag and notify the app only on a real change."""
+        value = bool(value)
+        if value == self.follow:
+            return
+        self.follow = value
+        if callable(self._on_follow_change):
+            self._on_follow_change(value)
+
+    def tail_pad_visible(self):
+        """Return True when any of the bottom padding rows are inside the viewport."""
+        return (self.max_scroll_y - self.scroll_y) < self.TAIL_PAD
+
+    def follow_tail(self):
+        """Scroll to the end (after the next layout pass) when following."""
+        if self.follow:
+            self.scroll_end(animate=False)
+
+    def resume_follow(self):
+        """Turn following on and jump to the end (used on submit and Jump to latest)."""
+        self._set_follow(True)
+        self.scroll_end(animate=False)
+
+    def park_top(self):
+        """Show the top without following (the welcome card): nothing is live yet, so no
+        Jump to latest pill either. The next ``resume_follow`` (first send) un-parks."""
+        self.follow = False
+        self.scroll_home(animate=False)
+
+    def watch_virtual_size(self, old_size, new_size):
+        """Content grew or reflowed: keep the newest rows visible when following."""
+        if self.follow and new_size.height != old_size.height:
+            self.scroll_end(animate=False)
+
+    def _user_moved_up(self):
+        """An upward user scroll always releases follow."""
+        self._set_follow(False)
+
+    def _user_moved_down(self):
+        """A downward user scroll re-arms follow once a tail-pad row is visible."""
+        self.call_after_refresh(self._rearm_if_at_tail)
+
+    def _rearm_if_at_tail(self):
+        """Resume following when the viewport reaches the bottom padding."""
+        if self.tail_pad_visible():
+            self._set_follow(True)
+
+    def _on_mouse_scroll_up(self, event):
+        """Wheel up: scroll and release follow."""
+        super()._on_mouse_scroll_up(event)
+        self._user_moved_up()
+
+    def _on_mouse_scroll_down(self, event):
+        """Wheel down: scroll and maybe re-arm follow."""
+        super()._on_mouse_scroll_down(event)
+        self._user_moved_down()
+
+    def _on_scroll_to(self, message):
+        """Scrollbar drag: direction decides release or re-arm."""
+        before = self.scroll_y
+        super()._on_scroll_to(message)
+        target = getattr(message, "y", None)
+        if target is not None and target < before:
+            self._user_moved_up()
+        else:
+            self._user_moved_down()
+
+    def _on_scroll_up(self, event):
+        """Scrollbar track click above the thumb (page up)."""
+        super()._on_scroll_up(event)
+        self._user_moved_up()
+
+    def _on_scroll_down(self, event):
+        """Scrollbar track click below the thumb (page down)."""
+        super()._on_scroll_down(event)
+        self._user_moved_down()
+
+    def action_scroll_up(self):
+        """Up key while the transcript is focused."""
+        super().action_scroll_up()
+        self._user_moved_up()
+
+    def action_page_up(self):
+        """PageUp while the transcript is focused."""
+        super().action_page_up()
+        self._user_moved_up()
+
+    def action_scroll_home(self):
+        """Home while the transcript is focused."""
+        super().action_scroll_home()
+        self._user_moved_up()
+
+    def action_scroll_down(self):
+        """Down key while the transcript is focused."""
+        super().action_scroll_down()
+        self._user_moved_down()
+
+    def action_page_down(self):
+        """PageDown while the transcript is focused."""
+        super().action_page_down()
+        self._user_moved_down()
+
+    def action_scroll_end(self):
+        """End while the transcript is focused resumes following."""
+        self.resume_follow()
+
+
+class NeoGauge(Static):
+    """One-row context usage bar that warms as it fills."""
+
+    def __init__(self, **kwargs):
+        super().__init__("", **kwargs)
+        self._used = 0
+        self._limit = 128000
+        self._palette_name = "crimson"
+
+    def set_usage(self, used, limit, palette_name="crimson"):
+        """Update token counts and redraw the gauge."""
+        self._used = max(int(used), 0)
+        self._limit = max(int(limit), 1)
+        self._palette_name = palette_name
+        self._paint()
+
+    def _paint(self):
+        """Draw the bar and percentage readout."""
+        pal = get_palette(self._palette_name)
+        ratio = min(self._used / float(self._limit), 1.0)
+        bar_width = 16
+        filled = int(round(ratio * bar_width))
+        if ratio >= 0.8:
+            color = pal["heat"][0]
+        elif ratio >= 0.5:
+            color = pal["warn"]
+        else:
+            color = pal["muted"]
+        line = Text(no_wrap=True)
+        line.append(GLYPHS["block_full"] * filled, style=color)
+        line.append(GLYPHS["block_light"] * (bar_width - filled), style=pal["line"])
+        line.append("  %d%%" % int(round(ratio * 100)), style=pal["paper"])
+        self.update(line)
+
+
+class CountingNumber(Static):
+    """Numeric label that counts smoothly to its target over ``SETTLE``."""
+
+    def __init__(self, fmt, initial=0.0, **kwargs):
+        super().__init__(fmt(initial), **kwargs)
+        self._fmt = fmt
+        self._current = float(initial)
+        self._target = float(initial)
+        self._start = float(initial)
+        self._step = 0
+        self._steps = 6
+        self._timer = None
+
+    def set_value(self, value, motion="full"):
+        """Animate toward ``value`` in ``full`` motion, or jump immediately otherwise."""
+        self._target = float(value)
+        if motion != "full":
+            if self._timer is not None:
+                self._timer.stop()
+                self._timer = None
+            self._current = self._target
+            self.update(self._fmt(self._current))
+            return
+        self._start = self._current
+        self._step = 0
+        if self._timer is None:
+            self._timer = self.set_interval(SETTLE / float(self._steps), self._tick)
+
+    def _tick(self):
+        """Advance one interpolation step toward ``_target``."""
+        self._step += 1
+        if self._step >= self._steps:
+            self._current = self._target
+            self.update(self._fmt(self._current))
+            if self._timer is not None:
+                self._timer.stop()
+                self._timer = None
+            return
+        frac = self._step / float(self._steps)
+        self._current = self._start + (self._target - self._start) * frac
+        self.update(self._fmt(self._current))
+
+
+class NeoComposer(TextArea):
+    """Multi-paragraph prompt editor: Enter sends, Shift+Enter / Alt+Enter / Ctrl+J / \\+Enter adds a newline.
+
+    Up on the first line and Down on the last line walk sent prompt history when not
+    navigating inside a multi-line draft. Overriding ``_on_key`` intercepts Enter and
+    newline variants before ``TextArea``'s default bindings run.
+    """
+
+    # TextArea already binds Cut (ctrl+x / cmd+x) and Copy (ctrl+c / cmd+c), and both
+    # route through ``app.copy_to_clipboard`` (native clipboard included). Cmd+A selects
+    # all; Ctrl+A keeps its terminal meaning (start of line). Cmd keys only arrive in
+    # terminals that forward them (kitty, WezTerm, Ghostty, iTerm2 with CSI u);
+    # macOS Terminal.app keeps Cmd+X / Cmd+C / Cmd+A for its own menu.
+    BINDINGS = [
+        Binding("super+a", "select_all", "Select all", show=False),
+    ]
+
+    class Submitted(Message):
+        """Posted when the user presses Enter to send or steer."""
+
+        def __init__(self, text):
+            super().__init__()
+            self.text = text
+
+    def __init__(self, *args, modifier_probe=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._history = []
+        self._cursor = None
+        self._modifier_probe = modifier_probe or probe_macos_newline_modifier
+
+    def record_sent(self, text):
+        """Remember a sent prompt for Up/Down history recall."""
+        clean = str(text or "").strip()
+        if clean and (not self._history or self._history[-1] != clean):
+            self._history.append(clean)
+        self._cursor = None
+
+    def _recall(self, step):
+        """Walk ``_history`` by ``step`` (-1 older, +1 newer)."""
+        if not self._history:
+            return
+        if self._cursor is None:
+            if step > 0:
+                return
+            self._cursor = len(self._history)
+        self._cursor += step
+        if self._cursor >= len(self._history):
+            self._cursor = None
+            self.load_text("")
+        else:
+            self._cursor = max(self._cursor, 0)
+            self.load_text(self._history[self._cursor])
+        self.move_cursor(self.document.end)
+
+    async def _on_key(self, event):
+        """Layered newline/submit router: protocol keys -> OS modifier probe -> backslash -> submit."""
+        key = str(event.key or "")
+        if is_newline_key(key):
+            event.prevent_default()
+            event.stop()
+            self.insert("\n")
+            return
+        if key == "enter":
+            event.prevent_default()
+            event.stop()
+            if self._modifier_probe():
+                self.insert("\n")
+                return
+            if self.text.rstrip().endswith("\\"):
+                stripped = self.text.rstrip()[:-1].rstrip()
+                self.load_text(stripped + "\n")
+                self.move_cursor(self.document.end)
+                return
+            self.post_message(self.Submitted(self.text))
+            return
+        row = self.cursor_location[0]
+        if key == "up" and row == 0 and self.selection.is_empty and (not self.text or self._cursor is not None):
+            event.prevent_default()
+            event.stop()
+            self._recall(-1)
+            return
+        if key == "down" and row == self.document.line_count - 1 and self._cursor is not None:
+            event.prevent_default()
+            event.stop()
+            self._recall(1)
+            return
+        await super()._on_key(event)
+
+    def on_focus(self):
+        """Highlight the outer composer box on focus."""
+        if self.parent and self.parent.parent:
+            self.parent.parent.add_class("focused")
+
+    def on_blur(self):
+        """Clear the focus highlight when leaving the composer."""
+        if self.parent and self.parent.parent:
+            self.parent.parent.remove_class("focused")
+
+
+class CenteredModal(ModalScreen):
+    """Consistent centered, rounded modal base that closes on Escape or backdrop click."""
+
+    BINDINGS = [
+        Binding("escape", "close_modal", "Close", priority=True),
+    ]
+
+    def __init__(self, motion="full"):
+        super().__init__()
+        self._motion = motion
+
+    def on_mount(self):
+        """Fade in gently in ``full`` motion."""
+        if self._motion == "full":
+            for shell in self.query(".modal-shell-picker, .modal-shell-shortcuts, .modal-shell-settings, .modal-shell-logs"):
+                shell.styles.opacity = 0.0
+                shell.styles.animate("opacity", value=1.0, duration=EASE)
+
+    def on_click(self, event):
+        """Dismiss when clicking outside the centered shell."""
+        if event.widget is self:
+            self.dismiss(None)
+
+    def action_close_modal(self):
+        """Close the modal."""
+        self.dismiss(None)
+
+
+class OptionPickerModal(CenteredModal):
+    """Keyboard-first single-column picker backed by ``OptionList``."""
+
+    def __init__(self, title, items, active_id=None, motion="full"):
+        super().__init__(motion=motion)
+        self._title = title
+        self._items = list(items)
+        self._active_id = active_id
+
+    def compose(self):
+        """Compose title, two-line ``OptionList``, key hints, and Close button."""
+        with Vertical(classes="modal-shell-picker"):
+            yield Static(self._title, classes="modal-title")
+            yield OptionList(id="opt-picker-list", classes="modal-options")
+            yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
+            with Horizontal(classes="modal-footer"):
+                yield Button(t("Close"), id="opt-picker-close", classes="modal-close-btn")
+
+    def on_mount(self):
+        """Populate ``OptionList``, highlight the active item, and focus it."""
+        super().on_mount()
+        olist = self.query_one("#opt-picker-list", OptionList)
+        highlight_idx = 0
+        for idx, item in enumerate(self._items):
+            is_active = item["id"] == self._active_id
+            if is_active:
+                highlight_idx = idx
+            prompt = Text()
+            mark = GLYPHS["bullet_done"] + " " if is_active else "  "
+            prompt.append(mark + item["label"], style="bold")
+            if item.get("hint"):
+                prompt.append("\n  " + item["hint"], style="dim")
+            olist.add_option(Option(prompt, id=item["id"]))
+        if self._items:
+            olist.highlighted = highlight_idx
+        olist.focus()
+
+    def on_option_list_option_selected(self, event):
+        """Dismiss with the chosen item ID and invoke its callback."""
+        oid = event.option.id
+        item = next((it for it in self._items if it["id"] == oid), None)
+        self.dismiss(oid)
+        if item and callable(item.get("on_select")):
+            item["on_select"](item)
+
+    def on_button_pressed(self, event):
+        """Close on Close button."""
+        if event.button.id == "opt-picker-close":
+            self.dismiss(None)
+
+
+def _harness_summary():
+    """Return the Settings line for the harness: running generation, plus the pin when it differs.
+
+    Example: ``HFX-V7A`` or ``HFX-V7A (pinned: hfx-v7b)``. The pin is what the
+    next plain ``hotfix`` launch runs, so the two differ right after a pick that
+    only takes effect on restart, or when another window changed the pin.
+    """
+    try:
+        from hotfix_harness import HARNESS_GENERATION, HARNESS_ID
+        from hotfix_harness.generations import current_pin
+
+        pinned = current_pin()
+    except Exception:
+        return "-"
+    if pinned == HARNESS_ID:
+        return HARNESS_GENERATION
+    return "%s (%s: %s)" % (HARNESS_GENERATION, t("pinned"), pinned)
+
+
+class TablePickerModal(CenteredModal):
+    """Keyboard-first multi-column picker with filter ``Input`` and ``DataTable``.
+
+    Each row is a dict with a unique ``id`` (the DataTable key) and ``cells`` (one string per
+    column); any other keys ride along to ``on_select``. The row whose ``id`` equals
+    ``active_id`` gets the bullet and the initial cursor.
+
+    Optional behavior, all off by default so other pickers are unchanged:
+
+    - ``focus_filter``: focus the filter on open, so typing narrows the list at once. Down
+      moves into the table; Enter in the filter picks the commit row when one is showing,
+      otherwise the highlighted table row.
+    - ``custom_row_for(query)``: return a row for free text (or ``None``). It is shown first
+      while the filter is non-empty, so a person can commit an id the catalog does not list
+      (for example ``Use: openrouter - x-ai/grok-5``).
+    - ``add_rows(rows)``: append rows after open (live local server models found by a
+      background probe) without losing the filter or the cursor.
+    - ``cursor_id``: start the cursor on this row instead of the active one (the model
+      picker reopened after an add lands on the new row while the bullet stays on the
+      model in use).
+    """
+
+    def __init__(
+        self,
+        title,
+        columns,
+        rows,
+        active_id=None,
+        on_select=None,
+        add_label=None,
+        on_add=None,
+        motion="full",
+        focus_filter=False,
+        custom_row_for=None,
+        cursor_id=None,
+    ):
+        super().__init__(motion=motion)
+        self._title = title
+        self._columns = list(columns)
+        self._rows = list(rows)
+        self._active_id = active_id
+        self._on_select = on_select
+        self._add_label = add_label
+        self._on_add = on_add
+        self._focus_filter = bool(focus_filter)
+        self._custom_row_for = custom_row_for
+        self._cursor_id = cursor_id
+        self._visible_rows = list(rows)
+
+    def compose(self):
+        """Compose title, filter input, ``DataTable``, key hints, and footer actions."""
+        with Vertical(classes="modal-shell-picker"):
+            yield Static(self._title, classes="modal-title")
+            yield Input(placeholder=t("Filter..."), id="tbl-filter", classes="modal-filter")
+            yield DataTable(id="tbl-picker", classes="modal-table", cursor_type="row")
+            yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
+            with Horizontal(classes="modal-footer"):
+                if self._add_label:
+                    yield Button(self._add_label, id="tbl-add", classes="modal-add-btn")
+                yield Button(t("Close"), id="tbl-close", classes="modal-close-btn")
+
+    def on_mount(self):
+        """Add columns, populate rows, and focus the table so arrows work immediately."""
+        super().on_mount()
+        tbl = self.query_one("#tbl-picker", DataTable)
+        for col in self._columns:
+            tbl.add_column(col)
+        self._populate("")
+        if self._focus_filter:
+            self.query_one("#tbl-filter", Input).focus()
+        else:
+            tbl.focus()
+
+    def add_rows(self, rows):
+        """Append ``rows`` (skipping ids already present) and repaint under the current filter."""
+        known = set(row["id"] for row in self._rows)
+        added = False
+        for row in rows or []:
+            if row["id"] not in known:
+                self._rows.append(row)
+                known.add(row["id"])
+                added = True
+        if added and self.is_mounted:
+            self._populate(self.query_one("#tbl-filter", Input).value)
+
+    def _populate(self, query):
+        """Rebuild table rows matching ``query``, put any commit row first, and highlight the active item."""
+        tbl = self.query_one("#tbl-picker", DataTable)
+        tbl.clear(columns=False)
+        needle = query.strip().lower()
+        self._visible_rows = []
+        active_row = 0
+        cursor_row = None
+        candidates = []
+        if needle and callable(self._custom_row_for):
+            custom = self._custom_row_for(query.strip())
+            if custom is not None:
+                candidates.append(custom)
+        for row in self._rows:
+            hay = " ".join(str(v) for v in row["cells"]).lower()
+            if needle and needle not in hay:
+                continue
+            candidates.append(row)
+        for row in candidates:
+            idx = len(self._visible_rows)
+            self._visible_rows.append(row)
+            cells = list(row["cells"])
+            if row["id"] == self._active_id:
+                active_row = idx
+                cells[0] = GLYPHS["bullet_done"] + " " + str(cells[0])
+            else:
+                cells[0] = "  " + str(cells[0])
+            if self._cursor_id and row["id"] == self._cursor_id:
+                cursor_row = idx
+            tbl.add_row(*cells, key=row["id"])
+        if self._visible_rows:
+            tbl.move_cursor(row=active_row if cursor_row is None else cursor_row)
+
+    def _pick(self, row):
+        """Dismiss with ``row``'s id and hand the row to ``on_select``."""
+        self.dismiss(row["id"])
+        if callable(self._on_select):
+            self._on_select(row)
+
+    def on_input_submitted(self, event):
+        """Enter in the filter picks the commit row if shown, else the highlighted row."""
+        if event.input.id != "tbl-filter" or not self._visible_rows:
+            return
+        event.stop()
+        first = self._visible_rows[0]
+        if first.get("custom"):
+            self._pick(first)
+            return
+        tbl = self.query_one("#tbl-picker", DataTable)
+        index = min(max(tbl.cursor_row, 0), len(self._visible_rows) - 1)
+        self._pick(self._visible_rows[index])
+
+    def on_key(self, event):
+        """Let Down from filter jump into the table, and Up at row 0 jump back to filter."""
+        focused = self.focused
+        if event.key == "down" and isinstance(focused, Input):
+            event.stop()
+            self.query_one("#tbl-picker", DataTable).focus()
+        elif event.key == "up" and isinstance(focused, DataTable):
+            if focused.cursor_row == 0:
+                event.stop()
+                self.query_one("#tbl-filter", Input).focus()
+
+    def on_input_changed(self, event):
+        """Filter rows live as the user types."""
+        if event.input.id == "tbl-filter":
+            self._populate(event.value)
+
+    def on_data_table_row_selected(self, event):
+        """Select the highlighted row on Enter or click."""
+        row_id = str(event.row_key.value)
+        row = next((r for r in self._visible_rows if r["id"] == row_id), None)
+        if row is None:
+            self.dismiss(row_id)
+            return
+        self._pick(row)
+
+    def on_button_pressed(self, event):
+        """Close or launch the optional Add Connection flow."""
+        if event.button.id == "tbl-add":
+            self.dismiss("__add__")
+            if callable(self._on_add):
+                self._on_add()
+        elif event.button.id == "tbl-close":
+            self.dismiss(None)
+
+
+class SettingsModal(CenteredModal):
+    """Unified keyboard-navigable tabbed settings hub."""
+
+    def __init__(self, state, settings, on_update):
+        super().__init__(motion=settings.get("motion", "full"))
+        self._state = state
+        self._settings = settings
+        self._on_update = on_update
+
+    def compose(self):
+        """Compose ``TabbedContent`` with Appearance, Model, Keys, and Environment."""
+        with Vertical(classes="modal-shell-settings"):
+            yield localized(Static("", classes="modal-title"), "Settings", prefix=GLYPHS["gear"] + " ")
+            with TabbedContent(initial="tab-appearance", classes="settings-tabs"):
+                with TabPane(t("1 Appearance"), id="tab-appearance"):
+                    with VerticalScroll(classes="settings-pane"):
+                        yield localized(Static("", classes="settings-label"), "LANGUAGE")
+                        yield OptionList(id="set-language-list", classes="modal-options")
+                        yield localized(Static("", classes="settings-label"), "THEME")
+                        yield OptionList(id="set-palette-list", classes="modal-options")
+                        yield localized(Static("", classes="settings-label"), "CONTROL RAIL")
+                        yield OptionList(id="set-rail-list", classes="modal-options")
+                        yield localized(Static("", classes="settings-label"), "ACTIVITY DENSITY")
+                        yield OptionList(id="set-density-list", classes="modal-options")
+                        yield localized(Static("", classes="settings-label"), "MOTION LEVEL")
+                        yield OptionList(id="set-motion-list", classes="modal-options")
+                with TabPane(t("2 Model"), id="tab-model"):
+                    with VerticalScroll(classes="settings-pane"):
+                        yield DataTable(id="set-model-kv", classes="settings-kv", show_header=False)
+                        yield localized(Static("", classes="settings-label"), "ACTIONS")
+                        yield OptionList(id="set-model-actions", classes="modal-options")
+                with TabPane(t("3 Keys"), id="tab-keys"):
+                    with VerticalScroll(classes="settings-pane"):
+                        yield DataTable(id="set-keys-table", classes="modal-table", cursor_type="row")
+                        yield localized(Static("", classes="settings-label"), "ACTIONS")
+                        yield OptionList(id="set-keys-actions", classes="modal-options")
+                with TabPane(t("4 Environment"), id="tab-env"):
+                    with VerticalScroll(classes="settings-pane"):
+                        yield DataTable(id="set-env-kv", classes="settings-kv", show_header=False)
+            yield Static(
+                t("Left/Right switch tabs") + "  " + GLYPHS["dot"] + "  " + t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
+                classes="modal-hints",
+            )
+            with Horizontal(classes="modal-footer"):
+                yield localized(Button("", id="set-close", classes="modal-close-btn"), "Close")
+
+    def on_mount(self):
+        """Populate all 4 tabs and focus the palette list."""
+        super().on_mount()
+        self._populate_appearance()
+        self._populate_model()
+        self._populate_keys()
+        self._populate_env()
+        self.query_one("#set-language-list", OptionList).focus()
+
+    def _fill_radio_list(self, list_id, options, current):
+        """Fill an ``OptionList`` with radio-marked choices."""
+        olist = self.query_one("#" + list_id, OptionList)
+        olist.clear_options()
+        hi = 0
+        for idx, (val, label) in enumerate(options):
+            mark = GLYPHS["bullet_done"] + " " if val == current else "  "
+            if val == current:
+                hi = idx
+            olist.add_option(Option(mark + label, id=val))
+        if options:
+            olist.highlighted = hi
+
+    def _populate_appearance(self):
+        """Fill Appearance radio lists."""
+        self._fill_radio_list(
+            "set-language-list",
+            [(entry["id"], entry["native"]) for entry in LANGUAGES],
+            self._settings.get("language") or "en",
+        )
+        self._fill_radio_list(
+            "set-palette-list",
+            [(k, v["label"]) for k, v in PALETTES.items()],
+            self._settings["palette"],
+        )
+        self._fill_radio_list(
+            "set-rail-list",
+            [("left", t("Left control rail")), ("hidden", t("Hidden (toggle with Ctrl+B)"))],
+            self._settings["rail"],
+        )
+        self._fill_radio_list(
+            "set-density-list",
+            [("live", t("Live (fold finished lanes)")), ("folded", t("Folded (compact)")), ("expanded", t("Expanded (keep steps open)"))],
+            self._settings["density"],
+        )
+        self._fill_radio_list(
+            "set-motion-list",
+            [("full", t("Full motion")), ("subtle", t("Subtle motion")), ("off", t("Off"))],
+            self._settings["motion"],
+        )
+
+    def _populate_model(self):
+        """Fill Model summary table and action list."""
+        from hotfix_harness.conversation.modes import get_mode_spec
+
+        tbl = self.query_one("#set-model-kv", DataTable)
+        tbl.clear(columns=True)
+        tbl.add_columns(t("Setting"), t("Value"))
+        full_model = str(self._state["model"] or "")
+        provider = str(self._state.get("provider") or "openrouter")
+        pinned = str(self._state.get("openrouter_provider") or "").strip()
+        route = "%s / %s" % (provider, full_model)
+        if provider == "openrouter" and pinned:
+            route += " (%s: %s)" % (t("pinned"), pinned)
+        route += "  (%s)" % (t("local") if self._state.get("is_local") else t("cloud"))
+        tbl.add_row(t("Active model"), model_chip_label(self._state))
+        tbl.add_row(t("Model route"), route)
+        tbl.add_row(t("Mode"), get_mode_spec(self._state["mode"])["label"])
+        tbl.add_row(t("Thinking depth"), self._state["thinking"])
+        tbl.add_row(t("Harness"), _harness_summary())
+        acts = self.query_one("#set-model-actions", OptionList)
+        acts.clear_options()
+        acts.add_option(Option(t("Switch model..."), id="open_model"))
+        acts.add_option(Option(t("Add a model..."), id="add_model"))
+        acts.add_option(Option(t("Switch mode..."), id="open_mode"))
+        acts.add_option(Option(t("Switch thinking depth..."), id="open_think"))
+        acts.add_option(Option(t("Switch harness..."), id="open_harness"))
+
+    def _populate_keys(self):
+        """Fill Keys table from real ``describe_credentials`` status."""
+        tbl = self.query_one("#set-keys-table", DataTable)
+        tbl.clear(columns=True)
+        tbl.add_columns(t("Credential"), t("Status"), t("Source"))
+        try:
+            from hotfix_harness.sovereignty.credentials import describe_credentials
+
+            rows = describe_credentials(cwd=self._state.get("cwd"))
+            for row in rows:
+                status = (t("Set") + " (" + row["hint"] + ")") if row.get("configured") and row.get("hint") else (t("Set") if row.get("configured") else t("Missing"))
+                tbl.add_row(str(row.get("name") or ""), status, str(row.get("source") or "-"))
+        except Exception:
+            tbl.add_row("OPENROUTER_API_KEY", t("Unknown"), "-")
+        acts = self.query_one("#set-keys-actions", OptionList)
+        acts.clear_options()
+        acts.add_option(Option(t("Add or test model connection..."), id="replay_onboarding"))
+        acts.add_option(Option(t("Edit / clear stored credential..."), id="edit_credential"))
+
+    def _populate_env(self):
+        """Fill Environment key-value table with live session and Shift+Enter layer info."""
+        tbl = self.query_one("#set-env-kv", DataTable)
+        tbl.clear(columns=True)
+        tbl.add_columns(t("Property"), t("Value"))
+        tbl.add_row(t("Interface"), "hotfix_coder.neo_v7")
+        tbl.add_row(t("Workspace"), str(self._state.get("cwd") or "."))
+        tbl.add_row(t("Session ID"), str(self._state.get("session_id") or "-"))
+        tbl.add_row(t("Enter / Newline"), active_enter_layer_summary())
+        tbl.add_row(t("Reading width"), t("140 columns max"))
+
+    def on_option_list_option_selected(self, event):
+        """Handle radio changes and action selections."""
+        lid = event.option_list.id
+        oid = event.option.id
+        if lid == "set-language-list":
+            self._on_update("language", oid)
+            relabel(self)
+            self._populate_appearance()
+            self._populate_model()
+            self._populate_keys()
+            self._populate_env()
+        elif lid == "set-palette-list":
+            self._on_update("palette", oid)
+            self._populate_appearance()
+        elif lid == "set-rail-list":
+            self._on_update("rail", oid)
+            self._populate_appearance()
+        elif lid == "set-density-list":
+            self._on_update("density", oid)
+            self._populate_appearance()
+        elif lid == "set-motion-list":
+            self._on_update("motion", oid)
+            self._populate_appearance()
+        elif lid in ("set-model-actions", "set-keys-actions"):
+            self.dismiss("replay_onboarding" if oid.startswith("replay_onboarding") else oid)
+
+    TAB_ORDER = ("tab-appearance", "tab-model", "tab-keys", "tab-env")
+
+    def on_key(self, event):
+        """Left/Right move between tabs, as the hint line promises, unless a text field has focus."""
+        if event.key not in ("left", "right") or isinstance(self.focused, Input):
+            return
+        tabs = self.query_one(TabbedContent)
+        current = tabs.active if tabs.active in self.TAB_ORDER else self.TAB_ORDER[0]
+        step = 1 if event.key == "right" else -1
+        index = (self.TAB_ORDER.index(current) + step) % len(self.TAB_ORDER)
+        tabs.active = self.TAB_ORDER[index]
+        event.stop()
+        self.call_after_refresh(self._focus_active_tab)
+
+    def _focus_active_tab(self):
+        """Put focus on the first focusable list or table of the active tab."""
+        tabs = self.query_one(TabbedContent)
+        pane = tabs.get_pane(tabs.active)
+        for widget in pane.query("OptionList, DataTable"):
+            if widget.can_focus:
+                widget.focus()
+                return
+
+    def on_button_pressed(self, event):
+        """Close on Close button."""
+        if event.button.id == "set-close":
+            self.dismiss(None)
+
+
+class LogsModal(CenteredModal):
+    """Centered, filterable ``DataTable`` event log viewer."""
+
+    def __init__(self, entries, motion="full"):
+        super().__init__(motion=motion)
+        self._entries = list(entries)
+        self._visible = list(entries)
+
+    def compose(self):
+        """Compose filter input, ``DataTable``, detail box, and Close button."""
+        with Vertical(classes="modal-shell-logs"):
+            yield Static(GLYPHS["logs"] + " " + t("View Logs"), classes="modal-title")
+            yield Input(placeholder=t("Filter events..."), id="logs-filter", classes="modal-filter")
+            yield DataTable(id="logs-table", classes="modal-table", cursor_type="row")
+            yield Static("", id="logs-detail", classes="modal-detail")
+            yield Static(t("Up/Down inspect") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
+            with Horizontal(classes="modal-footer"):
+                yield Button(t("Close"), id="logs-close", classes="modal-close-btn")
+
+    def on_mount(self):
+        """Populate columns and rows and focus the table."""
+        super().on_mount()
+        tbl = self.query_one("#logs-table", DataTable)
+        tbl.add_columns(t("Time"), t("Kind"), t("Message"))
+        self._populate("")
+        tbl.focus()
+
+    def _populate(self, query):
+        """Filter log rows by ``query``."""
+        tbl = self.query_one("#logs-table", DataTable)
+        tbl.clear(columns=False)
+        needle = query.strip().lower()
+        self._visible = []
+        for idx, entry in enumerate(self._entries):
+            text = "%s %s %s" % (entry["time"], entry["kind"], entry["message"])
+            if needle and needle not in text.lower():
+                continue
+            self._visible.append(entry)
+            tbl.add_row(entry["time"], entry["kind"], entry["message"], key=str(idx))
+        if self._visible:
+            self.query_one("#logs-detail", Static).update(
+                "%s  [%s]  %s" % (self._visible[0]["time"], self._visible[0]["kind"], self._visible[0]["message"])
+            )
+        else:
+            self.query_one("#logs-detail", Static).update(t("No matching events."))
+
+    def on_input_changed(self, event):
+        """Filter log rows live."""
+        if event.input.id == "logs-filter":
+            self._populate(event.value)
+
+    def on_data_table_row_highlighted(self, event):
+        """Update the detail pane as the cursor row moves."""
+        idx = event.cursor_row
+        if 0 <= idx < len(self._visible):
+            entry = self._visible[idx]
+            self.query_one("#logs-detail", Static).update(
+                "%s  [%s]  %s" % (entry["time"], entry["kind"], entry["message"])
+            )
+
+    def on_button_pressed(self, event):
+        """Close on Close button."""
+        if event.button.id == "logs-close":
+            self.dismiss(None)
+
+
+class ShortcutsModal(CenteredModal):
+    """Static, clean two-column shortcut guide grouped by Navigation, Composer, and Panels."""
+
+    def compose(self):
+        """Compose grouped shortcut tables and Close button."""
+        with Vertical(classes="modal-shell-shortcuts"):
+            yield Static(GLYPHS["bolt"] + " " + t("Shortcuts"), classes="modal-title")
+            with VerticalScroll(classes="shortcuts-scroll"):
+                for gidx, (heading, rows) in enumerate(SHORTCUT_GROUPS):
+                    yield Static(t(heading).upper(), classes="settings-label")
+                    tbl = DataTable(id="sc-tbl-%d" % gidx, classes="settings-kv", show_header=False)
+                    tbl.can_focus = False
+                    yield tbl
+            yield Static(t("Esc close"), classes="modal-hints")
+            with Horizontal(classes="modal-footer"):
+                yield Button(t("Close"), id="sc-close", classes="modal-close-btn")
+
+    def on_mount(self):
+        """Populate each shortcut group table."""
+        super().on_mount()
+        for gidx, (_heading, rows) in enumerate(SHORTCUT_GROUPS):
+            tbl = self.query_one("#sc-tbl-%d" % gidx, DataTable)
+            tbl.add_columns(t("Keys"), t("Action"))
+            for keys, action in rows:
+                tbl.add_row(keys, t(action))
+        self.query_one("#sc-close", Button).focus()
+
+    def on_button_pressed(self, event):
+        """Close on Close button."""
+        if event.button.id == "sc-close":
+            self.dismiss(None)
+
+
+class CredentialEditModal(CenteredModal):
+    """Masked credential editor backed by ``save_credential`` and ``clear_credential``."""
+
+    def __init__(self, cwd=None, motion="full"):
+        """Initialize the credential editor modal."""
+        super().__init__(motion=motion)
+        self._cwd = cwd
+
+    def compose(self):
+        """Compose key-name input, masked secret input, and Save / Clear / Cancel buttons."""
+        with Vertical(classes="modal-shell-picker"):
+            yield Static(t("Edit Stored Credential"), classes="modal-title")
+            yield Static(t("ENV VAR NAME"), classes="settings-label")
+            yield Input(value="OPENROUTER_API_KEY", id="cred-name", classes="onb-input")
+            yield Static(t("SECRET VALUE (LEAVE BLANK TO KEEP)"), classes="settings-label")
+            yield Input(placeholder=t("Paste API key (sk-...)"), password=True, id="cred-value", classes="onb-input")
+            yield Static("", id="cred-status", classes="rail-muted")
+            with Horizontal(classes="modal-footer"):
+                yield Button(t("Save"), id="cred-save", classes="modal-add-btn")
+                yield Button(t("Clear Key"), id="cred-clear", classes="modal-close-btn")
+                yield Button(t("Close"), id="cred-close", classes="modal-close-btn")
+
+    def on_mount(self):
+        """Focus the secret input on open."""
+        super().on_mount()
+        self.query_one("#cred-value", Input).focus()
+
+    def on_button_pressed(self, event):
+        """Save, clear, or dismiss the credential editor."""
+        bid = event.button.id
+        if bid == "cred-close":
+            self.dismiss(None)
+            return
+        name = self.query_one("#cred-name", Input).value.strip() or "OPENROUTER_API_KEY"
+        if bid == "cred-save":
+            val = self.query_one("#cred-value", Input).value.strip()
+            if not val:
+                self.query_one("#cred-status", Static).update(t("Enter a key value to save."))
+                return
+            try:
+                from hotfix_harness.sovereignty.credentials import save_credential
+
+                save_credential(name, val, cwd=self._cwd)
+                self.dismiss({"action": "saved", "name": name})
+            except Exception as exc:
+                self.query_one("#cred-status", Static).update(t("Error: %(detail)s", detail=exc))
+        elif bid == "cred-clear":
+            try:
+                from hotfix_harness.sovereignty.credentials import clear_credential
+
+                clear_credential(name, cwd=self._cwd)
+                self.dismiss({"action": "cleared", "name": name})
+            except Exception as exc:
+                self.query_one("#cred-status", Static).update(t("Error: %(detail)s", detail=exc))

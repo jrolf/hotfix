@@ -1784,7 +1784,15 @@ def running_harness(engine):
         return harness
     from hotfix_harness import HARNESS_GENERATION, HARNESS_ID, __version__
 
-    return {"id": HARNESS_ID, "label": HARNESS_GENERATION, "version": __version__}
+    label = HARNESS_GENERATION
+    try:
+        from hotfix_harness.neo.profile_stamp import stamped_profile
+        profile = stamped_profile()
+        if profile and profile != HARNESS_ID and profile != "neo-05":
+            label = "%s (%s)" % (HARNESS_GENERATION, HARNESS_ID.upper())
+    except Exception:
+        label = HARNESS_GENERATION
+    return {"id": HARNESS_ID, "label": label, "version": __version__}
 
 
 def _harness_summary(engine=None):

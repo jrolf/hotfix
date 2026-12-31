@@ -12,6 +12,11 @@ record in ``generations/<id>/MANIFEST_RECORD.json`` and passing automated proofs
 The live, model-dependent proofs are recorded by hand in the ``evidence`` text;
 this script cannot run them. See ``docs/HARNESS_MANIFEST.md``.
 
+From a generation that names ``interactive_frame_parent``, the child's
+interactive tool names must be a superset of the parent's, and any interactive
+setting that differs from the parent must be listed in
+``interactive_settings_changes``.
+
 Usage::
 
     python3 scripts/check_manifest.py neo-04a
@@ -190,7 +195,51 @@ def check(generation_id, folder=None, packages_dir=None, python_bin=None):
     record = json.loads(path.read_text(encoding="utf-8"))
     problems = record_problems(record)
     results = run_manifest_tests(packages_dir or folder / "packages", python_bin=python_bin)
-    return problems + test_problems(results) + frame_problems(generation_id, folder, python_bin=python_bin)
+    return (
+        problems
+        + test_problems(results)
+        + frame_problems(generation_id, folder, python_bin=python_bin)
+        + interactive_problems(generation_id, folder, python_bin=python_bin)
+    )
+
+
+def interactive_problems(generation_id, folder, python_bin=None):
+    """Return why the interactive frame lost a parent tool or changed an unlisted setting."""
+    doc_path = Path(folder) / "GENERATION.json"
+    if not doc_path.is_file():
+        return []
+    doc = json.loads(doc_path.read_text(encoding="utf-8"))
+    # Only an explicit interactive parent is checked. Falling back to
+    # eval_frame_parent would compare neo-04b with neo-03a, whose policy has
+    # no interactive frame key.
+    parent = doc.get("interactive_frame_parent")
+    if not parent:
+        return []
+    # Variants are profiles of a working folder. Spark and Blaze change the
+    # interactive frame on purpose, so the parent superset rule applies to
+    # the base only.
+    sys.path.insert(0, str(REPO / "packages" / "hotfix-harness" / "src"))
+    from hotfix_harness.ext.version_forge import variant_parent_id
+
+    if variant_parent_id(generation_id, str(REPO / "generations")):
+        return []
+    import render_interactive_frame
+
+    child = render_interactive_frame.render(generation_id, python_bin)
+    parent_frame = render_interactive_frame.render(parent, python_bin)
+    problems = []
+    parent_tools = parent_frame.get("tools") or []
+    child_tools = child.get("tools") or []
+    missing = [name for name in parent_tools if name not in child_tools]
+    if missing:
+        problems.append("Interactive tools lost from %s: %s" % (parent, ", ".join(missing)))
+    allowed = set(doc.get("interactive_settings_changes") or [])
+    parent_settings = parent_frame.get("settings") or {}
+    child_settings = child.get("settings") or {}
+    for key, value in parent_settings.items():
+        if child_settings.get(key) != value and key not in allowed:
+            problems.append("Interactive setting %s differs from %s and is not listed." % (key, parent))
+    return problems
 
 
 def main(argv=None):

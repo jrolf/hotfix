@@ -1,5 +1,11 @@
 # Changelog (`hotfix-harness`)
 
+## [Unreleased]
+
+### Added
+
+- The registry lists `neo-05`, `neo-05a`, `neo-05b`, `neo-05c`, `neo-06`, `neo-06a`, `neo-06b`, and `neo-06c` as experimental. `neo-04b` stays the default. None of the new ids is frozen.
+
 ## [0.18.4] - 2026-12-29
 
 ### Changed

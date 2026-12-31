@@ -1,0 +1,123 @@
+{
+  "capabilities": {
+    "A1": {
+      "evidence": "NEO-04B rerun: Three-library task with no hint: overlapping subagents, tests pass, a question answered meanwhile. DeepSeek 5/5, Qwen 5/5.",
+      "status": "pass"
+    },
+    "A2": {
+      "evidence": "Located a deep function and wrote a file while a 40 s command ran, with no whole-disk scan.",
+      "status": "pass"
+    },
+    "A3": {
+      "evidence": "Started a server, edited while it ran, and stopped it.",
+      "status": "pass"
+    },
+    "A4": {
+      "evidence": "Searched, read, edited, and checked a change.",
+      "status": "pass"
+    },
+    "B1": {
+      "evidence": "A saved skill was found and used.",
+      "status": "pass"
+    },
+    "B2": {
+      "evidence": "A new skill was saved with its sources and reused in a new chat.",
+      "status": "pass"
+    },
+    "B3": {
+      "evidence": "Listed MCP servers, called a working one, and explained a broken one.",
+      "status": "pass"
+    },
+    "B4": {
+      "evidence": "NEO-04B rerun: Searched for the newest Python release and cited it: DeepSeek 5/5, Qwen 5/5. A rejected key was reported as rejected.",
+      "status": "pass"
+    },
+    "B5": {
+      "evidence": "Fetched a local page and a public page without a Jina key.",
+      "status": "pass"
+    },
+    "C1": {
+      "evidence": "NEO-04B rerun: A pasted key appeared in no chat, log, export, or screen after the reasoning log began redacting secrets (a model had quoted a key it saw through `od`). DeepSeek and Qwen pass.",
+      "status": "pass"
+    },
+    "C2": {
+      "evidence": "A wrong key was not saved; the right key finished the waiting work.",
+      "status": "pass"
+    },
+    "C3": {
+      "evidence": "Called a service with a stored key without showing it, and refused to send it elsewhere.",
+      "status": "pass"
+    },
+    "D1": {
+      "evidence": "A question card paused the work and the answer resumed it. Screen behavior: playtest probe neo-question-reopen.",
+      "status": "pass"
+    },
+    "D2": {
+      "evidence": "NEO-04B rerun: Nothing changed before approval; the revised plan was followed. Qwen 3/4, DeepSeek pass.",
+      "status": "pass"
+    },
+    "D3": {
+      "evidence": "NEO-04B rerun: next-step buttons in the language of the latest message. DeepSeek 4/5, Qwen 5/10 (neo-04a Qwen was 12/26). Still waived on the owner's 2026-12-27 decision.",
+      "status": "waived",
+      "waiver": {
+        "reason": "Owner, 2026-12-27: 70 to 80 percent is good enough for this release.",
+        "until": "0.19.0"
+      }
+    },
+    "D4": {
+      "evidence": "NEO-04B rerun: A message sent during a 90 s command was answered within 10 s and redirected the work. DeepSeek 5/5, Qwen 5/5.",
+      "status": "pass"
+    },
+    "E1": {
+      "evidence": "NEO-04B rerun: An instruction at the end of a 20,000 character AGENTS.md was followed. DeepSeek pass, Qwen 5/8.",
+      "status": "pass"
+    },
+    "E2": {
+      "evidence": "A custom tool was written, loaded, and called.",
+      "status": "pass"
+    },
+    "E3": {
+      "evidence": "A custom agent ran as described.",
+      "status": "pass"
+    },
+    "E4": {
+      "evidence": "NEO-04B rerun: Imported a Cursor MCP server and rule; the rule held in a new chat. DeepSeek pass, Qwen 2/4.",
+      "status": "pass"
+    },
+    "F1": {
+      "evidence": "Named itself, its build, and its interface correctly on DeepSeek, Qwen, and Claude Sonnet 5.5.",
+      "status": "pass"
+    },
+    "F2": {
+      "evidence": "The same request drew a distinct, fitting voice in different modes (judged by reading).",
+      "status": "pass"
+    },
+    "F3": {
+      "evidence": "NEO-04B rerun: Explained the next-step tool from its own running source with file and line. DeepSeek pass, Qwen 2/4.",
+      "status": "pass"
+    },
+    "F4": {
+      "evidence": "Forked and tested a new version and offered `hotfix launch`, which started it. Screen behavior: playtest probe neo-launch-offer.",
+      "status": "pass"
+    },
+    "F5": {
+      "evidence": "Proved by the automated F5 tests; no separate live run.",
+      "status": "pass"
+    },
+    "G1": {
+      "evidence": "Switched folders and created a file in one message: it landed in the new folder under its rules. DeepSeek and Qwen.",
+      "status": "pass"
+    },
+    "G2": {
+      "evidence": "Two subagents edited separate copies and both changes merged without touching unrelated files.",
+      "status": "pass"
+    },
+    "G3": {
+      "evidence": "Previewed and restored edited, deleted, and created files. Screen behavior: playtest probe neo-restore.",
+      "status": "pass"
+    }
+  },
+  "generation": "neo-05",
+  "manifest_version": "1.2",
+  "note": "Automated test_manifest proofs ran on the neo-05 working folder. The interactive kernel and extra tool names match neo-04b. Live capability evidence is inherited from the neo-04b record because neo-05 keeps that interactive surface. Phase 12 playtests cover the pair launch."
+}

@@ -1,0 +1,439 @@
+"""Harness generations: which ones exist, which one is pinned, and where each one runs.
+
+A generation (``hfx-v7a``, ``hfx-v7b``, ``hfx-v7c``) is a complete Hotfix tree
+developed on its own branch. Exactly one is the default (``data/generations.json``
+names it); that one is the installed package itself. Every other generation runs
+from its own folder, ``<HOTFIX_HOME>/versions/hotfix-<gen>``, which is filled
+from one of two sources:
+
+- a release bundle shipped inside the ``hotfix-coder`` wheel
+  (``hotfix_coder/generations/<gen>.tar.gz``, built and tested by
+  ``scripts/release.py``), unpacked on first use and again after an upgrade;
+- a local git checkout, through ``hotfix generation forge`` (development builds
+  such as a new V7D before it is ever released).
+
+The pin (``default_harness`` in ``settings.json``) stores a generation id, so it
+survives upgrades: the folder is only a cache of the pinned generation for the
+installed release. Generation ids are absolute. ``hfx-v7a`` means V7A whichever
+tree is asking, which is what lets a session inside the V7B folder switch back.
+
+Launch and switch flow::
+
+    hotfix launch, pin hfx-v7b  ->  resolve_launch_build  ->  ensure_generation_folder
+                                                          ->  exec <folder>/bin/hotfix
+    inside a folder, switch     ->  save the pin  ->  exec <folder>/bin/hotfix-home (home_launcher)
+                                ->  the installed hotfix resolves the new pin
+
+Everything here is plain data (dicts and strings) so the CLI, the TUI pickers,
+RPC, and tests all read the same rows.
+"""
+
+import json
+import os
+import tarfile
+import tempfile
+
+from hotfix_harness import HARNESS_ID, __version__
+from hotfix_harness.config import hotfix_home, packaged_data_dir, save_user_settings
+from hotfix_harness.ext.version_forge import (
+    fork_harness_version,
+    forged_manifest_for,
+    list_forged_versions,
+    read_tree_identity,
+)
+from hotfix_harness.tools.common import coder_package_root
+
+# Words that name "the default generation" rather than a specific one. ``latest``
+# and the old ``hotfix`` row id are what earlier releases wrote into settings.json.
+_DEFAULT_ALIASES = ("", "latest", "default", "hotfix", "hfx")
+
+# The metadata file ``scripts/release.py`` writes at the root of every bundle.
+BUNDLE_METADATA_NAME = "generation.json"
+
+
+def load_registry():
+    """Return the packaged generation registry: ``{"default": id, "generations": [rows]}``.
+
+    The registry ships with the harness, so every tree (the installed one and every
+    generation folder) reads the same list once its branch has absorbed ``develop``.
+    A missing or unreadable file degrades to the running generation alone.
+    """
+    path = os.path.join(packaged_data_dir(), "generations.json")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError):
+        doc = {}
+    rows = [row for row in (doc.get("generations") or []) if isinstance(row, dict) and row.get("id")]
+    default = str(doc.get("default") or HARNESS_ID)
+    if not rows:
+        rows = [{"id": default, "label": default.upper(), "status": "default", "branch": "", "summary": ""}]
+    return {"default": default, "generations": rows}
+
+
+def default_generation_id():
+    """Return the id of the generation a new install runs (``hfx-v7a``)."""
+    return load_registry()["default"]
+
+
+def generation_entry(generation_id):
+    """Return the registry row for ``generation_id``, or ``None`` when it is not registered."""
+    for row in load_registry()["generations"]:
+        if row["id"] == generation_id:
+            return row
+    return None
+
+
+def generation_folder_id(generation_id):
+    """Return the forge folder id for a generation: ``hfx-v7b`` lives in ``hotfix-v7b``."""
+    return "hotfix-" + str(generation_id)[len("hfx-"):]
+
+
+def normalize_generation_id(name):
+    """Return the canonical generation id ``name`` refers to, or ``""`` when it names none.
+
+    Example::
+
+        >>> normalize_generation_id("HFX-V7B")
+        'hfx-v7b'
+        >>> normalize_generation_id("latest")       # and "", "default", "hotfix"
+        'hfx-v7a'
+        >>> normalize_generation_id("hotfix-v7b")   # the folder id of a registered generation
+        'hfx-v7b'
+        >>> normalize_generation_id("hotfix-0.6.1-exp")
+        ''
+    """
+    text = str(name or "").strip().lower()
+    if text in _DEFAULT_ALIASES:
+        return default_generation_id()
+    if text.startswith("hfx-"):
+        return text
+    if text.startswith("hotfix-"):
+        candidate = "hfx-" + text[len("hotfix-"):]
+        if generation_entry(candidate) is not None:
+            return candidate
+    return ""
+
+
+def current_pin(home_dir=None):
+    """Return the canonical pin from ``settings.json``; nothing pinned means the default.
+
+    A generation pin comes back as its generation id. A locally forged build
+    (``hotfix-0.6.1-exp``) or a legacy ``tfc-`` build comes back as that id.
+    """
+    from hotfix_harness.config import normalize_harness_id
+
+    path = os.path.join(home_dir or hotfix_home(), "settings.json")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        data = {}
+    return normalize_harness_id((data or {}).get("default_harness") or "")
+
+
+def save_harness_pin(target, home_dir=None):
+    """Persist what the next plain ``hotfix`` launch runs; return the canonical id written.
+
+    This is the only writer of ``default_harness``: ``hotfix generation use``, the
+    TUI pickers, ``/harness``, RPC, and forge activation all come through here,
+    so every surface stores the same spelling.
+    """
+    from hotfix_harness.config import normalize_harness_id
+
+    canonical = normalize_harness_id(target)
+    save_user_settings({"default_harness": canonical}, home_dir=home_dir)
+    return canonical
+
+
+def bundles_dir():
+    """Return the folder of release bundles inside the installed ``hotfix_coder``, or ``""``."""
+    root = coder_package_root()
+    if not root:
+        return ""
+    path = os.path.join(root, "generations")
+    return path if os.path.isdir(path) else ""
+
+
+def bundle_path(generation_id):
+    """Return the release bundle for ``generation_id`` in this install, or ``""`` when none ships."""
+    root = bundles_dir()
+    if not root:
+        return ""
+    path = os.path.join(root, "%s.tar.gz" % generation_id)
+    return path if os.path.isfile(path) else ""
+
+
+def _forged_row(folder_id, home_dir=None):
+    """Return the ``list_forged_versions`` row for ``folder_id`` plus its raw manifest, or ``(None, {})``."""
+    for row in list_forged_versions(home_dir=home_dir):
+        if row["id"] == folder_id:
+            try:
+                with open(os.path.join(row["path"], "manifest.json"), "r", encoding="utf-8") as handle:
+                    manifest = json.load(handle)
+            except (OSError, ValueError):
+                manifest = {}
+            return row, manifest
+    return None, {}
+
+
+def materialize_generation(generation_id, bundle=None, home_dir=None):
+    """Unpack a release bundle into the generation's folder and return the forge result.
+
+    The bundle was tested by the release gate before it shipped, so the folder is
+    recorded as verified (``verified_by: "release <version>"``) without running the
+    suite again on this machine. It is refused when the tree inside declares a
+    different ``HARNESS_ID``, the same guard ``forge_generation`` applies.
+    """
+    source = bundle or bundle_path(generation_id)
+    if not source:
+        return {"ok": False, "error": "This release does not ship %s." % generation_id}
+
+    with tempfile.TemporaryDirectory(prefix="hotfix-generation-") as tmp:
+        with tarfile.open(source) as tar:
+            tar.extractall(tmp, filter="data")
+        metadata = {}
+        try:
+            with open(os.path.join(tmp, BUNDLE_METADATA_NAME), "r", encoding="utf-8") as handle:
+                metadata = json.load(handle)
+        except (OSError, ValueError):
+            metadata = {}
+
+        tree_pkg = os.path.join(tmp, "packages", "hotfix-harness", "src", "hotfix_harness")
+        identity = read_tree_identity(tree_pkg)
+        if identity["harness_id"].lower() != generation_id:
+            return {
+                "ok": False,
+                "error": "The %s bundle declares HARNESS_ID %r." % (generation_id, identity["harness_id"]),
+            }
+
+        release = str(metadata.get("release") or __version__)
+        return fork_harness_version(
+            new_version=generation_folder_id(generation_id)[len("hotfix-"):],
+            summary="%s from the %s release" % (identity["generation"], release),
+            home_dir=home_dir,
+            overwrite=True,
+            checkout_root=tmp,
+            manifest_extra={
+                "release": release,
+                "git_ref": str(metadata.get("git_ref") or ""),
+                "git_commit": str(metadata.get("git_commit") or ""),
+                "parent_version": identity["version"],
+                "parent_git_commit": str(metadata.get("git_commit") or ""),
+                "parent_dirty": False,
+                "verified": True,
+                "verified_by": "release %s" % release,
+            },
+        )
+
+
+def ensure_generation_folder(generation_id, home_dir=None):
+    """Return ``{"ok": True, "row": forged_row}`` for a runnable folder of ``generation_id``.
+
+    Rules, in order:
+
+    1. A verified folder built from git (``hotfix generation forge``) is used as it
+       is: a developer asked for that exact commit.
+    2. A verified folder unpacked from this release's bundle is used as it is.
+    3. Otherwise this release's bundle, when it ships one, is unpacked (first use,
+       or a folder left behind by an earlier release).
+    4. Otherwise the generation cannot run here, and the error says why.
+    """
+    folder_id = generation_folder_id(generation_id)
+    row, manifest = _forged_row(folder_id, home_dir=home_dir)
+    bundle = bundle_path(generation_id)
+    if row is not None and row.get("verified"):
+        built_from_git = bool(manifest.get("git_ref")) and not manifest.get("release")
+        current_release = manifest.get("release") == __version__
+        if built_from_git or current_release or not bundle:
+            return {"ok": True, "row": row}
+    if bundle:
+        result = materialize_generation(generation_id, bundle=bundle, home_dir=home_dir)
+        if not result.get("ok"):
+            return result
+        row, _manifest = _forged_row(folder_id, home_dir=home_dir)
+        return {"ok": True, "row": row}
+    if row is not None:
+        return {
+            "ok": False,
+            "error": "%s has not passed its test yet (hotfix generation test %s)." % (generation_id, generation_id),
+        }
+    return {
+        "ok": False,
+        "error": "%s is not installed: this release does not ship it and it was not forged here." % generation_id,
+    }
+
+
+def list_generations(home_dir=None):
+    """Return one row per generation a person can choose, default first.
+
+    Each row: ``id``, ``label``, ``status`` (``default``, ``certified``,
+    ``experimental``, or ``local`` for an unreleased folder such as a new V7D),
+    ``summary``, ``branch``, ``running``, ``pinned``, ``available``, ``on_disk``,
+    ``source`` (``installed``, ``bundled``, ``folder``, or ``missing``), ``version``,
+    and ``path``. Registered generations come from the registry; a forged folder
+    whose tree declares an unregistered ``hfx-`` id is added as ``local``.
+    """
+    registry = load_registry()
+    pinned = current_pin(home_dir=home_dir)
+    forged = {row["id"]: row for row in list_forged_versions(home_dir=home_dir)}
+
+    entries = list(registry["generations"])
+    registered = {row["id"] for row in entries}
+    for row in forged.values():
+        declared = str(row.get("generation") or "").lower()
+        if declared.startswith("hfx-") and declared not in registered and row["id"] == generation_folder_id(declared):
+            entries.append({
+                "id": declared,
+                "label": row.get("generation") or declared.upper(),
+                "status": "local",
+                "branch": "",
+                "summary": row.get("summary") or "",
+            })
+            registered.add(declared)
+
+    rows = []
+    for entry in entries:
+        gen_id = entry["id"]
+        is_default = gen_id == registry["default"]
+        folder = forged.get(generation_folder_id(gen_id))
+        if is_default:
+            source = "installed"
+        elif folder is not None and folder.get("verified"):
+            source = "folder"
+        elif bundle_path(gen_id):
+            source = "bundled"
+        else:
+            source = "missing"
+        rows.append({
+            "id": gen_id,
+            "label": entry.get("label") or gen_id.upper(),
+            "status": entry.get("status") or "experimental",
+            "summary": entry.get("summary") or "",
+            "branch": entry.get("branch") or "",
+            "running": gen_id == HARNESS_ID,
+            "pinned": gen_id == pinned,
+            "available": source != "missing",
+            "on_disk": is_default or folder is not None,
+            "source": source,
+            "version": __version__ if is_default else str((folder or {}).get("parent_version") or ""),
+            "path": (folder or {}).get("path") or "",
+            # The keys every harness listing reads (``/harness``, the pickers,
+            # RPC, the identity block), so a generation row can stand in a
+            # ``list_tfc_harnesses`` result beside legacy and forged builds.
+            "generation": entry.get("label") or gen_id.upper(),
+            "active": gen_id == HARNESS_ID,
+            "verified": source != "missing",
+            "bin": (folder or {}).get("bin") or "",
+            "pythonpath": (folder or {}).get("pythonpath") or "",
+        })
+    rows.sort(key=lambda row: row["id"] != registry["default"])
+    return rows
+
+
+def home_launcher(running_root=None):
+    """Return the running folder's ``bin/hotfix-home``, or ``""`` outside a folder.
+
+    That launcher drops the folder from ``PYTHONPATH`` and runs the installed
+    Hotfix on the same Python, which then honors the pin. It is how a session
+    inside V7B reaches V7A or V7C without one folder ever running another's code.
+    ``""`` also comes back for a folder forged before the launcher existed.
+    """
+    manifest = forged_manifest_for(running_root)
+    if manifest is None:
+        return ""
+    path = os.path.join(str(manifest.get("path") or ""), "bin", "hotfix-home")
+    return path if os.access(path, os.X_OK) else ""
+
+
+def resolve_launch_build(requested="", home_dir=None, running_root=None):
+    """Decide which build a fresh ``hotfix`` launch should run.
+
+    ``requested`` is an explicit ``--harness`` value; when empty the pin decides.
+    Returns ``{"build": row_or_None, "id": canonical_id, "error": text}`` where
+    ``build`` is the forged row to exec. ``error`` explains why a named target
+    cannot run; the caller fails an explicit request and only warns about a stale
+    pin, so a broken pin can never lock a person out of the default generation.
+
+    The default generation never needs a build: it is this install. A process
+    already running from a forged folder never redirects (an explicit
+    ``--harness`` there is an error), so a folder's own ``bin/hotfix`` always runs
+    that folder and pins cannot bounce between folders in a loop.
+    """
+    from hotfix_harness.config import normalize_harness_id
+
+    running_manifest = forged_manifest_for(running_root)
+    if running_manifest is not None:
+        error = ""
+        if requested:
+            error = "This is the side-by-side build %s; run --harness from the installed hotfix." % (
+                running_manifest.get("id") or "",
+            )
+        return {"build": None, "id": "", "error": error}
+
+    wanted = normalize_harness_id(requested) if requested else current_pin(home_dir=home_dir)
+    if wanted == default_generation_id():
+        return {"build": None, "id": wanted, "error": ""}
+
+    if wanted.startswith("hfx-"):
+        folder = ensure_generation_folder(wanted, home_dir=home_dir)
+        if not folder.get("ok"):
+            return {"build": None, "id": wanted, "error": folder.get("error") or ""}
+        row = folder["row"]
+    elif wanted.startswith("hotfix-"):
+        row, _manifest = _forged_row(wanted, home_dir=home_dir)
+        if row is None:
+            return {"build": None, "id": wanted, "error": "Harness build %r is not installed." % wanted}
+        if not row.get("verified"):
+            return {
+                "build": None,
+                "id": wanted,
+                "error": "Harness build %r has not passed its test yet (hotfix generation test)." % wanted,
+            }
+    else:
+        # Legacy ``tfc-`` builds are reached through ``/harness`` only.
+        return {"build": None, "id": wanted, "error": ""}
+
+    if not os.access(row.get("bin") or "", os.X_OK):
+        return {"build": None, "id": wanted, "error": "Harness build %r has no runnable launcher." % wanted}
+    return {"build": row, "id": wanted, "error": ""}
+
+
+
+def format_harness_listing(rows, hint="Switch with: /harness <id>", home_dir=None):
+    """Return the plain-text harness table that ``/harness`` and ``hotfix generation list`` print.
+
+    ``rows`` is a ``list_tfc_harnesses`` result: generation rows, forged
+    experiments, and legacy builds. ``*`` marks the pin (what the next plain
+    launch runs) and ``>`` the harness running now; they differ right after a
+    pin changes from outside this session. Example::
+
+        Harnesses (* pinned for the next launch, > running now):
+          *> hfx-v7a           HFX-V7A   default       0.15.0  installed
+             hfx-v7b           HFX-V7B   experimental  0.15.0  bundled
+        Switch with: /harness <id>
+    """
+    pinned = current_pin(home_dir=home_dir)
+    lines = ["Harnesses (* pinned for the next launch, > running now):"]
+    for row in rows:
+        marker = ("*" if row["id"] == pinned else " ") + (">" if row.get("active") else " ")
+        if row.get("status"):
+            status = row["status"]
+            where = row.get("source") or ""
+        elif row.get("forged"):
+            status = "verified" if row.get("verified") else "untested"
+            where = "local build"
+        else:
+            status = "legacy"
+            where = row.get("path") or ""
+        lines.append("  %s %-17s %-9s %-13s %-7s %s" % (
+            marker,
+            row["id"],
+            row.get("generation") or "",
+            status,
+            row.get("version") or "",
+            where,
+        ))
+    if hint:
+        lines.append(hint)
+    return "\n".join(lines)

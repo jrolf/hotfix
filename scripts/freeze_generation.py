@@ -345,6 +345,64 @@ def freeze_tfc(generation_id, from_dir, note="", force=False, out_root=None, lab
     return doc
 
 
+def _variant_parent_folder(variant_id):
+    """Return ``(parent_folder, parent_doc)`` for a variant id, or raise."""
+    variant_id = str(variant_id or "").strip().lower()
+    generations = REPO / "generations"
+    if generations.is_dir():
+        for folder in sorted(generations.iterdir()):
+            doc_path = folder / GENERATION_FILE_NAME
+            if not doc_path.is_file():
+                continue
+            try:
+                doc = json.loads(doc_path.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            for row in doc.get("variants") or []:
+                named = row.get("id") if isinstance(row, dict) else row
+                if str(named or "").lower() == variant_id:
+                    return folder, doc
+    raise SystemExit("%s is not a variant of any working folder." % variant_id)
+
+
+def freeze_variant(variant_id, force=False, out_root=None, note=""):
+    """Stamp a copy of the parent working folder and write ``generations/<variant_id>``.
+
+    The owner has not asked to freeze anything. This mode exists so a later
+    freeze can preserve one variant without editing the working folder.
+    """
+    variant_id = str(variant_id or "").strip().lower()
+    parent, parent_doc = _variant_parent_folder(variant_id)
+    variants = parent_doc.get("variants") or []
+    ids = []
+    labels = {}
+    for row in variants:
+        if isinstance(row, dict):
+            ids.append(str(row.get("id") or "").lower())
+            labels[str(row.get("id") or "").lower()] = row.get("label") or ""
+        else:
+            ids.append(str(row).lower())
+    if variant_id not in ids:
+        raise SystemExit("%s is not a variant of %s." % (variant_id, parent.name))
+    sys.path.insert(0, str(REPO / "scripts"))
+    import stamp_variant
+
+    with tempfile.TemporaryDirectory(prefix="freeze-variant-") as tmp:
+        staging = Path(tmp) / parent.name
+        shutil.copytree(parent, staging, ignore=_ignore_junk)
+        stamp_variant.stamp_variant(str(staging), variant_id)
+        return freeze(
+            variant_id,
+            from_packages=str(staging),
+            note=note or ("Variant of %s, stamped as %s." % (parent.name, variant_id)),
+            force=force,
+            out_root=out_root,
+            label=labels.get(variant_id) or variant_id.upper(),
+            signature_events=parent_doc.get("signature_events") or [],
+            fallback_events=parent_doc.get("fallback_events") or [],
+        )
+
+
 def _split_csv(text):
     """Return a list from a comma separated string, or ``None`` when the flag was not given."""
     if text is None:
@@ -355,7 +413,7 @@ def _split_csv(text):
 def main(argv=None):
     """Command line entry point; prints the written ``GENERATION.json``."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("generation_id", help="for example hfx-v7b")
+    parser.add_argument("generation_id", nargs="?", default="", help="for example hfx-v7b")
     parser.add_argument("--ref", help="git branch, tag, or commit to freeze")
     parser.add_argument("--from-folder", help="a forged side-by-side build folder to freeze")
     parser.add_argument("--from-packages", help="a packages/ staging tree, or a folder that contains packages/")
@@ -368,7 +426,17 @@ def main(argv=None):
     parser.add_argument("--fallback-events", help="comma separated event types a healthy trial never contains")
     parser.add_argument("--eval-settings", help="JSON object of settings an eval adapter layers on")
     parser.add_argument("--out-root", help="folder that receives generations/<id>; defaults to this repo's generations/")
+    parser.add_argument("--variant", help="freeze a variant by stamping a copy of its parent working folder")
     args = parser.parse_args(argv)
+    if args.variant:
+        doc = freeze_variant(
+            args.variant,
+            force=args.force,
+            out_root=args.out_root,
+            note=args.note,
+        )
+        print(json.dumps(doc, indent=2, sort_keys=True))
+        return
     if not re.match(r"^(hfx|tfc|neo)-[a-z0-9][a-z0-9._-]{0,40}$", args.generation_id):
         raise SystemExit("Generation ids look like hfx-v7b or neo-01a.")
     if args.tfc_from:

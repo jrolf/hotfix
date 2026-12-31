@@ -1,0 +1,1610 @@
+/* Neo V4 stylesheet: 140-col stage, aligned dock, live centered clock, selection bar, 7 curated themes. */
+
+Screen {
+    background: $neo-stage;
+    color: $neo-paper;
+}
+
+/* ------------------------------------------------------------------ header */
+
+#neo-header {
+    height: 1;
+    padding: 0 2;
+    background: $neo-surface;
+}
+
+#neo-rail-btn {
+    width: auto;
+    min-width: 4;
+    height: 1;
+    margin: 0 1 0 0;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-body;
+}
+
+#neo-rail-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+#neo-brand {
+    width: auto;
+    height: 1;
+    padding: 0 1 0 0;
+    color: $neo-paper;
+}
+
+#neo-brand:hover {
+    color: $neo-heat-3;
+}
+
+#neo-header-clock {
+    width: 1fr;
+    height: 1;
+    content-align: center middle;
+    color: $neo-muted;
+}
+
+.neo-hdr-btn {
+    width: auto;
+    min-width: 8;
+    height: 1;
+    margin: 0 0 0 1;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-body;
+}
+
+.neo-hdr-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+.neo-hdr-btn.pressed {
+    background: $neo-void;
+}
+
+#neo-heatline {
+    height: 1;
+    width: 100%;
+    background: $neo-stage;
+}
+
+/* ------------------------------------------------------------------ body & tight left rail */
+
+#neo-body {
+    height: 1fr;
+    width: 100%;
+}
+
+#neo-rail {
+    width: 32;
+    height: 100%;
+    padding: 1 2;
+    background: $neo-surface;
+    scrollbar-size-vertical: 1;
+    scrollbar-background: $neo-surface;
+    scrollbar-color: $neo-line;
+}
+
+Screen.rail-hidden #neo-rail {
+    display: none;
+}
+
+Screen.narrow #neo-rail {
+    display: none;
+}
+
+Screen.narrow.rail-slideover #neo-rail {
+    display: block;
+    dock: left;
+    layer: overlay;
+    background: $neo-raised;
+}
+
+.rail-section {
+    height: auto;
+    margin-bottom: 1;
+}
+
+.rail-heading {
+    height: 1;
+    margin-top: 0;
+    color: $neo-faint;
+    text-style: bold;
+}
+
+.rail-row {
+    height: 1;
+    color: $neo-body;
+}
+
+.rail-muted {
+    height: 1;
+    color: $neo-muted;
+}
+
+.rail-list {
+    height: auto;
+}
+
+/* The TEAM list is one Static with a row per member; each row stays on one line and
+   ellipsizes, as the old one-widget-per-row layout did. */
+#rail-team-list {
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+.rail-link {
+    width: 100%;
+    height: 1;
+    padding: 0;
+    color: $neo-paper;
+}
+
+.rail-link:hover {
+    background: $neo-lift;
+    color: $neo-ice;
+}
+
+.rail-action-row {
+    height: 1;
+    margin-top: 1;
+}
+
+.rail-mini-btn {
+    width: auto;
+    min-width: 8;
+    height: 1;
+    margin: 0 1 0 0;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-body;
+}
+
+.rail-mini-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+.rail-spark {
+    height: 1;
+    color: $neo-heat-2;
+}
+
+/* ------------------------------------------------------------------ stage (140-col max width) */
+
+#neo-stage-wrap {
+    width: 1fr;
+    height: 100%;
+    background: $neo-stage;
+}
+
+/* No bottom padding: Textual draws scroll-container padding as a fixed blank band.
+   The 7-row "tail pad" is the last child (#neo-tail-spacer), so it scrolls away with
+   the content and only shows at the true end (see TranscriptScroll). */
+#neo-stage {
+    width: 100%;
+    height: 1fr;
+    padding: 1 3 0 3;
+    align-horizontal: center;
+    background: $neo-stage;
+    scrollbar-size-vertical: 1;
+    scrollbar-background: $neo-stage;
+    scrollbar-color: $neo-line;
+    scrollbar-color-hover: $neo-heat-1;
+    scrollbar-color-active: $neo-heat-0;
+}
+
+#neo-stage > * {
+    width: 100%;
+    max-width: 140;
+}
+
+/* Floats over the transcript's bottom-left, resting directly on the composer box.
+   It is a child of #neo-stage so the stage clips it, not the dock: a negative
+   offset out of #neo-dock made the whole pill invisible. The stage's child
+   rule would otherwise stretch it to the full column. */
+#neo-stage > #neo-jump-latest {
+    display: none;
+    layer: overlay;
+    dock: bottom;
+    align: left bottom;
+    width: auto;
+    max-width: 32;
+    min-width: 16;
+    height: 1;
+    margin: 0;
+    padding: 0 2;
+    border: none;
+    background: $neo-raised;
+    color: $neo-ice;
+    text-style: bold;
+}
+
+#neo-stage > #neo-jump-latest.shown {
+    display: block;
+}
+
+#neo-stage > #neo-jump-latest:hover {
+    background: $neo-lift;
+}
+
+/* ------------------------------------------------------------------ selection bar & aligned dock */
+
+#neo-selection-wrap {
+    display: none;
+    height: auto;
+    width: 100%;
+    padding: 0 3;
+    align-horizontal: center;
+    background: $neo-stage;
+}
+
+#neo-selection-wrap.shown {
+    display: block;
+}
+
+#neo-selection-bar {
+    width: 100%;
+    max-width: 140;
+    height: 3;
+    padding: 0 2;
+    background: $neo-raised;
+    border: round $neo-ice;
+    align-vertical: middle;
+}
+
+#neo-selection-text {
+    width: 1fr;
+    height: 1;
+    color: $neo-paper;
+}
+
+.neo-sel-btn {
+    width: auto;
+    min-width: 8;
+    height: 1;
+    margin: 0 0 0 1;
+    padding: 0 1;
+    border: none;
+    background: $neo-surface;
+    color: $neo-ice;
+    text-style: bold;
+}
+
+.neo-sel-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+#neo-dock {
+    width: 100%;
+    height: auto;
+    padding: 0 3 1 3;
+    align-horizontal: center;
+    background: $neo-stage;
+}
+
+#neo-composer-box {
+    width: 100%;
+    max-width: 140;
+    height: auto;
+    padding: 0 1;
+    background: $neo-surface;
+    border: round $neo-line;
+}
+
+#neo-composer-box.focused {
+    border: round $neo-ice;
+}
+
+#neo-composer-box.running {
+    border: round $neo-brass-deep;
+}
+
+#neo-composer-main {
+    height: auto;
+    width: 100%;
+}
+
+#neo-composer {
+    width: 1fr;
+    height: auto;
+    min-height: 3;
+    max-height: 20;
+    border: none;
+    background: $neo-surface;
+    color: $neo-paper;
+    padding: 0;
+}
+
+#neo-composer > .text-area--cursor-line {
+    background: $neo-surface;
+}
+
+#neo-composer > .text-area--cursor {
+    background: $neo-ice;
+    color: $neo-void;
+}
+
+#neo-composer > .text-area--placeholder {
+    color: $neo-faint;
+}
+
+#neo-primary-btn {
+    width: 12;
+    min-width: 12;
+    height: 3;
+    margin: 0 0 0 1;
+    border: round $neo-brass-deep;
+    background: $neo-raised;
+    color: $neo-brass;
+    text-style: bold;
+}
+
+#neo-primary-btn:hover {
+    border: round $neo-brass;
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+#neo-primary-btn.pressed {
+    background: $neo-void;
+}
+
+#neo-controls-inside {
+    height: 1;
+    width: 100%;
+    margin-top: 0;
+    overflow: hidden;
+}
+
+.neo-chip-btn {
+    width: auto;
+    min-width: 8;
+    height: 1;
+    margin: 0 1 0 0;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-body;
+}
+
+.neo-chip-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+#neo-controls-spacer {
+    width: 1fr;
+    height: 1;
+}
+
+#neo-session-cost {
+    width: auto;
+    height: 1;
+    padding: 0 1;
+    color: $neo-muted;
+}
+
+/* No right margin: the composer box padding already separates it from the border. */
+#neo-credit-link {
+    width: auto;
+    height: 1;
+    margin: 0 0 0 1;
+    padding: 0;
+    color: $neo-faint;
+}
+
+#neo-credit-link:hover {
+    color: $neo-ice;
+}
+
+/* ------------------------------------------------------------------ transcript items */
+
+.neo-quiet {
+    background: $neo-raised;
+    color: $neo-muted;
+    padding: 0 1;
+    border: none;
+}
+
+/* UserMessage draws its own rounded border with a moving gradient (render_line), so
+   the card has no CSS border or padding. Its children carry the inset instead: one
+   row top and bottom for the border, and three columns each side (border plus the
+   old two-column padding), so the text sits exactly where it used to. */
+.neo-user-msg {
+    height: auto;
+    margin: 0 0 1 0;
+    padding: 0;
+    background: $neo-lift;
+    border: none;
+}
+
+.neo-user-msg > .neo-msg-head {
+    width: 1fr;
+    margin: 1 3 0 3;
+}
+
+.neo-msg-head {
+    height: 1;
+    width: 100%;
+}
+
+.neo-who-user {
+    width: auto;
+    color: $neo-brass;
+    text-style: bold;
+}
+
+.neo-time {
+    width: 1fr;
+    color: $neo-faint;
+    padding: 0 1;
+}
+
+.neo-inline-actions {
+    width: auto;
+    height: 1;
+}
+
+.neo-inline-btn {
+    width: auto;
+    min-width: 6;
+    height: 1;
+    margin: 0 0 0 1;
+    padding: 0 1;
+    border: none;
+    background: transparent;
+    color: $neo-muted;
+}
+
+.neo-inline-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+.neo-user-body {
+    height: auto;
+    width: 1fr;
+    color: $neo-paper;
+    margin: 0 3 1 3;
+}
+
+.neo-prose-wrap {
+    height: auto;
+    margin: 0 0 1 0;
+    padding: 0;
+}
+
+.neo-prose-md {
+    height: auto;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: $neo-paper;
+}
+
+.neo-prose-md MarkdownBlock {
+    color: $neo-paper;
+}
+
+/* Prose hierarchy: body stays paper; headings, bullets, quote bars, and links take soft
+   theme-derived tints (tokens.heading_colors) so a long essay has visible structure
+   without anything reading as an alert. Bold color replaces Textual's H2 underline;
+   links keep their underline as the click affordance. Thoughts are not .neo-prose-md,
+   so they stay muted. */
+.neo-prose-md MarkdownH1 {
+    color: $neo-h1;
+    text-style: bold;
+    content-align: left middle;
+    margin: 1 0 1 0;
+}
+
+.neo-prose-md MarkdownH2 {
+    color: $neo-h2;
+    text-style: bold;
+}
+
+.neo-prose-md MarkdownH3 {
+    color: $neo-h3;
+    text-style: bold;
+}
+
+.neo-prose-md MarkdownH4,
+.neo-prose-md MarkdownH5,
+.neo-prose-md MarkdownH6 {
+    color: $neo-paper;
+    text-style: bold;
+}
+
+.neo-prose-md MarkdownBullet {
+    color: $neo-h2;
+}
+
+.neo-prose-md MarkdownBlockQuote {
+    border-left: outer $neo-h2;
+}
+
+/* No top padding: the fence's Copy Snip row (SnipFence) sits on the first row inside
+   the border, and the code label's own top padding keeps the code where it was. */
+.neo-prose-md MarkdownFence {
+    background: $neo-surface;
+    padding: 0 2 1 2;
+    margin: 1 0;
+    border: round $neo-line;
+}
+
+.neo-prose-md MarkdownTableContent {
+    keyline: heavy $neo-table-line;
+}
+
+.neo-prose-md MarkdownTableContent > .header {
+    color: $neo-table-line;
+    text-style: bold;
+}
+
+/* Pipe frames draw their own curved gutter in columns 0-2 (see PipeFrame.render_line).
+   Every direct child starts at column 3 and nothing inside a body may add its own left
+   offset, so the gutter and the text column line up at every depth by construction. */
+.neo-pipe-frame {
+    height: auto;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: $neo-stage;
+}
+
+.neo-pipe-frame > * {
+    margin-left: 3;
+}
+
+.neo-pipe-head {
+    height: 1;
+    width: 1fr;
+}
+
+.neo-pipe-body {
+    height: auto;
+    width: 1fr;
+}
+
+.neo-pipe-tail {
+    height: auto;
+    width: 1fr;
+}
+
+.neo-pipe-tail-text {
+    height: 1;
+    width: 1fr;
+}
+
+/* Only the outermost (strategist) pipe gets breathing room below it; nested frames
+   stack tightly so sibling lanes read as one manifold. */
+.neo-turn-pipe {
+    margin: 0 0 1 0;
+}
+
+/* The running turn's last line: pulse slot on the left, quiet Stop link on the right.
+   The send button never turns into Stop; Stop lives here and is never red. */
+.neo-live-row {
+    height: 1;
+    width: 100%;
+    margin: 0 0 1 0;
+}
+
+.neo-live-slot {
+    height: 1;
+    width: 1fr;
+}
+
+.neo-stop-link {
+    height: 1;
+    width: auto;
+    margin: 0 1 0 2;
+}
+
+.neo-thinking-pulse {
+    height: 1;
+    width: auto;
+}
+
+.neo-thought-block {
+    height: auto;
+    width: 100%;
+    margin: 0 0 1 0;
+}
+
+.neo-thought-head {
+    height: 1;
+    width: 100%;
+}
+
+.neo-thought-head:hover {
+    background: $neo-lift;
+}
+
+/* The expanded body is a NeoMarkdown: dim every block so a reasoning trace keeps
+   reading as quieter than the reply even when it contains tables or fences. */
+.neo-thought-body {
+    height: auto;
+    margin: 0;
+    padding: 0 2;
+    background: transparent;
+    color: $neo-muted;
+    text-style: italic;
+}
+
+.neo-thought-body MarkdownBlock {
+    color: $neo-muted;
+}
+
+.neo-thought-body MarkdownFence {
+    background: $neo-surface;
+    padding: 0 2 1 2;
+    margin: 1 0;
+    border: round $neo-line;
+}
+
+.neo-thought-body MarkdownTableContent {
+    keyline: heavy $neo-line;
+}
+
+.neo-thought-body.collapsed {
+    display: none;
+}
+
+.neo-plan-card {
+    height: auto;
+    margin: 0 0 1 0;
+    padding: 1 2;
+    background: $neo-surface;
+    border: round $neo-ice;
+    border-title-color: $neo-ice;
+    border-title-style: bold;
+}
+
+.neo-artifact-card {
+    height: auto;
+    margin: 0 0 1 0;
+    background: $neo-surface;
+    border: round $neo-line;
+}
+
+.neo-artifact-body {
+    height: auto;
+    padding: 1 2;
+    color: $neo-body;
+}
+
+.neo-artifact-body.collapsed {
+    display: none;
+}
+
+.neo-lane-step {
+    height: 1;
+    color: $neo-muted;
+}
+
+.neo-lane-text {
+    height: auto;
+    color: $neo-muted;
+}
+
+.neo-diff-card {
+    height: auto;
+    margin: 1 0 1 2;
+    padding: 1 2;
+    background: $neo-surface;
+    border: round $neo-line;
+}
+
+.neo-diff-head {
+    height: 1;
+    width: 100%;
+    margin-bottom: 1;
+}
+
+.neo-diff-title {
+    width: 1fr;
+    height: 1;
+    color: $neo-paper;
+    text-style: bold;
+}
+
+.neo-diff-lines {
+    height: auto;
+}
+
+.neo-diff-more {
+    width: auto;
+    min-width: 14;
+    height: 1;
+    margin-top: 1;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-ice;
+}
+
+.neo-diff-more:hover {
+    background: $neo-lift;
+}
+
+.neo-code-card {
+    height: auto;
+    margin: 1 0 1 2;
+    padding: 1 2;
+    background: $neo-surface;
+    border: round $neo-line;
+}
+
+.neo-code-head {
+    height: 1;
+    width: 100%;
+    margin-bottom: 1;
+}
+
+.neo-code-lang {
+    width: 1fr;
+    color: $neo-faint;
+}
+
+.neo-question-card {
+    height: auto;
+    margin: 1 0 1 2;
+    padding: 1 2;
+    background: $neo-surface;
+    border: round $neo-heat-0;
+}
+
+.neo-question-prompt {
+    height: auto;
+    margin-bottom: 1;
+    color: $neo-paper;
+    text-style: bold;
+}
+
+.neo-question-list {
+    height: auto;
+    max-height: 8;
+    background: $neo-stage;
+    border: round $neo-line;
+}
+
+.neo-question-custom {
+    margin-top: 1;
+    background: $neo-stage;
+    border: round $neo-line;
+    color: $neo-paper;
+}
+
+.neo-question-custom:focus {
+    border: round $neo-ice;
+}
+
+/* Subdued turn footer (no files/tests clutter). */
+.neo-turn-footer {
+    height: 1;
+    width: 1fr;
+    margin: 0;
+    padding: 0;
+}
+
+.neo-footer-meta {
+    width: auto;
+    height: 1;
+    color: $neo-faint;
+}
+
+.neo-footer-spacer {
+    width: 1fr;
+    height: 1;
+}
+
+.neo-footer-trace {
+    width: auto;
+    min-width: 12;
+    height: 1;
+    padding: 0 1;
+    border: none;
+    background: transparent;
+    color: $neo-muted;
+}
+
+.neo-footer-trace:hover {
+    color: $neo-ice;
+    text-style: underline;
+}
+
+.neo-footer-review {
+    margin: 0 0 0 1;
+}
+
+.neo-footer-link {
+    width: auto;
+    min-width: 6;
+    height: 1;
+    margin: 0 2 0 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: $neo-faint;
+}
+
+.neo-footer-link:hover {
+    color: $neo-paper;
+    text-style: underline;
+}
+
+/* Next-step chips under a finished turn. Each chip is len(step) + 4 cells (chevron,
+   space, and Button's 1-cell line pad per side) plus the 1-cell right margin, so
+   padding stays 0: NextStepChips._layout_rows packs rows with that arithmetic. */
+.neo-next-steps {
+    width: 1fr;
+    height: auto;
+    margin: 0 0 1 0;
+}
+
+.neo-next-row {
+    width: 100%;
+    height: 1;
+}
+
+.neo-next-step {
+    width: auto;
+    min-width: 6;
+    height: 1;
+    margin: 0 1 0 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: $neo-brass;
+}
+
+.neo-next-step:hover {
+    background: $neo-raised;
+    text-style: underline;
+}
+
+/* ------------------------------------------------------------------ empty state */
+
+#neo-empty {
+    width: 100%;
+    max-width: 96;
+    height: auto;
+    margin: 1 0;
+    padding: 1 3;
+    align-horizontal: center;
+    background: $neo-surface;
+    border: round $neo-line;
+}
+
+/* Full width + centered text: every wordmark row is padded to the same width, so
+   centering the rows centers the whole block. */
+#neo-welcome-wordmark {
+    width: 100%;
+    height: auto;
+    content-align: center middle;
+    text-align: center;
+    margin-bottom: 1;
+}
+
+#neo-welcome-tagline {
+    width: 100%;
+    height: 1;
+    text-align: center;
+    color: $neo-muted;
+    margin-bottom: 1;
+}
+
+#neo-welcome-modes {
+    width: 100%;
+    height: auto;
+    margin-bottom: 1;
+}
+
+.welcome-mode-row {
+    width: 100%;
+    height: 1;
+    align: center middle;
+}
+
+.welcome-mode-pipe {
+    width: 1;
+    height: 1;
+    color: $neo-line;
+}
+
+/* Chip width must equal len(label) + 2 exactly: WelcomeForge._layout_rows picks the
+   one-line or 4 + 3 shape (mode_rows) with that arithmetic. Button's built-in line-pad (1 cell per side) supplies the
+   breathing room, so horizontal padding stays 0. */
+.welcome-mode-btn {
+    width: auto;
+    min-width: 6;
+    height: 1;
+    padding: 0;
+    border: none;
+    background: transparent;
+}
+
+.welcome-mode-btn:hover {
+    background: $neo-raised;
+}
+
+#neo-welcome-actions {
+    width: 100%;
+    height: auto;
+    margin-bottom: 1;
+}
+
+.welcome-act-row {
+    width: 100%;
+    height: 3;
+    align: center middle;
+}
+
+/* Width must equal len(label) + 6 (+2 margin): WelcomeForge._layout_rows packs with it. */
+.welcome-act-btn {
+    width: auto;
+    height: 3;
+    margin: 0 1;
+    padding: 0 1;
+    border: round $neo-line;
+    background: transparent;
+    color: $neo-paper;
+}
+
+.welcome-act-btn:hover {
+    border: round $neo-heat-2;
+    background: $neo-raised;
+}
+
+#neo-welcome-status {
+    width: 100%;
+    height: 1;
+    text-align: center;
+    color: $neo-muted;
+}
+
+/* ------------------------------------------------------------------ consistent centered, keyboard-first modals */
+
+CenteredModal {
+    align: center middle;
+    background: rgba(16, 19, 26, 0.76);
+}
+
+/* Wide enough for the Mode table (Mode, full Promise sentence, Current) and the Model
+   table's provider IDs; narrower terminals scroll the DataTable horizontally. */
+.modal-shell-picker {
+    width: 120;
+    max-width: 96%;
+    height: auto;
+    max-height: 86%;
+    padding: 1 3;
+    background: $neo-surface;
+    border: round $neo-heat-0;
+}
+
+.modal-shell-shortcuts {
+    width: 72;
+    max-width: 92%;
+    height: auto;
+    max-height: 86%;
+    padding: 1 3;
+    background: $neo-surface;
+    border: round $neo-heat-0;
+}
+
+.modal-shell-settings {
+    width: 110;
+    max-width: 94%;
+    height: 82%;
+    padding: 1 3;
+    background: $neo-surface;
+    border: round $neo-heat-0;
+}
+
+.modal-shell-logs {
+    width: 120;
+    max-width: 96%;
+    height: 84%;
+    padding: 1 3;
+    background: $neo-surface;
+    border: round $neo-heat-0;
+}
+
+.modal-shell-shortcuts {
+    width: 88;
+    max-width: 94%;
+    height: auto;
+    max-height: 88%;
+    padding: 1 3;
+    background: $neo-surface;
+    border: round $neo-heat-0;
+}
+
+.modal-title {
+    height: 1;
+    margin-bottom: 1;
+    color: $neo-paper;
+    text-style: bold;
+}
+
+.modal-filter {
+    margin-bottom: 1;
+    background: $neo-stage;
+    color: $neo-paper;
+    border: round $neo-line;
+}
+
+.modal-filter:focus {
+    border: round $neo-ice;
+}
+
+.modal-options {
+    height: auto;
+    max-height: 18;
+    background: $neo-stage;
+    border: round $neo-line;
+    padding: 0 1;
+}
+
+.modal-table {
+    height: auto;
+    max-height: 16;
+    background: $neo-stage;
+    border: round $neo-line;
+}
+
+.modal-hints {
+    height: 1;
+    margin-top: 1;
+    color: $neo-faint;
+}
+
+.modal-footer {
+    height: 1;
+    margin-top: 1;
+}
+
+.modal-add-btn {
+    width: auto;
+    min-width: 18;
+    height: 1;
+    margin-right: 1;
+    padding: 0 2;
+    border: none;
+    background: $neo-raised;
+    color: $neo-ice;
+    text-style: bold;
+}
+
+.modal-add-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+.modal-close-btn {
+    width: auto;
+    min-width: 10;
+    height: 1;
+    padding: 0 2;
+    border: none;
+    background: $neo-raised;
+    color: $neo-paper;
+}
+
+.modal-close-btn:hover {
+    background: $neo-lift;
+}
+
+.modal-detail {
+    height: auto;
+    max-height: 8;
+    margin-top: 1;
+    padding: 1 2;
+    background: $neo-stage;
+    border: round $neo-line;
+    color: $neo-muted;
+}
+
+.settings-tabs {
+    height: 1fr;
+}
+
+.settings-tabs Tabs {
+    background: $neo-stage;
+    border-bottom: solid $neo-line;
+    margin-bottom: 1;
+}
+
+.settings-tabs Tab {
+    background: $neo-raised;
+    color: $neo-muted;
+    margin: 0 1 0 0;
+    padding: 0 2;
+}
+
+.settings-tabs Tab:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+.settings-tabs Tab.-active {
+    background: $neo-lift;
+    color: $neo-ice;
+    text-style: bold;
+}
+
+.settings-pane {
+    height: auto;
+    padding: 1 1;
+}
+
+.settings-label {
+    height: 1;
+    margin-top: 1;
+    color: $neo-ice;
+    text-style: bold;
+}
+
+.settings-kv {
+    height: auto;
+    max-height: 8;
+    margin-bottom: 1;
+    background: $neo-stage;
+    border: round $neo-line;
+}
+
+.shortcuts-scroll {
+    height: auto;
+    max-height: 30;
+    padding: 0 1;
+}
+
+/* ------------------------------------------------------------------ onboarding & review */
+
+OnboardingScreen {
+    align: center middle;
+    background: rgba(16, 19, 26, 0.88);
+}
+
+OnboardingScreen.-splash {
+    background: $neo-void;
+}
+
+/* Fixed width, centered by OnboardingScreen's align; text inside stays left-aligned. */
+#onb-shell {
+    width: 92;
+    max-width: 94%;
+    height: auto;
+    max-height: 90%;
+    padding: 1 3;
+    background: $neo-surface;
+    border: round $neo-heat-1;
+}
+
+#onb-top {
+    height: 1;
+    margin-bottom: 1;
+}
+
+#onb-title {
+    width: 1fr;
+    color: $neo-paper;
+    text-style: bold;
+}
+
+#onb-dots {
+    width: auto;
+    color: $neo-heat-2;
+}
+
+/* OnboardingScreen._fit_body caps the height to the window so a tall step scrolls, not clips. */
+#onb-body {
+    height: auto;
+    overflow-y: auto;
+}
+
+#onb-greeting {
+    height: 3;
+    content-align: center middle;
+    text-align: center;
+    margin: 1 0;
+}
+
+#onb-language-prompt {
+    margin-bottom: 1;
+}
+
+#onb-language-list {
+    height: auto;
+    max-height: 9;
+    margin-bottom: 1;
+}
+
+#onb-cards {
+    height: auto;
+    margin: 1 0;
+}
+
+.onb-card {
+    width: 1fr;
+    height: auto;
+    padding: 1 2;
+    background: $neo-raised;
+    border: round $neo-line;
+}
+
+.onb-card.selected {
+    border: round $neo-heat-1;
+    background: $neo-lift;
+}
+
+#onb-api-card {
+    margin-right: 1;
+}
+
+#onb-local-card {
+    margin-left: 1;
+}
+
+.onb-card-kicker {
+    height: 1;
+    color: $neo-faint;
+    text-style: bold;
+}
+
+.onb-card-name {
+    height: 1;
+    color: $neo-paper;
+    text-style: bold;
+    margin-bottom: 1;
+}
+
+.onb-card-copy {
+    height: auto;
+    color: $neo-muted;
+    margin-bottom: 1;
+}
+
+.onb-primary-btn {
+    width: 100%;
+    height: 3;
+    border: round $neo-heat-1;
+    background: transparent;
+    color: $neo-heat-3;
+    text-style: bold;
+    margin-top: 1;
+}
+
+.onb-primary-btn:hover {
+    border: round $neo-heat-2;
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+.onb-input {
+    margin: 1 0;
+    background: $neo-stage;
+    border: round $neo-line;
+    color: $neo-paper;
+}
+
+.onb-input:focus {
+    border: round $neo-ice;
+}
+
+.onb-error-box {
+    height: auto;
+    padding: 1 2;
+    margin: 1 0;
+    background: $neo-stage;
+    border: round $neo-error;
+    color: $neo-error;
+}
+
+.onb-detail-box {
+    height: auto;
+    padding: 1 2;
+    margin: 1 0;
+    background: $neo-void;
+    border: round $neo-line;
+    color: $neo-muted;
+}
+
+.onb-proof-list {
+    height: auto;
+    margin: 1 0;
+}
+
+.onb-proof-row {
+    height: 1;
+    margin-bottom: 1;
+}
+
+#onb-swatches {
+    height: auto;
+    margin: 1 0;
+}
+
+.onb-swatch {
+    width: 1fr;
+    height: 3;
+    margin: 0 1 0 0;
+    padding: 0 2;
+    border: round $neo-line;
+    background: transparent;
+    color: $neo-paper;
+    content-align: center middle;
+}
+
+.onb-swatch:hover {
+    background: $neo-lift;
+}
+
+.onb-swatch.selected {
+    border: round $neo-heat-1;
+    color: $neo-heat-3;
+    text-style: bold;
+}
+
+#onb-footer {
+    height: 1;
+    margin-top: 1;
+}
+
+.onb-foot-btn {
+    width: auto;
+    min-width: 10;
+    height: 1;
+    margin-right: 1;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-muted;
+}
+
+.onb-foot-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+ReviewModal .modal-shell-logs {
+    height: 84%;
+}
+
+#rev-body {
+    height: 1fr;
+}
+
+#rev-files {
+    width: 34;
+    height: 100%;
+    background: $neo-stage;
+    border: round $neo-line;
+    margin-right: 1;
+}
+
+#rev-diff-pane {
+    width: 1fr;
+    height: 100%;
+    padding: 1 2;
+    background: $neo-stage;
+    border: round $neo-line;
+}
+
+.neo-tool-row {
+    height: 1;
+    margin: 0 0 0 1;
+    color: $neo-muted;
+}
+
+.neo-notice-line {
+    height: auto;
+    margin: 0 0 1 2;
+    color: $neo-muted;
+}
+
+/* A live steer inside the running turn: brass left rule (the person's color), the
+   steer text in paper, a faint delivery status, then the strategist's side reply. */
+.neo-steer-card {
+    height: auto;
+    border-left: outer $neo-brass-deep;
+    padding: 0 0 0 1;
+    margin: 0 0 1 0;
+}
+
+.neo-steer-text {
+    height: auto;
+    color: $neo-paper;
+}
+
+.neo-steer-status {
+    height: 1;
+    color: $neo-faint;
+}
+
+/* The side reply is a short aside inside the card: no message header row and no
+   trailing gap (the card's own bottom margin separates it from what follows). */
+.neo-steer-card .neo-prose-wrap {
+    margin: 0;
+}
+
+.neo-steer-card .neo-msg-head {
+    display: none;
+}
+
+.neo-recovery-card {
+    height: auto;
+    margin: 1 0 1 2;
+    padding: 1 2;
+    background: $neo-surface;
+    border: round $neo-warn;
+}
+
+.neo-recovery-title {
+    height: 1;
+    color: $neo-warn;
+    text-style: bold;
+    margin-bottom: 1;
+}
+
+.neo-recovery-summary {
+    height: auto;
+    color: $neo-paper;
+    margin-bottom: 1;
+}
+
+.neo-recovery-step {
+    height: auto;
+    color: $neo-muted;
+}
+
+.neo-recovery-actions {
+    height: 1;
+    margin-top: 1;
+}
+
+/* The one obvious next action on a step (Get Started, Connect, Start chatting) is filled. */
+#onb-get-started,
+#onb-lang-continue,
+#onb-connect,
+#onb-done {
+    background: $neo-heat-1;
+    border: round $neo-heat-2;
+    color: $neo-void;
+}
+
+#onb-get-started:hover,
+#onb-lang-continue:hover,
+#onb-connect:hover,
+#onb-done:hover {
+    background: $neo-heat-2;
+    border: round $neo-heat-3;
+    color: $neo-void;
+}
+
+#onb-connect:disabled {
+    background: $neo-raised;
+    border: round $neo-line;
+    color: $neo-muted;
+}
+
+#onb-wordmark {
+    width: 100%;
+    height: auto;
+    text-align: center;
+    margin: 1 0;
+}
+
+#onb-tagline {
+    width: 100%;
+    text-align: center;
+    color: $neo-paper;
+    text-style: bold;
+}
+
+#onb-splash-note {
+    width: 100%;
+    text-align: center;
+    color: $neo-muted;
+    margin-bottom: 1;
+}
+
+/* Status wraps: an error must be readable to the end, never cut off at the box edge. */
+#onb-status {
+    height: auto;
+    margin: 1 0 0 0;
+}
+
+/* Model step: the check's note, the filter (which also takes a typed id), and the live list. */
+#onb-models-note {
+    height: auto;
+    margin-bottom: 1;
+}
+
+#onb-model-list, #onb-provider-list {
+    height: auto;
+    max-height: 12;
+    margin: 1 0;
+}
+
+#onb-local-anyway {
+    margin-top: 1;
+}
+
+#onb-links {
+    height: 1;
+    margin: 1 0 0 0;
+}
+
+.onb-link-btn {
+    width: auto;
+    height: 1;
+    margin-right: 2;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-ice;
+}
+
+.onb-link-btn:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+#onb-connected {
+    height: auto;
+    margin-bottom: 1;
+}
+
+.onb-link-btn.hidden {
+    display: none;
+}
+
+#onb-theme-split {
+    height: 13;
+    margin: 1 0 0 0;
+}
+
+#onb-theme-list {
+    width: 30;
+    height: 100%;
+    margin-right: 1;
+    background: $neo-stage;
+    border: round $neo-line;
+}
+
+#onb-theme-preview {
+    width: 1fr;
+    height: 100%;
+    padding: 1 2;
+    background: $neo-stage;
+    border: round $neo-line;
+}
+
+ToastRack Toast {
+    background: $neo-raised;
+    border: round $neo-line;
+    color: $neo-paper;
+}
+
+/* Must stay last: inside a pipe body no child may shift itself off the text column. */
+.neo-pipe-body > * {
+    margin-left: 0;
+    margin-right: 0;
+}
+
+/* Quiet bands inside a pipe start their text on the pipe's text column (no left pad). */
+.neo-pipe-body .neo-quiet,
+.neo-pipe-tail .neo-quiet {
+    padding: 0 1 0 0;
+}
