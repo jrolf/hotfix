@@ -378,7 +378,8 @@ def _run_calls(agent, rt, calls, step):
 def _checkpoint_before_change(agent, rt, calls):
     """Call the session's checkpoint hook once, before the first tool that can change something."""
     hook = rt.get("checkpoint")
-    if hook is None or rt.get("checkpointed"):
+    freeze = rt.get("freeze_branch_snapshot")
+    if (hook is None and freeze is None) or rt.get("checkpointed"):
         return
     mutating = set(MUTATING_TOOLS)
     for entry in agent.get("extra_tools") or []:
@@ -387,6 +388,13 @@ def _checkpoint_before_change(agent, rt, calls):
     if not any(call.get("name") in mutating for call in calls):
         return
     rt["checkpointed"] = True
+    if freeze is not None:
+        try:
+            freeze()
+        except Exception as exc:  # a failed freeze skips branching later, never the write
+            rt["emit"]({"type": "hotfix_notice", "text": "Branch snapshot failed: %s" % exc})
+    if hook is None:
+        return
     try:
         hook("before_change")
     except Exception as exc:  # a failed snapshot is reported, never fatal to the work
@@ -506,12 +514,13 @@ def _land_is_source_label(label):
     return False
 
 
-def parse_named_source_files(cwd, *texts):
+def parse_named_source_files(cwd, *texts, cache=None):
     """Return workspace source files named in ``TASK.md`` or the given task texts.
 
-    A token matches when that relative path exists, or when exactly the files
-    with that basename exist under ``cwd``. Example: ``indexes.py`` in TASK.md
-    names ``astropy/table/indexes.py`` when that is the workspace file.
+    A token matches when that relative path exists, or when the cache already
+    knows exactly the files with that basename. This function never walks the
+    tree: a turn must not wait on a full scan. Example: ``indexes.py`` in
+    TASK.md names ``astropy/table/indexes.py`` when the cache has mapped it.
     """
     blob = "\n".join(str(text or "") for text in texts)
     task_path = os.path.join(cwd, "TASK.md")
@@ -524,13 +533,11 @@ def parse_named_source_files(cwd, *texts):
     found = []
     seen = set()
     by_base = {}
-    for root, dirs, names in os.walk(cwd):
-        dirs[:] = [name for name in dirs if name not in _LAND_SKIP_WALK]
-        for name in names:
-            rel = os.path.relpath(os.path.join(root, name), cwd).replace("\\", "/")
+    if cache is not None and cache.has_map():
+        for rel in cache.paths():
             if not _land_is_source_label(rel):
                 continue
-            by_base.setdefault(name, []).append(rel)
+            by_base.setdefault(os.path.basename(rel), []).append(rel)
     for match in _NAMED_PATH_RE.findall(blob):
         label = match.lstrip("./")
         candidates = []
@@ -546,14 +553,16 @@ def parse_named_source_files(cwd, *texts):
     return found
 
 
-def make_land_state(cwd, task_text, policy):
+def make_land_state(cwd, task_text, policy, cache=None):
     """Return the per-turn land-write state dict.
 
     ``enabled`` follows ``policy["land_write"]``. Named files are parsed once
-    at turn start from ``TASK.md`` and the person's task text.
+    at turn start from ``TASK.md`` and the person's task text. ``cache`` is
+    the session workspace cache when one is running; a miss skips the
+    basename hunt rather than walking the tree.
     """
     enabled = bool((policy or {}).get("land_write"))
-    named = parse_named_source_files(cwd, task_text) if enabled else []
+    named = parse_named_source_files(cwd, task_text, cache=cache) if enabled else []
     originals = {}
     for label in named:
         full = os.path.join(cwd, label)
@@ -752,14 +761,14 @@ def note_surface_repair(agent, rt, kind):
     rt["emit"]({"type": "hotfix_neo_surface_repair", "agent_id": agent["id"], "kind": kind})
 
 
-def new_artifact_state(cwd, policy):
+def new_artifact_state(cwd, policy, cache=None):
     """Return ``{"label", "original"}`` for a single-file eval task, else ``None``.
 
     On these tasks only ``solution.py`` is graded, so a stray scratch file must
     not satisfy the rule that a turn has to change something.
     """
     full = os.path.join(cwd, "solution.py")
-    if not policy.get("require_change") or not os.path.isfile(full) or is_repo_workspace(cwd):
+    if not policy.get("require_change") or not os.path.isfile(full) or is_repo_workspace(cwd, cache=cache):
         return None
     return {"label": "solution.py", "original": _file_bytes(cwd, "solution.py")}
 
@@ -1365,9 +1374,20 @@ def _is_source_label(label):
     _, ext = os.path.splitext(base)
     return ext.lower() in SOURCE_EXTS
 
-def list_source_files(cwd):
-    """Return workspace-relative source files, skipping tests and vendor trees."""
+def list_source_files(cwd, cache=None):
+    """Return workspace-relative source files, skipping tests and vendor trees.
+
+    Prefer the session cache when it already has a map. Otherwise walk with
+    the same skip list. Callers on the turn-start path pass the cache so a
+    greeting does not wait on a full scan.
+    """
     found = []
+    if cache is not None and cache.has_map():
+        for label in cache.paths():
+            if _is_source_label(label):
+                found.append(label)
+        found.sort()
+        return found
     root = os.path.realpath(cwd)
     for dirpath, dirs, names in os.walk(root):
         dirs[:] = [name for name in dirs if name not in SOURCE_SKIP_DIRS]
@@ -1379,14 +1399,14 @@ def list_source_files(cwd):
     found.sort()
     return found
 
-def is_repo_workspace(cwd):
+def is_repo_workspace(cwd, cache=None):
     """Return True when the workspace looks like a multi-file repo, not a single-file local task.
 
     Detection is by shape on disk. Docker is never launched. A workspace whose
     only source file is ``solution.py`` (BigCodeBench / LiveCodeBench) stays
     at an agent headcount of one.
     """
-    sources = list_source_files(cwd)
+    sources = list_source_files(cwd, cache=cache)
     return len(sources) >= 2
 
 def _task_md_read(agent):
@@ -1469,7 +1489,7 @@ def _auto_clone_slices(agent, rt):
     opened = _unwritten(_opened_source_files(agent), changed)
     if len(opened) >= 2:
         return opened
-    listed = _unwritten(list_source_files(cwd), changed)
+    listed = _unwritten(list_source_files(cwd, cache=rt.get("workspace_cache")), changed)
     if len(listed) >= 2:
         return listed
     return []
@@ -1508,7 +1528,7 @@ def maybe_auto_clone(agent, rt):
     if not _task_md_read(agent):
         return
     cwd = rt["tool_ctx"]["cwd"]
-    if not is_repo_workspace(cwd):
+    if not is_repo_workspace(cwd, cache=rt.get("workspace_cache")):
         return
     if not _auto_clone_trigger(agent, rt):
         return

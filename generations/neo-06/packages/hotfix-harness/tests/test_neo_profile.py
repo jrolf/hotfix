@@ -188,6 +188,19 @@ class NeoProfileTests(unittest.TestCase):
         self.assertGreater(settings["branch_threshold"], 1.0)
         self.assertEqual(settings["branch_max_attempts"], 1)
 
+    def test_interactive_paths_stay_open_unless_the_person_confines_them(self):
+        """Interactive sessions may leave the workspace. A setting can confine them."""
+        opened = resolve_settings({"profile": "interactive", "neo_profile": "neo-06b"})
+        self.assertFalse(opened["confine_to_workspace"])
+        confined = resolve_settings({
+            "profile": "interactive",
+            "neo_profile": "neo-06b",
+            "neo_confine_to_workspace": True,
+        })
+        self.assertTrue(confined["confine_to_workspace"])
+        eval_settings = resolve_settings({"profile": "eval", "neo_profile": "neo-06b"})
+        self.assertTrue(eval_settings["confine_to_workspace"])
+
     def test_every_surface_setting_is_read_by_code(self):
         """Each surface name appears quoted in a .py file other than profile.py.
 

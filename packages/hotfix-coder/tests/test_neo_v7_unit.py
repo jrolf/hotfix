@@ -1091,6 +1091,7 @@ class RouteCardLayoutTests(unittest.TestCase):
         help_text = format_help_text(APP_ACTIONS)
         self.assertIn("Menu", help_text)
         self.assertIn("/help", help_text)
+        self.assertIn("/cd", help_text)
         self.assertIn("Chats", help_text)
         info = format_info_report(
             {
