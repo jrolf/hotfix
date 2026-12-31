@@ -680,12 +680,13 @@ class ThinkingPulse(Static):
 
 
 class StopLink(Static):
-    """Quiet ``\u25a0 Stop  esc`` text control at the right end of the running turn's live row.
+    """Quiet ``\u25a0 Stop`` text control at the right end of the running turn's live row.
 
     Stop is deliberately not a button and never red: it is muted text that brightens
     to ``paper`` under the pointer, because the Send button must keep meaning Send
     (during a run it steers). A click calls ``app.stop_run``; from then on the link
     reads ``Stopping...`` in ``faint`` and ignores clicks until the turn ends.
+    Escape still stops a run, but the link itself never names that key.
     """
 
     def __init__(self, palette_name="flame", **kwargs):
@@ -720,7 +721,6 @@ class StopLink(Static):
         else:
             word = pal["paper"] if self._hover else pal["muted"]
             out.append("\u25a0 " + t("Stop"), style=word)
-            out.append("  esc", style=pal["faint"])
         self.update(out)
 
     def on_enter(self, event):
@@ -1700,7 +1700,7 @@ class OptionPickerModal(CenteredModal):
         with Vertical(classes="modal-shell-picker"):
             yield Static(self._title, classes="modal-title")
             yield OptionList(id="opt-picker-list", classes="modal-options")
-            yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
+            yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select"), classes="modal-hints")
             with Horizontal(classes="modal-footer"):
                 yield Button(t("Close"), id="opt-picker-close", classes="modal-close-btn")
 
@@ -2053,7 +2053,7 @@ class TablePickerModal(CenteredModal):
             yield Static(self._title, classes="modal-title")
             yield NeoInput(placeholder=t("Filter..."), id="tbl-filter", classes="modal-filter")
             yield PickerTable(id="tbl-picker", classes="modal-table", cursor_type="row")
-            yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter or click select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
+            yield Static(t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter or click select"), classes="modal-hints")
             with Horizontal(classes="modal-footer"):
                 if self._add_label:
                     yield Button(self._add_label, id="tbl-add", classes="modal-add-btn")
@@ -2486,7 +2486,7 @@ class ModelPickerModal(CenteredModal):
                 classes="modal-hints",
             )
             yield Static(
-                t("Left/Right switch") + "  " + GLYPHS["dot"] + "  " + t("Enter or click select") + "  " + GLYPHS["dot"] + "  " + t("Esc close"),
+                t("Left/Right switch") + "  " + GLYPHS["dot"] + "  " + t("Enter or click select"),
                 classes="modal-hints",
             )
             with Horizontal(classes="modal-footer"):
@@ -3184,7 +3184,7 @@ class SettingsModal(CenteredModal):
         try:
             from hotfix_harness.sovereignty.credentials import clear_credential
 
-            clear_credential(name, cwd=self._state.get("cwd"))
+            clear_credential(name)
             self._populate_keys()
             self.query_one("#set-status", Static).update(t("Deleted %(name)s.", name=name))
         except Exception as exc:
@@ -3206,7 +3206,7 @@ class LogsModal(CenteredModal):
             yield NeoInput(placeholder=t("Filter events..."), id="logs-filter", classes="modal-filter")
             yield DataTable(id="logs-table", classes="modal-table", cursor_type="row")
             yield Static("", id="logs-detail", classes="modal-detail")
-            yield Static(t("Up/Down inspect") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
+            yield Static(t("Up/Down inspect"), classes="modal-hints")
             with Horizontal(classes="modal-footer"):
                 yield Button(t("Close"), id="logs-close", classes="modal-close-btn")
 
@@ -3562,7 +3562,7 @@ class CredentialEditModal(CenteredModal):
             try:
                 from hotfix_harness.sovereignty.credentials import save_credential
 
-                save_credential(name, val, cwd=self._cwd)
+                save_credential(name, val)
                 self.dismiss({"action": "saved", "name": name})
             except Exception as exc:
                 self.query_one("#cred-status", Static).update(t("Error: %(detail)s", detail=exc))
@@ -3570,7 +3570,7 @@ class CredentialEditModal(CenteredModal):
             try:
                 from hotfix_harness.sovereignty.credentials import clear_credential
 
-                clear_credential(name, cwd=self._cwd)
+                clear_credential(name)
                 self.dismiss({"action": "cleared", "name": name})
             except Exception as exc:
                 self.query_one("#cred-status", Static).update(t("Error: %(detail)s", detail=exc))

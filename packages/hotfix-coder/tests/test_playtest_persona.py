@@ -92,8 +92,8 @@ class ClipAndInterviewTests(unittest.TestCase):
 class StableTextTests(unittest.TestCase):
     def test_waiting_lines_that_differ_only_in_animation_match(self):
         """Scramble glyphs, dots, and seconds do not make two waiting lines different."""
-        early = "   \u2502  3f         Thinking.    4s        \u25a0 Stop  esc"
-        late = "   \u2502  0a1b\u280b\u2819\u2592c4d Thinking...  12s       \u25a0 Stop  esc"
+        early = "   \u2502  3f         Thinking.    4s        \u25a0 Stop"
+        late = "   \u2502  0a1b\u280b\u2819\u2592c4d Thinking...  12s       \u25a0 Stop"
         self.assertEqual(stable_text(early), stable_text(late))
         # Motion off paints no cells, and its counter still ticks.
         self.assertEqual(stable_text("  \u2502  Thinking...  9s"), stable_text("  \u2502  Thinking...  10s"))

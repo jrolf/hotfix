@@ -3163,9 +3163,10 @@ class NeoV7App(RoutinesMixin, App):
         self._scroll_bottom()
 
     # The composer placeholder says what Enter does right now. During a run Enter
-    # interrupts and sends, and Esc still stops. Stop lives in the turn's live row.
+    # interrupts and sends. Stop lives in the turn's live row. Escape still stops,
+    # but the placeholder never names that key.
     COMPOSER_PLACEHOLDER_IDLE = mark("Ask anything, / for commands  |  Enter send  |  Shift+Enter newline")
-    COMPOSER_PLACEHOLDER_RUNNING = mark("Enter interrupts and sends  |  Esc stop")
+    COMPOSER_PLACEHOLDER_RUNNING = mark("Enter interrupts and sends")
 
     def _set_running(self, running):
         """Track run state: composer border and placeholder, HeatLine, and the rail."""
