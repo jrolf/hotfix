@@ -390,7 +390,7 @@ class HeatLine(Static):
         self._timer = None
         self._idle_timer = None
         self._motion = "full"
-        self._palette_name = "crimson"
+        self._palette_name = "flame"
 
     def on_mount(self):
         """Start the low-frequency ambient drift when mounted in ``full`` motion."""
@@ -583,7 +583,7 @@ class ThinkingPulse(Static):
 
     _SCRAMBLE_CHARS = "0123456789abcdef\u280b\u2819\u2839\u2838\u283c\u2834\u2826\u2827\u2591\u2592\u2593"
 
-    def __init__(self, palette_name="crimson", motion="full", **kwargs):
+    def __init__(self, palette_name="flame", motion="full", **kwargs):
         """Initialize the pulse; the clock starts now."""
         super().__init__("", classes="neo-thinking-pulse neo-quiet", **kwargs)
         self._palette_name = palette_name
@@ -684,7 +684,7 @@ class StopLink(Static):
     reads ``Stopping...`` in ``faint`` and ignores clicks until the turn ends.
     """
 
-    def __init__(self, palette_name="crimson", **kwargs):
+    def __init__(self, palette_name="flame", **kwargs):
         """Initialize an idle (not yet stopping, not hovered) link."""
         super().__init__("", classes="neo-stop-link", **kwargs)
         self._palette_name = palette_name
@@ -748,7 +748,7 @@ class TurnLiveRow(Horizontal):
     prose streams, leaving only the faint Stop link on the row.
     """
 
-    def __init__(self, palette_name="crimson", **kwargs):
+    def __init__(self, palette_name="flame", **kwargs):
         """Initialize an empty-slot row."""
         super().__init__(classes="neo-live-row", **kwargs)
         self._palette_name = palette_name
@@ -1160,9 +1160,9 @@ class NeoGauge(Static):
         super().__init__("", **kwargs)
         self._used = 0
         self._limit = 128000
-        self._palette_name = "crimson"
+        self._palette_name = "flame"
 
-    def set_usage(self, used, limit, palette_name="crimson"):
+    def set_usage(self, used, limit, palette_name="flame"):
         """Update token counts and redraw the gauge."""
         self._used = max(int(used), 0)
         self._limit = max(int(limit), 1)
@@ -2358,7 +2358,7 @@ def model_row_label(name, is_current, certified):
     return text
 
 
-def model_mark_text(name, is_current, certified, palette_name="crimson"):
+def model_mark_text(name, is_current, certified, palette_name="flame"):
     """Return the picker name cell with a green check or a muted ``x``.
 
     The words stay the same as ``model_row_label``. Only the mark is colored:
@@ -2598,7 +2598,7 @@ class ModelPickerModal(CenteredModal):
         for index, item in enumerate(self._providers):
             label = str(item.get("shortName") or item.get("id") or "")
             certified = bool(item.get("certified"))
-            pal = get_palette(getattr(self.app, "_settings", {}).get("palette") or "crimson")
+            pal = get_palette(getattr(self.app, "_settings", {}).get("palette") or "flame")
             painted = Text()
             painted.append(GLYPHS["check"] if certified else "x", style=pal["ok"] if certified else pal["faint"])
             painted.append(" " + label)
@@ -2658,7 +2658,7 @@ class ModelPickerModal(CenteredModal):
             is_current = row_id == current_id
             if is_current:
                 active_row = index
-            pal_name = getattr(self.app, "_settings", {}).get("palette") or "crimson"
+            pal_name = getattr(self.app, "_settings", {}).get("palette") or "flame"
             name = model_mark_text(name, is_current, bool(row.get("certified")), pal_name)
             if want_cursor and row_id == want_cursor:
                 cursor_row = index

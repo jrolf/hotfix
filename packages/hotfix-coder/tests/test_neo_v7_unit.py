@@ -323,6 +323,26 @@ class NeoV7UnitTests(unittest.TestCase):
         NeoV7App.new_chat_here(app)
         self.assertEqual(started, [True])
 
+    def test_choose_wordmark_prefers_the_stacked_five_row_mark(self):
+        """A wide and tall budget gets HOTFIX over CODER; short or narrow falls back."""
+        from hotfix_coder.neo_v7.wordmark import (
+            HOTFIX_CODER_LINE_5,
+            HOTFIX_CODER_PLAIN,
+            HOTFIX_CODER_STACKED_5,
+            choose_wordmark,
+        )
+
+        self.assertEqual(choose_wordmark(120, 20), HOTFIX_CODER_STACKED_5)
+        self.assertEqual(choose_wordmark(120, 8), HOTFIX_CODER_LINE_5)
+        self.assertEqual(choose_wordmark(20, 4), HOTFIX_CODER_PLAIN)
+
+    def test_crimson_palette_id_resolves_to_flame(self):
+        """A saved crimson setting still opens the Flame palette."""
+        from hotfix_coder.neo_v7.tokens import get_palette, resolve_palette_id
+
+        self.assertEqual(resolve_palette_id("crimson"), "flame")
+        self.assertEqual(get_palette("crimson")["label"], "Flame")
+
     def test_thinking_view_for_uses_engine_fields_or_the_legacy_auto_level(self):
         """A hosted engine reports certified levels; a frozen one falls back to auto."""
         from hotfix_coder.neo_v7.model import thinking_view_for

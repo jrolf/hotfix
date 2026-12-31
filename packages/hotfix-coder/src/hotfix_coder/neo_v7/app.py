@@ -116,11 +116,13 @@ from hotfix_coder.neo_v7.tokens import (
     HOTFIX_URL,
     LINKEDIN_URL,
     MODES,
+    PALETTE_ALIASES,
     PALETTES,
     THINK_LEVELS,
     accent_roles,
     build_textual_theme,
     get_palette,
+    resolve_palette_id,
     gradient_text,
     palette_css_variables,
     model_chip_label,
@@ -460,8 +462,9 @@ class NeoV7App(RoutinesMixin, App):
             # a different id set, so it only counts when it happens to name a Neo palette.
             for key in ("neo_palette", "theme"):
                 theme = str(cfg.get(key) or "").strip().lower()
-                if theme in PALETTES:
-                    self._settings["palette"] = theme
+                resolved = resolve_palette_id(theme) if theme else ""
+                if theme and (theme in PALETTES or theme in PALETTE_ALIASES):
+                    self._settings["palette"] = resolved
                     break
             # ``neo_rail`` is the last open/closed state of the sidebar. Missing means a
             # new install, which keeps DEFAULT_SETTINGS["rail"] ("hidden").
@@ -1162,7 +1165,7 @@ class NeoV7App(RoutinesMixin, App):
         ``theme_changed`` event) goes through here so the choice survives a restart.
         Unknown names are ignored. Returns True when the palette was applied.
         """
-        name = str(name or "").strip().lower()
+        name = resolve_palette_id(name)
         if name not in PALETTES:
             return False
         self._settings["palette"] = name
@@ -6385,7 +6388,7 @@ def _parse_args(argv):
     """Parse CLI flags for ``hotfix neo-v7 --shots``."""
     parser = argparse.ArgumentParser(prog="hotfix neo-v7", description="Live Neo V7 interface")
     parser.add_argument("--skip-onboarding", action="store_true")
-    parser.add_argument("--palette", choices=list(PALETTES.keys()), default="crimson")
+    parser.add_argument("--palette", choices=list(PALETTES.keys()), default="flame")
     parser.add_argument("--rail", choices=["left", "hidden"], default="hidden")
     parser.add_argument("--density", choices=["live", "folded", "expanded"], default="live")
     parser.add_argument("--motion", choices=["full", "subtle", "off"], default="full")

@@ -442,7 +442,7 @@ class PipeFrame(Vertical):
     mount into an unmounted parent).
     """
 
-    def __init__(self, palette_name="crimson", frame_classes="", **kwargs):
+    def __init__(self, palette_name="flame", frame_classes="", **kwargs):
         """Initialize an open (not yet closed) pipe frame."""
         classes = ("neo-pipe-frame " + str(frame_classes or "")).strip()
         super().__init__(classes=classes, **kwargs)
@@ -611,7 +611,7 @@ class _PipeHead(Static):
 class TurnPipe(PipeFrame):
     """Outer strategist pipe wrapping all activities, lanes, prose, and footer of one turn."""
 
-    def __init__(self, turn_id=0, palette_name="crimson", **kwargs):
+    def __init__(self, turn_id=0, palette_name="flame", **kwargs):
         """Initialize the strategist pipe for ``turn_id``."""
         super().__init__(palette_name=palette_name, frame_classes="neo-turn-pipe", **kwargs)
         self.turn_id = turn_id
@@ -649,7 +649,7 @@ class TurnPipe(PipeFrame):
 class DelegationGroup(PipeFrame):
     """Muted pipe grouping lanes that run in parallel (``Parallel . 5 specialists``)."""
 
-    def __init__(self, group_id, label="", palette_name="crimson", turn_id=0, **kwargs):
+    def __init__(self, group_id, label="", palette_name="flame", turn_id=0, **kwargs):
         """Initialize the group frame; ``label`` overrides the computed specialist count."""
         super().__init__(palette_name=palette_name, frame_classes="neo-delegation-group", **kwargs)
         self.group_id = group_id
@@ -733,7 +733,7 @@ class LaneCard(PipeFrame):
         role,
         label,
         depth=0,
-        palette_name="crimson",
+        palette_name="flame",
         density="live",
         motion="full",
         turn_id=0,
@@ -949,7 +949,7 @@ class DiffCard(Vertical):
     ``syntax.diff_content`` for the shared contract).
     """
 
-    def __init__(self, path, added, removed, hunks=None, palette_name="crimson", turn_id=0, **kwargs):
+    def __init__(self, path, added, removed, hunks=None, palette_name="flame", turn_id=0, **kwargs):
         super().__init__(classes="neo-diff-card", **kwargs)
         self.path = path
         self.added = int(added)
@@ -1314,7 +1314,7 @@ class TurnFooter(Horizontal):
         session_cost,
         trace_id,
         ok=True,
-        palette_name="crimson",
+        palette_name="flame",
         turn_id=0,
         allow_fork=False,
         turn_cost_known=True,
@@ -1637,7 +1637,7 @@ class LaneSpillStep(Vertical):
     Clicking the head opens the first 40 lines under it. Clicking again closes it.
     """
 
-    def __init__(self, text, spill, role="builder", palette_name="crimson", **kwargs):
+    def __init__(self, text, spill, role="builder", palette_name="flame", **kwargs):
         """Store the command text and the spill metadata used by the preview."""
         super().__init__(classes="neo-lane-spill", **kwargs)
         self._text = str(text or "")
@@ -1692,7 +1692,7 @@ class WorkGroup(Vertical):
     never grows a header, because the one row is already the smallest view.
     """
 
-    def __init__(self, palette_name="crimson", turn_id=0, expanded=True, **kwargs):
+    def __init__(self, palette_name="flame", turn_id=0, expanded=True, **kwargs):
         """Start expanded so a live stretch shows every command as it happens."""
         super().__init__(classes="neo-work-group", **kwargs)
         self._palette_name = palette_name
@@ -1803,7 +1803,7 @@ class WorkGroup(Vertical):
 class ToolRow(Static):
     """Single-line top-level tool execution indicator that updates on completion."""
 
-    def __init__(self, tool_id, name, detail="", palette_name="crimson", motion="full", **kwargs):
+    def __init__(self, tool_id, name, detail="", palette_name="flame", motion="full", **kwargs):
         super().__init__("", classes="neo-tool-row neo-quiet", **kwargs)
         self.tool_id = tool_id
         self._motion = motion
@@ -1995,7 +1995,7 @@ class _ThoughtHead(Static):
 class ThoughtBlock(Vertical):
     """Collapsed-by-default reasoning trace for strategist (hop 0) or subagents (hop > 0)."""
 
-    def __init__(self, role="strategist", hop=0, palette_name="crimson", turn_id=0, **kwargs):
+    def __init__(self, role="strategist", hop=0, palette_name="flame", turn_id=0, **kwargs):
         """Initialize the collapsed thought trace."""
         super().__init__(classes="neo-thought-block", **kwargs)
         self.role = str(role or "strategist")
@@ -2115,7 +2115,7 @@ class ThoughtBlock(Vertical):
 class PlanCard(Vertical):
     """Bordered Markdown plan card titled with the plan path."""
 
-    def __init__(self, path, markdown, palette_name="crimson", turn_id=0, **kwargs):
+    def __init__(self, path, markdown, palette_name="flame", turn_id=0, **kwargs):
         """Initialize the plan card."""
         super().__init__(classes="neo-plan-card", **kwargs)
         self._path = str(path or "plan")

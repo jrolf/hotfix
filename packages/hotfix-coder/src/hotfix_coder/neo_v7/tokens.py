@@ -234,8 +234,8 @@ ROLE_COLORS = {
 CODE_ROLES = ("keyword", "function", "type", "string", "number", "builtin", "operator", "decorator", "comment")
 
 PALETTES = {
-    "crimson": {
-        "label": "Crimson",
+    "flame": {
+        "label": "Flame",
         "dark": True,
         "void": "#10131a",
         "stage": "#14171f",
@@ -268,7 +268,7 @@ PALETTES = {
             "decorator": "#b5e853",
             "comment": "#8a91a6",
         },
-        "heat": ["#b91c1c", "#dc2626", "#ef4444", "#f87171", "#fecaca"],
+        "heat": ["#d92d20", "#ff3b30", "#ff6a26", "#ff8a1f", "#ffd23f"],
         # Five colors the thinking animation glides through (ember, amber, green, ice, violet).
         "pulse": ["#ef4444", "#f59e0b", "#63e2a2", "#67c8ff", "#a78bfa"],
     },
@@ -491,7 +491,7 @@ PALETTES = {
 }
 
 DEFAULT_SETTINGS = {
-    "palette": "crimson",
+    "palette": "flame",
     # A new install starts with the sidebar closed. After that, ``neo_rail`` in
     # settings.json remembers whatever the person last left it as.
     "rail": "hidden",
@@ -657,7 +657,7 @@ def status_glyph(status, now=None, motion="full"):
 # ``brass_deep`` is the midpoint stop for dark-yellow to dark-red gradients.
 ACCENT_ROLES_DEFAULT = {"brass": "#d4a937", "brass_deep": "#a8742a", "ember_deep": "#9b2c24"}
 ACCENT_ROLES = {
-    "crimson": ACCENT_ROLES_DEFAULT,
+    "flame": ACCENT_ROLES_DEFAULT,
     "slate-neon": {"brass": "#d9b45a", "brass_deep": "#a87b34", "ember_deep": "#a03a2c"},
     "arcade": {"brass": "#e0bb4a", "brass_deep": "#b07a2e", "ember_deep": "#a12d4a"},
     "emerald": {"brass": "#cfae4c", "brass_deep": "#9c7a2e", "ember_deep": "#953226"},
@@ -670,14 +670,27 @@ ACCENT_ROLES = {
 def accent_roles(name):
     """Return the ``brass`` / ``brass_deep`` / ``ember_deep`` accent dict for palette ``name``.
 
-    Example: ``accent_roles("crimson")["brass"] == "#d4a937"``. Unknown names get the default.
+    Example: ``accent_roles("flame")["brass"] == "#d4a937"``. Unknown names get the default.
     """
-    return ACCENT_ROLES.get(str(name or "").strip().lower(), ACCENT_ROLES_DEFAULT)
+    return ACCENT_ROLES.get(resolve_palette_id(name), ACCENT_ROLES_DEFAULT)
+
+
+# Saved settings may still say ``crimson``. That id now means Flame.
+PALETTE_ALIASES = {"crimson": "flame"}
+
+
+def resolve_palette_id(name):
+    """Return a live palette id, mapping the old ``crimson`` name to ``flame``."""
+    key = str(name or "").strip().lower()
+    key = PALETTE_ALIASES.get(key, key)
+    if key in PALETTES:
+        return key
+    return DEFAULT_SETTINGS["palette"]
 
 
 def get_palette(name):
-    """Return the palette dict for ``name``, falling back to ``crimson``."""
-    return PALETTES.get(str(name or "").strip().lower(), PALETTES["crimson"])
+    """Return the palette dict for ``name``, falling back to Flame."""
+    return PALETTES[resolve_palette_id(name)]
 
 
 def role_color(role):
@@ -770,7 +783,7 @@ def build_textual_theme(name):
     pal = get_palette(name)
     heat = pal["heat"]
     return Theme(
-        name="neov7-" + (name if name in PALETTES else "crimson"),
+        name="neov7-" + resolve_palette_id(name),
         primary=heat[0],
         secondary=pal["ice"],
         accent=heat[2],

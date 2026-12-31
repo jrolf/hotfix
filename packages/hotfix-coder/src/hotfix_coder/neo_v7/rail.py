@@ -128,7 +128,7 @@ class NeoRail(VerticalScroll):
             with Horizontal(classes="rail-action-row"):
                 yield localized(Button("", id="rail-undo-btn", classes="rail-mini-btn"), "Undo")
 
-    def refresh_from_state(self, state, palette_name="crimson", motion="full"):
+    def refresh_from_state(self, state, palette_name="flame", motion="full"):
         """Update every rail widget from the shared demo state dict."""
         pal = get_palette(palette_name)
         self.query_one("#rail-new-link", _RailLink).update(t("New chat"))
@@ -191,7 +191,7 @@ class NeoRail(VerticalScroll):
                 row.append(counts, style=pal["ok"])
                 files_box.mount(_RailFileRow(row, path, full_file_path(path, cwd)))
 
-    def paint_team(self, state, palette_name="crimson", motion="full"):
+    def paint_team(self, state, palette_name="flame", motion="full"):
         """Paint the TEAM list: a spinner per running member, a check (or square) per finished one.
 
         Example row while running: ``\u280b Scout  Scan auth.py``; when done:

@@ -35,6 +35,7 @@ from hotfix_coder.neo_v7.tokens import (
     MODES,
     PALETTES,
     get_palette,
+    resolve_palette_id,
     gradient_text,
     lerp_hex,
     short_model_name,
@@ -318,7 +319,7 @@ class OnboardingScreen(CenteredModal):
         self._catalog = _catalog_models(engine)
         self._model_id = _recommended_model_id()
         self._local_options = []
-        self._selected_palette = settings.get("palette", "crimson")
+        self._selected_palette = resolve_palette_id(settings.get("palette", "flame"))
         # Highlighting a theme only previews it, so Esc can return to this one.
         self._opening_palette = self._selected_palette
         self._allow_offline = False
@@ -744,7 +745,7 @@ class OnboardingScreen(CenteredModal):
     def _render_welcome_step(self, body, hints):
         """Render the splash: the animated ember wordmark, a tagline, and one Get Started button."""
         body.mount(Static("", id="onb-wordmark"))
-        body.mount(Static("Move fast and fix things", id="onb-tagline"))
+        body.mount(Static("Move FAST and FIX things.", id="onb-tagline"))
         body.mount(Static(t("Hotfix is an AI teammate that works inside a folder on your computer. Tell it what you want in plain words, and it reads, changes, and runs things for you."), id="onb-splash-note"))
         body.mount(Button(t("Get Started"), id="onb-get-started", classes="onb-primary-btn"))
         hints.update(t("Enter get started") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
@@ -2381,7 +2382,7 @@ class WelcomeForge(Vertical):
         cwd=".",
         model="",
         mode="coder",
-        palette_name="crimson",
+        palette_name="flame",
         motion="full",
         **kwargs
     ):
@@ -2404,7 +2405,7 @@ class WelcomeForge(Vertical):
     def compose(self):
         """Compose block wordmark, tagline, colored mode pipe row, buttons, and status."""
         yield Static("", id="neo-welcome-wordmark")
-        yield Static("Move fast and fix things", id="neo-welcome-tagline")
+        yield Static("Move FAST and FIX things.", id="neo-welcome-tagline")
         # Mode chips show as one line or as 4 + 3 (``mode_rows``), chosen in ``_layout_rows``.
         yield Vertical(id="neo-welcome-modes")
         yield Vertical(id="neo-welcome-actions")
@@ -2608,7 +2609,7 @@ EmptyState = WelcomeForge
 class ReviewModal(CenteredModal):
     """Centered split-pane diff review modal (file list on left, colored diff on right)."""
 
-    def __init__(self, diffs, initial_path=None, palette_name="crimson", motion="full"):
+    def __init__(self, diffs, initial_path=None, palette_name="flame", motion="full"):
         super().__init__(motion=motion)
         self._diffs = list(diffs)
         self._initial_path = initial_path

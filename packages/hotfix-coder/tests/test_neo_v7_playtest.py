@@ -59,8 +59,8 @@ class ThemeChoiceTests(unittest.TestCase):
 
         screen.action_skip_onboarding()
 
-        self.assertEqual(previews[-1], "crimson")
-        self.assertEqual(screen.dismissed[0]["palette"], "crimson")
+        self.assertEqual(previews[-1], "flame")
+        self.assertEqual(screen.dismissed[0]["palette"], "flame")
 
     def test_settings_preview_is_undone_unless_confirmed(self):
         """Highlighting previews; closing without Enter goes back to the saved theme."""
