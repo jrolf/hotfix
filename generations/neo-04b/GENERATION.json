@@ -21,7 +21,7 @@
     "note": "NEO-04A with the eval request frame and clone rule of NEO-03A, and the interactive frame of NEO-04A unchanged. The owner prompt and delegate description now say in parallel instead of the retired technical word wave.",
     "ref": ""
   },
-  "source_hash": "1139a896f652ff72ebb3dfbab11a00ae8dd9bac463c287219299ee8b84c07385",
+  "source_hash": "cdbbc45ad840876da6294ddf8aabdee6c1e3b5ba18f6ed2472fa9cd913a5d383",
   "version": "0.1.0",
   "working": true
 }

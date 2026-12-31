@@ -1280,6 +1280,72 @@ class RouteCardLayoutTests(unittest.TestCase):
         self.assertIsNone(secret_service_entry("NOT_A_REAL_KEY"))
         self.assertIsNone(secret_service_entry(""))
 
+    def test_collapse_text_keeps_short_messages_and_cuts_long_ones(self):
+        """1450 and 1500 stay whole; 1501 and 1550 collapse, preferring a line break."""
+        from hotfix_coder.neo_v7.model import collapse_text
+
+        short = "a" * 1450
+        shown, collapsed = collapse_text(short, 1500, 1400)
+        self.assertEqual(shown, short)
+        self.assertFalse(collapsed)
+
+        exact = "b" * 1500
+        shown, collapsed = collapse_text(exact, 1500, 1400)
+        self.assertEqual(shown, exact)
+        self.assertFalse(collapsed)
+
+        over = "c" * 1501
+        shown, collapsed = collapse_text(over, 1500, 1400)
+        self.assertTrue(collapsed)
+        self.assertEqual(shown, "c" * 1400)
+
+        longer = "d" * 1550
+        shown, collapsed = collapse_text(longer, 1500, 1400)
+        self.assertTrue(collapsed)
+        self.assertEqual(len(shown), 1400)
+
+        lined = ("line\n" * 400)
+        shown, collapsed = collapse_text(lined, 1500, 1400)
+        self.assertTrue(collapsed)
+        self.assertTrue(shown.endswith("line"))
+        self.assertLessEqual(len(shown), 1400)
+
+    def test_collapse_text_closes_an_open_markdown_fence(self):
+        """A cut that lands inside a code fence appends the closing fence."""
+        from hotfix_coder.neo_v7.model import collapse_text
+
+        text = "intro\n```\n" + ("x" * 1600)
+        shown, collapsed = collapse_text(text, 1500, 1400)
+        self.assertTrue(collapsed)
+        self.assertTrue(shown.endswith("```"))
+        self.assertEqual(shown.count("```") % 2, 0)
+
+    def test_next_step_action_reads_actions_and_exact_phrases_only(self):
+        """A named action or an exact phrase runs at once; nearby wording does not."""
+        from hotfix_coder.neo_v7.model import next_step_action
+
+        self.assertEqual(next_step_action({"label": "Open the panel", "action": "settings"}), ("settings", ""))
+        self.assertEqual(next_step_action({"label": "Theme", "action": "theme", "arg": "flame"}), ("theme", "flame"))
+        self.assertEqual(next_step_action("Open Settings"), ("settings", ""))
+        self.assertEqual(next_step_action("Open Routines"), ("routines", ""))
+        self.assertEqual(next_step_action("Open the Routines dashboard"), ("routines", ""))
+        self.assertEqual(next_step_action("Open Chat History"), ("history", ""))
+        self.assertEqual(next_step_action("open settings"), ("", ""))
+        self.assertEqual(next_step_action("Please open Settings"), ("", ""))
+        self.assertEqual(next_step_action({"label": "Show the diff"}), ("", ""))
+        self.assertEqual(next_step_action({"label": "Nope", "action": "not-an-action"}), ("", ""))
+
+    def test_clone_group_label_counts_running_and_done_lanes(self):
+        """One, two, and three clone lanes each get a Parallel head line."""
+        from hotfix_coder.neo_v7.model import clone_group_label
+
+        self.assertEqual(clone_group_label(1, 1), "Parallel . 1 clone . 1 running")
+        self.assertEqual(clone_group_label(1, 0), "Parallel . 1 clone . all done")
+        self.assertEqual(clone_group_label(2, 2), "Parallel . 2 clones . 2 running")
+        self.assertEqual(clone_group_label(2, 1), "Parallel . 2 clones . 1 running")
+        self.assertEqual(clone_group_label(3, 2), "Parallel . 3 clones . 2 running")
+        self.assertEqual(clone_group_label(3, 0), "Parallel . 3 clones . all done")
+
 
 if __name__ == "__main__":
     unittest.main()

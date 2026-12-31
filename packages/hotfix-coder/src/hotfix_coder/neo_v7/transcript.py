@@ -19,12 +19,17 @@ from hotfix_coder.neo_v7.i18n import localized, mark, t
 from hotfix_coder.neo_v7.kit import NeoInput, full_file_path, restore_button_label, secret_service_entry
 from hotfix_coder.neo_v7.markdown import NeoMarkdown
 from hotfix_coder.neo_v7.model import (
+    clone_group_label,
+    collapse_text,
+    next_step_action,
     should_collapse_work,
     split_markdown_blocks,
     work_group_summary,
 )
 from hotfix_coder.neo_v7.syntax import code_content, diff_content
 from hotfix_coder.neo_v7.tokens import (
+    COLLAPSE_TRIGGER_CHARS,
+    COLLAPSE_VIEW_CHARS,
     GLYPHS,
     OUTER_PIPE_COLOR_KEY,
     STREAM_TICK_SECONDS,
@@ -101,6 +106,8 @@ class UserMessage(Vertical):
         self.turn_id = turn_id
         self._stamp = str(stamp or local_hhmmss_cc())
         self._allow_undo = bool(allow_undo)
+        # Collapsed long messages start closed. Rebuild sets this from the segment.
+        self._expanded = False
 
     def on_mount(self):
         """Register this card so the border clock can find it without a tree query."""
@@ -127,7 +134,14 @@ class UserMessage(Vertical):
             with Horizontal(classes="neo-inline-actions"):
                 for button in user_message_action_buttons(self._allow_undo):
                     yield button
-        yield Static(self._text, classes="neo-user-body")
+        shown, collapsed = collapse_text(self._text, COLLAPSE_TRIGGER_CHARS, COLLAPSE_VIEW_CHARS)
+        if collapsed and not self._expanded:
+            yield Static(shown, classes="neo-user-body")
+            yield Button(t("expand to see more"), classes="neo-inline-btn neo-collapse-toggle")
+        else:
+            yield Static(self._text, classes="neo-user-body")
+            if collapsed:
+                yield Button(t("show less"), classes="neo-inline-btn neo-collapse-toggle")
 
     def border_color_at(self, x, y):
         """Return the perimeter color for cell ``(x, y)``, or None off the perimeter."""
@@ -190,6 +204,20 @@ class UserMessage(Vertical):
             undo = getattr(self.app, "undo_from", None)
             if callable(undo):
                 undo(self.turn_id)
+        elif event.button.has_class("neo-collapse-toggle"):
+            event.stop()
+            self._expanded = not self._expanded
+            noter = getattr(self.app, "note_collapse_open", None)
+            if callable(noter):
+                noter(getattr(self, "segment_id", ""), self._expanded)
+            self.refresh(layout=True)
+            body = list(self.query(".neo-user-body"))
+            toggle = list(self.query(".neo-collapse-toggle"))
+            shown, collapsed = collapse_text(self._text, COLLAPSE_TRIGGER_CHARS, COLLAPSE_VIEW_CHARS)
+            if body:
+                body[0].update(self._text if self._expanded or not collapsed else shown)
+            if toggle:
+                toggle[0].label = t("show less") if self._expanded else t("expand to see more")
 
 
 # A closing "Next steps" line (heading marks and a colon allowed) and one list item.
@@ -261,6 +289,7 @@ class ProseBlock(Vertical):
         self._mounted = False
         self._finished = False
         self._settled = False
+        self._collapse_expanded = False
         # Set by ``set_text``: the widget still shows the older, longer source.
         self._rewritten = False
         self._etch_timer = None
@@ -285,6 +314,7 @@ class ProseBlock(Vertical):
             self._markdown_blocks()[0].feed(self._buffer)
         if self._finished:
             self.call_later(self._show_finished_blocks)
+            self.call_later(self.apply_collapse)
 
     def append_delta(self, delta):
         """Append streamed text to the Markdown widget and etch its newest cells."""
@@ -324,6 +354,45 @@ class ProseBlock(Vertical):
         split = getattr(self.app, "split_finished_prose", None)
         if callable(split):
             split(getattr(self, "segment_id", ""), self._buffer)
+        self.call_later(self.apply_collapse)
+
+    def apply_collapse(self):
+        """Collapse a finished reply that is older than the last seven turns."""
+        if not self._finished or not self.is_attached:
+            return
+        from hotfix_coder.neo_v7.tokens import COLLAPSE_RECENT_TURNS
+
+        current = int(getattr(self.app, "_turn_counter", 0) or 0)
+        recent = current - int(COLLAPSE_RECENT_TURNS) + 1
+        if int(self.turn_id or 0) >= recent:
+            if list(self.query(".neo-collapse-toggle")):
+                self._show_full_prose()
+            return
+        shown, collapsed = collapse_text(self._buffer, COLLAPSE_TRIGGER_CHARS, COLLAPSE_VIEW_CHARS)
+        if not collapsed:
+            if list(self.query(".neo-collapse-toggle")):
+                self._show_full_prose()
+            return
+        blocks = list(self.query(".neo-prose-blocks"))
+        if not blocks:
+            return
+        host = blocks[0]
+        host.remove_children()
+        if self._collapse_expanded:
+            host.mount(NeoMarkdown(self._buffer, classes="neo-prose-md"))
+            host.mount(Button(t("show less"), classes="neo-inline-btn neo-collapse-toggle"))
+        else:
+            host.mount(NeoMarkdown(shown, classes="neo-prose-md"))
+            host.mount(Button(t("expand to see more"), classes="neo-inline-btn neo-collapse-toggle"))
+
+    def _show_full_prose(self):
+        """Restore the finished Markdown blocks after a collapse no longer applies."""
+        if not self._finished:
+            return
+        # Force the settled remount: a one-block reply would otherwise keep the
+        # collapsed Markdown and the expand button.
+        self._rewritten = True
+        self.call_later(self._show_finished_blocks)
 
     def is_settled(self):
         """Return True when the finished blocks are mounted and the reply will not change.
@@ -353,6 +422,7 @@ class ProseBlock(Vertical):
         self.clear_etch()
         if self._mounted:
             self.call_later(self._show_finished_blocks)
+            self.call_later(self.apply_collapse)
 
     async def _show_finished_blocks(self):
         """Replace the streaming document with one settled Markdown widget per block."""
@@ -377,6 +447,7 @@ class ProseBlock(Vertical):
         for block in blocks[1:]:
             await host.mount(NeoMarkdown(block, classes="neo-prose-md"))
         self._settled = True
+        self.apply_collapse()
 
     def _etch_colors(self):
         """Return ``(background, primary, text)`` from the app, or None (motion off)."""
@@ -408,12 +479,20 @@ class ProseBlock(Vertical):
         return self._buffer
 
     def on_button_pressed(self, event):
-        """Handle Copy Msg button."""
+        """Handle Copy Msg, or toggle a collapsed long reply."""
         if event.button.has_class("neo-copy-prose"):
             event.stop()
             copy = getattr(self.app, "copy_prose_segment", None)
             if callable(copy):
                 copy(getattr(self, "segment_id", ""))
+            return
+        if event.button.has_class("neo-collapse-toggle"):
+            event.stop()
+            self._collapse_expanded = not self._collapse_expanded
+            noter = getattr(self.app, "note_collapse_open", None)
+            if callable(noter):
+                noter(getattr(self, "segment_id", ""), self._collapse_expanded)
+            self.apply_collapse()
 
 
 class PipeFrame(Vertical):
@@ -661,16 +740,20 @@ class DelegationGroup(PipeFrame):
         """Return ``Parallel . N specialists`` (or the explicit label)."""
         pal = get_palette(self._palette_name)
         line = Text(no_wrap=True, overflow="ellipsis")
-        line.append("Parallel", style="bold " + pal["muted"])
         count = len(self.lanes)
-        if count:
-            noun = "specialist" if count == 1 else "specialists"
-            line.append(" %s %d %s" % (GLYPHS["dot"], count, noun), style=pal["faint"])
-            running = sum(1 for lane in self.lanes if not lane.closed)
-            progress = t("%(count)d running", count=running) if running else t("all done")
-            line.append(" %s %s" % (GLYPHS["dot"], progress), style=pal["faint"])
-        elif self._label:
-            line.append(" %s %s" % (GLYPHS["dot"], self._label), style=pal["faint"])
+        running = sum(1 for lane in self.lanes if not lane.closed)
+        clones = count and all(str(getattr(lane, "role", "") or "").lower() == "clone" for lane in self.lanes)
+        if clones:
+            line.append(clone_group_label(count, running), style="bold " + pal["muted"])
+        else:
+            line.append("Parallel", style="bold " + pal["muted"])
+            if count:
+                noun = "specialist" if count == 1 else "specialists"
+                line.append(" %s %d %s" % (GLYPHS["dot"], count, noun), style=pal["faint"])
+                progress = t("%(count)d running", count=running) if running else t("all done")
+                line.append(" %s %s" % (GLYPHS["dot"], progress), style=pal["faint"])
+            elif self._label:
+                line.append(" %s %s" % (GLYPHS["dot"], self._label), style=pal["faint"])
         return line
 
     def add_lane(self, lane):
@@ -679,8 +762,19 @@ class DelegationGroup(PipeFrame):
         self.mount_block(lane)
         self.paint_head()
 
+    def render_line(self, y):
+        """Skip the group gutter while a single clone is still solo."""
+        if self.has_class("-solo"):
+            width = int(self.size.width)
+            return Strip([Segment(" " * width, self.rich_style)], width)
+        return super().render_line(y)
+
     def finish_group(self):
         """Close the group pipe once every lane has reported back."""
+        if self.has_class("-solo"):
+            # A lone clone already shows its own receipt; the group stays quiet.
+            self.close_pipe()
+            return
         pal = get_palette(self._palette_name)
         line = Text(no_wrap=True)
         line.append(GLYPHS["check"] + " ", style=pal["ok"])
@@ -733,6 +827,7 @@ class LaneCard(PipeFrame):
         density="live",
         motion="full",
         turn_id=0,
+        pending=False,
         **kwargs
     ):
         super().__init__(palette_name=palette_name, frame_classes="neo-lane", **kwargs)
@@ -745,12 +840,16 @@ class LaneCard(PipeFrame):
         self.actions = 0
         self.elapsed = 0
         self.closed = False
+        self.pending = bool(pending)
         self.turn_id = turn_id
         self._density = density
         self._motion = motion
         self._clock = None
         self._text_block = None
         self._text_buffer = ""
+        # Live density keeps a running lane compact: only the current step shows
+        # until the person opens the lane.
+        self._steps_open = density == "expanded"
         # Each entry is ``{text, toolCallId, toolName, widget, spill}`` so a later
         # observation spill can find the command that produced it.
         self._steps = []
@@ -759,7 +858,9 @@ class LaneCard(PipeFrame):
         """Attach buffered children, apply fold state, and start the live clock."""
         super().on_mount()
         self.set_folded(self.closed if self._density == "live" else self._density == "folded")
-        self._clock = self.set_interval(1.0, self._tick_clock)
+        self._apply_step_visibility()
+        if not self.pending:
+            self._clock = self.set_interval(1.0, self._tick_clock)
         register = getattr(self.app, "register_animated", None)
         if callable(register) and not self.closed:
             register(self)
@@ -775,20 +876,30 @@ class LaneCard(PipeFrame):
         return role_color(self.role)
 
     def status(self):
-        """Return ``running``, ``ok``, or ``failed`` for the status glyph."""
+        """Return ``pending``, ``running``, ``ok``, or ``failed`` for the status glyph."""
+        if self.pending and not self.closed:
+            return "pending"
         if not self.closed:
             return "running"
         return "ok" if self.ok else "failed"
+
+    def mark_started(self):
+        """Leave the pending state once the harness reports that the lane started."""
+        self.pending = False
+        if self._mounted and self._clock is None and not self.closed:
+            self._clock = self.set_interval(1.0, self._tick_clock)
+        self.paint_head()
 
     def head_text(self):
         """Return ``<status glyph> Role  objective`` plus the seconds clock while running."""
         pal = get_palette(self._palette_name)
         rc = role_color(self.role)
         status = self.status()
-        glyph_color = {"running": rc, "ok": pal["ok"]}.get(status, pal["warn"])
+        glyph_color = {"running": rc, "ok": pal["ok"], "pending": pal["muted"]}.get(status, pal["warn"])
         line = Text(no_wrap=True, overflow="ellipsis")
         line.append(status_glyph(status, motion=self._motion) + " ", style=glyph_color)
-        line.append(self.role.capitalize(), style="bold " + rc)
+        role_name = "Clone" if str(self.role or "").strip().lower() == "clone" else self.role.capitalize()
+        line.append(role_name, style="bold " + rc)
         if self.label:
             line.append("  " + self.label, style=pal["body"] if self.closed else pal["paper"])
         if not self.closed:
@@ -818,6 +929,7 @@ class LaneCard(PipeFrame):
         record["widget"] = widget
         self._steps.append(record)
         self.mount_block(widget)
+        self._apply_step_visibility()
 
     def attach_spill(self, spill, tool_call_id="", tool_name=""):
         """Attach a spilled observation to the matching command row.
@@ -904,6 +1016,7 @@ class LaneCard(PipeFrame):
         self.close_pipe()
         if self._density != "expanded":
             self.set_folded(True)
+        self.pending = False
         self.paint_head()
         group = self.parent
         while group is not None and not isinstance(group, DelegationGroup):
@@ -912,8 +1025,19 @@ class LaneCard(PipeFrame):
             group.paint_head()
 
     def toggle_fold(self):
-        """Toggle visibility of this lane's body."""
+        """Open or close this lane.
+
+        A running live lane starts compact, so the first click shows every step.
+        A finished lane toggles between the head-and-receipt fold and the full body.
+        """
         if not self._mounted:
+            return
+        if not self.closed and self._density == "live":
+            self._steps_open = not self._steps_open
+            self._apply_step_visibility()
+            note = getattr(self.app, "note_segment_expanded", None)
+            if callable(note):
+                note(getattr(self, "segment_id", ""), self._steps_open)
             return
         self.set_folded(self.pipe_body().display)
 
@@ -922,9 +1046,24 @@ class LaneCard(PipeFrame):
         if not self._mounted:
             return
         self.pipe_body().display = not folded
+        if not folded:
+            self._steps_open = True
+            self._apply_step_visibility()
         note = getattr(self.app, "note_segment_expanded", None)
         if callable(note):
             note(getattr(self, "segment_id", ""), not folded)
+
+    def _apply_step_visibility(self):
+        """Show every step when the lane is open, otherwise only the current step."""
+        if not self._mounted:
+            return
+        show_all = self._steps_open or self._density == "expanded" or self.closed
+        last = len(self._steps) - 1
+        for index, record in enumerate(self._steps):
+            widget = record.get("widget")
+            if widget is None:
+                continue
+            widget.display = bool(show_all or index == last)
 
     def set_density(self, density, palette_name):
         """Update display density and palette."""
@@ -933,9 +1072,12 @@ class LaneCard(PipeFrame):
         if density == "folded":
             self.set_folded(True)
         elif density == "expanded":
+            self._steps_open = True
             self.set_folded(False)
         else:
+            self._steps_open = False
             self.set_folded(self.closed)
+            self._apply_step_visibility()
 
 
 class DiffCard(Vertical):
@@ -1451,18 +1593,20 @@ class NextStepChips(Vertical):
         return str(step)
 
     def _visible_label(self, step, width):
-        """Return the on-screen chip text: bullet, space, then ``step`` or a ``...`` cut.
+        """Return the on-screen chip text: bolt or bullet, then the label or a ``...`` cut.
 
-        ``width`` is the row's cell count. The full ``step`` is what a click sends;
-        this string is only what the person sees.
+        ``width`` is the row's cell count. The full step is what a click sends;
+        this string is only what the person sees. A direct app action keeps its
+        bolt even when the visible label is not one of the exact fallback phrases.
         """
-        step = self._step_label(step)
-        prefix = GLYPHS["bullet_done"] + " "
+        action, _arg = next_step_action(step)
+        label = self._step_label(step)
+        prefix = (GLYPHS["bolt"] + " ") if action else (GLYPHS["bullet_done"] + " ")
         room = int(width) - cell_len(prefix)
         if room < 1:
             room = 1
-        if cell_len(step) <= room:
-            return prefix + step
+        if cell_len(label) <= room:
+            return prefix + label
         # Keep as many cells of the label as fit beside the ellipsis.
         ellipsis = "..."
         keep = room - cell_len(ellipsis)
@@ -1470,7 +1614,7 @@ class NextStepChips(Vertical):
             return prefix + ellipsis[:room]
         clipped = ""
         used = 0
-        for char in step:
+        for char in label:
             next_used = used + cell_len(char)
             if next_used > keep:
                 break

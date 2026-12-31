@@ -7,6 +7,9 @@ EASE = 0.16
 SETTLE = 0.26
 
 MAX_STAGE_WIDTH = 140
+COLLAPSE_TRIGGER_CHARS = 1500
+COLLAPSE_VIEW_CHARS = 1400
+COLLAPSE_RECENT_TURNS = 7
 HOTFIX_URL = "https://hotfixcoder.com"
 LINKEDIN_URL = "https://www.linkedin.com/in/jamesrolfsen/"
 
@@ -263,6 +266,7 @@ ROLE_COLORS = {
     "debugger": "#f87171",
     "reviewer": "#93c5fd",
     "other": "#a5b4fc",
+    "clone": "#5eead4",
 }
 
 # The nine roles every theme colors. Plain names use the theme's ``paper`` color.
@@ -683,6 +687,8 @@ def status_glyph(status, now=None, motion="full"):
         return SPINNER_FRAMES[int(now * fps) % len(SPINNER_FRAMES)]
     if status == "ok":
         return GLYPHS["check"]
+    if status == "pending":
+        return GLYPHS["bullet_done"]
     return GLYPHS["stop"]
 
 

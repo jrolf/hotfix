@@ -2396,6 +2396,7 @@ class NeoV7App(RoutinesMixin, App):
                     allow_undo=not str(data.get("text") or "").startswith("Selected:"),
                 )
                 user.segment_id = segment["id"]
+                user._expanded = bool((segment.get("data") or {}).get("collapse_open"))
                 widgets.append(user)
             elif kind == "work":
                 close_work()
@@ -2427,6 +2428,7 @@ class NeoV7App(RoutinesMixin, App):
                     continue
                 body = ProseBlock(turn_id=tid)
                 body.segment_id = segment["id"]
+                body._collapse_expanded = bool((segment.get("data") or {}).get("collapse_open"))
                 body.restore_finished(run)
                 close_work()
                 ensure_pipe().mount_block(body)
@@ -2458,6 +2460,7 @@ class NeoV7App(RoutinesMixin, App):
                     density=den,
                     motion=mot,
                     turn_id=tid,
+                    pending=bool(data.get("pending")),
                 )
                 lane.segment_id = segment["id"]
                 lanes[data.get("id")] = lane
@@ -2467,6 +2470,13 @@ class NeoV7App(RoutinesMixin, App):
                     parent.mount_child(lane)
                 elif group is not None:
                     group.add_lane(lane)
+                    clones = group.lanes and all(
+                        str(getattr(item, "role", "") or "").lower() == "clone" for item in group.lanes
+                    )
+                    if clones and len(group.lanes) == 1:
+                        group.add_class("-solo")
+                    elif len(group.lanes) > 1:
+                        group.remove_class("-solo")
                 else:
                     ensure_pipe().mount_block(lane)
                 for step in data.get("steps") or []:
@@ -3029,6 +3039,13 @@ class NeoV7App(RoutinesMixin, App):
         if widget is not None and segment is not None:
             widget.segment_id = segment["id"]
         return widget
+
+    def note_collapse_open(self, segment_id, opened):
+        """Remember whether a long user or agent message is showing its full text."""
+        segment = segment_by_id(self._segments, segment_id)
+        if segment is None:
+            return
+        segment.setdefault("data", {})["collapse_open"] = bool(opened)
 
     def note_segment_expanded(self, segment_id, expanded):
         """Record a fold or expand so a later rebuild can restore it."""
@@ -3702,8 +3719,14 @@ class NeoV7App(RoutinesMixin, App):
             self._thought_queues = {}
             self._clear_live_row()
             self._last_stream_ts = time.monotonic()
-            self._active_lanes = {}
-            self._active_groups = {}
+            # Background clones can still be running after the previous reply.
+            # Keep those lanes so a later lane_close can find them.
+            self._active_lanes = {
+                lid: lane for lid, lane in self._active_lanes.items() if not lane.closed
+            }
+            self._active_groups = {
+                gid: group for gid, group in self._active_groups.items() if not group._pipe_closed
+            }
             self._open_group_id = None
             self._active_codes = {}
             self._active_diffs = {}
@@ -3890,9 +3913,18 @@ class NeoV7App(RoutinesMixin, App):
             self._mount_to_turn(group, turn_id=tid)
         elif kind == "lane_open":
             self._active_thought = None
+            existing = self._active_lanes.get(ev["id"])
+            if existing is not None:
+                # A queued lane already opened; started only clears pending.
+                existing.mark_started()
+                recorded = segment_by_id(self._segments, self._lane_segment_ids.get(ev["id"]))
+                if recorded is not None:
+                    recorded["data"]["pending"] = False
+                return
             parent_id = ev.get("parent")
             parent_lane = self._active_lanes.get(parent_id) if parent_id else None
             depth = (parent_lane.depth + 1) if parent_lane is not None else 0
+            pending = str(ev.get("status") or "") == "pending"
             lane = LaneCard(
                 ev["id"],
                 ev["role"],
@@ -3902,11 +3934,21 @@ class NeoV7App(RoutinesMixin, App):
                 density=den,
                 motion=mot,
                 turn_id=tid,
+                pending=pending,
             )
             self._active_lanes[ev["id"]] = lane
             recorded = self._record_segment(
                 "lane",
-                {"id": ev["id"], "role": ev["role"], "label": ev["label"], "steps": [], "summary": ""},
+                {
+                    "id": ev["id"],
+                    "role": ev["role"],
+                    "label": ev["label"],
+                    "steps": [],
+                    "summary": "",
+                    "parent": parent_id or "",
+                    "group": "",
+                    "pending": pending,
+                },
                 turn=tid,
                 expanded=den == "expanded",
             )
@@ -3915,13 +3957,43 @@ class NeoV7App(RoutinesMixin, App):
             # A lane nests inside its parent lane, else inside its (or the open) group,
             # else directly in the strategist pipe. Each container is a PipeFrame, so
             # the gutter columns line up by construction at every depth.
-            group = self._active_groups.get(ev.get("group") or self._open_group_id)
+            role = str(ev.get("role") or "").lower()
+            group = self._active_groups.get(ev.get("group") or "")
+            if group is None and parent_lane is None and self._open_group_id:
+                open_group = self._active_groups.get(self._open_group_id)
+                clone_group = str(self._open_group_id).startswith("clone-turn-")
+                if open_group is not None and (not clone_group or role == "clone"):
+                    group = open_group
             if parent_lane is not None:
                 parent_lane.mount_child(lane)
             elif group is not None:
                 group.add_lane(lane)
+                recorded["data"]["group"] = group.group_id
+                if len(group.lanes) > 1:
+                    group.remove_class("-solo")
+                    group.refresh()
             else:
-                self._mount_to_turn(lane, turn_id=tid)
+                # First top-level clone of a turn opens a solo group. A second
+                # clone joins it and the Parallel head appears.
+                if role == "clone" and parent_lane is None:
+                    group_id = "clone-turn-%s" % tid
+                    group = self._active_groups.get(group_id)
+                    if group is None:
+                        group = DelegationGroup(group_id, palette_name=pal, turn_id=tid)
+                        group.add_class("-solo")
+                        recorded_group = self._record_segment("group", {"id": group_id, "count": 1}, turn=tid)
+                        self._group_segment_ids[group_id] = recorded_group["id"]
+                        self._bind_segment(group, recorded_group)
+                        self._active_groups[group_id] = group
+                        self._open_group_id = group_id
+                        self._mount_to_turn(group, turn_id=tid)
+                    group.add_lane(lane)
+                    recorded["data"]["group"] = group_id
+                    if len(group.lanes) > 1:
+                        group.remove_class("-solo")
+                        group.refresh()
+                else:
+                    self._mount_to_turn(lane, turn_id=tid)
             self._state["team"].append(
                 {"id": ev["id"], "role": ev["role"], "status": ev["label"], "done": False, "depth": depth}
             )
@@ -3958,6 +4030,12 @@ class NeoV7App(RoutinesMixin, App):
                     actions=ev["actions"],
                     ok=ev.get("ok", True),
                 )
+                group = lane.parent
+                while group is not None and not isinstance(group, DelegationGroup):
+                    group = group.parent
+                if group is not None and group.lanes and all(item.closed for item in group.lanes):
+                    if not group._pipe_closed:
+                        group.finish_group()
             for member in self._state["team"]:
                 if member["id"] == ev["id"]:
                     member["status"] = ev["summary"]
@@ -4281,6 +4359,9 @@ class NeoV7App(RoutinesMixin, App):
                 self._active_prose.finish()
                 self._active_prose = None
             self._active_prose_id = None
+            # Older long replies collapse once this turn leaves the recent window.
+            for block in self.query(ProseBlock):
+                block.apply_collapse()
             if ev.get("error"):
                 text = t("Error: %(detail)s", detail=str(ev["error"]))
                 notice = NoticeLine(text)
@@ -4296,16 +4377,26 @@ class NeoV7App(RoutinesMixin, App):
             for heat in self.query("#neo-heatline"):
                 heat.finish_run(ok=bool(ev.get("ok", True)))
             # Any lane or group still open (abort, error) is closed so every curve ends.
+            stopped = str(ev.get("status") or "") == "Stopped" or not bool(ev.get("ok", True))
             for lane in self._active_lanes.values():
-                if not lane.closed:
-                    lane.finish_lane(summary=str(ev.get("status") or "stopped").lower(), ok=False)
+                if lane.closed:
+                    continue
+                # A clone can keep working after the Strategist replies. Leave it
+                # open unless the person stopped the turn.
+                if str(lane.role or "").lower() == "clone" and not stopped:
+                    continue
+                lane.finish_lane(summary=str(ev.get("status") or "stopped").lower(), ok=False)
             for member in self._state["team"]:
                 if not member["done"]:
                     member["done"] = True
                     member["ok"] = False
             for group in self._active_groups.values():
-                if not group._pipe_closed:
-                    group.finish_group()
+                if group._pipe_closed:
+                    continue
+                still_running = any(not item.closed for item in group.lanes)
+                if still_running and not stopped:
+                    continue
+                group.finish_group()
             self._open_group_id = None
             checkpoint_id = self._turn_checkpoint()
             footer = TurnFooter(
@@ -4473,7 +4564,13 @@ class NeoV7App(RoutinesMixin, App):
         self._pending_next_steps = steps
 
     def _pick_next_step(self, step):
-        """Switch mode when the chip names one, then send the chip label."""
+        """Run a direct app action at once, or switch mode and send the chip label."""
+        from hotfix_coder.neo_v7.model import next_step_action
+
+        action, arg = next_step_action(step)
+        if action:
+            self.run_app_action(action, arg)
+            return
         label = step
         mode = ""
         if isinstance(step, dict):

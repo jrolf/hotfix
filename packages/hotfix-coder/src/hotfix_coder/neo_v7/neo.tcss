@@ -867,6 +867,17 @@ Screen.narrow .neo-user-msg .neo-inline-btn {
     display: none;
 }
 
+/* One clone keeps its own lane. The Parallel head and group indent appear
+   only after a second clone joins the same turn. */
+.neo-delegation-group.-solo > .neo-pipe-head {
+    display: none;
+    height: 0;
+}
+
+.neo-delegation-group.-solo > * {
+    margin-left: 0;
+}
+
 .neo-lane-step {
     height: 1;
     color: $neo-muted;

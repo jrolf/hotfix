@@ -169,7 +169,7 @@ def _probes():
         {"id": "topbar-icons", "sizes": SIZES, "scenario": _topbar(), "check": _check_topbar},
         {"id": "icon-tooltips", "sizes": SIZES, "scenario": _icon_tooltip(), "check": _check_icon_tooltip},
         {"id": "new-chat-menu", "sizes": SIZES, "scenario": _new_chat_menu(), "check": _check_new_chat_menu},
-        {"id": "history-icon", "sizes": SIZES, "scenario": _history_icon(), "check": _check_history_icon},
+        {"id": "history-icon", "sizes": ("default", "wide"), "scenario": _history_icon(), "check": _check_history_icon},
         {"id": "history-click", "sizes": ("default",), "scenario": _history_click(), "check": _check_history_click},
         {"id": "save-chat-menu", "sizes": SIZES, "scenario": _save_chat_menu(), "check": _check_save_chat_menu},
         {"id": "key-card-composer", "sizes": ("default",), "scenario": _key_card(), "check": _check_key_card},
@@ -640,10 +640,11 @@ def _theme_cycle():
 
 
 def _undo():
-    """Send a message, then click Undo."""
+    """Send a message, then click Undo Last Turn on the rail."""
     return _script([
         {"action": "say", "text": "hello"},
-        {"action": "click", "match": "\u21ba"},
+        {"action": "press", "key": "ctrl+b"},
+        {"action": "click", "match": "Undo Last Turn"},
         {"action": "stop", "reason": "goal_met"},
     ])
 
@@ -663,7 +664,7 @@ def _edit_cancel():
         {"action": "say", "text": "bravo"},
         {"action": "type", "text": "my draft"},
         {"action": "scroll", "direction": "up"},
-        {"action": "click", "match": "\u270e"},
+        {"action": "click", "match": "Edit"},
         {"action": "click", "match": "Cancel"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=_edit_agent())
@@ -676,7 +677,7 @@ def _edit_send():
         {"action": "say", "text": "bravo"},
         {"action": "scroll", "direction": "up"},
         {"action": "scroll", "direction": "up"},
-        {"action": "click", "match": "\u270e"},
+        {"action": "click", "match": "Edit"},
         {"action": "say", "text": "charlie"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=_edit_agent())
@@ -686,7 +687,7 @@ def _edit_running():
     """Edit a message while its reply is still being written."""
     return _script([
         {"action": "say", "text": "alpha", "during": True},
-        {"action": "click", "match": "\u270e", "during": True},
+        {"action": "click", "match": "Edit", "during": True},
         {"action": "say", "text": "charlie"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=_edit_agent(delay_s=3))
@@ -706,7 +707,7 @@ def _edit_after_steer():
         {"action": "say", "text": "alpha", "during": True},
         {"action": "say", "text": "delta"},
         {"action": "say", "text": "bravo"},
-        {"action": "click", "match": "\u270e"},
+        {"action": "click", "match": "Edit"},
         {"action": "say", "text": "charlie"},
         {"action": "stop", "reason": "goal_met"},
     ], agent=agent)
@@ -915,10 +916,16 @@ def _seen(record_dir):
 
 
 def _check_topbar(record_dir, size):
-    """All seven icons should be on the first row, in order, ending at the right edge."""
-    del size
+    """Wide rows show seven icons in order; a narrow row keeps only Settings."""
     top = (_screen(record_dir).splitlines() or [""])[0]
     icons = ("\u26a1", "\U0001F4AC", "\U0001F4BE", "\U0001F501", "\U0001F511", "\U0001F52C", "\u2699")
+    if size == "narrow":
+        if "\u2699" not in top:
+            return False, "The narrow top row did not keep Settings: %r" % top
+        for icon in icons[:-1]:
+            if icon in top:
+                return False, "The narrow top row still showed %r: %r" % (icon, top)
+        return True, "The narrow top row kept only Settings."
     places = [top.find(icon) for icon in icons]
     if -1 in places or places != sorted(places):
         return False, "The top row did not show the seven icons in order: %r" % top
@@ -1299,7 +1306,8 @@ def _settings_saved():
     """Open Settings and confirm the highlighted choice."""
     return _script([
         {"action": "press", "key": "ctrl+s"},
-        {"action": "press", "key": "enter"},
+        {"action": "click", "match": "5 Appearance"},
+        {"action": "click", "match": "Slate"},
         {"action": "stop", "reason": "goal_met"},
     ])
 
