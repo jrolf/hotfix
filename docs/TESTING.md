@@ -57,7 +57,7 @@ These are different evaluation layers. They have their own commands, their own t
 | Playtest | A simulated person in a closed world, with a written debrief | `packages/hotfix-coder/playtests` | No. |
 | Live onboarding | A real OpenRouter key can complete setup | `HOTFIX_LIVE_ONBOARDING` | No. Skipped unless that variable is set. |
 | Slow / perf | Turn-count scaling, DOM query cost, long synthetic sessions | `HFX_SLOW` or a dedicated perf command | No. |
-| SAGE | Constant-model task performance of a harness generation | `sage-bench` `SAGE-50-V1` / `SAGE-100-V1` | No. Never run SAGE to "cover" a unit change. |
+| SAGE | Constant-model task performance of a harness generation | `sage-bench` `SAGE-20-V1` / `SAGE-50-V1` / `SAGE-100-V1` | No. Never run SAGE to "cover" a unit change. SAGE-20 is the fast learning screen. SAGE-50 remains the gold standard for pins and defaults. |
 
 If a proposed test needs a painted screen, a child RPC process, a multi-turn conversation, a model, Docker, or more than a few seconds, classify it into one of the lower rows. Do not put it in the unit battery and hope the ceiling holds.
 

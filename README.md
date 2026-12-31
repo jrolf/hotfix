@@ -56,7 +56,7 @@ The harness compiles every model call through **Zone 1** frozen role identity, *
 
 ## Evaluation
 
-Constant-model multi-language benchmark runs (`SAGE-50-V1` and `SAGE-100-V1`) live in the companion [`jrolf/sage-bench`](https://github.com/jrolf/sage-bench) repository, driving `hotfix-harness` in headless `eval` mode through `TelemetryProxy`.
+Constant-model multi-language benchmark runs (`SAGE-20-V1`, `SAGE-50-V1`, and `SAGE-100-V1`) live in the companion [`jrolf/sage-bench`](https://github.com/jrolf/sage-bench) repository, driving `hotfix-harness` in headless `eval` mode through `TelemetryProxy`. `SAGE-50-V1` is the gold-standard certification suite. `SAGE-20-V1` is the 20-task fast learning screen.
 
 ## Documentation and Releases
 
