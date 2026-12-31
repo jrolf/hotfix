@@ -32,6 +32,31 @@ from hotfix_harness.config import (
 
 THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 
+# Shown when certification found no thinking level that this model accepts.
+# ``NA`` is not a level and is never sent to a provider.
+THINKING_NA = "NA"
+
+# Default ladder for a model the person has never set. High comes first so a
+# new interactive session starts at the strongest ordinary level.
+THINKING_LADDER = ("high", "medium", "low")
+
+
+def normalize_thinking_level(value):
+    """Return a thinking level spelling, rewriting the legacy ``off`` to ``none``.
+
+    Empty input returns ``""``. ``NA`` is the absence marker, not a level, and
+    is kept as ``NA``. Every other value is stripped and lowercased.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if text == "NA" or text.lower() == "na":
+        return "NA"
+    lowered = text.lower()
+    if lowered == "off":
+        return "none"
+    return lowered
+
 
 class CallCeilingExceeded(TimeoutError):
     """Raised when one LLM call outlives its V4a per-call ceiling (Slice B).
@@ -1089,7 +1114,7 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
     if isinstance(model_entry.get("compat"), dict):
         merged_compat.update(model_entry["compat"])
 
-    return {
+    spec = {
         "provider": chosen_provider,
         "model": chosen_model,
         "name": model_entry.get("name") or chosen_model,
@@ -1106,6 +1131,91 @@ def resolve_model_spec(config, role=None, provider=None, model=None, thinking=No
         "context_window": int(model_entry.get("contextWindow") or config["per_agent_context_cap_tokens"]),
         "max_tokens": effective_max_tokens,
     }
+    # Eval keeps the older global thinking path. Interactive reads the
+    # certification record and the per-model remembered level.
+    if str(config.get("profile") or "eval") == "interactive":
+        certification = model_entry.get("certification") if isinstance(model_entry.get("certification"), dict) else {}
+        thinking_levels = []
+        for item in certification.get("levels") or []:
+            level = normalize_thinking_level(item)
+            if level and level != THINKING_NA:
+                thinking_levels.append(level)
+        remembered_map = config.get("model_thinking") or {}
+        remembered = None
+        if isinstance(remembered_map, dict):
+            remembered = remembered_map.get("%s/%s" % (chosen_provider, chosen_model))
+        if thinking:
+            remembered = normalize_thinking_level(thinking) or thinking
+        resolved = resolve_thinking({"thinking_levels": thinking_levels}, remembered)
+        thinking_effective = resolved["level"]
+        if thinking_effective == THINKING_NA:
+            spec["thinking"] = "none"
+        else:
+            spec["thinking"] = thinking_effective
+        spec["explicit_thinking"] = spec["thinking"]
+        spec["interactive_thinking"] = True
+        spec["thinking_levels"] = thinking_levels
+        spec["thinking_effective"] = thinking_effective
+        spec["thinking_reason"] = resolved["reason"]
+        spec["certified"] = bool(certification)
+    return spec
+
+
+def resolve_thinking(spec, remembered):
+    """Pick the thinking level that will actually be sent for one model.
+
+    ``spec`` carries ``thinking_levels``. ``remembered`` is the level last
+    chosen for this exact model, or nothing. The return value is
+    ``{"level": ..., "reason": ...}``. ``level`` is ``NA`` when no thinking
+    level is certified. The ladder is high, then medium, then low, then none.
+    """
+    levels = list(spec.get("thinking_levels") or spec.get("thinkingLevels") or [])
+    if not levels:
+        return {"level": THINKING_NA, "reason": "no thinking level is certified for this model"}
+
+    remembered_level = normalize_thinking_level(remembered)
+    normalized_levels = []
+    for item in levels:
+        level = normalize_thinking_level(item)
+        if level:
+            normalized_levels.append(level)
+    levels = normalized_levels
+    if remembered_level and remembered_level in levels:
+        return {"level": remembered_level, "reason": "remembered"}
+
+    for level in THINKING_LADDER:
+        if level in levels:
+            return {"level": level, "reason": "ladder"}
+
+    if "none" in levels:
+        return {"level": "none", "reason": "ladder"}
+
+    lowest = levels[0]
+    for candidate in ("none", "minimal", "low", "medium", "high", "xhigh", "max"):
+        if candidate in levels:
+            lowest = candidate
+            break
+    return {"level": lowest, "reason": "cannot be turned off"}
+
+
+def thinking_wire_params(spec, level):
+    """Return the thinking fields a real turn sends for ``level`` on ``spec``.
+
+    ``NA`` is not a level. Callers must not pass it here.
+    """
+    level = normalize_thinking_level(level) or str(level or "")
+    compat = spec.get("compat") or {}
+    if compat.get("thinkingFormat") == "qwen-chat-template":
+        return {"chat_template_kwargs": {"enable_thinking": level != "none"}}
+    if _is_openrouter_route(spec) or spec.get("api") in NATIVE_APIS:
+        if level == "none":
+            return {"reasoning": {"enabled": False}}
+        return {"reasoning": {"effort": level}}
+    params = {"reasoning_effort": level}
+    reasoning_format = compat.get("reasoningFormat")
+    if reasoning_format:
+        params["reasoning_format"] = reasoning_format
+    return params
 
 
 NATIVE_APIS = ("anthropic-messages", "google-generative-ai", "openai-responses")
@@ -1155,10 +1265,23 @@ def default_call_params(spec):
     routing = compat.get("openRouterRouting")
     if _is_openrouter_route(spec) and isinstance(routing, dict) and routing:
         params["provider"] = dict(routing)
+    # Venice wraps the caller's system prompt unless this flag is false.
+    # Eval and interactive both need this for a Venice route. No eval uses Venice.
+    if str(spec.get("provider") or "") == "venice":
+        params["venice_parameters"] = {"include_venice_system_prompt": False}
 
     thinking = spec.get("thinking") or "off"
     level_map = spec.get("thinking_level_map") or {}
     mapped_thinking = level_map.get(thinking, thinking)
+
+    if spec.get("interactive_thinking"):
+        # Interactive turns send the certified level, or nothing when the
+        # model is NA. Eval lines below stay exactly as they were.
+        effective = spec.get("thinking_effective") or thinking
+        if effective == THINKING_NA:
+            return params
+        params.update(thinking_wire_params(spec, effective))
+        return params
 
     if spec.get("reasoning"):
         if _takes_effort_param(spec):

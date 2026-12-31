@@ -83,6 +83,9 @@ from hotfix_coder.neo_v7.onboarding import (
     WelcomeForge,
     _shorten_home,
 )
+from hotfix_coder.neo_v7.header import NeoHeader
+from hotfix_coder.neo_v7.header import format_header_date as _format_header_date
+from hotfix_coder.neo_v7.header import format_header_time as _format_header_time
 from hotfix_coder.neo_v7.rail import NeoRail
 from hotfix_coder.neo_v7.routines_ui import RoutineCard, RoutinesMixin
 from hotfix_coder.neo_v7.model import (
@@ -92,6 +95,7 @@ from hotfix_coder.neo_v7.model import (
     engine_turn_index,
     extend_segment_text,
     has_turn,
+    thinking_view_for,
     prose_text_for_segment,
     quote_from_model,
     replace_segment_with_blocks,
@@ -112,14 +116,16 @@ from hotfix_coder.neo_v7.tokens import (
     GLYPHS,
     APP_ACTIONS,
     HEADER_TOOLTIPS,
-    HOTFIX_URL,
+    header_icon_width,
     LINKEDIN_URL,
     MODES,
+    PALETTE_ALIASES,
     PALETTES,
     THINK_LEVELS,
     accent_roles,
     build_textual_theme,
     get_palette,
+    resolve_palette_id,
     gradient_text,
     palette_css_variables,
     model_chip_label,
@@ -163,19 +169,6 @@ def _format_header_clock(dt=None):
     return text.replace(" Sep ", " Sept ")
 
 
-def _format_header_date(dt=None):
-    """Format the clickable header date as ``Mon Sept 03``."""
-    now = dt or datetime.now()
-    text = now.strftime("%a %b %d")
-    return text.replace(" Sep ", " Sept ")
-
-
-def _format_header_time(dt=None):
-    """Format the live header clock, for example ``14:05:09``."""
-    now = dt or datetime.now()
-    return now.strftime("%H:%M:%S")
-
-
 def client_versions():
     """Return the versions only the interface knows, for the saved full record."""
     return {"coder_version": coder_version, "textual_version": textual.__version__}
@@ -213,7 +206,7 @@ def header_fit(room, label, clock):
 def header_icons_collapsed(width, badge_label, icon_labels):
     """Return True when the right-hand icons cannot all fit on the header row.
 
-    The menu icon stays, because it reaches every action the hidden icons open.
+    Settings stays, because it is the catch-all for every action the hidden icons open.
     """
     icons = 0
     for label in icon_labels or []:
@@ -238,8 +231,9 @@ def header_fixed_cells(badge_label, icon_labels):
         header_fixed_cells("NEO-04B", ["+", "☰"])  # a small integer
     """
     icons = 0
+    slot = header_icon_width()
     for label in icon_labels or []:
-        icons += max(3, cell_len(str(label)) + 2)
+        icons += max(slot, cell_len(str(label)) + 2)
     badge = cell_len(str(badge_label or "")) + 5
     # Edge padding 2, rail 6, brand 16, badge, name margins 2. Room is for the
     # label itself; the name button is 18 cells so those 16 characters paint.
@@ -340,14 +334,6 @@ def _model_picker_row(item, live=False):
     }
 
 
-class _BrandLink(Static):
-    """Clickable flame brand that opens ``https://hotfixcoder.com`` in a new tab."""
-
-    def on_click(self):
-        """Open Hotfix Coder website."""
-        self.app.open_url(HOTFIX_URL)
-
-
 class _CreditLink(Static):
     """Clickable composer footer credit linking to James Rolfsen's LinkedIn."""
 
@@ -407,24 +393,24 @@ class NeoV7App(RoutinesMixin, App):
     ORDERED_EVENT_KINDS = LATE_EVENT_KINDS + ("turn_end",)
 
     BINDINGS = [
-        Binding("ctrl+p", "open_model_modal", "Models", priority=True),
-        Binding("ctrl+m", "open_mode_modal", "Mode", priority=True),
-        Binding("shift+tab", "cycle_mode", "Cycle Mode", priority=True),
+        Binding("ctrl+p", "open_model_modal", "Models", priority=True, id="model"),
+        Binding("ctrl+m", "open_mode_modal", "Mode", priority=True, id="mode-picker"),
+        Binding("shift+tab", "cycle_mode", "Cycle Mode", priority=True, id="mode"),
         # Cmd+T on macOS terminals that forward it (super+t) and Ctrl+T everywhere both
         # cycle the theme; the Thinking picker moved to Ctrl+R (and the Think chip).
-        Binding("ctrl+t,super+t", "cycle_theme", "Theme", priority=True),
+        Binding("ctrl+t,super+t", "cycle_theme", "Theme", priority=True, id="theme"),
         # Ctrl+L is already View Logs (and Cmd+L is intercepted by macOS terminals), so Ctrl+O cycles languages.
-        Binding("ctrl+o", "cycle_language", "Language", priority=True),
-        Binding("ctrl+r", "open_think_modal", "Thinking", priority=True),
-        Binding("ctrl+b", "toggle_rail", "Panel", priority=True),
-        Binding("ctrl+k", "open_shortcuts_modal", "Shortcuts", priority=True),
-        Binding("ctrl+l", "open_logs_modal", "Logs", priority=True),
-        Binding("ctrl+s", "open_settings_modal", "Settings", priority=True),
-        Binding("ctrl+y", "copy_full_chat", "Copy Chat", priority=True),
-        Binding("ctrl+g", "quote_selection", "Quote Selection", priority=True),
-        Binding("end", "jump_latest", "Jump to latest"),
-        Binding("ctrl+q", "quit_app", "Quit", priority=True),
-        Binding("escape", "handle_escape", "Stop / Close", priority=True),
+        Binding("ctrl+o", "cycle_language", "Language", priority=True, id="language"),
+        Binding("ctrl+r", "open_think_modal", "Thinking", priority=True, id="thinking"),
+        Binding("ctrl+b", "toggle_rail", "Panel", priority=True, id="rail"),
+        Binding("ctrl+k", "open_shortcuts_modal", "Shortcuts", priority=True, id="shortcuts"),
+        Binding("ctrl+l", "open_logs_modal", "Logs", priority=True, id="logs"),
+        Binding("ctrl+s", "open_settings_modal", "Settings", priority=True, id="settings"),
+        Binding("ctrl+y", "copy_full_chat", "Copy Chat", priority=True, id="save-chat"),
+        Binding("ctrl+g", "quote_selection", "Quote Selection", priority=True, id="quote"),
+        Binding("end", "jump_latest", "Jump to latest", id="end"),
+        Binding("ctrl+q", "quit_app", "Quit", priority=True, id="quit"),
+        Binding("escape", "handle_escape", "Stop / Close", priority=True, id="escape"),
     ]
 
     def __init__(
@@ -459,8 +445,9 @@ class NeoV7App(RoutinesMixin, App):
             # a different id set, so it only counts when it happens to name a Neo palette.
             for key in ("neo_palette", "theme"):
                 theme = str(cfg.get(key) or "").strip().lower()
-                if theme in PALETTES:
-                    self._settings["palette"] = theme
+                resolved = resolve_palette_id(theme) if theme else ""
+                if theme and (theme in PALETTES or theme in PALETTE_ALIASES):
+                    self._settings["palette"] = resolved
                     break
             # ``neo_rail`` is the last open/closed state of the sidebar. Missing means a
             # new install, which keeps DEFAULT_SETTINGS["rail"] ("hidden").
@@ -469,8 +456,14 @@ class NeoV7App(RoutinesMixin, App):
                 self._settings["rail"] = saved_rail
             if cfg.get("yolo_acknowledged"):
                 self._settings["yolo_acknowledged"] = True
+            saved_keymap = cfg.get("keymap")
+            if isinstance(saved_keymap, dict):
+                self._settings["keymap"] = dict(saved_keymap)
         if settings:
             self._settings.update(settings)
+        from hotfix_coder.neo_v7.tokens import current_keymap
+
+        self._keymap = current_keymap(self._settings.get("keymap"))
         active_lang = normalize_language(self._settings.get("language")) or self._saved_language or "en"
         self._settings["language"] = active_lang
         set_language(active_lang)
@@ -638,14 +631,14 @@ class NeoV7App(RoutinesMixin, App):
         self._state["model"] = str(current.get("model") or "")
         self._state["model_name"] = str(current.get("name") or current.get("model") or "")
         self._state["is_local"] = bool(current.get("is_local"))
-        if "thinking_effective" in current:
-            self._state["thinking"] = str(current.get("thinking_effective") or "NA")
-        if "thinking_levels" in current:
-            self._state["thinking_levels"] = list(current.get("thinking_levels") or [])
-        if "thinking_reason" in current:
-            self._state["thinking_reason"] = str(current.get("thinking_reason") or "")
-        if "certified" in current:
-            self._state["certified"] = bool(current.get("certified"))
+        cfg = {}
+        if self._engine is not None and getattr(self._engine, "session", None) is not None:
+            cfg = getattr(self._engine.session, "config", None) or {}
+        view = thinking_view_for(current, cfg)
+        self._state["thinking"] = view["thinking"]
+        self._state["thinking_levels"] = list(view["levels"])
+        self._state["thinking_reason"] = view["reason"]
+        self._state["certified"] = bool(view["certified"])
 
     def _initial_state(self):
         """Build initial state dict from ``self._engine`` when present."""
@@ -653,15 +646,16 @@ class NeoV7App(RoutinesMixin, App):
             sess = self._engine.session
             cfg = getattr(sess, "config", None) or {}
             current = self._engine_current_model() or {}
+            thinking = thinking_view_for(current, cfg)
             return {
                 "provider": str(current.get("provider") or "openrouter"),
                 "model": str(current.get("model") or ""),
                 "model_name": str(current.get("name") or current.get("model") or ""),
                 "is_local": bool(current.get("is_local")),
                 "mode": canonical_mode(getattr(sess, "mode", None) or "coder"),
-                "thinking": str(current.get("thinking_effective") or cfg.get("default_thinking_level") or "medium"),
-                "thinking_levels": list(current.get("thinking_levels") or []),
-                "thinking_reason": str(current.get("thinking_reason") or ""),
+                "thinking": thinking["thinking"],
+                "thinking_levels": list(thinking["levels"]),
+                "thinking_reason": thinking["reason"],
                 "cwd": str(getattr(sess, "cwd", None) or "."),
                 "session_id": str(getattr(sess, "session_id", None) or ""),
                 "tokens_used": 0,
@@ -722,22 +716,7 @@ class NeoV7App(RoutinesMixin, App):
 
     def compose(self):
         """Compose top bar with centered clock, heat line, left rail, stage, and aligned dock."""
-        with Horizontal(id="neo-header"):
-            yield Button(GLYPHS["panel"], id="neo-rail-btn")
-            yield _BrandLink("", id="neo-brand")
-            yield Button(running_harness(self._engine)["label"], id="neo-harness-btn")
-            yield Button(_format_header_date(), id="neo-header-name")
-            yield Static(_format_header_time(), id="neo-header-clock")
-            yield NeoInput(id="neo-header-rename", classes="neo-header-rename")
-            yield Button(GLYPHS["bolt"], id="neo-shortcuts-btn", classes="neo-hdr-btn")
-            yield Button(GLYPHS["new_chat"], id="neo-new-btn", classes="neo-hdr-btn")
-            yield Button(GLYPHS["history"], id="neo-history-btn", classes="neo-hdr-btn")
-            # ``idle`` dims Review until this chat has an edited file (``_sync_review_icon``).
-            yield Button(GLYPHS["review"], id="neo-review-btn", classes="neo-hdr-btn idle")
-            yield Button(GLYPHS["routines"], id="neo-routines-btn", classes="neo-hdr-btn")
-            yield Button(GLYPHS["save"], id="neo-save-btn", classes="neo-hdr-btn")
-            yield Button(GLYPHS["logs"], id="neo-logs-btn", classes="neo-hdr-btn")
-            yield Button(GLYPHS["gear"], id="neo-settings-btn", classes="neo-hdr-btn")
+        yield NeoHeader()
         yield HeatLine(id="neo-heatline")
         with Horizontal(id="neo-body"):
             yield NeoRail(id="neo-rail")
@@ -790,14 +769,16 @@ class NeoV7App(RoutinesMixin, App):
             self.register_theme(build_textual_theme(name))
         self._sync_model_ready(probe_local=True)
         self._apply_settings()
+        self.apply_keymap()
         self._sync_rail()
         self._sync_responsive()
         # The welcome card has no "end of chat" to mark, so the tail pad starts hidden.
         self._stage_widget = self.query_one("#neo-stage", TranscriptScroll)
         self._stage_widget.on_scroll = self.schedule_transcript_window
-        self._header_name_btn = self.query_one("#neo-header-name", Button)
-        self._header_clock = self.query_one("#neo-header-clock", Static)
-        self._header_rename = self.query_one("#neo-header-rename", NeoInput)
+        header = self._chat_header()
+        self._header_name_btn = header.name_button()
+        self._header_clock = header.clock()
+        self._header_rename = header.rename_field()
         self._rail = self.query_one("#neo-rail")
         self._stage_widget.set_tail_pad(all(card.has_class("condensed") for card in self.query("#neo-empty")))
         self._tick_clock()
@@ -1160,7 +1141,7 @@ class NeoV7App(RoutinesMixin, App):
         ``theme_changed`` event) goes through here so the choice survives a restart.
         Unknown names are ignored. Returns True when the palette was applied.
         """
-        name = str(name or "").strip().lower()
+        name = resolve_palette_id(name)
         if name not in PALETTES:
             return False
         self._settings["palette"] = name
@@ -1241,6 +1222,25 @@ class NeoV7App(RoutinesMixin, App):
         self._flash_header(t("Theme: %(name)s", name=label))
         self._log("settings", "Theme -> %s" % following)
 
+    def _chat_header(self):
+        """Return the top bar on the chat screen, never the Routines copy."""
+        stack = getattr(self, "_screen_stack", None)
+        if stack:
+            found = list(stack[0].query(NeoHeader))
+            if found:
+                return found[0]
+        return self.query_one(NeoHeader)
+
+    def _each_header(self):
+        """Yield every mounted top bar, chat first, then any Routines copy."""
+        stack = getattr(self, "_screen_stack", None) or []
+        seen = []
+        for screen in stack:
+            for header in screen.query(NeoHeader):
+                if header not in seen:
+                    seen.append(header)
+                    yield header
+
     def _header_renaming(self):
         """Return True while the header name field is open."""
         field = self._header_rename
@@ -1275,8 +1275,15 @@ class NeoV7App(RoutinesMixin, App):
         shown, shown_clock = header_fit(width - fixed, label, _format_header_time())
         # A custom Coder from ``hotfix launch --coder`` says which one is on screen.
         coder = os.environ.get("HOTFIX_CODER_NAME", "")
-        button.label = "%s [%s]" % (shown, coder) if coder else shown
+        painted = "%s [%s]" % (shown, coder) if coder else shown
+        button.label = painted
         clock.update(shown_clock)
+        # The Routines copy shows the same name and clock. Rename stays on the chat bar.
+        for header in self._each_header():
+            if header is self._chat_header():
+                continue
+            header.name_button().label = painted
+            header.clock().update(shown_clock)
 
     def _begin_header_rename(self):
         """Swap the header label for an inline field."""
@@ -1502,20 +1509,25 @@ class NeoV7App(RoutinesMixin, App):
             pinned = ", ".join(str(x) for x in pinned if x)
         self._state["openrouter_provider"] = str(pinned or "")
         self._state["mode"] = canonical_mode(getattr(sess, "mode", None) or self._state.get("mode") or "coder")
-        thinking = None
+        current = self._engine_current_model() or {}
+        engine_state = None
         if hasattr(self._engine, "state"):
             try:
                 engine_state = self._engine.state()
             except Exception:
                 engine_state = None
-            if isinstance(engine_state, dict) and engine_state.get("thinking_effective"):
-                thinking = str(engine_state.get("thinking_effective"))
-                self._state["thinking_levels"] = list(engine_state.get("thinking_levels") or [])
-                self._state["thinking_reason"] = str(engine_state.get("thinking_reason") or "")
-        if thinking is None:
-            current = self._engine_current_model() or {}
-            thinking = str(current.get("thinking_effective") or cfg.get("default_thinking_level") or self._state.get("thinking") or "medium")
-        self._state["thinking"] = thinking
+        if isinstance(engine_state, dict) and "thinking_effective" in engine_state:
+            current = dict(current)
+            current["thinking_effective"] = engine_state.get("thinking_effective")
+            current["thinking_levels"] = list(engine_state.get("thinking_levels") or [])
+            current["thinking_reason"] = str(engine_state.get("thinking_reason") or "")
+            if "certified" in engine_state:
+                current["certified"] = bool(engine_state.get("certified"))
+        view = thinking_view_for(current, cfg)
+        self._state["thinking"] = view["thinking"]
+        self._state["thinking_levels"] = list(view["levels"])
+        self._state["thinking_reason"] = view["reason"]
+        self._state["certified"] = bool(view["certified"])
         self._state["cwd"] = str(getattr(sess, "cwd", None) or ".")
         session_id = str(getattr(sess, "session_id", None) or "")
         # The edited-file list belongs to one chat. A harness switch or a rename keeps
@@ -1551,12 +1563,8 @@ class NeoV7App(RoutinesMixin, App):
         motion = self._settings["motion"]
         self.theme = "neov7-" + pal_name
 
-        brand = Text(no_wrap=True)
-        # The fire emoji is 2 cells wide; Rich measures it so the gradient label stays aligned.
-        brand.append(GLYPHS["flame"] + " ")
-        brand.append_text(gradient_text("Hotfix Coder", BRAND_GRADIENT, bold=True))
-        for b in self.query("#neo-brand"):
-            b.update(brand)
+        for header in self._each_header():
+            header.paint_brand()
 
         for heat in self.query("#neo-heatline"):
             heat.configure(pal_name, motion)
@@ -1748,10 +1756,16 @@ class NeoV7App(RoutinesMixin, App):
         stack = getattr(self, "_screen_stack", None)
         if not stack:
             return
-        base = stack[0]
+        from hotfix_coder.neo_v7.tokens import key_text
+
         for widget_id, entry in HEADER_TOOLTIPS.items():
-            for widget in base.query("#" + widget_id):
-                widget.tooltip = header_tooltip(entry)
+            painted = dict(entry)
+            action_id = str(entry.get("action") or "")
+            if action_id:
+                painted["keys"] = key_text(action_id, self._keymap)
+            for header in self._each_header():
+                for widget in header.query("#" + widget_id):
+                    widget.tooltip = header_tooltip(painted)
 
     def _sync_rail(self):
         """Refresh the left rail, and the Review icon beside it, from ``self._state``."""
@@ -1770,8 +1784,9 @@ class NeoV7App(RoutinesMixin, App):
         stack = getattr(self, "_screen_stack", None)
         if not stack:
             return
-        for button in stack[0].query("#neo-review-btn"):
-            button.set_class(not self._state["files"], "idle")
+        for header in self._each_header():
+            for button in header.query("#neo-review-btn"):
+                button.set_class(not self._state["files"], "idle")
 
     def _note_file_change(self, path, added, removed, lines, replaced=False, track_turn=True):
         """Merge one file change into ``self._state["files"]`` for Review Changes."""
@@ -2386,6 +2401,7 @@ class NeoV7App(RoutinesMixin, App):
                     allow_undo=not str(data.get("text") or "").startswith("Selected:"),
                 )
                 user.segment_id = segment["id"]
+                user._expanded = bool((segment.get("data") or {}).get("collapse_open"))
                 widgets.append(user)
             elif kind == "work":
                 close_work()
@@ -2417,6 +2433,7 @@ class NeoV7App(RoutinesMixin, App):
                     continue
                 body = ProseBlock(turn_id=tid)
                 body.segment_id = segment["id"]
+                body._collapse_expanded = bool((segment.get("data") or {}).get("collapse_open"))
                 body.restore_finished(run)
                 close_work()
                 ensure_pipe().mount_block(body)
@@ -2448,6 +2465,7 @@ class NeoV7App(RoutinesMixin, App):
                     density=den,
                     motion=mot,
                     turn_id=tid,
+                    pending=bool(data.get("pending")),
                 )
                 lane.segment_id = segment["id"]
                 lanes[data.get("id")] = lane
@@ -2457,6 +2475,13 @@ class NeoV7App(RoutinesMixin, App):
                     parent.mount_child(lane)
                 elif group is not None:
                     group.add_lane(lane)
+                    clones = group.lanes and all(
+                        str(getattr(item, "role", "") or "").lower() == "clone" for item in group.lanes
+                    )
+                    if clones and len(group.lanes) == 1:
+                        group.add_class("-solo")
+                    elif len(group.lanes) > 1:
+                        group.remove_class("-solo")
                 else:
                     ensure_pipe().mount_block(lane)
                 for step in data.get("steps") or []:
@@ -2508,6 +2533,8 @@ class NeoV7App(RoutinesMixin, App):
                             track_turn=False,
                         )
             elif kind == "notice":
+                if data.get("hidden"):
+                    continue
                 notice = NoticeLine(data.get("text") or "")
                 notice.segment_id = segment["id"]
                 ensure_pipe().mount_block(notice)
@@ -2808,10 +2835,7 @@ class NeoV7App(RoutinesMixin, App):
                 widget.paint_head()
             elif isinstance(widget, ToolRow) and widget.running() and widget.region.overlaps(window):
                 widget.refresh_spinner()
-        if any(not member["done"] for member in self._state["team"]):
-            rail = self._rail
-            if rail is not None and rail.display:
-                rail.paint_team(self._state, self._settings["palette"], self._settings["motion"])
+        # TEAM left the rail. Clone lanes in the transcript carry that work now.
 
     def _advance_user_border(self, window):
         """Step the border phase and repaint only the user cards inside ``window``."""
@@ -3021,6 +3045,13 @@ class NeoV7App(RoutinesMixin, App):
             widget.segment_id = segment["id"]
         return widget
 
+    def note_collapse_open(self, segment_id, opened):
+        """Remember whether a long user or agent message is showing its full text."""
+        segment = segment_by_id(self._segments, segment_id)
+        if segment is None:
+            return
+        segment.setdefault("data", {})["collapse_open"] = bool(opened)
+
     def note_segment_expanded(self, segment_id, expanded):
         """Record a fold or expand so a later rebuild can restore it."""
         set_segment_expanded(self._segments, segment_id, expanded)
@@ -3132,9 +3163,10 @@ class NeoV7App(RoutinesMixin, App):
         self._scroll_bottom()
 
     # The composer placeholder says what Enter does right now. During a run Enter
-    # interrupts and sends, and Esc still stops. Stop lives in the turn's live row.
+    # interrupts and sends. Stop lives in the turn's live row. Escape still stops,
+    # but the placeholder never names that key.
     COMPOSER_PLACEHOLDER_IDLE = mark("Ask anything, / for commands  |  Enter send  |  Shift+Enter newline")
-    COMPOSER_PLACEHOLDER_RUNNING = mark("Enter interrupts and sends  |  Esc stop")
+    COMPOSER_PLACEHOLDER_RUNNING = mark("Enter interrupts and sends")
 
     def _set_running(self, running):
         """Track run state: composer border and placeholder, HeatLine, and the rail."""
@@ -3177,13 +3209,21 @@ class NeoV7App(RoutinesMixin, App):
     def open_resume_modal(self):
         """Open the ``ResumeSessionModal`` dialog backed by ``engine.list_sessions()``."""
         sessions = self._recent_sessions()
+
+        def _after_history(choice):
+            if choice == "new-chat":
+                self.confirm_new_chat()
+            elif choice == "rename":
+                self._begin_header_rename()
+
         self.push_screen(
             ResumeSessionModal(
                 sessions,
                 on_select=self._load_session,
                 active_id=self._state.get("session_id"),
                 motion=self._settings["motion"],
-            )
+            ),
+            _after_history,
         )
 
     def _load_session(self, session_id):
@@ -3685,8 +3725,14 @@ class NeoV7App(RoutinesMixin, App):
             self._thought_queues = {}
             self._clear_live_row()
             self._last_stream_ts = time.monotonic()
-            self._active_lanes = {}
-            self._active_groups = {}
+            # Background clones can still be running after the previous reply.
+            # Keep those lanes so a later lane_close can find them.
+            self._active_lanes = {
+                lid: lane for lid, lane in self._active_lanes.items() if not lane.closed
+            }
+            self._active_groups = {
+                gid: group for gid, group in self._active_groups.items() if not group._pipe_closed
+            }
             self._open_group_id = None
             self._active_codes = {}
             self._active_diffs = {}
@@ -3873,9 +3919,18 @@ class NeoV7App(RoutinesMixin, App):
             self._mount_to_turn(group, turn_id=tid)
         elif kind == "lane_open":
             self._active_thought = None
+            existing = self._active_lanes.get(ev["id"])
+            if existing is not None:
+                # A queued lane already opened; started only clears pending.
+                existing.mark_started()
+                recorded = segment_by_id(self._segments, self._lane_segment_ids.get(ev["id"]))
+                if recorded is not None:
+                    recorded["data"]["pending"] = False
+                return
             parent_id = ev.get("parent")
             parent_lane = self._active_lanes.get(parent_id) if parent_id else None
             depth = (parent_lane.depth + 1) if parent_lane is not None else 0
+            pending = str(ev.get("status") or "") == "pending"
             lane = LaneCard(
                 ev["id"],
                 ev["role"],
@@ -3885,11 +3940,21 @@ class NeoV7App(RoutinesMixin, App):
                 density=den,
                 motion=mot,
                 turn_id=tid,
+                pending=pending,
             )
             self._active_lanes[ev["id"]] = lane
             recorded = self._record_segment(
                 "lane",
-                {"id": ev["id"], "role": ev["role"], "label": ev["label"], "steps": [], "summary": ""},
+                {
+                    "id": ev["id"],
+                    "role": ev["role"],
+                    "label": ev["label"],
+                    "steps": [],
+                    "summary": "",
+                    "parent": parent_id or "",
+                    "group": "",
+                    "pending": pending,
+                },
                 turn=tid,
                 expanded=den == "expanded",
             )
@@ -3898,13 +3963,43 @@ class NeoV7App(RoutinesMixin, App):
             # A lane nests inside its parent lane, else inside its (or the open) group,
             # else directly in the strategist pipe. Each container is a PipeFrame, so
             # the gutter columns line up by construction at every depth.
-            group = self._active_groups.get(ev.get("group") or self._open_group_id)
+            role = str(ev.get("role") or "").lower()
+            group = self._active_groups.get(ev.get("group") or "")
+            if group is None and parent_lane is None and self._open_group_id:
+                open_group = self._active_groups.get(self._open_group_id)
+                clone_group = str(self._open_group_id).startswith("clone-turn-")
+                if open_group is not None and (not clone_group or role == "clone"):
+                    group = open_group
             if parent_lane is not None:
                 parent_lane.mount_child(lane)
             elif group is not None:
                 group.add_lane(lane)
+                recorded["data"]["group"] = group.group_id
+                if len(group.lanes) > 1:
+                    group.remove_class("-solo")
+                    group.refresh()
             else:
-                self._mount_to_turn(lane, turn_id=tid)
+                # First top-level clone of a turn opens a solo group. A second
+                # clone joins it and the Parallel head appears.
+                if role == "clone" and parent_lane is None:
+                    group_id = "clone-turn-%s" % tid
+                    group = self._active_groups.get(group_id)
+                    if group is None:
+                        group = DelegationGroup(group_id, palette_name=pal, turn_id=tid)
+                        group.add_class("-solo")
+                        recorded_group = self._record_segment("group", {"id": group_id, "count": 1}, turn=tid)
+                        self._group_segment_ids[group_id] = recorded_group["id"]
+                        self._bind_segment(group, recorded_group)
+                        self._active_groups[group_id] = group
+                        self._open_group_id = group_id
+                        self._mount_to_turn(group, turn_id=tid)
+                    group.add_lane(lane)
+                    recorded["data"]["group"] = group_id
+                    if len(group.lanes) > 1:
+                        group.remove_class("-solo")
+                        group.refresh()
+                else:
+                    self._mount_to_turn(lane, turn_id=tid)
             self._state["team"].append(
                 {"id": ev["id"], "role": ev["role"], "status": ev["label"], "done": False, "depth": depth}
             )
@@ -3941,6 +4036,12 @@ class NeoV7App(RoutinesMixin, App):
                     actions=ev["actions"],
                     ok=ev.get("ok", True),
                 )
+                group = lane.parent
+                while group is not None and not isinstance(group, DelegationGroup):
+                    group = group.parent
+                if group is not None and group.lanes and all(item.closed for item in group.lanes):
+                    if not group._pipe_closed:
+                        group.finish_group()
             for member in self._state["team"]:
                 if member["id"] == ev["id"]:
                     member["status"] = ev["summary"]
@@ -4264,6 +4365,9 @@ class NeoV7App(RoutinesMixin, App):
                 self._active_prose.finish()
                 self._active_prose = None
             self._active_prose_id = None
+            # Older long replies collapse once this turn leaves the recent window.
+            for block in self.query(ProseBlock):
+                block.apply_collapse()
             if ev.get("error"):
                 text = t("Error: %(detail)s", detail=str(ev["error"]))
                 notice = NoticeLine(text)
@@ -4279,16 +4383,26 @@ class NeoV7App(RoutinesMixin, App):
             for heat in self.query("#neo-heatline"):
                 heat.finish_run(ok=bool(ev.get("ok", True)))
             # Any lane or group still open (abort, error) is closed so every curve ends.
+            stopped = str(ev.get("status") or "") == "Stopped" or not bool(ev.get("ok", True))
             for lane in self._active_lanes.values():
-                if not lane.closed:
-                    lane.finish_lane(summary=str(ev.get("status") or "stopped").lower(), ok=False)
+                if lane.closed:
+                    continue
+                # A clone can keep working after the Strategist replies. Leave it
+                # open unless the person stopped the turn.
+                if str(lane.role or "").lower() == "clone" and not stopped:
+                    continue
+                lane.finish_lane(summary=str(ev.get("status") or "stopped").lower(), ok=False)
             for member in self._state["team"]:
                 if not member["done"]:
                     member["done"] = True
                     member["ok"] = False
             for group in self._active_groups.values():
-                if not group._pipe_closed:
-                    group.finish_group()
+                if group._pipe_closed:
+                    continue
+                still_running = any(not item.closed for item in group.lanes)
+                if still_running and not stopped:
+                    continue
+                group.finish_group()
             self._open_group_id = None
             checkpoint_id = self._turn_checkpoint()
             footer = TurnFooter(
@@ -4456,7 +4570,13 @@ class NeoV7App(RoutinesMixin, App):
         self._pending_next_steps = steps
 
     def _pick_next_step(self, step):
-        """Switch mode when the chip names one, then send the chip label."""
+        """Run a direct app action at once, or switch mode and send the chip label."""
+        from hotfix_coder.neo_v7.model import next_step_action
+
+        action, arg = next_step_action(step)
+        if action:
+            self.run_app_action(action, arg)
+            return
         label = step
         mode = ""
         if isinstance(step, dict):
@@ -4578,7 +4698,9 @@ class NeoV7App(RoutinesMixin, App):
     def open_menu_modal(self):
         """Open the Menu of every action, with Logs last."""
         items = []
-        for row in APP_ACTIONS:
+        from hotfix_coder.neo_v7.tokens import actions_with_live_keys
+
+        for row in actions_with_live_keys(self._keymap):
             if row["id"] == "info":
                 continue
             hint = t(row["hint"])
@@ -4625,12 +4747,14 @@ class NeoV7App(RoutinesMixin, App):
         elif action_id == "harness":
             self.open_harness_modal()
         elif action_id == "settings":
-            tab = "tab-keys" if arg == "keys" else "tab-appearance"
+            tab = "tab-keys" if arg == "keys" else "tab-model"
             self.open_settings_modal(initial_tab=tab)
         elif action_id == "shortcuts":
             self.open_shortcuts_modal()
         elif action_id == "help":
-            self._mount_to_stage(NoticeLine(format_help_text(APP_ACTIONS)))
+            from hotfix_coder.neo_v7.tokens import actions_with_live_keys
+
+            self._mount_to_stage(NoticeLine(format_help_text(actions_with_live_keys(self._keymap))))
         elif action_id == "info":
             self._mount_to_stage(NoticeLine(format_info_report(self._info_facts())))
         elif action_id == "logs":
@@ -4814,16 +4938,17 @@ class NeoV7App(RoutinesMixin, App):
             self._sync_command_list()
 
     def _sync_header_icons(self):
-        """Hide every right-hand icon except the Menu when the window is too narrow."""
+        """Hide every right-hand icon except Settings when the window is too narrow."""
         width = int(self.size.width or 80)
         stack = getattr(self, "_screen_stack", None)
         if not stack:
             return
-        icons = list(stack[0].query(".neo-hdr-btn"))
-        labels = [str(icon.label) for icon in icons]
+        chat_icons = list(stack[0].query(".neo-hdr-btn"))
+        labels = [str(icon.label) for icon in chat_icons]
         collapsed = header_icons_collapsed(width, running_harness(self._engine)["label"], labels)
-        for icon in icons:
-            icon.display = (not collapsed) or icon.id == "neo-logs-btn"
+        for header in self._each_header():
+            for icon in header.query(".neo-hdr-btn"):
+                icon.display = (not collapsed) or icon.id == "neo-settings-btn"
 
     def new_chat_here(self):
         """Start a fresh chat in this window, unless a turn is still running.
@@ -5097,6 +5222,16 @@ class NeoV7App(RoutinesMixin, App):
         models = {}
         meta = {}
         for item in catalog or []:
+            try:
+                from hotfix_harness.onboarding import filter_chat_models, model_outputs_images
+            except Exception:
+                filter_chat_models = None
+                model_outputs_images = None
+            model_id = str(item.get("id") or item.get("model") or "")
+            if callable(model_outputs_images) and model_outputs_images(model_id, [item]):
+                continue
+            if callable(filter_chat_models) and model_id and not filter_chat_models([item]):
+                continue
             row = _model_picker_row(item)
             if row is None:
                 continue
@@ -5224,39 +5359,49 @@ class NeoV7App(RoutinesMixin, App):
 
         self.run_worker(_run, thread=True, exclusive=True, group="model-picker-refresh")
 
-    def _certify_active_model_if_needed(self):
+    def _certify_active_model_if_needed(self, force=False):
         """Certify the active model in the background when it has no record yet.
 
-        Runs once per route in this session. A visible status line reports the
-        start and the result. Fixture sessions and eval builders skip this.
+        Runs once per route in this session unless ``force`` is true. Successful
+        connection-check lines are recorded and logged, and stay out of the chat
+        view. A failure stays visible. Fixture sessions and eval builders skip this.
         """
         if self._engine is None:
+            if force:
+                self.notify(t("Certify again cannot run: no model is connected."))
             return
         try:
             from hotfix_harness.onboarding import check_model_readiness, uses_runtime_llm_builder
 
             if not uses_runtime_llm_builder(self._engine):
+                if force:
+                    self.notify(t("Certify again cannot run on this session."))
                 return
             readiness = check_model_readiness(self._engine, probe_local=False)
             if not readiness.get("ready", True):
+                if force:
+                    self.notify(t("Certify again cannot run until a model is connected."))
                 return
-        except Exception:
+        except Exception as exc:
+            if force:
+                self.notify(t("Certify again cannot run: %(reason)s", reason=str(exc)))
             return
         current = self._engine_current_model() or {}
-        if current.get("certified"):
+        if current.get("certified") and not force:
             return
         provider_id = str(current.get("provider") or "")
         model_id = str(current.get("model") or "")
         if not provider_id or not model_id:
+            if force:
+                self.notify(t("Certify again cannot run: no model is connected."))
             return
         route = (provider_id, model_id)
-        if route in self._certify_attempted:
+        if route in self._certify_attempted and not force:
             return
         self._certify_attempted.add(route)
         start = t("Checking %(model)s...", model=model_id)
-        line = NoticeLine(start)
-        self._bind_segment(line, self._record_segment("notice", {"text": start}, turn=0))
-        self._mount_to_stage(line)
+        self._record_segment("notice", {"text": start, "hidden": True}, turn=0)
+        self._log("model", start)
 
         def _run():
             try:
@@ -5283,15 +5428,18 @@ class NeoV7App(RoutinesMixin, App):
         level_text = ", ".join(levels) if levels else "NA"
         if result.get("ok"):
             text = t("%(model)s is ready. Thinking levels: %(levels)s.", model=model_id, levels=level_text)
+            self._record_segment("notice", {"text": text, "hidden": True}, turn=0)
+            self._log("model", text)
+            self.notify(text)
         else:
             text = t(
                 "%(model)s could not be certified: %(reason)s",
                 model=model_id,
                 reason=str(result.get("message") or "certification failed"),
             )
-        line = NoticeLine(text)
-        self._bind_segment(line, self._record_segment("notice", {"text": text}, turn=0))
-        self._mount_to_stage(line)
+            line = NoticeLine(text)
+            self._bind_segment(line, self._record_segment("notice", {"text": text}, turn=0))
+            self._mount_to_stage(line)
         self._refresh_from_engine()
         self._sync_chips()
         self._sync_rail()
@@ -5839,8 +5987,9 @@ class NeoV7App(RoutinesMixin, App):
     def _paint_harness_badge(self):
         """Put the running harness on the top-bar badge."""
         label = running_harness(self._engine)["label"]
-        for button in self.query("#neo-harness-btn"):
-            button.label = label
+        for header in self._each_header():
+            for button in header.query("#neo-harness-btn"):
+                button.label = label
         self._paint_header_identity()
 
     def open_think_modal(self):
@@ -5883,24 +6032,90 @@ class NeoV7App(RoutinesMixin, App):
             }
             for item in source
         ]
+        items.append({
+            "id": "certify",
+            "label": t("Certify again"),
+            "hint": t("Checking %(model)s...", model=self._state.get("model") or ""),
+            "on_select": lambda picked: self._certify_active_from_picker(),
+        })
         self.push_screen(OptionPickerModal(t("Thinking Depth"), items, active_id=self._state["thinking"], motion=self._settings["motion"]))
 
     def _certify_active_from_picker(self):
         """Certify again from the thinking picker, even if this session already tried."""
         current = self._engine_current_model() or {}
-        route = (str(current.get("provider") or ""), str(current.get("model") or ""))
+        model_id = str(current.get("model") or self._state.get("model") or "")
+        self.notify(t("Checking %(model)s...", model=model_id))
+        route = (str(current.get("provider") or ""), model_id)
         self._certify_attempted.discard(route)
         self._state["certified"] = False
-        self._certify_active_model_if_needed()
+        self._certify_active_model_if_needed(force=True)
+
+    def apply_keymap(self):
+        """Install the live keymap on the Textual bindings."""
+        live = {}
+        for action_id, key in (self._keymap or {}).items():
+            live[action_id] = key
+        self.set_keymap(live)
+        self._sync_tooltips()
+
+    def save_keymap(self, saved):
+        """Persist ``saved`` under ``keymap`` and apply it."""
+        from hotfix_coder.neo_v7.tokens import current_keymap
+
+        payload = dict(saved or {})
+        self._settings["keymap"] = payload
+        self._keymap = current_keymap(payload)
+        if callable(self._save_settings):
+            self._save_settings({"keymap": payload})
+        self.apply_keymap()
+
+    def run_shortcut_row(self, action_id):
+        """Run one Shortcuts guide row after the guide closes."""
+        action_id = str(action_id or "")
+        if action_id == "rail":
+            self.action_toggle_rail()
+            return
+        if action_id == "theme":
+            self.action_cycle_theme()
+            return
+        if action_id == "language":
+            self.action_cycle_language()
+            return
+        if action_id == "quote":
+            self.action_quote_selection()
+            return
+        if action_id == "quit":
+            self.action_quit_app()
+            return
+        if action_id == "mode-picker":
+            self.open_mode_modal()
+            return
+        if action_id:
+            self.run_app_action(action_id)
 
     def open_shortcuts_modal(self):
-        """Open the static Shortcuts guide modal."""
-        self.push_screen(ShortcutsModal(motion=self._settings["motion"]))
+        """Open the Shortcuts command browser."""
+        def _done(result):
+            if not isinstance(result, dict):
+                return
+            kind = result.get("kind")
+            if kind == "run":
+                self.run_shortcut_row(result.get("id"))
+            elif kind == "save":
+                self.save_keymap(result.get("keymap") or {})
+            elif kind == "reset":
+                self.save_keymap({})
 
-    def open_settings_modal(self, initial_tab="tab-appearance"):
+        self.push_screen(
+            ShortcutsModal(motion=self._settings["motion"], keymap=self._keymap),
+            _done,
+        )
+
+    def open_settings_modal(self, initial_tab="tab-model"):
         """Open the unified tabbed Settings modal.
 
-        ``initial_tab`` is a ``TabPane`` id. ``/customize`` opens ``tab-customize``.
+        ``initial_tab`` is a ``TabPane`` id. Settings opens on Model. ``/theme``
+        opens Appearance, ``/keys`` opens Keys, and ``/customize`` opens Customize.
         """
         def _on_update(key, value):
             if key == "palette":
@@ -5918,6 +6133,23 @@ class NeoV7App(RoutinesMixin, App):
             self._log("settings", "Updated %s -> %s" % (key, value))
 
         def _after_settings(action):
+            if isinstance(action, dict):
+                kind = str(action.get("action") or "")
+                name = str(action.get("name") or "")
+                if kind in ("edit_credential", "test_credential") and name:
+                    def _on_cred_done(res):
+                        if isinstance(res, dict) and res.get("action"):
+                            self.notify("%s %s" % (res["name"], res["action"]))
+
+                    self.push_screen(
+                        CredentialEditModal(
+                            cwd=self._state.get("cwd"),
+                            motion=self._settings["motion"],
+                            name=name,
+                        ),
+                        _on_cred_done,
+                    )
+                    return
             if action == "open_model":
                 self.open_model_modal()
             elif action == "open_mode":
@@ -5939,6 +6171,8 @@ class NeoV7App(RoutinesMixin, App):
                     CredentialEditModal(cwd=self._state.get("cwd"), motion=self._settings["motion"]),
                     _on_cred_done,
                 )
+            elif action in ("help", "info", "logs", "shortcuts", "rename"):
+                self.run_app_action(action)
             else:
                 self._focus_composer()
 
@@ -6288,10 +6522,27 @@ class NeoV7App(RoutinesMixin, App):
         if event.button.has_class("neo-hdr-btn") or bid == "neo-primary-btn":
             flash_press(event.button, mot)
 
+        from hotfix_coder.neo_v7.routines_screen import RoutinesScreen
+
+        header_ids = {
+            "neo-rail-btn", "neo-harness-btn", "neo-header-name", "neo-history-btn",
+            "neo-review-btn", "neo-routines-btn", "neo-save-btn", "neo-keys-btn",
+            "neo-shortcuts-btn", "neo-settings-btn",
+        }
+        if isinstance(self.screen, RoutinesScreen) and bid in header_ids:
+            event.stop()
+            if bid in ("neo-routines-btn", "neo-header-name"):
+                return
+            self.screen.dismiss(None)
+            self.call_after_refresh(lambda chosen=bid: self._run_header_button(chosen))
+            return
+
+        self._run_header_button(bid, event)
+
+    def _run_header_button(self, bid, event=None):
+        """Run one header or chrome button. ``event`` is present on a live click."""
         if bid == "neo-rail-btn":
             self.action_toggle_rail()
-        elif bid == "neo-new-btn":
-            self.confirm_new_chat()
         elif bid == "neo-history-btn":
             self.open_resume_modal()
         elif bid == "neo-review-btn":
@@ -6300,8 +6551,8 @@ class NeoV7App(RoutinesMixin, App):
             self.open_routines()
         elif bid == "neo-save-btn":
             self.open_save_chat_menu()
-        elif bid == "neo-logs-btn":
-            self.open_menu_modal()
+        elif bid == "neo-keys-btn":
+            self.open_settings_modal(initial_tab="tab-keys")
         elif bid == "neo-shortcuts-btn":
             self.open_shortcuts_modal()
         elif bid == "neo-settings-btn":
@@ -6355,7 +6606,7 @@ def _parse_args(argv):
     """Parse CLI flags for ``hotfix neo-v7 --shots``."""
     parser = argparse.ArgumentParser(prog="hotfix neo-v7", description="Live Neo V7 interface")
     parser.add_argument("--skip-onboarding", action="store_true")
-    parser.add_argument("--palette", choices=list(PALETTES.keys()), default="crimson")
+    parser.add_argument("--palette", choices=list(PALETTES.keys()), default="flame")
     parser.add_argument("--rail", choices=["left", "hidden"], default="hidden")
     parser.add_argument("--density", choices=["live", "folded", "expanded"], default="live")
     parser.add_argument("--motion", choices=["full", "subtle", "off"], default="full")

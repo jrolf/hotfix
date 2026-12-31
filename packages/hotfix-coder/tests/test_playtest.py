@@ -767,8 +767,7 @@ class ScreenTests(unittest.TestCase):
             {"id": "dialogs", "size": "narrow", "ok": True, "detail": "Each dialog opened and Escape closed it."},
         ]
         unexpected = unexpected_misses(rows)
-        self.assertEqual(len(unexpected), 1)
-        self.assertEqual(unexpected[0]["id"], "mode-click")
+        self.assertEqual([row["id"] for row in unexpected], ["mode-click", "setup-cards-fit"])
 
     def test_inventory_includes_a_mode_and_a_binding(self):
         """The coverage map is read from the product registries."""
@@ -925,6 +924,17 @@ class GenerateTests(unittest.TestCase):
             self.assertIn(heading, text)
         self.assertIn("file I was not shown", text)
         self.assertIn(missing, text)
+
+
+class TierLaunchTests(unittest.TestCase):
+    def test_a_tier_name_opens_the_generation_it_points_at(self):
+        """Playtest must resolve hfx-spark the same way hotfix --harness does."""
+        from hotfix_coder.playtest.session import _generation_of
+
+        self.assertEqual(_generation_of({"harness": {"id": "hfx-spark"}}), "neo-05a")
+        self.assertEqual(_generation_of({"harness": {"id": "hfx-flame"}}), "neo-05b")
+        self.assertEqual(_generation_of({"harness": {"id": "hfx-blaze"}}), "neo-05c")
+        self.assertEqual(_generation_of({"harness": {"id": "neo-05a"}}), "neo-05a")
 
 
 def _scenario_bodies(dest):

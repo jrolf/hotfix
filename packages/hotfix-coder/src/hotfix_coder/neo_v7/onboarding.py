@@ -9,7 +9,7 @@ from rich.text import Text
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
-from textual.widgets import Button, Input, OptionList, Static
+from textual.widgets import Button, DataTable, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from hotfix_harness.certification import provider_label_from_url
@@ -24,7 +24,7 @@ from hotfix_coder.neo_v7.i18n import (
 )
 
 from hotfix_coder.environment_notice import NOTICE_HEADER
-from hotfix_coder.neo_v7.kit import CenteredModal, NeoInput, TablePickerModal, fade_in, friendly_time, refresh_text_backgrounds
+from hotfix_coder.neo_v7.kit import CenteredModal, NeoInput, PickerTable, TablePickerModal, fade_in, friendly_time, refresh_text_backgrounds
 from hotfix_coder.neo_v7.syntax import diff_content
 from hotfix_coder.neo_v7.tokens import (
     API_PROVIDERS,
@@ -35,6 +35,7 @@ from hotfix_coder.neo_v7.tokens import (
     MODES,
     PALETTES,
     get_palette,
+    resolve_palette_id,
     gradient_text,
     lerp_hex,
     short_model_name,
@@ -154,6 +155,157 @@ def _url_site(url):
     return (parsed.netloc + parsed.path).rstrip("/")
 
 
+def named_cloud_providers():
+    """Return the named cloud providers shown on the setup list.
+
+    ``custom_api`` stays in ``API_PROVIDERS`` so a saved custom connection
+    still has an id. The list itself no longer shows that row; Custom
+    Connection is a separate button under the list.
+    """
+    named = []
+    for prov in API_PROVIDERS:
+        if prov["id"] != "custom_api":
+            named.append(prov)
+    return named
+
+
+def centered_label(text, width):
+    """Pad ``text`` with spaces so it sits in the middle of ``width`` cells.
+
+    Used on the first-run language list, where each native name is centered
+    in its row. A name that is already as wide as the row is returned unchanged.
+
+    Example: ``centered_label("English", 11)`` is ``"  English"``.
+    """
+    label = str(text or "")
+    width = int(width or 0)
+    extra = width - cell_len(label)
+    if extra <= 0:
+        return label
+    left = extra // 2
+    return (" " * left) + label
+
+
+def link_choice_label(text):
+    """Return a Connect-page helper row: the chevron, a space, then ``text``.
+
+    Example: ``link_choice_label("How do I get a key?")`` starts with the
+    chevron glyph so the row reads as a clickable choice.
+    """
+    return GLYPHS["chevron"] + " " + str(text or "")
+
+
+def key_help_instruction_lines(provider_id):
+    """Return the numbered key-help steps for ``provider_id``.
+
+    OpenRouter includes a credit step and the ``sk-or-`` prefix. Other
+    providers skip credit and keep the numbering sequential. No line names
+    a price.
+    """
+    if provider_id == "openrouter":
+        return [
+            t("1. Open the key page and sign in, or create a free account."),
+            t("2. Add a small amount of credit."),
+            t("3. Choose Create Key."),
+            t("4. Copy the key. It starts with sk-or-."),
+            t("5. Come back here, paste the key into the key box, and click Connect."),
+        ]
+    return [
+        t("1. Open the key page and sign in, or create a free account."),
+        t("2. Choose Create Key."),
+        t("3. Copy the key."),
+        t("4. Come back here, paste the key into the key box, and click Connect."),
+    ]
+
+
+def fit_cell(text, width):
+    """Truncate ``text`` to ``width`` cells, ending with ``...`` when needed.
+
+    Example: ``fit_cell("DeepSeek V4.1 Flash", 10)`` is ``"DeepSee..."``.
+    """
+    label = str(text or "")
+    width = int(width or 0)
+    if width <= 0:
+        return ""
+    if cell_len(label) <= width:
+        return label
+    if width <= 3:
+        return "." * width
+    kept = ""
+    for char in label:
+        if cell_len(kept + char) > width - 3:
+            break
+        kept += char
+    return kept + "..."
+
+
+def sort_setup_models(rows, recommended=None):
+    """Sort Choose a Model rows: certified first, then recommended ids, then the rest.
+
+    ``rows`` is a list of dicts with at least ``id`` and ``certified``.
+    """
+    recommended = list(recommended or [])
+    rank = {}
+    for index, model_id in enumerate(recommended):
+        rank[str(model_id)] = index
+
+    def _key(row):
+        certified = 0 if row.get("certified") else 1
+        model_id = str(row.get("id") or "")
+        rec = rank.get(model_id, len(recommended) + 1)
+        return (certified, rec, model_id)
+
+    ordered = list(rows or [])
+    ordered.sort(key=_key)
+    return ordered
+
+
+def models_action_label(certified):
+    """Primary button text on Choose a Model."""
+    if certified:
+        return t("Chat with Hotfix")
+    return t("Select a model.")
+
+
+def models_table_shows_prices(width):
+    """Return True when Choose a Model has room for the two price columns.
+
+    At 80 columns the dialog is already tight, so the table keeps mark, Model,
+    and ID only. Wider windows add ``$ in`` and ``$ out``.
+    """
+    return int(width or 0) > 80
+
+
+def tour_capability_rows():
+    """Return the four What Hotfix Can Do rows: label, mode color key, sentence.
+
+    Each label uses a different mode hue so the four capabilities stay
+    visually distinct on the first tour page.
+    """
+    return [
+        (
+            t("Build and fix"),
+            "planner",
+            t("Reads your files, writes and edits code, runs commands and tests, and shows you every change."),
+        ),
+        (
+            t("Research"),
+            "explorer",
+            t("Searches the web, reads pages and documents, and answers with sources."),
+        ),
+        (
+            t("Connect"),
+            "inventor",
+            t("Works with GitHub, email, Telegram, and other apps you already use, once you connect them."),
+        ),
+        (
+            t("Automate"),
+            "executor",
+            t("Runs routines on your computer, on your schedule: a morning briefing, a nightly check, or one job after another."),
+        ),
+    ]
+
+
 def _local_status_label(option):
     """One-word-ish status for a detected local server row."""
     if option.get("ready"):
@@ -236,14 +388,18 @@ class OnboardingScreen(CenteredModal):
 
     - ``welcome``: a brand new install. The animated wordmark with one "Get Started" button.
     - ``language``: language only or language first (``language_only`` decides).
-    - ``tour_what``, ``tour_more``, ``tour_yolo``: three short pages after language.
+    - ``theme`` (first run only, right after language): "Choose Your Theme" plus the
+      live preview. Continue saves the palette and walks on. The add-model flow never
+      shows this step.
+    - ``tour_what``, ``tour_more``, ``tour_yolo``: three teaching pages after the theme.
       The last page asks the person to acknowledge YOLO mode before setup continues.
     - ``found`` (first run only, and only when something is already usable): connections
       already on this machine. One button connects. A link opens the normal flow.
     - ``route``: Cloud API or Local server. Every add-model entry starts here; nothing
       assumes a cloud provider or OpenRouter.
-    - ``provider`` (cloud only): OpenRouter, Anthropic, Gemini, OpenAI, Cerebras, Groq, DeepSeek, or Custom.
+    - ``provider`` (cloud only): OpenRouter, Anthropic, Gemini, OpenAI, Cerebras, Groq, DeepSeek.
       One line per row; named providers show "key saved" or "no key" in one column.
+      Custom Connection is a separate button under the list.
     - ``config``: the cloud key (a saved key is reused when the field is left blank) or the
       local server address. The check runs on a worker thread so the box keeps painting.
     - ``models``: the provider's live model list from that check, filterable, and any typed
@@ -252,7 +408,7 @@ class OnboardingScreen(CenteredModal):
       The step always shows, with the recommended model highlighted, so Enter keeps it.
       Only a found connection that already names its model goes past it.
     - ``switch`` (``single_purpose`` only): "Switch to <new> now" or "Keep <current>".
-    - ``theme`` (first run only): "You're connected" plus the theme picker.
+      First-run setup ends on ``models``. Connection confirmation lives on that page.
 
     ``start_step`` picks the entry point (``welcome``, ``language``, or ``route``).
     ``single_purpose`` is the add-model flow opened from the workspace; it closes after the
@@ -315,7 +471,7 @@ class OnboardingScreen(CenteredModal):
         self._catalog = _catalog_models(engine)
         self._model_id = _recommended_model_id()
         self._local_options = []
-        self._selected_palette = settings.get("palette", "crimson")
+        self._selected_palette = resolve_palette_id(settings.get("palette", "flame"))
         # Highlighting a theme only previews it, so Esc can return to this one.
         self._opening_palette = self._selected_palette
         self._allow_offline = False
@@ -323,8 +479,12 @@ class OnboardingScreen(CenteredModal):
         self._connecting = False
         # Bumped on every step rebuild; a check that answers after the person moved on is dropped.
         self._connect_attempt = 0
-        # Set after a verified connection; the theme step then opens with "You're connected".
+        # Set after a verified connection. Choose a Model shows this confirmation.
         self._connected_note = ""
+        # Serialized rebuild: overlapping _render_step calls collapse into one pass
+        # that waits for Textual's async remove_children before mounting the next step.
+        self._render_pending = False
+        self._render_in_flight = False
         # The checked-but-unsaved connection (provider, base URL, pasted key, secret slot,
         # label, local or custom), filled by a successful check and read by the model step.
         self._pending = {}
@@ -339,6 +499,8 @@ class OnboardingScreen(CenteredModal):
         self._added = {}
         # Remembered across Back so the local form keeps what the person typed.
         self._custom_url = ""
+        # True after Custom Connection on the local step, so Check treats the URL as custom.
+        self._local_custom = False
 
     def compose(self):
         """Compose header, step dots, dynamic body container, hints, and footer."""
@@ -363,6 +525,12 @@ class OnboardingScreen(CenteredModal):
             else:
                 self._step = self._first_connect_step()
         self._render_step()
+        # Textual can call on_mount before is_mounted is true. Paint anyway:
+        # compose has already created the body, and waiting leaves an empty dialog.
+        if self._render_pending:
+            self._rebuild_step_now()
+        if self._render_pending:
+            self.call_after_refresh(self._rebuild_step_now)
 
     def on_unmount(self):
         """Stop the greeting and ember timers, and any browser sign-in, when the modal closes."""
@@ -454,6 +622,10 @@ class OnboardingScreen(CenteredModal):
             return ["tour_yolo"]
         if self._started_at_language:
             order.append("language")
+            # Theme sits right after language on first run. The add-model flow
+            # never asks for a theme, and a language-only pass dismisses first.
+            if not self._single_purpose and not self._language_only:
+                order.append("theme")
         # First run always walks the tour. A later add-model flow never does.
         # A returning install that still lacks a model sees the tour until YOLO
         # is acknowledged, so the person cannot connect without that page.
@@ -463,13 +635,14 @@ class OnboardingScreen(CenteredModal):
             order.append("found")
         # A found route skips the route, provider, and key steps.
         if self._via_found:
-            order.extend(["models", "theme"])
+            order.append("models")
             return order
         order.append("route")
         if self._route == "api":
             order.append("provider")
         order.extend(["config", "models"])
-        order.append("switch" if self._single_purpose else "theme")
+        if self._single_purpose:
+            order.append("switch")
         return order
 
     def _step_number(self):
@@ -481,6 +654,8 @@ class OnboardingScreen(CenteredModal):
 
     def _provider_name(self):
         """Return the chosen cloud provider's display label."""
+        if self._provider.get("id") == "custom_api":
+            return t("Custom Connection")
         return self._provider["label"]
 
     def _dismiss_payload(self, skipped=False):
@@ -499,6 +674,76 @@ class OnboardingScreen(CenteredModal):
         return payload
 
     def _render_step(self):
+        """Ask for a rebuild of the current step.
+
+        Textual's ``remove_children`` is asynchronous. Mounting the next step
+        before the previous widgets have left collides on shared ids and can
+        leave the dialog empty. This method only marks a rebuild as pending
+        and, when none is in flight, schedules one serialized pass. Overlapping
+        callers collapse into that one pass, which always paints the latest
+        ``self._step``.
+
+        Unit tests call handlers on an unmounted screen. When the screen is
+        not attached, the rebuild runs at once so those tests still see the
+        new step without waiting on the event loop.
+        """
+        self._render_pending = True
+        # Compose creates the body before is_mounted flips. Paint as soon as
+        # those widgets can be queried, otherwise the dialog stays empty.
+        body_widgets = list(self.query("#onb-body"))
+        if not body_widgets:
+            return
+        if not self.is_attached or not list(body_widgets[0].children):
+            self._rebuild_step_now()
+            return
+        if self._render_in_flight:
+            return
+        self._render_in_flight = True
+        self.call_later(self._rebuild_step_async)
+
+    def _rebuild_step_now(self):
+        """Synchronous rebuild used for the first paint and for unmounted tests."""
+        try:
+            body = self.query_one("#onb-body", Vertical)
+            footer = self.query_one("#onb-footer", Horizontal)
+        except Exception:
+            return
+        # remove_children is asynchronous. Calling it on the first paint, then
+        # mounting at once, lets the later removal wipe the new widgets and
+        # leave the empty dialog. Only clear when something is already there,
+        # and only on this sync path when the screen is not live.
+        if list(body.children) or list(footer.children):
+            body.remove_children()
+            footer.remove_children()
+        self._render_pending = False
+        self._paint_built_step()
+
+    async def _rebuild_step_async(self):
+        """Await child removal, then paint the latest pending step.
+
+        The loop runs while ``_render_pending`` is set, so a rebuild requested
+        during ``remove_children`` is painted after the widgets have left.
+        ``_render_in_flight`` always clears in ``finally``.
+        """
+        try:
+            while self._render_pending and self.is_attached:
+                self._render_pending = False
+                body = self.query_one("#onb-body", Vertical)
+                footer = self.query_one("#onb-footer", Horizontal)
+                await body.remove_children()
+                await footer.remove_children()
+                # A newer request arrived while children were leaving. Loop
+                # and paint that latest step instead of the stale one.
+                if self._render_pending:
+                    continue
+                self._paint_built_step()
+        finally:
+            self._render_in_flight = False
+            if self._render_pending and self.is_attached:
+                self._render_in_flight = True
+                self.call_later(self._rebuild_step_async)
+
+    def _paint_built_step(self):
         """Rebuild the current step, then dress the title and fit the body to the window."""
         # Title and hint widgets are reused on every page, so nothing may stay highlighted.
         self.clear_selection()
@@ -507,7 +752,37 @@ class OnboardingScreen(CenteredModal):
         plain = str(title.render())
         if plain:
             title.update(gradient_text(plain, BRAND_GRADIENT, bold=True))
+        self._sync_footer_stack()
         self._fit_body()
+
+    def _sync_footer_stack(self):
+        """Stack the footer when it holds a tall button, or when the window is narrow.
+
+        A filled primary is three rows. Beside Back and Skip on one row it
+        clips the long Skip label, so those pages stack.
+        """
+        footers = list(self.query("#onb-footer"))
+        if not footers:
+            return
+        footer = footers[0]
+        stacked = int(self.app.size.width or 0) < 90
+        if list(footer.query(".onb-primary-btn, .neo-pipe-btn")):
+            stacked = True
+        footer.set_class(stacked, "-stack")
+
+    def _focus_later(self, selector):
+        """Focus ``selector`` after the next refresh, if that widget is still mounted.
+
+        ``query_one`` raises when a serialized rebuild has already replaced the
+        step. ``query`` returns an empty result, so a stale focus request is a
+        no-op instead of an error.
+        """
+        def _focus():
+            widgets = list(self.query(selector))
+            if widgets:
+                widgets[0].focus()
+
+        self.call_after_refresh(_focus)
 
     def _fit_body(self):
         """Cap the body height so the box never outgrows the window; a tall step scrolls inside.
@@ -519,13 +794,36 @@ class OnboardingScreen(CenteredModal):
         """
         if not self.size.height:
             return
-        chrome = 10 if self._step != "welcome" else 6
-        budget = max(int(self.size.height * 0.9) - chrome, 6)
+        # Footer used to be one row of text buttons. A filled primary is three
+        # rows, and a stacked footer adds Back and Skip under it, so the body
+        # budget has to give those rows back or the dialog clips.
+        footer_rows = 1
+        for footer in self.query("#onb-footer"):
+            stacked = "-stack" in footer.classes
+            tall = False
+            counted = 0
+            for child in footer.children:
+                classes = child.classes
+                if "onb-primary-btn" in classes or "neo-pipe-btn" in classes:
+                    tall = True
+                    counted += 3
+                else:
+                    counted += 1
+            # Tall buttons always stack, so the footer height is the sum of
+            # those rows even before the -stack class is visible to a query.
+            if stacked or tall:
+                footer_rows = max(counted, 1)
+        chrome = (9 + footer_rows) if self._step != "welcome" else 6
+        # A short window hides the hint line, so that row returns to the body.
+        if int(self.size.height or 0) <= 24:
+            chrome = max(chrome - 2, 6)
+        fraction = 0.96 if int(self.size.height or 0) <= 24 else 0.9
+        budget = max(int(self.size.height * fraction) - chrome, 6)
         self.query_one("#onb-body").styles.max_height = budget
-        # The theme step's last row is Start chatting; the theme list gives up rows so that
-        # button stays on screen. Eight rows are the note, label, split margin, and button.
+        # The theme step's last row is Continue; the theme list gives up rows so that
+        # button stays on screen. Eight rows are the label, split margin, and button.
         for split in self.query("#onb-theme-split"):
-            split.styles.height = max(3, min(13, budget - 8))
+            split.styles.height = max(5, min(13, budget - 8))
         # Same for the language step's Continue. The greeting (five rows) is decoration and
         # steps aside on a short window; the prompt and button take seven more rows.
         show_greeting = budget >= 18
@@ -534,10 +832,18 @@ class OnboardingScreen(CenteredModal):
         for lang_list in self.query("#onb-language-list"):
             lang_list.styles.max_height = max(3, min(9, budget - (12 if show_greeting else 7)))
         # The model and provider lists give up rows so their buttons stay on screen.
-        for model_list in self.query("#onb-model-list"):
-            model_list.styles.max_height = max(3, min(12, budget - 10))
+        for model_list in self.query("#onb-model-table"):
+            # Chat with Hotfix sits in the footer, so the table keeps the body
+            # under the filter and the status line.
+            model_list.styles.max_height = max(3, min(12, budget - 6))
         for provider_list in self.query("#onb-provider-list"):
-            provider_list.styles.max_height = max(4, min(14, budget - 6))
+            # Continue and Custom Connection sit in the footer, so the list can
+            # keep most of the body. One prompt row stays above it.
+            provider_list.styles.max_height = max(3, min(12, budget - 2))
+        if self._step == "tour_more":
+            self._match_tour_tile_heights()
+        if self._step == "language":
+            self._center_language_names()
         for found_list in self.query("#onb-found-list"):
             found_list.styles.max_height = max(2, min(8, budget - 9))
 
@@ -567,14 +873,15 @@ class OnboardingScreen(CenteredModal):
         body = self.query_one("#onb-body", Vertical)
         hints = self.query_one("#onb-hints", Static)
         footer = self.query_one("#onb-footer", Horizontal)
-        body.remove_children()
-        footer.remove_children()
+        # Child removal happens in the serialized rebuild, which awaits it.
+        # Calling remove_children here would race the next mount.
         footer.set_class(int(self.app.size.width or 0) < 90, "-stack")
         # The splash is the artwork alone; the title row and footer belong to the real steps.
         # Its backdrop is solid (``-splash``) so the workspace's own wordmark does not show through.
         self.query_one("#onb-top").display = self._step != "welcome"
         footer.display = self._step != "welcome"
         self.set_class(self._step == "welcome", "-splash")
+        self.set_class(self._step == "language", "-language")
         skip_label = t("Cancel") if self._single_purpose else t("Skip for now. Hotfix cannot answer until a model is connected.")
 
         if self._step == "welcome":
@@ -584,9 +891,17 @@ class OnboardingScreen(CenteredModal):
         if self._step == "language":
             title.update("Hotfix Coder")
             self._render_language_step(body, hints)
-            body.mount(Button(t("Continue"), id="onb-lang-continue", classes="onb-primary-btn"))
+            lang_row = Horizontal(classes="onb-primary-row")
+            body.mount(lang_row)
+            lang_row.mount(Button(t("Continue"), id="onb-lang-continue", classes="onb-primary-btn"))
             if not self._language_only:
                 footer.mount(Button(t("Skip for now. Hotfix cannot answer until a model is connected."), name="onb-skip", classes="onb-foot-btn"))
+            return
+
+        if self._step == "theme":
+            title.update(t("Choose Your Theme"))
+            self._render_theme_step(body, hints)
+            footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
             return
 
         if self._step in ("tour_what", "tour_more", "tour_yolo"):
@@ -616,23 +931,38 @@ class OnboardingScreen(CenteredModal):
         if self._step == "provider":
             title.update(t("Choose a Cloud Provider"))
             self._render_provider_step(body, hints)
+            # Keep Continue and Custom Connection on screen at 80x24.
+            footer.mount(Button(t("Continue"), id="onb-provider-continue", classes="onb-primary-btn"))
+            footer.mount(Button(t("Custom Connection"), id="onb-custom-connection", classes="neo-pipe-btn"))
+            footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
+            footer.mount(Button(skip_label, name="onb-skip", classes="onb-foot-btn"))
+            return
         elif self._step == "config" and self._route == "api":
             title.update(t("Connect %(provider)s", provider=self._provider_name()))
             self._render_config_step(body, hints)
+            # Keep Connect on screen at 80x24 while the helper rows stay in the body.
+            footer.mount(Button(t("Connect"), id="onb-connect", classes="onb-primary-btn"))
         elif self._step == "config":
             title.update(t("Connect Local Server"))
             self._render_local_step(body, hints)
+            footer.mount(Button(t("Check & Continue"), id="onb-save-local", classes="onb-primary-btn"))
+            footer.mount(Button(t("Custom Connection"), id="onb-local-custom", classes="neo-pipe-btn"))
+            footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
+            footer.mount(Button(skip_label, name="onb-skip", classes="onb-foot-btn"))
+            return
         elif self._step == "models":
             title.update(t("Choose a Model"))
             self._render_models_step(body, hints)
+            # Keep Chat with Hotfix on screen at 80x24 while the table scrolls.
+            certified = self._highlighted_model_certified()
+            footer.mount(Button(models_action_label(certified), id="onb-use-model", classes="onb-primary-btn"))
+            footer.mount(Button(t("Test Again"), id="onb-test-again", classes="neo-pipe-btn"))
+            footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
+            footer.mount(Button(skip_label, name="onb-skip", classes="onb-foot-btn"))
+            return
         elif self._step == "switch":
             title.update(t("Model Added"))
             self._render_switch_step(body, hints)
-            footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
-            return
-        else:
-            title.update(t("You're connected") if self._connected_note else t("Choose Your Theme"))
-            self._render_theme_step(body, hints)
             footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
             return
         footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
@@ -641,15 +971,17 @@ class OnboardingScreen(CenteredModal):
     def _render_welcome_step(self, body, hints):
         """Render the splash: the animated ember wordmark, a tagline, and one Get Started button."""
         body.mount(Static("", id="onb-wordmark"))
-        body.mount(Static("Move fast and fix things", id="onb-tagline"))
+        body.mount(Static("Move FAST and FIX things.", id="onb-tagline"))
         body.mount(Static(t("Hotfix is an AI teammate that works inside a folder on your computer. Tell it what you want in plain words, and it reads, changes, and runs things for you."), id="onb-splash-note"))
-        body.mount(Button(t("Get Started"), id="onb-get-started", classes="onb-primary-btn"))
-        hints.update(t("Enter get started") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
+        started = Horizontal(classes="onb-primary-row")
+        body.mount(started)
+        started.mount(Button(t("Get Started"), id="onb-get-started", classes="onb-primary-btn"))
+        hints.update(t("Enter get started"))
         self._ember_phase = 0.0
         self.call_after_refresh(self._paint_splash)
         if self._motion != "off":
             self._ember_timer = self.set_interval(0.12, self._tick_ember)
-        self.call_after_refresh(lambda: self.query_one("#onb-get-started", Button).focus())
+        self._focus_later("#onb-get-started")
 
     def _tick_ember(self):
         """Advance the splash ember so heat travels across the wordmark (same pace as the forge)."""
@@ -693,11 +1025,32 @@ class OnboardingScreen(CenteredModal):
                 hi = idx
             lang_list.add_option(Option(entry["native"], id=entry["id"]))
         lang_list.highlighted = hi
+        self.call_after_refresh(self._center_language_names)
 
         hints.update(t("Up/Down choose") + "  " + GLYPHS["dot"] + "  " + t("Enter continue"))
         if self._motion != "off":
             self._greeting_timer = self.set_interval(2.0, self._advance_greeting)
-        self.call_after_refresh(lambda: self.query_one("#onb-language-list", OptionList).focus())
+        self._focus_later("#onb-language-list")
+
+    def _center_language_names(self):
+        """Center each native language name in its row on the first-run language step.
+
+        Settings keeps its language list left-aligned. This rewrite runs after
+        layout so the pad uses the list's real width.
+        """
+        lists = list(self.query("#onb-language-list"))
+        if not lists:
+            return
+        lang_list = lists[0]
+        width = int(lang_list.content_size.width or lang_list.size.width or 0)
+        if width < 8:
+            return
+        highlighted = lang_list.highlighted
+        lang_list.clear_options()
+        for entry in LANGUAGES:
+            lang_list.add_option(Option(centered_label(entry["native"], width), id=entry["id"]))
+        if highlighted is not None:
+            lang_list.highlighted = highlighted
 
     def _render_found_step(self, body, hints):
         """Render connections already usable on this machine, with one Connect button.
@@ -723,19 +1076,12 @@ class OnboardingScreen(CenteredModal):
             + GLYPHS["dot"]
             + "  "
             + t("Enter connect")
-            + "  "
-            + GLYPHS["dot"]
-            + "  "
-            + t("Esc skip")
         )
-        self.call_after_refresh(lambda: self.query_one("#onb-found-list", OptionList).focus())
+        self._focus_later("#onb-found-list")
 
     def _render_route_step(self, body, hints):
         """Render Tier 1: Cloud API vs Local Server cards."""
         body.mount(Static(t("Choose how you want to run models:"), classes="rail-row"))
-        # Keep the key walkthrough reachable on an 80x24 window, where the cards
-        # already take most of the box.
-        body.mount(Button(t("How do I get a key?"), id="onb-key-help", classes="onb-link-btn"))
         cards = Horizontal(id="onb-cards")
         body.mount(cards)
         cards.set_class(route_cards_stacked(self.app.size.width, self.app.size.height), "-stacked")
@@ -744,7 +1090,7 @@ class OnboardingScreen(CenteredModal):
         api_card = Vertical(id="onb-api-card", classes=api_cls)
         cards.mount(api_card)
         api_card.mount(Static(t("CLOUD API"), classes="onb-card-kicker"))
-        api_card.mount(Static(t("OpenRouter & Frontier APIs"), classes="onb-card-name"))
+        api_card.mount(Static(t("OpenRouter or Frontier APIs"), classes="onb-card-name"))
         api_card.mount(Static(t("Paste a key from a provider and pay only for what you use. Best for most people."), classes="onb-card-copy"))
         api_card.mount(Button(t("Connect Cloud API"), id="onb-choose-api", classes="onb-primary-btn"))
 
@@ -756,9 +1102,9 @@ class OnboardingScreen(CenteredModal):
         loc_card.mount(Static(t("Use a model that is already running on this computer."), classes="onb-card-copy"))
         loc_card.mount(Button(t("Connect Local Server"), id="onb-choose-local", classes="onb-primary-btn"))
 
-        hints.update(t("Left/Right switch card") + "  " + GLYPHS["dot"] + "  " + t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
+        hints.update(t("Left/Right switch card") + "  " + GLYPHS["dot"] + "  " + t("Enter continue"))
         target = "#onb-choose-api" if self._route == "api" else "#onb-choose-local"
-        self.call_after_refresh(lambda: self.query_one(target, Button).focus())
+        self._focus_later(target)
         # Textual has no stretch align, so equal size is applied after layout, twice:
         # the second pass measures the copy again at the equalized width.
         self.call_after_refresh(self._match_route_card_heights)
@@ -802,6 +1148,30 @@ class OnboardingScreen(CenteredModal):
         if not stacked:
             self._match_route_card_heights()
 
+    def _match_tour_tile_heights(self):
+        """Give the three Make Hotfix Yours tiles the same height.
+
+        Copy length changes with language. The tiles share width on a wide
+        window and stack on a narrow one; matching the tallest tile keeps the
+        row even either way.
+        """
+        tiles = list(self.query(".onb-tour-tile"))
+        if len(tiles) != 3:
+            return
+        if min(tile.content_size.width for tile in tiles) < 1:
+            return
+        rows = max(
+            tile.get_content_height(tile.container_size, self.app.size, tile.content_size.width)
+            for tile in tiles
+        )
+        # Padding sits inside the tile, so a bare content height clips the last line.
+        # A measurement under three rows is too early; leave height auto until then.
+        if rows < 3:
+            return
+        height = rows + 2
+        for tile in tiles:
+            tile.styles.height = height
+
     def _render_provider_step(self, body, hints):
         """Render the cloud provider list as one line per row, with key status in one column.
 
@@ -815,25 +1185,24 @@ class OnboardingScreen(CenteredModal):
         pal = get_palette(self._selected_palette)
         hi = 0
         name_width = 0
-        for prov in API_PROVIDERS:
+        named = named_cloud_providers()
+        for prov in named:
             name_width = max(name_width, cell_len(prov["label"]))
-        for idx, prov in enumerate(API_PROVIDERS):
+        for idx, prov in enumerate(named):
             if prov["id"] == self._provider["id"]:
                 hi = idx
             label = prov["label"]
             pad = name_width - cell_len(label)
             prompt = Text(label + (" " * pad), style="bold")
-            if prov["id"] != "custom_api":
-                prompt.append("  ")
-                if self._saved_key(prov["id"]):
-                    prompt.append(t("key saved"), style=pal["ok"])
-                else:
-                    prompt.append(t("no key"), style=pal["error"])
+            prompt.append("  ")
+            if self._saved_key(prov["id"]):
+                prompt.append(t("key saved"), style=pal["ok"])
+            else:
+                prompt.append(t("no key"), style=pal["error"])
             plist.add_option(Option(prompt, id=prov["id"]))
         plist.highlighted = hi
-        body.mount(Button(t("Continue"), id="onb-provider-continue", classes="onb-primary-btn"))
-        hints.update(t("Up/Down choose") + "  " + GLYPHS["dot"] + "  " + t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
-        self.call_after_refresh(lambda: self.query_one("#onb-provider-list", OptionList).focus())
+        hints.update(t("Up/Down choose") + "  " + GLYPHS["dot"] + "  " + t("Enter continue"))
+        self._focus_later("#onb-provider-list")
 
     def _render_config_step(self, body, hints):
         """Render the cloud Connect step: (custom URL), key field, Connect, status, and key link.
@@ -871,27 +1240,23 @@ class OnboardingScreen(CenteredModal):
         else:
             key_placeholder = t("Paste your key here")
         body.mount(NeoInput(placeholder=key_placeholder, password=True, id="onb-api-key", classes="onb-input"))
-        body.mount(Button(t("Connect"), id="onb-connect", classes="onb-primary-btn"))
-        body.mount(Static("", id="onb-status"))
+        status = Static("", id="onb-status")
+        body.mount(status)
+        status.display = False
         keys_url = self._keys_url(pid)
         if keys_url:
-            links = Horizontal(id="onb-links")
-            body.mount(links)
             if pid == "openrouter":
                 link_label = t("Get a key at openrouter.ai/keys")
             else:
                 link_label = t("Get a key at %(site)s", site=_url_site(keys_url))
-            links.mount(Button(link_label, id="onb-get-key", classes="onb-link-btn"))
+            body.mount(Button(link_choice_label(link_label), id="onb-get-key", classes="onb-link-btn"))
         # Browser sign-in is a second way to connect OpenRouter, and only on this step.
-        # It gets its own row because two links on one row clip at 80 columns in longer languages.
         if pid == "openrouter" and self._engine is not None:
-            signin = Horizontal(id="onb-signin-links")
-            body.mount(signin)
-            signin.mount(Button(t("Or sign in with your browser"), id="onb-browser-signin", classes="onb-link-btn"))
-        body.mount(Button(t("How do I get a key?"), id="onb-key-help", classes="onb-link-btn"))
-        hints.update(t("Enter connect") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
+            body.mount(Button(link_choice_label(t("Or sign in with your browser")), id="onb-browser-signin", classes="onb-link-btn"))
+        body.mount(Button(link_choice_label(t("How do I get a key?")), id="onb-key-help", classes="onb-link-btn"))
+        hints.update(t("Enter connect"))
         first = "#onb-api-url" if pid == "custom_api" else "#onb-api-key"
-        self.call_after_refresh(lambda: self.query_one(first, Input).focus())
+        self._focus_later(first)
 
     def _render_local_step(self, body, hints):
         """Render the local server form: detected servers, address, optional key, and Check.
@@ -906,7 +1271,6 @@ class OnboardingScreen(CenteredModal):
         body.mount(loc_list)
         for idx, opt in enumerate(self._local_options):
             loc_list.add_option(Option("%s  (%s)" % (opt["name"], _local_status_label(opt)), id=str(idx)))
-        loc_list.add_option(Option(t("Custom (OpenAI-compatible server)"), id="custom"))
         first_url = self._local_options[0]["base_url"] if self._local_options else ""
         body.mount(
             NeoInput(
@@ -925,24 +1289,42 @@ class OnboardingScreen(CenteredModal):
         )
         body.mount(NeoInput(placeholder=t("Optional local API key"), password=True, id="onb-local-key", classes="onb-input"))
         body.mount(Static("", id="onb-status"))
-        body.mount(Button(t("Check & Continue"), id="onb-save-local", classes="onb-primary-btn"))
         body.mount(Button(t("Connect anyway"), id="onb-local-anyway", classes="onb-link-btn hidden"))
-        hints.update(t("Up/Down pick server") + "  " + GLYPHS["dot"] + "  " + t("Enter connect") + "  " + GLYPHS["dot"] + "  " + t("Esc close"))
-        self.call_after_refresh(lambda: self.query_one("#onb-local-list", OptionList).focus())
+        hints.update(t("Up/Down pick server") + "  " + GLYPHS["dot"] + "  " + t("Enter connect"))
+        self._focus_later("#onb-local-list")
 
     def _render_models_step(self, body, hints):
-        """Render the live model list: the check's note, a filter that also takes any id, and Use."""
+        """Render Choose a Model: filter, one-row table, Chat with Hotfix, and Test Again.
+
+        Enter or a click on a row certifies that model in place. Chat with Hotfix
+        closes setup only when the highlighted row is already certified.
+        """
         pal = get_palette(self._selected_palette)
+        if self._connected_note:
+            note = Text(GLYPHS["bullet_done"] + " ", style=pal["ok"])
+            note.append(self._connected_note, style="bold " + pal["ok"])
+            body.mount(Static(note, id="onb-connected"))
+        # Always mount the status line so Checking, errors, and Pick a model
+        # have a place to land before the first certification finishes.
         if self._models_note:
             note = Text(GLYPHS["bullet_done"] + " ", style=pal["ok"])
             note.append(self._models_note, style=pal["ok"])
-            body.mount(Static(note, id="onb-models-note"))
+        else:
+            note = Text("")
+        body.mount(Static(note, id="onb-models-note"))
         body.mount(NeoInput(placeholder=t("Filter, or type any model id"), id="onb-model-filter", classes="onb-input"))
-        body.mount(OptionList(id="onb-model-list", classes="modal-options"))
-        body.mount(Button(t("Use This Model"), id="onb-use-model", classes="onb-primary-btn"))
+        table = DataTable(id="onb-model-table", classes="modal-options")
+        body.mount(table)
+        table.cursor_type = "row"
+        table.add_column(t("mark"), key="mark")
+        table.add_column(t("Model"), key="model")
+        table.add_column(t("ID"), key="id")
+        if models_table_shows_prices(self.app.size.width):
+            table.add_column(t("$ in"), key="price_in")
+            table.add_column(t("$ out"), key="price_out")
         hints.update(t("Type to filter") + "  " + GLYPHS["dot"] + "  " + t("Up/Down choose") + "  " + GLYPHS["dot"] + "  " + t("Enter use model"))
         self.call_after_refresh(self._fill_model_list, "")
-        self.call_after_refresh(lambda: self.query_one("#onb-model-filter", Input).focus())
+        self._focus_later("#onb-model-filter")
 
     def _render_switch_step(self, body, hints):
         """Render the "Switch to <new> now / Keep <current>" question after an add."""
@@ -956,21 +1338,16 @@ class OnboardingScreen(CenteredModal):
         # Config already owns ``#onb-status``. ``remove_children`` is async, so a skip
         # from config straight to switch would collide if this reused that id.
         body.mount(Static("", id="onb-switch-status"))
-        hints.update(t("Enter choose") + "  " + GLYPHS["dot"] + "  " + t("Esc keep current"))
-        self.call_after_refresh(lambda: self.query_one("#onb-switch-now", Button).focus())
+        hints.update(t("Enter choose"))
+        self._focus_later("#onb-switch-now")
 
     def _render_theme_step(self, body, hints):
-        """Render the last step: the connected note, theme list with live preview, and Start chatting.
+        """Render Choose Your Theme: the list, a live preview, and Continue.
 
-        After a verified connection this is the "You're connected" screen. Picking a theme
-        is optional. Highlighting a row previews it and Enter or a click keeps it and moves
-        focus to the one big button, which closes setup and puts the cursor in the composer.
+        This step sits right after language on first run. Highlighting a row
+        previews that palette. Enter or a click keeps the highlight and moves
+        focus to Continue. Continue saves the palette and walks on to the tour.
         """
-        if self._connected_note:
-            pal = get_palette(self._selected_palette)
-            note = Text(GLYPHS["bullet_done"] + " ", style=pal["ok"])
-            note.append(self._connected_note, style="bold " + pal["ok"])
-            body.mount(Static(note, id="onb-connected"))
         body.mount(Static(t("Select a Theme (Up/Down previews live):"), classes="rail-row"))
         split = Horizontal(id="onb-theme-split")
         body.mount(split)
@@ -986,10 +1363,10 @@ class OnboardingScreen(CenteredModal):
 
         preview = Static(render_theme_preview(self._selected_palette), id="onb-theme-preview")
         split.mount(preview)
-        body.mount(Button(t("Start chatting"), id="onb-done", classes="onb-primary-btn"))
+        body.mount(Button(t("Continue"), id="onb-theme-continue", classes="onb-primary-btn"))
 
-        hints.update(t("Up/Down preview theme") + "  " + GLYPHS["dot"] + "  " + t("Enter selects, then Start chatting"))
-        self.call_after_refresh(lambda: self.query_one("#onb-theme-list", OptionList).focus())
+        hints.update(t("Up/Down preview theme") + "  " + GLYPHS["dot"] + "  " + t("Enter continue"))
+        self._focus_later("#onb-theme-list")
 
     def _set_status(self, message, kind="muted", detail=""):
         """Show ``message`` in ``#onb-status``, wrapped over as many lines as it needs.
@@ -1007,6 +1384,7 @@ class OnboardingScreen(CenteredModal):
         status_widgets.extend(self.query("#onb-found-status"))
         for st in status_widgets:
             st.update(text)
+            st.display = bool(str(message or "").strip() or detail)
             if kind in ("err", "warn"):
                 # On a short window the message can sit below the fold; bring it into view.
                 self.call_after_refresh(st.scroll_visible, animate=False)
@@ -1437,8 +1815,19 @@ class OnboardingScreen(CenteredModal):
             inp.focus()
 
     # Local: server, check, and connect anyway
+    def _open_local_custom(self):
+        """Treat the local form as a custom OpenAI-compatible server and focus the URL."""
+        self._local_custom = True
+        custom_url = self._custom_url if self._custom_url and not self._is_preset_url(self._custom_url) else "http://localhost:8000/v1"
+        for field in self.query("#onb-local-url"):
+            field.value = custom_url
+        self._set_status(t("Enter the server's address, for example http://localhost:8000/v1."))
+        self._focus_later("#onb-local-url")
+
     def _local_selection(self):
         """Return the highlighted local option dict, or ``None`` for Custom."""
+        if self._local_custom:
+            return None
         for loc_list in self.query("#onb-local-list"):
             idx = loc_list.highlighted if loc_list.highlighted is not None else 0
             if 0 <= idx < len(self._local_options):
@@ -1555,17 +1944,33 @@ class OnboardingScreen(CenteredModal):
             mid = str(item["id"])
             if live and mid not in live_set:
                 continue
-            label = str(item.get("name") or "") or short_model_name(mid)
-            if label != mid:
-                label = "%s   %s" % (label, mid)
-            price = _format_price_from_catalog(mid, [item])
-            if price:
-                label = "%s   (%s)" % (label, price)
-            rows.append({"id": mid, "label": label})
+            name = str(item.get("name") or "") or short_model_name(mid)
+            cost = item.get("cost") or {}
+            price_in = ""
+            price_out = ""
+            if cost.get("input") is not None:
+                price_in = "$%.2f" % float(cost.get("input"))
+            if cost.get("output") is not None:
+                price_out = "$%.2f" % float(cost.get("output"))
+            rows.append({
+                "id": mid,
+                "name": name,
+                "label": name,
+                "price_in": price_in,
+                "price_out": price_out,
+                "certified": bool(item.get("certified")),
+            })
             seen.add(mid)
         for mid in live:
             if mid not in seen:
-                rows.append({"id": mid, "label": mid})
+                rows.append({
+                    "id": mid,
+                    "name": mid,
+                    "label": mid,
+                    "price_in": "",
+                    "price_out": "",
+                    "certified": False,
+                })
                 seen.add(mid)
         # A server's configured default (for example a local preset's model) is offered even
         # when the check listed nothing, so "Connect anyway" still has a one-Enter path.
@@ -1580,44 +1985,133 @@ class OnboardingScreen(CenteredModal):
             preferred = self._pending["default_model"]
         elif rows:
             preferred = rows[0]["id"]
+        try:
+            from hotfix_harness.onboarding import RECOMMENDED_OPENROUTER_MODELS
+            recommended = list(RECOMMENDED_OPENROUTER_MODELS)
+        except Exception:
+            recommended = []
+        rows = sort_setup_models(rows, recommended if pid == "openrouter" else [])
+        if rows and not preferred:
+            preferred = rows[0]["id"]
+        elif rows and rows[0].get("certified"):
+            preferred = rows[0]["id"]
         return rows, preferred
 
     def _fill_model_list(self, query):
-        """Repaint the model list for ``query``; unknown typed text becomes a "Use: <id>" row."""
-        lists = list(self.query("#onb-model-list"))
-        if not lists:
+        """Repaint the model table for ``query``; unknown typed text becomes a "Use: <id>" row."""
+        tables = list(self.query("#onb-model-table"))
+        if not tables:
             return
-        mlist = lists[0]
-        mlist.clear_options()
+        table = tables[0]
+        table.clear()
         rows, preferred = self._model_candidates()
         needle = str(query or "").strip()
         lowered = needle.lower()
         self._typed_model = ""
-        hi = 0
+        self._model_table_ids = []
+        show_prices = models_table_shows_prices(self.app.size.width)
+        name_width = 28 if show_prices else 22
+        id_width = 28 if show_prices else 18
         if needle and needle not in set(row["id"] for row in rows):
             self._typed_model = needle
-            mlist.add_option(Option(t("Use: %(model)s", model=needle), id="__typed__"))
+            typed_label = t("Use: %(model)s", model=needle)
+            cells = ["", fit_cell(typed_label, name_width), fit_cell(needle, id_width)]
+            if show_prices:
+                cells.extend(["", ""])
+            table.add_row(*cells, key="__typed__")
+            self._model_table_ids.append("__typed__")
         shown = 0
+        highlight_key = ""
+        pal = get_palette(self._selected_palette)
         for row in rows:
-            if lowered and lowered not in row["label"].lower() and lowered not in row["id"].lower():
+            hay = ("%s %s" % (row.get("name") or "", row.get("id") or "")).lower()
+            if lowered and lowered not in hay:
                 continue
             if shown >= self.MAX_MODEL_ROWS:
                 break
+            if row.get("certified"):
+                mark = Text(GLYPHS["check"], style=pal["ok"])
+            else:
+                mark = Text("x", style=pal["faint"])
+            cells = [
+                mark,
+                fit_cell(row.get("name") or row.get("id"), name_width),
+                fit_cell(row.get("id"), id_width),
+            ]
+            if show_prices:
+                cells.extend([row.get("price_in") or "", row.get("price_out") or ""])
+            key = "m:" + row["id"]
+            table.add_row(*cells, key=key)
+            self._model_table_ids.append(key)
             if not needle and row["id"] == preferred:
-                hi = mlist.option_count
-            mlist.add_option(Option(row["label"], id="m:" + row["id"]))
+                highlight_key = key
             shown += 1
-        if mlist.option_count:
-            mlist.highlighted = hi
+        if highlight_key:
+            try:
+                table.move_cursor(row=self._model_table_ids.index(highlight_key))
+            except Exception:
+                pass
+        self._sync_models_action()
+
+    def _highlighted_model_id(self):
+        """Return the highlighted model id, or the typed id, or ``""``."""
+        tables = list(self.query("#onb-model-table"))
+        if not tables:
+            return ""
+        table = tables[0]
+        try:
+            key = str(table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value)
+        except Exception:
+            return ""
+        if key == "__typed__":
+            return self._typed_model
+        if key.startswith("m:"):
+            return key[2:]
+        return ""
+
+    def _highlighted_model_certified(self):
+        """Return True when the highlighted Choose a Model row is certified."""
+        model_id = self._highlighted_model_id()
+        if not model_id:
+            return False
+        rows, _preferred = self._model_candidates()
+        for row in rows:
+            if row.get("id") == model_id:
+                return bool(row.get("certified"))
+        return bool(self._added.get("model") == model_id)
+
+    def _sync_models_action(self):
+        """Update the Choose a Model primary button from the highlighted row."""
+        certified = self._highlighted_model_certified()
+        for btn in self.query("#onb-use-model"):
+            btn.label = models_action_label(certified)
 
     def _use_highlighted_model(self):
-        """Pick the highlighted row of the model list (the "Use:" row commits the typed id)."""
-        for mlist in self.query("#onb-model-list"):
-            idx = mlist.highlighted
-            if idx is None or idx >= mlist.option_count:
-                self._set_model_status(t("Type a model id, or pick one from the list."))
-                return
-            self._pick_option(mlist.get_option_at_index(idx).id)
+        """Close setup when the highlighted row is certified; otherwise ask for a pick."""
+        if self._connecting:
+            return
+        model_id = self._highlighted_model_id()
+        if model_id and self._highlighted_model_certified():
+            if self._engine is not None:
+                try:
+                    pid = self._pending.get("provider") or self._provider["id"]
+                    self._engine.set_model(pid, model_id)
+                except Exception as exc:
+                    self._set_model_status(str(exc))
+                    return
+            self.dismiss(self._dismiss_payload(skipped=False))
+            return
+        self._set_model_status(t("Pick a model from the list to test it."))
+
+    def _certify_highlighted_model(self):
+        """Certify the highlighted or typed model and stay on Choose a Model."""
+        if self._connecting:
+            return
+        model_id = self._highlighted_model_id()
+        if not model_id:
+            self._set_model_status(t("Type a model id, or pick one from the list."))
+            return
+        self._save_connection(model_id)
 
     def _pick_option(self, option_id):
         """Turn a model-list option id into a model id and save the connection."""
@@ -1632,7 +2126,7 @@ class OnboardingScreen(CenteredModal):
             self._save_connection(model_id)
 
     def _set_model_status(self, message):
-        """Show ``message`` under the model filter (the model step has no status line)."""
+        """Show ``message`` on the Choose a Model status line."""
         for note in self.query("#onb-models-note"):
             note.update(Text(str(message), style=get_palette(self._selected_palette)["error"]))
             return
@@ -1659,6 +2153,13 @@ class OnboardingScreen(CenteredModal):
         """
         if self._connecting:
             return
+        try:
+            from hotfix_harness.onboarding import model_outputs_images
+        except Exception:
+            model_outputs_images = None
+        if callable(model_outputs_images) and model_outputs_images(model_id, getattr(self, "_listed_rows", None)):
+            self._set_model_status(t("That model makes images. Hotfix needs a text model."))
+            return
         pending = dict(self._pending)
         pid = pending.get("provider") or self._provider["id"]
         key = str(pending.get("raw_key") or "").strip()
@@ -1671,7 +2172,7 @@ class OnboardingScreen(CenteredModal):
         if session is not None:
             home_dir = getattr(session, "home_dir", None)
         self._connecting = True
-        self._wake_status(t("Certifying %(model)s and its thinking levels...", model=model_id))
+        self._wake_status(t("Checking %(model)s...", model=model_id))
         attempt = self._connect_attempt
         self.run_worker(
             lambda: self._probe_in_thread(
@@ -1752,11 +2253,14 @@ class OnboardingScreen(CenteredModal):
         levels = list(pending.get("levels") or [])
         level_text = ", ".join(levels) if levels else "NA"
         self._connected_note = t(
-            "Connected. %(model)s is ready. Thinking levels: %(levels)s.",
+            "Connected through %(provider)s to %(model)s. Thinking levels: %(levels)s.",
+            provider=self._provider_name() if pid == self._provider.get("id") else pid,
             model=self._friendly_model(model_id),
             levels=level_text,
         )
-        self._step = "theme"
+        # Theme already happened after language. Stay on Choose a Model so the
+        # confirmation and Chat with Hotfix can live on this page (HC-031, HC-033).
+        self._step = "models"
         self._render_step()
 
     def _finish_add(self, switch):
@@ -1775,6 +2279,7 @@ class OnboardingScreen(CenteredModal):
     def _choose_route(self, route):
         """Pick ``route`` (``api`` or ``local``) and open its next step."""
         self._route = route
+        self._local_custom = False
         self._step = "provider" if route == "api" else "config"
         self._render_step()
 
@@ -1803,72 +2308,86 @@ class OnboardingScreen(CenteredModal):
         elif self._step == "key_help_1":
             self._step = "key_help_2"
         elif self._step == "key_help_2":
-            self._step = "key_help_3"
-        elif self._step == "key_help_3":
-            self._step = "key_help_4"
-        elif self._step == "key_help_4":
-            self._provider = next((row for row in API_PROVIDERS if row["id"] == "openrouter"), self._provider)
-            self._route = "api"
-            self._step = "config"
+            self._leave_key_help()
+            return
+        self._render_step()
+
+    def _leave_key_help(self):
+        """Return from key help to the Connect page that opened it."""
+        self._step = self._key_help_return or "config"
+        self._render_step()
+
+    def _open_key_help(self):
+        """Open key help for the chosen provider, starting on the matching page."""
+        self._key_help_return = self._step
+        if self._provider.get("id") == "openrouter":
+            self._step = "key_help_1"
+        else:
+            self._step = "key_help_2"
         self._render_step()
 
     def _tour_back(self):
         """Move to the previous tour or key-help page."""
-        if self._step == "tour_more":
+        if self._step == "tour_what":
+            # First run put the theme step immediately before the tour.
+            if "theme" in self._step_order():
+                self._step = "theme"
+            elif self._started_at_language:
+                self._step = "language"
+        elif self._step == "tour_more":
             self._step = "tour_what"
         elif self._step == "tour_yolo" and not self._yolo_only:
             self._step = "tour_more"
-        elif self._step == "key_help_2":
+        elif self._step == "key_help_2" and self._provider.get("id") == "openrouter":
             self._step = "key_help_1"
-        elif self._step == "key_help_3":
-            self._step = "key_help_2"
-        elif self._step == "key_help_4":
-            self._step = "key_help_3"
-        elif self._step == "key_help_1":
-            self._step = self._key_help_return or "route"
+        elif self._step in ("key_help_1", "key_help_2"):
+            self._leave_key_help()
+            return
         self._render_step()
 
     def _render_tour_step(self, body, hints, title, footer):
-        """Render one welcome-tour page."""
+        """Render one welcome-tour page.
+
+        The primary button sits in the footer so it stays on screen at 80x24
+        while the teaching copy scrolls in the body.
+        """
         self.query_one("#onb-top").display = True
         footer.display = True
+        pal = get_palette(self._selected_palette)
         if self._step == "tour_what":
-            title.update(t("Meet Hotfix"))
-            body.mount(Static(t("You describe the outcome. Hotfix reads the files, makes the change, runs it, and tells you what it did.")))
-            body.mount(Static(t("Try: Find out why the signup test fails and fix it.")))
+            title.update(t("What Hotfix Can Do"))
+            body.mount(Static(t("Hotfix is an AI teammate that works in a folder on your computer. You say what you want, and it does the work.")))
+            for label, mode_id, sentence in tour_capability_rows():
+                row = Text(label, style="bold " + MODE_COLORS.get(mode_id, pal["paper"]))
+                row.append("  " + sentence, style=pal["paper"])
+                body.mount(Static(row, classes="onb-tour-cap"))
+            body.mount(Static(t("After setup, just ask Hotfix to set any of these up.")))
             # ``remove_children`` is asynchronous, so each tour page needs its own
             # Continue id. Reusing ``onb-tour-next`` hangs the next paint.
-            body.mount(Button(t("Continue"), id="onb-tour-what-next", classes="onb-primary-btn"))
+            footer.mount(Button(t("Continue"), id="onb-tour-what-next", classes="onb-primary-btn"))
         elif self._step == "tour_more":
-            title.update(t("Give it more reach"))
+            title.update(t("Make Hotfix Yours"))
             tiles = Horizontal(id="onb-tour-tiles")
             stacked = int(self.app.size.width or 0) < 100
             tiles.set_class(stacked, "-stacked")
             body.mount(tiles)
-            # On a narrow window each tile is one wrapped line so all three stay
-            # on screen with Continue. A wide window keeps the title above the copy.
-            if stacked:
-                tiles.mount(Static(t("Skills") + ": " + t("Saved know-how Hotfix follows, like your release checklist."), classes="onb-tour-tile -skills"))
-                tiles.mount(Static(t("Tools") + ": " + t("Extra abilities, like web search."), classes="onb-tour-tile -tools"))
-                tiles.mount(Static(t("MCP servers") + ": " + t("Connections to apps you already use, like GitHub or Linear."), classes="onb-tour-tile -mcp"))
-            else:
-                tiles.mount(Static(t("Skills") + "\n" + t("Saved know-how Hotfix follows, like your release checklist."), classes="onb-tour-tile -skills"))
-                tiles.mount(Static(t("Tools") + "\n" + t("Extra abilities, like web search."), classes="onb-tour-tile -tools"))
-                tiles.mount(Static(t("MCP servers") + "\n" + t("Connections to apps you already use, like GitHub or Linear."), classes="onb-tour-tile -mcp"))
-            if not stacked:
-                body.mount(Static(t("Ask Hotfix to set any of these up, or type /customize.")))
-            body.mount(Button(t("Continue"), id="onb-tour-more-next", classes="onb-primary-btn"))
+            tiles.mount(Static(t("Skills") + "\n" + t("Add skills. Bring in know-how from anywhere, or have Hotfix write it down, so it can repeat complex work your way."), classes="onb-tour-tile -skills"))
+            tiles.mount(Static(t("Tools") + "\n" + t("Ask for tools. Tell Hotfix what tool you wish it had. It builds the tool and improves it as you guide it."), classes="onb-tour-tile -tools"))
+            tiles.mount(Static(t("Apps (MCP)") + "\n" + t("Connect your apps. Link GitHub, Linear, and more through MCP connections that Hotfix sets up with you."), classes="onb-tour-tile -mcp"))
+            body.mount(Static(t("Ask Hotfix in the chat, or open Settings, Customize.")))
+            footer.mount(Button(t("Continue"), id="onb-tour-more-next", classes="onb-primary-btn"))
+            self.call_after_refresh(self._match_tour_tile_heights)
+            self.call_after_refresh(lambda: self.call_after_refresh(self._match_tour_tile_heights))
         else:
-            title.update(t("Hotfix acts without asking first"))
-            body.mount(Static(t("Hotfix runs in YOLO mode by default. It edits files and runs commands in your folder without stopping to ask each time. That is what makes it fast.")))
-            body.mount(Static(t("You stay in control: Esc stops it at once, and every turn that changes files has a Restore button.")))
-            body.mount(Static(t("Use it in folders you are happy to let it change.")))
-            body.mount(Button(t("I Understand"), id="onb-yolo-ok", classes="onb-primary-btn"))
+            title.update(t("YOLO by Default - User Warning"))
+            body.mount(Static(t("Hotfix runs in YOLO mode by default. It edits files and runs commands in your folder without stopping to ask, because Hotfix is built for speed. Speed is Hotfix's job. Safety is yours. Use Hotfix in folders that are safe to change or that are backed up regularly, so a mistake stays contained and can be undone. Smaller and less capable models make more mistakes, so take extra care with them. You can stop a reply at any time with the Stop button, and every turn that changes files has a Restore button.")))
+            footer.mount(Button(t("I Understand"), id="onb-yolo-ok", classes="onb-primary-btn"))
         if self._step == "tour_yolo":
             hints.update(t("Enter continue"))
         else:
             hints.update(t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Left back"))
-        if self._step != "tour_what" and not self._yolo_only:
+        # Theme sits before the tour on first run, so the first tour page can go Back.
+        if not self._yolo_only:
             footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
         if self._step == "tour_yolo":
             focus_id = "#onb-yolo-ok"
@@ -1876,34 +2395,41 @@ class OnboardingScreen(CenteredModal):
             focus_id = "#onb-tour-more-next"
         else:
             focus_id = "#onb-tour-what-next"
-        self.call_after_refresh(lambda: self.query_one(focus_id, Button).focus())
+        self._focus_later(focus_id)
 
     def _render_key_help_step(self, body, hints, title, footer):
-        """Render one page of the OpenRouter key walkthrough."""
+        """Render one of the two key-help pages.
+
+        Page 1 appears only for OpenRouter and recommends that service. Page 2
+        is the numbered path for the chosen provider. Back to setup returns to
+        the Connect page stored in ``_key_help_return``.
+        """
         self.query_one("#onb-top").display = True
         footer.display = True
-        pages = {
-            "key_help_1": (t("Why OpenRouter"), t("One key gives you thousands of AI models, and you can switch between them inside Hotfix at any time.")),
-            "key_help_2": (t("Create an account"), t("Go to openrouter.ai and sign up.")),
-            "key_help_3": (t("Add a little credit"), t("Open Credits and add a small amount. You pay only for what you use.")),
-            "key_help_4": (t("Make your key"), t("Open Keys, choose Create Key, and copy it. It starts with sk-or-.")),
-        }
-        heading, copy = pages.get(self._step, pages["key_help_1"])
-        title.update(heading)
-        body.mount(Static(copy))
-        if self._step == "key_help_2":
-            body.mount(Button(t("Open openrouter.ai"), id="onb-open-openrouter", classes="onb-link-btn"))
-        if self._step == "key_help_4":
-            body.mount(Button(t("I have my key"), id="onb-have-key", classes="onb-primary-btn"))
-            focus_id = "#onb-have-key"
+        footer.set_class(True, "-stack")
+        pid = self._provider.get("id") or "openrouter"
+        if self._step == "key_help_1":
+            title.update(t("Hotfix Recommends OpenRouter"))
+            body.mount(Static(t("An API key is a password that lets Hotfix use an AI model on your account. Hotfix recommends OpenRouter for your first key. OpenRouter is a widely used service where one key reaches hundreds of models from many AI labs. You pay only for what you use, you can set a spending limit, and you can switch models inside Hotfix at any time.")))
+            footer.mount(Button(t("How do I get an OpenRouter key?"), id="onb-key-next-1", classes="onb-primary-btn"))
+            hints.update(t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Left back"))
+            footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
+            self._focus_later("#onb-key-next-1")
+            return
+        if pid == "openrouter":
+            title.update(t("Get an OpenRouter Key"))
         else:
-            # Unique ids: the previous key-help Continue may still be leaving the tree.
-            next_id = "onb-key-next-" + self._step[-1]
-            body.mount(Button(t("Continue"), id=next_id, classes="onb-primary-btn"))
-            focus_id = "#" + next_id
-        hints.update(t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Left back"))
-        footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
-        self.call_after_refresh(lambda: self.query_one(focus_id, Button).focus())
+            title.update(t("Get a %(provider)s Key", provider=self._provider_name()))
+        for line in key_help_instruction_lines(pid):
+            body.mount(Static(line, classes="onb-key-step"))
+        keys_url = self._keys_url(pid)
+        if keys_url:
+            site = _url_site(keys_url)
+            footer.mount(Button(t("Open %(site)s", site=site), id="onb-open-key-page", classes="onb-primary-btn"))
+        footer.mount(Button(t("Back to setup"), id="onb-key-back-setup", classes="neo-pipe-btn"))
+        hints.update(t("Left back"))
+        focus_id = "#onb-open-key-page" if keys_url else "#onb-key-back-setup"
+        self._focus_later(focus_id)
 
     def _go_back(self):
         """Step back one step in ``_step_order`` (the first step stays put)."""
@@ -1919,7 +2445,7 @@ class OnboardingScreen(CenteredModal):
 
     def on_key(self, event):
         """Left/Right on the route cards; Down from the model filter into the list and Up back."""
-        tour_steps = ("tour_what", "tour_more", "tour_yolo", "key_help_1", "key_help_2", "key_help_3", "key_help_4")
+        tour_steps = ("tour_what", "tour_more", "tour_yolo", "key_help_1", "key_help_2")
         if self._step in tour_steps and event.key in ("left", "right", "enter"):
             if self._step == "tour_yolo" and event.key in ("right", "enter"):
                 # Only the I Understand button, or Enter on it, goes forward.
@@ -1929,6 +2455,10 @@ class OnboardingScreen(CenteredModal):
                 if event.key == "right":
                     event.stop()
                     return
+            if self._step == "key_help_2" and event.key in ("right", "enter"):
+                # Enter on this page opens the key site or returns to setup; it
+                # does not skip the numbered steps.
+                return
             if event.key == "left":
                 event.stop()
                 self._tour_back()
@@ -1950,16 +2480,29 @@ class OnboardingScreen(CenteredModal):
         focused = self.focused
         if event.key == "down" and isinstance(focused, Input):
             event.stop()
-            self.query_one("#onb-model-list", OptionList).focus()
-        elif event.key == "up" and isinstance(focused, OptionList) and not focused.highlighted:
+            tables = list(self.query("#onb-model-table"))
+            if tables:
+                tables[0].focus()
+        elif event.key == "up" and isinstance(focused, DataTable):
             event.stop()
             self.query_one("#onb-model-filter", Input).focus()
+        elif event.key == "enter" and isinstance(focused, DataTable):
+            event.stop()
+            self._certify_highlighted_model()
 
     def _advance_from_language(self):
-        """Confirm the chosen language and either dismiss or advance to the route step."""
+        """Confirm the chosen language and either dismiss or advance to the theme step."""
         if self._language_only:
             self.dismiss(self._dismiss_payload(skipped=False))
             return
+        self._step = "theme"
+        self._render_step()
+
+    def _advance_from_theme(self):
+        """Save the previewed palette and walk on to the first tour page."""
+        self._opening_palette = self._selected_palette
+        if callable(self._save_settings):
+            self._save_settings({"neo_palette": self._selected_palette})
         self._step = "tour_what"
         self._render_step()
 
@@ -1989,11 +2532,12 @@ class OnboardingScreen(CenteredModal):
                 for prev in self.query("#onb-theme-preview"):
                     prev.update(render_theme_preview(key))
         elif lid == "onb-provider-list":
-            for prov in API_PROVIDERS:
+            for prov in named_cloud_providers():
                 if prov["id"] == str(event.option.id):
                     self._provider = prov
         elif lid == "onb-local-list":
             oid = str(event.option.id)
+            self._local_custom = False
             for btn in self.query("#onb-local-anyway"):
                 btn.add_class("hidden")
             if oid.isdigit() and int(oid) < len(self._local_options):
@@ -2001,10 +2545,6 @@ class OnboardingScreen(CenteredModal):
                 for u in self.query("#onb-local-url"):
                     u.value = opt.get("base_url") or ""
                 self._set_status(opt.get("detail") or "")
-            else:
-                for u in self.query("#onb-local-url"):
-                    u.value = self._custom_url if self._custom_url and not self._is_preset_url(self._custom_url) else "http://localhost:8000/v1"
-                self._set_status(t("Enter the server's address, for example http://localhost:8000/v1."))
 
     def _is_preset_url(self, url):
         """True when ``url`` is one of the detected servers' addresses."""
@@ -2019,10 +2559,12 @@ class OnboardingScreen(CenteredModal):
                 self._on_language_preview(self._selected_language)
             self._advance_from_language()
         elif lid == "onb-theme-list":
-            # Enter or a click picks the theme but keeps setup open; the button closes it.
+            # Enter or a click picks the theme but keeps setup open; Continue walks on.
             self._selected_palette = str(event.option.id)
             self._on_palette_preview(self._selected_palette)
-            self.query_one("#onb-done", Button).focus()
+            buttons = list(self.query("#onb-theme-continue"))
+            if buttons:
+                buttons[0].focus()
         elif lid == "onb-provider-list":
             self._choose_provider(str(event.option.id))
         elif lid == "onb-found-list":
@@ -2031,6 +2573,20 @@ class OnboardingScreen(CenteredModal):
             self.query_one("#onb-local-url", Input).focus()
         elif lid == "onb-model-list":
             self._pick_option(event.option.id)
+
+    def on_data_table_row_selected(self, event):
+        """Enter or a click on a Choose a Model row certifies that model in place."""
+        if getattr(event.data_table, "id", "") != "onb-model-table":
+            return
+        if self._connecting:
+            return
+        self._certify_highlighted_model()
+
+    def on_data_table_row_highlighted(self, event):
+        """Keep the primary button label in step with the highlighted row."""
+        if getattr(event.data_table, "id", "") != "onb-model-table":
+            return
+        self._sync_models_action()
 
     def on_input_changed(self, event):
         """Filter the model list as the person types."""
@@ -2045,7 +2601,7 @@ class OnboardingScreen(CenteredModal):
         elif iid in ("onb-local-url", "onb-local-key"):
             self._connect_local()
         elif iid == "onb-model-filter":
-            self._use_highlighted_model()
+            self._certify_highlighted_model()
 
     def on_button_pressed(self, event):
         """Handle all onboarding buttons."""
@@ -2061,18 +2617,24 @@ class OnboardingScreen(CenteredModal):
             self._render_step()
         elif bid == "onb-lang-continue":
             self._advance_from_language()
+        elif bid == "onb-theme-continue":
+            self._advance_from_theme()
         elif bid in ("onb-tour-what-next", "onb-tour-more-next") or bid.startswith("onb-key-next-"):
             self._tour_forward()
         elif bid == "onb-yolo-ok":
             self._tour_forward()
-        elif bid == "onb-have-key":
-            self._tour_forward()
+        elif bid == "onb-key-back-setup":
+            self._leave_key_help()
         elif bid == "onb-key-help":
-            self._key_help_return = self._step
-            self._step = "key_help_1"
-            self._render_step()
-        elif bid == "onb-open-openrouter":
-            self.app.open_url(OPENROUTER_KEYS_URL)
+            self._open_key_help()
+        elif bid == "onb-open-key-page":
+            keys_url = self._keys_url(self._provider.get("id"))
+            if keys_url:
+                self.app.open_url(keys_url)
+        elif bid == "onb-custom-connection":
+            self._choose_provider("custom_api")
+        elif bid == "onb-local-custom":
+            self._open_local_custom()
         elif bid == "onb-back":
             if self._step.startswith("tour_") or self._step.startswith("key_help_"):
                 self._tour_back()
@@ -2108,6 +2670,8 @@ class OnboardingScreen(CenteredModal):
             self._connect_local(anyway=True)
         elif bid == "onb-use-model":
             self._use_highlighted_model()
+        elif bid == "onb-test-again":
+            self._certify_highlighted_model()
         elif bid == "onb-switch-now":
             self._finish_add(switch=True)
         elif bid == "onb-keep":
@@ -2147,13 +2711,40 @@ class ResumeSessionModal(TablePickerModal):
             turns = str(sess.get("turn_count") or sess.get("turns") or "-")
             rows.append({"id": sid, "cells": [when, name, title, turns], "search": sid})
         super().__init__(
-            t("Resume Session"),
+            t("Chat History"),
             [t("When"), t("Name"), t("Title"), t("Turns")],
             rows,
             active_id=active_id,
             on_select=lambda row: on_select(row["id"]),
             motion=motion,
         )
+
+    def compose(self):
+        """Compose Chat History: New Chat and Rename above the table, then Close."""
+        with Vertical(classes="modal-shell-picker"):
+            yield Static(self._title, classes="modal-title")
+            with Horizontal(classes="modal-footer -tall"):
+                yield Button(t("New Chat"), id="history-new", classes="neo-pipe-btn")
+                yield Button(t("Rename This Chat"), id="history-rename", classes="neo-pipe-btn")
+            yield NeoInput(placeholder=t("Filter..."), id="tbl-filter", classes="modal-filter")
+            yield PickerTable(id="tbl-picker", classes="modal-table", cursor_type="row")
+            yield Static(
+                t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter or click select"),
+                classes="modal-hints",
+            )
+            with Horizontal(classes="modal-footer"):
+                yield Button(t("Close"), id="tbl-close", classes="modal-close-btn")
+
+    def on_button_pressed(self, event):
+        """Start a new chat, rename this chat, or close."""
+        bid = event.button.id or ""
+        if bid == "history-new":
+            self.dismiss("new-chat")
+            return
+        if bid == "history-rename":
+            self.dismiss("rename")
+            return
+        super().on_button_pressed(event)
 
 
 def _shorten_home(path):
@@ -2234,7 +2825,7 @@ class WelcomeForge(Vertical):
     # (button id, label) for the action row, in display order.
     _ACTIONS = [
         ("neo-welcome-new", mark("New chat")),
-        ("neo-welcome-resume", mark("Resume a session")),
+        ("neo-welcome-resume", mark("Switch Session")),
         ("neo-welcome-connect", mark("Connect a model")),
     ]
 
@@ -2247,7 +2838,7 @@ class WelcomeForge(Vertical):
         cwd=".",
         model="",
         mode="coder",
-        palette_name="crimson",
+        palette_name="flame",
         motion="full",
         **kwargs
     ):
@@ -2270,7 +2861,7 @@ class WelcomeForge(Vertical):
     def compose(self):
         """Compose block wordmark, tagline, colored mode pipe row, buttons, and status."""
         yield Static("", id="neo-welcome-wordmark")
-        yield Static("Move fast and fix things", id="neo-welcome-tagline")
+        yield Static("Move FAST and FIX things.", id="neo-welcome-tagline")
         # Mode chips show as one line or as 4 + 3 (``mode_rows``), chosen in ``_layout_rows``.
         yield Vertical(id="neo-welcome-modes")
         yield Vertical(id="neo-welcome-actions")
@@ -2474,7 +3065,7 @@ EmptyState = WelcomeForge
 class ReviewModal(CenteredModal):
     """Centered split-pane diff review modal (file list on left, colored diff on right)."""
 
-    def __init__(self, diffs, initial_path=None, palette_name="crimson", motion="full"):
+    def __init__(self, diffs, initial_path=None, palette_name="flame", motion="full"):
         super().__init__(motion=motion)
         self._diffs = list(diffs)
         self._initial_path = initial_path
@@ -2489,7 +3080,7 @@ class ReviewModal(CenteredModal):
                 yield OptionList(id="rev-files")
                 with VerticalScroll(id="rev-diff-pane"):
                     yield Static("", id="rev-diff-text")
-            yield Static(t("Up/Down switch file") + "  " + GLYPHS["dot"] + "  " + t("Esc close"), classes="modal-hints")
+            yield Static(t("Up/Down switch file"), classes="modal-hints")
             with Horizontal(classes="modal-footer"):
                 yield Button(t("Close"), id="rev-close", classes="modal-close-btn")
 

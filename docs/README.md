@@ -13,7 +13,11 @@ The governing rule for library versions is [`DEPENDENCIES.md`](DEPENDENCIES.md).
 A generation is a complete Hotfix harness. `develop` is the development line. Short-lived feature branches are fine for active work and merge back into `develop`. Every preserved generation lives as a frozen folder under [`generations/<id>`](../generations/README.md) on `develop`. The registry, [`hotfix_harness/data/generations.json`](../packages/hotfix-harness/src/hotfix_harness/data/generations.json), lists every generation a release ships and names the default. The full rule, including why a generation is never a long-lived branch, is [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md).
 
 - `neo-04a` - **NEO-04A**. NEO-03A plus every capability in [`HARNESS_MANIFEST.md`](HARNESS_MANIFEST.md). A frozen folder.
-- `neo-04b` - **NEO-04B**, the default. A working folder: NEO-04A with the eval request frame and clone rule of NEO-03A. Scored on SAGE-50 against NEO-03A; not frozen.
+- `neo-04b` - **NEO-04B**. A working folder: NEO-04A with the eval request frame and clone rule of NEO-03A. Scored on SAGE-50 against NEO-03A; not frozen. Not the default.
+- `neo-05` - **NEO-05**. A second working folder: NEO-04B with every behavioral setting on one parameter surface. Not the default.
+- `neo-05a`, `neo-05b`, and `neo-05c` - **HFX-SPARK**, **HFX-FLAME**, and **HFX-BLAZE**. Profile variants forged from `neo-05`. The tier names `hfx-spark`, `hfx-flame`, and `hfx-blaze` resolve to these ids.
+- `neo-06` - **NEO-06**. A third working folder: NEO-05 with doubt-triggered branching and a blind referee. Not the default.
+- `neo-06a`, `neo-06b`, and `neo-06c` - Spark, Flame, and Blaze for the 06 series. Profile variants forged from `neo-06`. `neo-06b` is the default. The tier names still resolve to the 05 variants.
 - `neo-03a` - **NEO-03A**, the convergence clock generation NEO-04A is built on.
 - `neo-01c`, `neo-01f`, `neo-03c`, and `neo-03d` - the other shipped generations, each a frozen folder. They pin and switch like the default.
 - The installed package declares `hotfix-host`. That tree is the host library the interface imports. It is not a picker choice. Retired generations live in the private lab repository.
@@ -77,7 +81,7 @@ To preserve it, merge the feature branch into `develop` and write the frozen fol
 - [`MODES.md`](MODES.md) - The interactive modes.
 - [`ROUTINES.md`](ROUTINES.md) - Saved agent work that runs on demand, on a schedule, or after another routine.
 - [`NEO_FAMILY.md`](NEO_FAMILY.md) - The NEO harness family and its frozen folders.
-- [`TERMINOLOGY.md`](TERMINOLOGY.md) - What slice, auto-clone, and stage mean, and which older window and wave phrases they replace.
+- [`TERMINOLOGY.md`](TERMINOLOGY.md) - What family, series, cell, slice, auto-clone, and stage mean, and which older window, wave, and width phrases they replace.
 - [`HARNESS_MANIFEST.md`](HARNESS_MANIFEST.md) - What every default harness must do, and how one is approved.
 - [`TESTING.md`](TESTING.md) - Unit-test doctrine. The live three-package battery must finish in under 5 minutes.
 - [`LEAN_INSTALL.md`](LEAN_INSTALL.md) - One-generation install for serverless and other small runtimes. `hotfix generation pack` wrote a layer zip for all 29 registered generations on 2026-12-24. The `neo-03a` wheel installed in a clean Python 3.12 container and passed `--self-check --bare`.

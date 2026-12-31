@@ -2,6 +2,28 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [0.18.5] - 2026-12-30
+
+### Added
+
+- `neo-05` is a second working folder: NEO-04B with every behavioral setting on one parameter surface. Spark (`neo-05a`), Flame (`neo-05b`), and Blaze (`neo-05c`) are profiles stamped from that tree. The tier names `hfx-spark`, `hfx-flame`, and `hfx-blaze` resolve to those ids. Nothing in this series is frozen, released, or made the default.
+- `neo-06` is a third working folder: NEO-05 with a doubt meter, a second attempt, and a blind referee. Spark (`neo-06a`), Flame (`neo-06b`), and Blaze (`neo-06c`) are profiles stamped from that tree. Every tier has the mechanism; a tier is a threshold. A winner is chosen by blind model judgment from evidence, and the primary stands by default. Nothing in this series is frozen. The default harness is `neo-06b`. The tier names still point at the 05 variants.
+- First launch asks for a theme right after language, then walks What Hotfix Can Do, Make Hotfix Yours, and the YOLO warning.
+- Choose a Model is a table. Chat with Hotfix closes setup only after the highlighted model is certified.
+- Featherless and Venice are named cloud providers.
+- The header has seven icons. Settings opens on Model. Chat History can start a new chat or rename this one.
+- Shortcuts is a command browser. A remapped key is saved.
+- Routines keeps the top bar, a Back button, and an in-place editor. A schedule can say in 10 minutes, and a chain can wait.
+- Long messages collapse. Clone lanes say Clone and group as Parallel.
+- A next-step chip can open Settings or another app action at once.
+
+### Changed
+
+- The default theme is Flame. The welcome line is Move FAST and FIX things.
+- Interactive thinking on the default harness is certified per model and prefers high.
+- Successful connection checks stay in View Logs and leave the chat.
+- Dialogs, Stop, and the composer no longer recommend Esc.
+
 ## [0.18.4] - 2026-12-29
 
 ### Changed

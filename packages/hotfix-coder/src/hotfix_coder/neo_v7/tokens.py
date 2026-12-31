@@ -7,6 +7,9 @@ EASE = 0.16
 SETTLE = 0.26
 
 MAX_STAGE_WIDTH = 140
+COLLAPSE_TRIGGER_CHARS = 1500
+COLLAPSE_VIEW_CHARS = 1400
+COLLAPSE_RECENT_TURNS = 7
 HOTFIX_URL = "https://hotfixcoder.com"
 LINKEDIN_URL = "https://www.linkedin.com/in/jamesrolfsen/"
 
@@ -36,8 +39,14 @@ GLYPHS = {
     "stop": "\u25a0",
     "rail_toggle": "\u25e7",
     "panel": "\u25e7",
-    "gear": "\u2699",
+    "gear": "\u2699\ufe0f",
     "logs": "\u2630",
+    "chat": "\U0001F4AC",
+    "floppy": "\U0001F4BE",
+    "repeat": "\U0001F501",
+    "key": "\U0001F511",
+    "inspect": "\U0001F52C",
+    "zap": "\u26a1",
     "copy": "\u29c9",
     # User-card actions: reverse circular arrow, pencil, and the same copy squares.
     "undo": "\u21ba",
@@ -96,19 +105,46 @@ MODE_PROMISE_SOURCES = {
 # (empty when it has none), and one line saying what it does. ``mark`` puts the words
 # in the translation catalogs; app._sync_tooltips applies them in the active language.
 # Key names are not translated.
+# Right-hand header icons, in paint order. Glyphs live here so a terminal that
+# disagrees about one character can be fixed in a single place. The gear carries
+# U+FE0F so it paints two cells wide, matching the other emoji.
+HEADER_ICONS = (
+    {"id": "neo-shortcuts-btn", "glyph": GLYPHS["zap"], "name": mark("Shortcuts"), "action": "shortcuts"},
+    {"id": "neo-history-btn", "glyph": GLYPHS["chat"], "name": mark("Chat History"), "action": "history"},
+    {"id": "neo-save-btn", "glyph": GLYPHS["floppy"], "name": mark("Save / Export Chat"), "action": "save-chat"},
+    {"id": "neo-routines-btn", "glyph": GLYPHS["repeat"], "name": mark("Routines Dashboard"), "action": "routines"},
+    {"id": "neo-keys-btn", "glyph": GLYPHS["key"], "name": mark("Keys, Credentials, and Vars"), "action": "keys"},
+    {"id": "neo-review-btn", "glyph": GLYPHS["inspect"], "name": mark("Inspect Diffs"), "action": "review"},
+    {"id": "neo-settings-btn", "glyph": GLYPHS["gear"], "name": mark("Settings Menu"), "action": "settings"},
+)
+
+
+def header_icon_width():
+    """Return the shared header-button width: the widest glyph plus one cell each side.
+
+    Every right-hand button uses this width so a one-cell disagreement about the
+    gear cannot shift the rest of the row.
+    """
+    from rich.cells import cell_len
+
+    widest = 1
+    for row in HEADER_ICONS:
+        widest = max(widest, cell_len(row["glyph"]))
+    return widest + 2
+
+
 HEADER_TOOLTIPS = {
-    "neo-rail-btn": {"name": mark("Side Panel"), "keys": "Ctrl+B", "text": mark("Show or hide the side panel")},
+    "neo-rail-btn": {"name": mark("Side Panel"), "keys": "Ctrl+B", "action": "rail", "text": mark("Show or hide the side panel")},
     "neo-brand": {"name": mark("Website"), "keys": "", "text": mark("Open hotfixcoder.com in your browser")},
     "neo-harness-btn": {"name": mark("Harness"), "keys": "", "text": mark("Switch harness")},
     "neo-header-name": {"name": mark("Chat Name"), "keys": "", "text": mark("Rename this chat")},
-    "neo-shortcuts-btn": {"name": mark("Shortcuts"), "keys": "Ctrl+K", "text": mark("Lists every keyboard shortcut.")},
-    "neo-new-btn": {"name": mark("New Chat"), "keys": "", "text": mark("Starts a fresh chat here or in a new window.")},
-    "neo-history-btn": {"name": mark("History"), "keys": "", "text": mark("Opens your past chats so you can pick one up again.")},
-    "neo-review-btn": {"name": mark("Review Changes"), "keys": "", "text": mark("Shows the files Hotfix edited in this chat, with diffs.")},
-    "neo-routines-btn": {"name": mark("Routines"), "keys": "", "text": mark("Saved work that runs on demand or on a schedule.")},
-    "neo-save-btn": {"name": mark("Save Chat"), "keys": "", "text": mark("Copies this chat or saves it as a file.")},
-    "neo-logs-btn": {"name": mark("Menu"), "keys": "", "text": mark("Every action by name. Ctrl+L still opens Logs.")},
-    "neo-settings-btn": {"name": mark("Settings"), "keys": "Ctrl+S", "text": mark("Theme, language, model, API keys, and layout.")},
+    "neo-shortcuts-btn": {"name": mark("Shortcuts"), "keys": "Ctrl+K", "action": "shortcuts", "text": mark("Lists every keyboard shortcut.")},
+    "neo-history-btn": {"name": mark("Chat History"), "keys": "", "text": mark("Opens past chats, and can start a new chat.")},
+    "neo-save-btn": {"name": mark("Save / Export Chat"), "keys": "", "text": mark("Copies this chat or saves it as a file.")},
+    "neo-routines-btn": {"name": mark("Routines Dashboard"), "keys": "", "text": mark("Saved work that runs on demand or on a schedule.")},
+    "neo-keys-btn": {"name": mark("Keys, Credentials, and Vars"), "keys": "", "text": mark("Add, test, or delete stored keys.")},
+    "neo-review-btn": {"name": mark("Inspect Diffs"), "keys": "", "text": mark("Shows the files Hotfix edited in this chat, with diffs.")},
+    "neo-settings-btn": {"name": mark("Settings Menu"), "keys": "Ctrl+S", "action": "settings", "text": mark("Model, keys, customize, environment, and theme.")},
 }
 
 MODES = [
@@ -160,11 +196,13 @@ THINK_LEVELS = [
 # used to sit under each name; they were dropped so the key status lines up in one column.
 API_PROVIDERS = [
     {"id": "openrouter", "label": "OpenRouter", "fast": True},
-    {"id": "anthropic", "label": "Anthropic Claude", "fast": False},
     {"id": "google", "label": "Google Gemini", "fast": False},
+    {"id": "anthropic", "label": "Anthropic Claude", "fast": False},
     {"id": "openai", "label": "OpenAI GPT", "fast": False},
     {"id": "cerebras", "label": "Cerebras", "fast": True},
     {"id": "groq", "label": "Groq", "fast": True},
+    {"id": "featherless", "label": "Featherless", "fast": False},
+    {"id": "venice", "label": "Venice", "fast": False},
     {"id": "deepseek", "label": "DeepSeek", "fast": False},
     {"id": "custom_api", "label": "Custom (OpenAI-compatible)", "fast": False},
 ]
@@ -228,14 +266,15 @@ ROLE_COLORS = {
     "debugger": "#f87171",
     "reviewer": "#93c5fd",
     "other": "#a5b4fc",
+    "clone": "#5eead4",
 }
 
 # The nine roles every theme colors. Plain names use the theme's ``paper`` color.
 CODE_ROLES = ("keyword", "function", "type", "string", "number", "builtin", "operator", "decorator", "comment")
 
 PALETTES = {
-    "crimson": {
-        "label": "Crimson",
+    "flame": {
+        "label": "Flame",
         "dark": True,
         "void": "#10131a",
         "stage": "#14171f",
@@ -268,7 +307,7 @@ PALETTES = {
             "decorator": "#b5e853",
             "comment": "#8a91a6",
         },
-        "heat": ["#b91c1c", "#dc2626", "#ef4444", "#f87171", "#fecaca"],
+        "heat": ["#d92d20", "#ff3b30", "#ff6a26", "#ff8a1f", "#ffd23f"],
         # Five colors the thinking animation glides through (ember, amber, green, ice, violet).
         "pulse": ["#ef4444", "#f59e0b", "#63e2a2", "#67c8ff", "#a78bfa"],
     },
@@ -491,7 +530,7 @@ PALETTES = {
 }
 
 DEFAULT_SETTINGS = {
-    "palette": "crimson",
+    "palette": "flame",
     # A new install starts with the sidebar closed. After that, ``neo_rail`` in
     # settings.json remembers whatever the person last left it as.
     "rail": "hidden",
@@ -648,6 +687,8 @@ def status_glyph(status, now=None, motion="full"):
         return SPINNER_FRAMES[int(now * fps) % len(SPINNER_FRAMES)]
     if status == "ok":
         return GLYPHS["check"]
+    if status == "pending":
+        return GLYPHS["bullet_done"]
     return GLYPHS["stop"]
 
 
@@ -657,7 +698,7 @@ def status_glyph(status, now=None, motion="full"):
 # ``brass_deep`` is the midpoint stop for dark-yellow to dark-red gradients.
 ACCENT_ROLES_DEFAULT = {"brass": "#d4a937", "brass_deep": "#a8742a", "ember_deep": "#9b2c24"}
 ACCENT_ROLES = {
-    "crimson": ACCENT_ROLES_DEFAULT,
+    "flame": ACCENT_ROLES_DEFAULT,
     "slate-neon": {"brass": "#d9b45a", "brass_deep": "#a87b34", "ember_deep": "#a03a2c"},
     "arcade": {"brass": "#e0bb4a", "brass_deep": "#b07a2e", "ember_deep": "#a12d4a"},
     "emerald": {"brass": "#cfae4c", "brass_deep": "#9c7a2e", "ember_deep": "#953226"},
@@ -670,14 +711,27 @@ ACCENT_ROLES = {
 def accent_roles(name):
     """Return the ``brass`` / ``brass_deep`` / ``ember_deep`` accent dict for palette ``name``.
 
-    Example: ``accent_roles("crimson")["brass"] == "#d4a937"``. Unknown names get the default.
+    Example: ``accent_roles("flame")["brass"] == "#d4a937"``. Unknown names get the default.
     """
-    return ACCENT_ROLES.get(str(name or "").strip().lower(), ACCENT_ROLES_DEFAULT)
+    return ACCENT_ROLES.get(resolve_palette_id(name), ACCENT_ROLES_DEFAULT)
+
+
+# Saved settings may still say ``crimson``. That id now means Flame.
+PALETTE_ALIASES = {"crimson": "flame"}
+
+
+def resolve_palette_id(name):
+    """Return a live palette id, mapping the old ``crimson`` name to ``flame``."""
+    key = str(name or "").strip().lower()
+    key = PALETTE_ALIASES.get(key, key)
+    if key in PALETTES:
+        return key
+    return DEFAULT_SETTINGS["palette"]
 
 
 def get_palette(name):
-    """Return the palette dict for ``name``, falling back to ``crimson``."""
-    return PALETTES.get(str(name or "").strip().lower(), PALETTES["crimson"])
+    """Return the palette dict for ``name``, falling back to Flame."""
+    return PALETTES[resolve_palette_id(name)]
 
 
 def role_color(role):
@@ -770,7 +824,7 @@ def build_textual_theme(name):
     pal = get_palette(name)
     heat = pal["heat"]
     return Theme(
-        name="neov7-" + (name if name in PALETTES else "crimson"),
+        name="neov7-" + resolve_palette_id(name),
         primary=heat[0],
         secondary=pal["ice"],
         accent=heat[2],
@@ -790,10 +844,10 @@ def build_textual_theme(name):
 # ``slash`` is the command and its aliases. ``keys`` is shortcut text, or empty.
 APP_ACTIONS = [
     {"id": "new-chat", "label": mark("New Chat"), "hint": mark("Start a fresh chat."), "keys": "", "slash": ["/new"], "group": "Chats"},
-    {"id": "history", "label": mark("History"), "hint": mark("Open a past chat."), "keys": "", "slash": ["/history", "/sessions", "/resume"], "group": "Chats"},
+    {"id": "history", "label": mark("Chat History"), "hint": mark("Open a past chat."), "keys": "", "slash": ["/history", "/sessions", "/resume"], "group": "Chats"},
     {"id": "rename", "label": mark("Rename Chat"), "hint": mark("Name this chat."), "keys": "", "slash": ["/name", "/rename"], "group": "Chats"},
-    {"id": "save-chat", "label": mark("Save Chat"), "hint": mark("Copy or save this chat."), "keys": "Ctrl+Y", "slash": ["/save", "/export", "/copy"], "group": "Chats"},
-    {"id": "review", "label": mark("Review Changes"), "hint": mark("See files this chat edited."), "keys": "", "slash": [], "group": "Your work"},
+    {"id": "save-chat", "label": mark("Save / Export Chat"), "hint": mark("Copy or save this chat."), "keys": "Ctrl+Y", "slash": ["/save", "/export", "/copy"], "group": "Chats"},
+    {"id": "review", "label": mark("Inspect Diffs"), "hint": mark("See files this chat edited."), "keys": "", "slash": [], "group": "Your work"},
     {"id": "routines", "label": mark("Routines"), "hint": mark("Saved work on a schedule."), "keys": "", "slash": ["/routines"], "group": "Your work"},
     {"id": "model", "label": mark("Model"), "hint": mark("Pick the model."), "keys": "Ctrl+P", "slash": ["/model"], "group": "Model and mode"},
     {"id": "mode", "label": mark("Mode"), "hint": mark("Pick the mode."), "keys": "Shift+Tab", "slash": ["/mode"], "group": "Model and mode"},
@@ -823,3 +877,159 @@ def slash_commands():
             if command not in names:
                 names.append(command)
     return names
+
+
+# Default keys for remappable app commands. Esc and End stay fixed.
+DEFAULT_KEYMAP = {
+    "model": "ctrl+p",
+    "mode-picker": "ctrl+m",
+    "mode": "shift+tab",
+    "theme": "ctrl+t,super+t",
+    "language": "ctrl+o",
+    "thinking": "ctrl+r",
+    "rail": "ctrl+b",
+    "shortcuts": "ctrl+k",
+    "logs": "ctrl+l",
+    "settings": "ctrl+s",
+    "save-chat": "ctrl+y",
+    "quote": "ctrl+g",
+    "quit": "ctrl+q",
+}
+
+# Keys a remap may never take. Shift+Tab stays the mode cycle default, but a
+# person cannot assign it to a different command.
+RESERVED_REMAP_KEYS = {
+    "enter", "escape", "tab", "shift+tab",
+    "up", "down", "left", "right",
+}
+
+# One command browser for the Shortcuts guide. ``fixed`` rows cannot be remapped.
+SHORTCUT_ROWS = (
+    {"group": "Chat", "id": "new-chat", "label": mark("New Chat"), "slash": "/new", "run": "new-chat"},
+    {"group": "Chat", "id": "history", "label": mark("Chat History"), "slash": "/history", "run": "history"},
+    {"group": "Chat", "id": "rename", "label": mark("Rename Chat"), "slash": "/rename", "run": "rename"},
+    {"group": "Chat", "id": "save-chat", "label": mark("Save / Export Chat"), "slash": "/save", "run": "save-chat"},
+    {"group": "Chat", "id": "quote", "label": mark("Quote highlighted text"), "slash": "", "run": "quote"},
+    {"group": "Composer", "id": "", "label": mark("Send prompt or steer active run"), "keys": "Enter", "slash": "", "fixed": True},
+    {"group": "Composer", "id": "", "label": mark("Insert a newline in the composer"), "keys": "Shift+Enter / Ctrl+J", "slash": "", "fixed": True},
+    {"group": "Composer", "id": "", "label": mark("Walk prompt history"), "keys": "Up / Down", "slash": "", "fixed": True},
+    {"group": "Model and thinking", "id": "model", "label": mark("Model"), "slash": "/model", "run": "model"},
+    {"group": "Model and thinking", "id": "mode-picker", "label": mark("Open Mode picker"), "slash": "/mode", "run": "mode"},
+    {"group": "Model and thinking", "id": "mode", "label": mark("Cycle to next interaction mode"), "slash": "", "run": "mode"},
+    {"group": "Model and thinking", "id": "thinking", "label": mark("Thinking"), "slash": "/thinking", "run": "thinking"},
+    {"group": "Model and thinking", "id": "harness", "label": mark("Harness"), "slash": "/harness", "run": "harness"},
+    {"group": "Look", "id": "theme", "label": mark("Cycle to the next theme"), "slash": "/theme", "run": "theme"},
+    {"group": "Look", "id": "language", "label": mark("Cycle to the next language"), "slash": "", "run": ""},
+    {"group": "Look", "id": "settings", "label": mark("Settings"), "slash": "/settings", "run": "settings"},
+    {"group": "Panels", "id": "rail", "label": mark("Toggle left control rail"), "slash": "", "run": "rail"},
+    {"group": "Panels", "id": "review", "label": mark("Inspect Diffs"), "slash": "", "run": "review"},
+    {"group": "Panels", "id": "logs", "label": mark("Logs"), "slash": "", "run": "logs"},
+    {"group": "Routines", "id": "routines", "label": mark("Routines"), "slash": "/routines", "run": "routines"},
+    {"group": "Help", "id": "shortcuts", "label": mark("Shortcuts"), "slash": "", "run": "shortcuts"},
+    {"group": "Help", "id": "help", "label": mark("Help"), "slash": "/help", "run": "help"},
+    {"group": "Help", "id": "info", "label": mark("Info"), "slash": "/info", "run": "info"},
+    {"group": "Help", "id": "quit", "label": mark("Quit"), "slash": "", "run": "quit"},
+    {"group": "Help", "id": "", "label": mark("Stop active run or close current popup"), "keys": "Esc", "slash": "", "fixed": True},
+    {"group": "Help", "id": "", "label": mark("Jump to latest message in transcript"), "keys": "End", "slash": "", "fixed": True},
+)
+
+
+def normalize_key(key):
+    """Return a Textual-style key string: lowercase, trimmed, plus signs kept.
+
+    Example: ``normalize_key("Ctrl+P") == "ctrl+p"``.
+    """
+    raw = str(key or "").strip().lower().replace(" ", "")
+    raw = raw.replace("control+", "ctrl+").replace("cmd+", "super+").replace("command+", "super+")
+    return raw
+
+
+def key_display(key):
+    """Return a short display spelling such as ``Ctrl+P`` or ``Ctrl+T / Cmd+T``."""
+    parts = []
+    for piece in str(key or "").split(","):
+        token = normalize_key(piece)
+        if not token:
+            continue
+        bits = []
+        for bit in token.split("+"):
+            if bit in ("ctrl", "alt", "shift", "super"):
+                bits.append({"ctrl": "Ctrl", "alt": "Alt", "shift": "Shift", "super": "Cmd"}[bit])
+            elif bit == "tab":
+                bits.append("Tab")
+            elif len(bit) == 1:
+                bits.append(bit.upper())
+            else:
+                bits.append(bit[:1].upper() + bit[1:])
+        parts.append("+".join(bits))
+    return " / ".join(parts)
+
+
+def current_keymap(saved=None):
+    """Return the live keymap: defaults, then any saved remaps for known actions."""
+    merged = dict(DEFAULT_KEYMAP)
+    if isinstance(saved, dict):
+        for action, key in saved.items():
+            action_id = str(action or "")
+            wanted = normalize_key(key)
+            if action_id in DEFAULT_KEYMAP and wanted:
+                merged[action_id] = wanted
+    return merged
+
+
+def key_text(action_id, keymap=None):
+    """Return the display key for ``action_id`` from ``keymap`` or the defaults."""
+    live = current_keymap(keymap)
+    raw = live.get(str(action_id or "")) or ""
+    return key_display(raw)
+
+
+def shortcut_row_key(row, keymap=None):
+    """Return the key text shown for one Shortcuts guide row."""
+    if row.get("fixed"):
+        return str(row.get("keys") or "")
+    action_id = str(row.get("id") or "")
+    if action_id in DEFAULT_KEYMAP:
+        return key_text(action_id, keymap)
+    return str(row.get("keys") or "")
+
+
+def validate_keymap_change(action_id, new_key, keymap=None):
+    """Return ``(ok, message)`` for a proposed remap of ``action_id`` to ``new_key``.
+
+    Refuses reserved keys, a bare printable character, and a key another action
+    already uses. The message names the conflict when there is one.
+    """
+    action_id = str(action_id or "")
+    if action_id not in DEFAULT_KEYMAP:
+        return False, "That command cannot be remapped."
+    wanted = normalize_key(new_key)
+    if not wanted:
+        return False, "Press a key with a modifier, such as Ctrl or Alt."
+    if wanted in RESERVED_REMAP_KEYS:
+        return False, "That key is reserved."
+    if len(wanted) == 1 and wanted.isprintable():
+        return False, "A single letter or symbol needs a modifier."
+    live = current_keymap(keymap)
+    for other, key in live.items():
+        if other == action_id:
+            continue
+        owned = [normalize_key(part) for part in str(key).split(",")]
+        if wanted in owned or wanted == normalize_key(key):
+            return False, "That key is already used by %s." % other
+    return True, ""
+
+
+def actions_with_live_keys(keymap=None):
+    """Return ``APP_ACTIONS`` copies whose ``keys`` text follows the live keymap."""
+    rows = []
+    live = current_keymap(keymap)
+    for row in APP_ACTIONS:
+        copy = dict(row)
+        action_id = str(row.get("id") or "")
+        if action_id in live:
+            copy["keys"] = key_text(action_id, live)
+        elif action_id == "mode":
+            copy["keys"] = key_text("mode", live)
+        rows.append(copy)
+    return rows

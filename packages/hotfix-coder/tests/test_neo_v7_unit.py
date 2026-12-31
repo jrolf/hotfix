@@ -323,6 +323,43 @@ class NeoV7UnitTests(unittest.TestCase):
         NeoV7App.new_chat_here(app)
         self.assertEqual(started, [True])
 
+    def test_choose_wordmark_prefers_the_stacked_five_row_mark(self):
+        """A wide and tall budget gets HOTFIX over CODER; short or narrow falls back."""
+        from hotfix_coder.neo_v7.wordmark import (
+            HOTFIX_CODER_LINE_5,
+            HOTFIX_CODER_PLAIN,
+            HOTFIX_CODER_STACKED_5,
+            choose_wordmark,
+        )
+
+        self.assertEqual(choose_wordmark(120, 20), HOTFIX_CODER_STACKED_5)
+        self.assertEqual(choose_wordmark(120, 8), HOTFIX_CODER_LINE_5)
+        self.assertEqual(choose_wordmark(20, 4), HOTFIX_CODER_PLAIN)
+
+    def test_crimson_palette_id_resolves_to_flame(self):
+        """A saved crimson setting still opens the Flame palette."""
+        from hotfix_coder.neo_v7.tokens import get_palette, resolve_palette_id
+
+        self.assertEqual(resolve_palette_id("crimson"), "flame")
+        self.assertEqual(get_palette("crimson")["label"], "Flame")
+
+    def test_thinking_view_for_uses_engine_fields_or_the_legacy_auto_level(self):
+        """A hosted engine reports certified levels; a frozen one falls back to auto."""
+        from hotfix_coder.neo_v7.model import thinking_view_for
+
+        hosted = thinking_view_for(
+            {"thinking_effective": "high", "thinking_levels": ["low", "high"], "certified": True},
+            {},
+        )
+        self.assertEqual(hosted["thinking"], "high")
+        self.assertEqual(hosted["levels"], ["low", "high"])
+        self.assertFalse(hosted["legacy"])
+
+        legacy = thinking_view_for({}, {"default_thinking_level": "off"})
+        self.assertEqual(legacy["thinking"], "auto")
+        self.assertTrue(legacy["legacy"])
+        self.assertIn("high", legacy["levels"])
+
     def test_think_chip_label_shows_na_when_no_level_is_certified(self):
         from hotfix_coder.neo_v7.tokens import think_chip_label
 
@@ -435,10 +472,10 @@ class NeoV7UnitTests(unittest.TestCase):
             self.assertEqual(screen._first_connect_step(), "found")
             self.assertEqual(
                 screen._step_order(),
-                ["found", "route", "provider", "config", "models", "theme"],
+                ["found", "route", "provider", "config", "models"],
             )
             screen._via_found = True
-            self.assertEqual(screen._step_order(), ["found", "models", "theme"])
+            self.assertEqual(screen._step_order(), ["found", "models"])
 
             empty = OnboardingScreen(
                 {"motion": "off", "palette": "crimson", "yolo_acknowledged": True},
@@ -448,7 +485,7 @@ class NeoV7UnitTests(unittest.TestCase):
             self.assertEqual(empty._first_connect_step(), "route")
             self.assertEqual(
                 empty._step_order(),
-                ["route", "provider", "config", "models", "theme"],
+                ["route", "provider", "config", "models"],
             )
 
             add_flow = OnboardingScreen(
@@ -1085,22 +1122,13 @@ class RouteCardLayoutTests(unittest.TestCase):
         self.assertIn("/export", unknown)
 
     def test_header_icons_collapse_only_when_the_row_cannot_hold_them(self):
-        """A wide window keeps every icon; a very narrow one keeps only the Menu."""
+        """A wide window keeps every icon; a very narrow one keeps only Settings."""
         from hotfix_coder.neo_v7.app import header_icons_collapsed
-        from hotfix_coder.neo_v7.tokens import GLYPHS
+        from hotfix_coder.neo_v7.tokens import HEADER_ICONS
 
-        icons = [
-            GLYPHS["bolt"],
-            GLYPHS["new_chat"],
-            GLYPHS["history"],
-            GLYPHS["review"],
-            GLYPHS["routines"],
-            GLYPHS["save"],
-            GLYPHS["logs"],
-            GLYPHS["gear"],
-        ]
+        icons = [row["glyph"] for row in HEADER_ICONS]
         self.assertFalse(header_icons_collapsed(130, "NEO-04B", icons))
-        self.assertFalse(header_icons_collapsed(80, "NEO-04B", icons))
+        self.assertTrue(header_icons_collapsed(80, "NEO-04B", icons))
         self.assertTrue(header_icons_collapsed(60, "NEO-04B", icons))
         self.assertTrue(header_icons_collapsed(40, "NEO-04B", icons))
 
@@ -1153,8 +1181,93 @@ class RouteCardLayoutTests(unittest.TestCase):
         )
         self.assertEqual(
             screen._step_order(),
-            ["language", "tour_what", "tour_more", "tour_yolo", "route", "provider", "config", "models", "theme"],
+            ["language", "theme", "tour_what", "tour_more", "tour_yolo", "route", "provider", "config", "models"],
         )
+
+    def test_named_cloud_providers_leave_custom_off_the_list(self):
+        """Custom Connection is a button, so the named list has no custom_api row."""
+        from hotfix_coder.neo_v7.onboarding import named_cloud_providers
+        from hotfix_coder.neo_v7.tokens import API_PROVIDERS
+
+        ids = [row["id"] for row in named_cloud_providers()]
+        self.assertNotIn("custom_api", ids)
+        self.assertIn("custom_api", [row["id"] for row in API_PROVIDERS])
+        self.assertEqual(ids[0], "openrouter")
+
+    def test_centered_label_pads_a_short_name(self):
+        """A language name shorter than the row is padded on the left."""
+        from hotfix_coder.neo_v7.onboarding import centered_label
+
+        self.assertEqual(centered_label("English", 11), "  English")
+        self.assertEqual(centered_label("English", 7), "English")
+        self.assertEqual(centered_label("English", 3), "English")
+
+    def test_link_choice_label_starts_with_the_chevron(self):
+        """Connect-page helper rows start with the chevron and a space."""
+        from hotfix_coder.neo_v7.onboarding import link_choice_label
+        from hotfix_coder.neo_v7.tokens import GLYPHS
+
+        self.assertEqual(link_choice_label("How do I get a key?"), GLYPHS["chevron"] + " How do I get a key?")
+
+    def test_key_help_steps_are_numbered_for_openrouter_and_others(self):
+        """OpenRouter key help includes credit; another provider skips that step."""
+        from hotfix_coder.neo_v7.onboarding import key_help_instruction_lines
+
+        openrouter = key_help_instruction_lines("openrouter")
+        other = key_help_instruction_lines("anthropic")
+        self.assertEqual(len(openrouter), 5)
+        self.assertTrue(openrouter[1].startswith("2. Add a small amount of credit."))
+        self.assertIn("sk-or-", openrouter[3])
+        self.assertEqual(len(other), 4)
+        self.assertTrue(other[1].startswith("2. Choose Create Key."))
+        self.assertNotIn("credit", " ".join(other).lower())
+
+    def test_fit_cell_truncates_with_dots(self):
+        """A long model cell ends with ... when it does not fit."""
+        from hotfix_coder.neo_v7.onboarding import fit_cell
+
+        self.assertEqual(fit_cell("short", 10), "short")
+        self.assertEqual(fit_cell("DeepSeek V4.1 Flash", 10), "DeepSee...")
+
+    def test_sort_setup_models_puts_certified_then_recommended_first(self):
+        """Certified rows lead; recommended ids follow among the rest."""
+        from hotfix_coder.neo_v7.onboarding import sort_setup_models
+
+        rows = [
+            {"id": "other", "certified": False},
+            {"id": "rec-b", "certified": False},
+            {"id": "done", "certified": True},
+            {"id": "rec-a", "certified": False},
+        ]
+        ordered = sort_setup_models(rows, ["rec-a", "rec-b"])
+        self.assertEqual([row["id"] for row in ordered], ["done", "rec-a", "rec-b", "other"])
+
+    def test_models_action_label_follows_certification(self):
+        """The Choose a Model button names Chat with Hotfix only after a check."""
+        from hotfix_coder.neo_v7.onboarding import models_action_label
+
+        self.assertEqual(models_action_label(True), "Chat with Hotfix")
+        self.assertEqual(models_action_label(False), "Select a model.")
+
+    def test_models_table_drops_prices_at_eighty_columns(self):
+        """At 80 columns Choose a Model keeps mark, Model, and ID only."""
+        from hotfix_coder.neo_v7.onboarding import models_table_shows_prices
+
+        self.assertFalse(models_table_shows_prices(80))
+        self.assertTrue(models_table_shows_prices(81))
+        self.assertTrue(models_table_shows_prices(130))
+
+    def test_tour_capability_rows_use_four_mode_colors(self):
+        """What Hotfix Can Do names four capabilities in four different hues."""
+        from hotfix_coder.neo_v7.onboarding import tour_capability_rows
+        from hotfix_coder.neo_v7.tokens import MODE_COLORS
+
+        rows = tour_capability_rows()
+        self.assertEqual(len(rows), 4)
+        labels = [row[0] for row in rows]
+        self.assertEqual(labels, ["Build and fix", "Research", "Connect", "Automate"])
+        colors = [MODE_COLORS[row[1]] for row in rows]
+        self.assertEqual(len(set(colors)), 4)
 
     def test_secret_service_entry_matches_a_known_key_name(self):
         """A Brave key name finds the Brave registry row; an unknown name does not."""
@@ -1166,6 +1279,119 @@ class RouteCardLayoutTests(unittest.TestCase):
         self.assertTrue(str(brave.get("key_url") or "").startswith("http"))
         self.assertIsNone(secret_service_entry("NOT_A_REAL_KEY"))
         self.assertIsNone(secret_service_entry(""))
+
+    def test_collapse_text_keeps_short_messages_and_cuts_long_ones(self):
+        """1450 and 1500 stay whole; 1501 and 1550 collapse, preferring a line break."""
+        from hotfix_coder.neo_v7.model import collapse_text
+
+        short = "a" * 1450
+        shown, collapsed = collapse_text(short, 1500, 1400)
+        self.assertEqual(shown, short)
+        self.assertFalse(collapsed)
+
+        exact = "b" * 1500
+        shown, collapsed = collapse_text(exact, 1500, 1400)
+        self.assertEqual(shown, exact)
+        self.assertFalse(collapsed)
+
+        over = "c" * 1501
+        shown, collapsed = collapse_text(over, 1500, 1400)
+        self.assertTrue(collapsed)
+        self.assertEqual(shown, "c" * 1400)
+
+        longer = "d" * 1550
+        shown, collapsed = collapse_text(longer, 1500, 1400)
+        self.assertTrue(collapsed)
+        self.assertEqual(len(shown), 1400)
+
+        lined = ("line\n" * 400)
+        shown, collapsed = collapse_text(lined, 1500, 1400)
+        self.assertTrue(collapsed)
+        self.assertTrue(shown.endswith("line"))
+        self.assertLessEqual(len(shown), 1400)
+
+    def test_collapse_text_closes_an_open_markdown_fence(self):
+        """A cut that lands inside a code fence appends the closing fence."""
+        from hotfix_coder.neo_v7.model import collapse_text
+
+        text = "intro\n```\n" + ("x" * 1600)
+        shown, collapsed = collapse_text(text, 1500, 1400)
+        self.assertTrue(collapsed)
+        self.assertTrue(shown.endswith("```"))
+        self.assertEqual(shown.count("```") % 2, 0)
+
+    def test_next_step_action_reads_actions_and_exact_phrases_only(self):
+        """A named action or an exact phrase runs at once; nearby wording does not."""
+        from hotfix_coder.neo_v7.model import next_step_action
+
+        self.assertEqual(next_step_action({"label": "Open the panel", "action": "settings"}), ("settings", ""))
+        self.assertEqual(next_step_action({"label": "Theme", "action": "theme", "arg": "flame"}), ("theme", "flame"))
+        self.assertEqual(next_step_action("Open Settings"), ("settings", ""))
+        self.assertEqual(next_step_action("Open Routines"), ("routines", ""))
+        self.assertEqual(next_step_action("Open the Routines dashboard"), ("routines", ""))
+        self.assertEqual(next_step_action("Open Chat History"), ("history", ""))
+        self.assertEqual(next_step_action("open settings"), ("", ""))
+        self.assertEqual(next_step_action("Please open Settings"), ("", ""))
+        self.assertEqual(next_step_action({"label": "Show the diff"}), ("", ""))
+        self.assertEqual(next_step_action({"label": "Nope", "action": "not-an-action"}), ("", ""))
+
+    def test_clone_group_label_counts_running_and_done_lanes(self):
+        """One, two, and three clone lanes each get a Parallel head line."""
+        from hotfix_coder.neo_v7.model import clone_group_label
+
+        self.assertEqual(clone_group_label(1, 1), "Parallel . 1 clone . 1 running")
+        self.assertEqual(clone_group_label(1, 0), "Parallel . 1 clone . all done")
+        self.assertEqual(clone_group_label(2, 2), "Parallel . 2 clones . 2 running")
+        self.assertEqual(clone_group_label(2, 1), "Parallel . 2 clones . 1 running")
+        self.assertEqual(clone_group_label(3, 2), "Parallel . 3 clones . 2 running")
+        self.assertEqual(clone_group_label(3, 0), "Parallel . 3 clones . all done")
+
+    def test_key_text_reads_defaults_and_a_saved_remap(self):
+        """The display key follows the default map, then a saved remap."""
+        from hotfix_coder.neo_v7.tokens import key_text
+
+        self.assertEqual(key_text("settings"), "Ctrl+S")
+        self.assertEqual(key_text("settings", {"settings": "ctrl+e"}), "Ctrl+E")
+        self.assertEqual(key_text("theme"), "Ctrl+T / Cmd+T")
+
+    def test_validate_keymap_change_refuses_reserved_bare_and_taken_keys(self):
+        """Enter, a bare letter, and a key another command owns are all refused."""
+        from hotfix_coder.neo_v7.tokens import validate_keymap_change
+
+        ok, message = validate_keymap_change("settings", "enter")
+        self.assertFalse(ok)
+        self.assertIn("reserved", message.lower())
+
+        ok, message = validate_keymap_change("settings", "a")
+        self.assertFalse(ok)
+
+        ok, message = validate_keymap_change("settings", "ctrl+p")
+        self.assertFalse(ok)
+        self.assertIn("model", message)
+
+        ok, message = validate_keymap_change("settings", "ctrl+e")
+        self.assertTrue(ok)
+        self.assertEqual(message, "")
+
+        ok, message = validate_keymap_change("escape", "ctrl+e")
+        self.assertFalse(ok)
+
+    def test_save_user_settings_keeps_the_keymap_key(self):
+        """A keymap dict round-trips through settings.json."""
+        import json
+        import tempfile
+        from hotfix_harness.config import save_user_settings
+
+        home = tempfile.mkdtemp(prefix="hotfix-keymap-")
+        try:
+            save_user_settings({"keymap": {"settings": "ctrl+e"}}, home_dir=home)
+            path = home + "/settings.json"
+            with open(path, encoding="utf-8") as handle:
+                data = json.loads(handle.read())
+            self.assertEqual(data.get("keymap"), {"settings": "ctrl+e"})
+        finally:
+            import shutil
+            shutil.rmtree(home, ignore_errors=True)
 
 
 if __name__ == "__main__":

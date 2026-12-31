@@ -33,3 +33,4 @@ python3 scripts/release.py --bump
 UV_PUBLISH_TOKEN="pypi-..." python3 scripts/release.py --publish --github-release
 ```
 - [`render_eval_frame.py`](render_eval_frame.py): `python3 scripts/render_eval_frame.py neo-04b --against neo-03a` renders, in a subprocess per folder, the system prefix, tool declarations, and clone rule an eval session sends first, and reports which parts differ. `check_manifest.py` uses it for any generation that names `eval_frame_parent`.
+- [`render_interactive_frame.py`](render_interactive_frame.py): `python3 scripts/render_interactive_frame.py neo-05` prints the interactive tool names in order, the interactive prompt hash, and the interactive settings. `check_manifest.py` uses it for any generation that names `interactive_frame_parent`: the child's tool names must keep every parent tool, and a changed interactive setting must be listed in `interactive_settings_changes`.

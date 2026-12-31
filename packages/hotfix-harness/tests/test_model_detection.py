@@ -153,6 +153,22 @@ class ModelDetectionTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in rows], ["gpt-oss-120b", "qwen-3.8-27b"])
         self.assertEqual(rows[1]["context_window"], 65536)
 
+    def test_filter_drops_image_batch_and_non_text_outputs(self):
+        rows = filter_chat_models([
+            "gpt-oss-120b",
+            "black-forest-labs/flux-1",
+            "openai/dall-e-3",
+            "deepseek/deepseek-v4.1-flash-1017:batch",
+            "deepseek/deepseek-v4.1-flash-1017:tee",
+            {"id": "google/gemini-image", "architecture": {"output_modalities": ["text", "image"]}},
+            {"id": "plain-text", "architecture": {"output_modalities": ["text"]}},
+        ])
+        self.assertEqual([row["id"] for row in rows], ["gpt-oss-120b", "plain-text"])
+        from hotfix_harness.onboarding import model_outputs_images
+        self.assertTrue(model_outputs_images("black-forest-labs/flux-1"))
+        self.assertTrue(model_outputs_images("google/gemini-image", [{"id": "google/gemini-image", "architecture": {"output_modalities": ["image"]}}]))
+        self.assertFalse(model_outputs_images("plain-text", [{"id": "plain-text", "architecture": {"output_modalities": ["text"]}}]))
+
     def test_stub_with_three_models_registers_all_and_fills_catalog_fields(self):
         base_url = self._stub(3)
         check = verify_provider_connection("cerebras", base_url=base_url, api_key="c-test")

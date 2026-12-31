@@ -117,11 +117,17 @@ def wordmark_size(lines):
 def choose_wordmark(width, height):
     """Return the richest wordmark variant that fits ``width`` columns and ``height`` rows.
 
-    Example: ``choose_wordmark(120, 20)`` is the one-line 5-row mark (79 columns);
-    ``choose_wordmark(60, 20)`` stacks HOTFIX over CODER; tiny spaces get plain text.
+    Prefer the stacked 5-row HOTFIX over CODER mark whenever it fits. Fall back
+    to the one-line mark, then the smaller variants, when it does not.
+
+    Example: ``choose_wordmark(120, 20)`` is the stacked 5-row mark;
+    ``choose_wordmark(60, 8)`` uses a smaller variant; tiny spaces get plain text.
     """
     w = int(width or 80)
     h = int(height or 24)
+    stacked_cols, stacked_rows = wordmark_size(HOTFIX_CODER_STACKED_5)
+    if stacked_cols <= w and stacked_rows <= h:
+        return HOTFIX_CODER_STACKED_5
     for lines in WORDMARK_VARIANTS:
         cols, rows = wordmark_size(lines)
         if cols <= w and rows <= h:

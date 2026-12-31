@@ -76,11 +76,12 @@ def load_registry():
     default = str(doc.get("default") or HARNESS_ID)
     if not rows:
         rows = [{"id": default, "label": default.upper(), "status": "default", "branch": "", "summary": ""}]
-    return {"default": default, "generations": rows}
+    tiers = doc.get("tiers") if isinstance(doc.get("tiers"), dict) else {}
+    return {"default": default, "generations": rows, "tiers": tiers}
 
 
 def default_generation_id():
-    """Return the id of the generation a new install runs (``neo-04b``)."""
+    """Return the id of the generation a new install runs (``neo-06b``)."""
     return load_registry()["default"]
 
 
@@ -159,6 +160,24 @@ def generation_folder_id(generation_id):
     return "hotfix-" + text
 
 
+def resolve_tier(name):
+    """Return the generation a tier name points to, or ``""`` when ``name`` is not a tier.
+
+    A tier name may never equal a generation id. The check runs before the
+    ``hfx-`` generation rule, because every tier name starts with ``hfx-``.
+    """
+    text = str(name or "").strip().lower()
+    if not text:
+        return ""
+    tiers = load_registry().get("tiers") or {}
+    target = str(tiers.get(text) or "")
+    if not target:
+        return ""
+    if generation_entry(text) is not None or text == target:
+        return ""
+    return target
+
+
 def normalize_generation_id(name):
     """Return the canonical generation id ``name`` refers to, or ``""`` when it names none.
 
@@ -180,6 +199,9 @@ def normalize_generation_id(name):
     text = str(name or "").strip().lower()
     if text in _DEFAULT_ALIASES:
         return default_generation_id()
+    tier = resolve_tier(text)
+    if tier:
+        return tier
     if is_generation_id(text):
         return text
     if text.startswith("hotfix-"):
@@ -214,7 +236,10 @@ def current_pin(home_dir=None):
             data = json.load(handle)
     except (OSError, ValueError):
         data = {}
-    return normalize_harness_id((data or {}).get("default_harness") or "")
+    stored = str((data or {}).get("default_harness") or "")
+    if resolve_tier(stored):
+        return stored.strip().lower()
+    return normalize_harness_id(stored)
 
 
 def effective_pin(home_dir=None):
@@ -243,6 +268,10 @@ def save_harness_pin(target, home_dir=None):
     """
     from hotfix_harness.config import normalize_harness_id
 
+    typed = str(target or "").strip().lower()
+    if resolve_tier(typed):
+        save_user_settings({"default_harness": typed}, home_dir=home_dir)
+        return typed
     canonical = normalize_harness_id(target)
     save_user_settings({"default_harness": canonical}, home_dir=home_dir)
     return canonical
@@ -351,6 +380,17 @@ def checkout_generation_folder(generation_id):
         marker = os.path.join(folder, "GENERATION.json")
         if os.path.isfile(marker) and os.path.isdir(packages):
             return folder
+        # A variant has no folder of its own. It is built from the parent
+        # folder whose GENERATION.json lists it.
+        generations_dir = os.path.join(current, "generations")
+        if os.path.isdir(generations_dir) and os.path.isdir(packages):
+            from hotfix_harness.ext.version_forge import variant_parent_id
+
+            parent_id = variant_parent_id(generation_id, generations_dir)
+            if parent_id:
+                parent_folder = os.path.join(generations_dir, parent_id)
+                if os.path.isfile(os.path.join(parent_folder, "GENERATION.json")):
+                    return parent_folder
         parent = os.path.dirname(current)
         if parent == current:
             break

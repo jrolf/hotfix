@@ -1,5 +1,33 @@
 # Changelog (`hotfix-coder`)
 
+## [0.18.5] - 2026-12-30
+
+### Fixed
+
+- At 80 columns the scripted probes open Chat History, New Chat, and Save Chat with slash commands, because the header keeps only Settings.
+
+### Added
+
+- First launch asks for a theme right after language. The tour pages are What Hotfix Can Do, Make Hotfix Yours, and YOLO by Default.
+- Choose a Model is a one-row table with Chat with Hotfix and Test Again.
+- Featherless and Venice appear in the provider list.
+- Seven header icons replace the old Menu. Settings tabs are Model, Keys, Customize, Environment, Appearance.
+- Chat History offers New Chat and Rename This Chat.
+- Keys can add, edit, test, and delete the selected row.
+- Shortcuts can filter, run, change a key, and reset.
+- Routines keeps the standard top bar, Back, page tabs, and an in-place editor.
+- Long user messages and older replies collapse with expand to see more.
+- Clone lanes use their own color and a Parallel group.
+- A next-step chip with an app action opens that control without sending a message.
+
+### Changed
+
+- The default theme is Flame. A saved crimson choice reads as Flame.
+- The welcome line is Move FAST and FIX things.
+- The user card says Edit. Undo lives on the rail as Undo Last Turn.
+- The rail says Switch Session and Go To Dashboard. TEAM is gone.
+- Hint lines, Stop, and the running composer no longer recommend Esc.
+
 ## [0.18.4] - 2026-12-29
 
 ### Changed

@@ -54,7 +54,7 @@ THINKING_RANK = {
 
 # Default ladder for a model the person has never set. Extra high and max stay
 # off this list on purpose: they can burn tokens and send the agent on side quests.
-THINKING_LADDER = ("medium", "high", "low")
+THINKING_LADDER = ("high", "medium", "low")
 
 
 class CallCeilingExceeded(TimeoutError):
@@ -1351,14 +1351,14 @@ def resolve_thinking(spec, remembered):
     is ``{"level": ..., "reason": ...}``. ``level`` is ``NA`` when no thinking
     level is certified for this model. ``NA`` is not a level and is never sent.
 
-    The ladder is medium, then high, then low, then off. Extra high and max are
+    The ladder is high, then medium, then low, then off. Extra high and max are
     never chosen automatically. A remembered level wins when the model supports
     it, including extra high.
 
     Example::
 
         >>> resolve_thinking({"thinking_levels": ["low", "medium", "high"]}, None)
-        {'level': 'medium', 'reason': 'ladder'}
+        {'level': 'high', 'reason': 'ladder'}
         >>> resolve_thinking({"thinking_levels": []}, "high")
         {'level': 'NA', 'reason': 'no thinking level is certified for this model'}
     """
@@ -1497,6 +1497,9 @@ def default_call_params(spec):
     routing = compat.get("openRouterRouting")
     if _is_openrouter_route(spec) and isinstance(routing, dict) and routing:
         params["provider"] = dict(routing)
+    # Venice wraps the caller's system prompt unless this flag is false.
+    if str(spec.get("provider") or "") == "venice":
+        params["venice_parameters"] = {"include_venice_system_prompt": False}
 
     thinking = normalize_thinking_level(spec.get("thinking")) or "none"
     level_map = spec.get("thinking_level_map") or {}

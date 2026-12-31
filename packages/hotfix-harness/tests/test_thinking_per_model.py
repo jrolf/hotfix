@@ -56,10 +56,10 @@ def _certify(home, provider, model, levels):
 class ResolveThinkingTests(unittest.TestCase):
     """The Pseudo ladder, remembered choice, and the none case."""
 
-    def test_ladder_prefers_medium_then_high_then_low_then_none(self):
+    def test_ladder_prefers_high_then_medium_then_low_then_none(self):
         self.assertEqual(
             resolve_thinking({"thinking_levels": ["low", "medium", "high"]}, None)["level"],
-            "medium",
+            "high",
         )
         self.assertEqual(
             resolve_thinking({"thinking_levels": ["low", "high"]}, None)["level"],
@@ -76,7 +76,7 @@ class ResolveThinkingTests(unittest.TestCase):
 
     def test_remembered_xhigh_wins_and_ladder_never_picks_it(self):
         levels = ["none", "low", "medium", "high", "xhigh"]
-        self.assertEqual(resolve_thinking({"thinking_levels": levels}, None)["level"], "medium")
+        self.assertEqual(resolve_thinking({"thinking_levels": levels}, None)["level"], "high")
         remembered = resolve_thinking({"thinking_levels": levels}, "xhigh")
         self.assertEqual(remembered["level"], "xhigh")
         self.assertEqual(remembered["reason"], "remembered")
@@ -121,12 +121,12 @@ class InteractiveCallParamTests(unittest.TestCase):
         off_params = default_call_params(off_spec)
         self.assertNotIn("reasoning", off_params)
 
-    def test_fresh_interactive_install_sends_medium_on_a_model_that_has_it(self):
+    def test_fresh_interactive_install_sends_high_on_a_model_that_has_it(self):
         config = _interactive(default_provider="openrouter", default_model="deepseek/deepseek-v4.1-flash-1017")
         spec = resolve_model_spec(config)
-        self.assertEqual(spec["thinking_effective"], "medium")
+        self.assertEqual(spec["thinking_effective"], "high")
         params = default_call_params(spec)
-        self.assertEqual(params.get("reasoning"), {"effort": "medium"})
+        self.assertEqual(params.get("reasoning"), {"effort": "high"})
 
     def test_cerebras_off_sends_reasoning_effort_none(self):
         config = _interactive(
@@ -158,7 +158,7 @@ class InteractiveCallParamTests(unittest.TestCase):
             model_thinking={"cerebras/gpt-oss-120b": "none"},
         )
         spec = resolve_model_spec(config)
-        self.assertEqual(spec["thinking_effective"], "medium")
+        self.assertEqual(spec["thinking_effective"], "high")
         self.assertNotIn("none", spec["thinking_levels"])
 
     def test_openrouter_off_sends_reasoning_enabled_false(self):
@@ -169,8 +169,8 @@ class InteractiveCallParamTests(unittest.TestCase):
         )
         spec = resolve_model_spec(config)
         # DeepSeek catalog levels are low/medium/high, so Off is not supported
-        # and the ladder stays on medium. Use a synthetic spec for the Off body.
-        self.assertEqual(spec["thinking_effective"], "medium")
+        # and the ladder stays on high. Use a synthetic spec for the Off body.
+        self.assertEqual(spec["thinking_effective"], "high")
         off_spec = {
             "provider": "openrouter",
             "base_url": "https://openrouter.ai/api/v1",
@@ -342,7 +342,7 @@ class PerModelMemoryTests(unittest.TestCase):
         engine.set_thinking_level("high", persist=False)
         self.assertEqual(engine.thinking_view()["thinking_effective"], "high")
         engine.set_model("cerebras", "gpt-oss-120b", persist=False)
-        self.assertEqual(engine.thinking_view()["thinking_effective"], "medium")
+        self.assertEqual(engine.thinking_view()["thinking_effective"], "high")
         engine.set_model("anthropic", "claude-sonnet-5-5", persist=False)
         self.assertEqual(engine.thinking_view()["thinking_effective"], "high")
 

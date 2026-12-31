@@ -1,0 +1,66 @@
+{
+  "eval_frame_changes": [],
+  "eval_frame_parent": "",
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-06",
+  "id": "neo-06",
+  "interactive_frame_parent": "neo-05",
+  "interactive_settings_changes": [
+    "assurance_authority",
+    "auto_clone",
+    "branch_budget_share",
+    "branch_max_attempts",
+    "branch_min_share",
+    "branch_min_token_fraction",
+    "branch_parallel",
+    "branch_threshold",
+    "clone_context",
+    "cold_review",
+    "doubt_weights",
+    "max_reply_tokens",
+    "max_steps",
+    "play_draft",
+    "play_race",
+    "play_review",
+    "play_scout",
+    "play_split",
+    "profile",
+    "referee_max_steps",
+    "referee_min_token_fraction",
+    "reproduction_check",
+    "single_file_write_deadline",
+    "spend_ceiling",
+    "visible_check_required"
+  ],
+  "label": "NEO-06",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close",
+    "hotfix_neo_clock"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-06 working folder copied from neo-05, with doubt-triggered branching and a blind referee.",
+    "ref": ""
+  },
+  "source_hash": "6141b7555977abd7e35539fad41c35e419c27c97bc04a94fe5f938ed08e3fa83",
+  "variants": [
+    {
+      "id": "neo-06a",
+      "label": "NEO-06A"
+    },
+    {
+      "id": "neo-06b",
+      "label": "NEO-06B"
+    },
+    {
+      "id": "neo-06c",
+      "label": "NEO-06C"
+    }
+  ],
+  "version": "0.1.0",
+  "working": true
+}

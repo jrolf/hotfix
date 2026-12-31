@@ -1,0 +1,40 @@
+{
+  "eval_frame_changes": [],
+  "eval_frame_parent": "",
+  "eval_settings": {},
+  "fallback_events": [],
+  "harness_id": "neo-05",
+  "id": "neo-05",
+  "interactive_frame_parent": "neo-04b",
+  "interactive_settings_changes": [],
+  "label": "NEO-05",
+  "signature_events": [
+    "hotfix_neo_route",
+    "hotfix_neo_close",
+    "hotfix_neo_clock"
+  ],
+  "source": {
+    "commit": "",
+    "dirty": false,
+    "kind": "folder",
+    "note": "NEO-04B with every behavioral setting on one parameter surface. The three variants are stamped from this folder.",
+    "ref": ""
+  },
+  "source_hash": "e3be75b80033f586441478c7ab1e1556ae8ab1cfb0ff275ae2ae07f24df9026a",
+  "variants": [
+    {
+      "id": "neo-05a",
+      "label": "HFX-SPARK"
+    },
+    {
+      "id": "neo-05b",
+      "label": "HFX-FLAME"
+    },
+    {
+      "id": "neo-05c",
+      "label": "HFX-BLAZE"
+    }
+  ],
+  "version": "0.1.0",
+  "working": true
+}

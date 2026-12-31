@@ -18,7 +18,7 @@ If `hotfix routines` prints the general `hotfix` usage text, stop and tell the p
 
 ## Create a routine
 
-1. Work out what the person wants. Fill in what you safely can: a short name, this folder, the model in use, no limits. Do not ask about those.
+1. Work out what the person wants. Fill in what you safely can: a short name, the model in use, no limits. Set `cwd` to the folder the person named. Turn informal names into real paths and check they exist (`desktop` -> `~/Desktop`, `downloads` -> `~/Downloads`, `documents` -> `~/Documents`). Use the project folder only when the person named no place. The card's Folder line must match what the person asked for. Do not ask about the model or the limits.
 2. Ask only for what is missing and matters, one short question at a time. Usually that is at most one question. If they gave no time, make it an on-demand routine and say so.
 3. Rewrite the request as a prompt that works with nobody there. Use full paths. Say what to do, where the result goes, and what done means. Never assume the run can see this chat.
 4. Write the draft to a temporary JSON file, then run `hotfix routines propose --file <path>`.
@@ -42,7 +42,8 @@ If `propose` prints a problem, fix the draft and run it again. If the person pic
 
 - `"cron": "0 8 * * 1-5"` (minute, hour, day, month, weekday; Sunday is 0)
 - `"every_minutes": 15`
-- `"at": "2026-12-28T16:05"` for one time only. Run `date` first when the person says "in ten minutes" or "tomorrow".
+- `"at": "2026-12-28T16:05"` for one absolute time. Run `date` first when the person says "tomorrow at 4".
+- `"in_minutes": 10` for one run a stated delay from now. Convert hours and days to minutes (`2 hours` is `120`, `1 day` is `1440`). Do not run `date` for "in ten minutes".
 
 Any schedule may add `"start"` and `"end"` times and `"skip": ["2026-12-31"]` dates. For a mixed cadence, use two triggers.
 
@@ -74,6 +75,7 @@ Work with several steps is several routines, not one file format.
 
 - A condition inside one job belongs in the prompt: "If nothing is new, stop."
 - To start one routine after another, give the second one the trigger `{"kind": "routine", "after": "<first id>", "on": "succeeded"}`. `on` is `always`, `succeeded`, `failed`, or an outcome.
+- To wait after the first routine finishes, add `"delay_minutes": 120` on that chain trigger. The wait starts when the first run actually ends, not at a guessed clock time. Convert hours and days to minutes.
 - For an outcome, name the labels in the first routine's prompt: "End with OUTCOME: relevant or OUTCOME: nothing_new." Then use `"on": "relevant"`.
 - The first run's final message becomes the second run's input.
 - A run can also start other routines itself with `hotfix routines run <id> --input "..."`.
