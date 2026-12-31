@@ -771,6 +771,7 @@ def _setup_cards_fit():
             {"action": "click", "match": "Continue"},
             {"action": "click", "match": "Continue"},
             {"action": "click", "match": "Continue"},
+            {"action": "click", "match": "Continue"},
             {"action": "click", "match": "I Understand"},
             {"action": "stop", "reason": "goal_met"},
         ],
@@ -784,6 +785,7 @@ def _skip_setup():
     return _script(
         [
             {"action": "click", "match": "Get Started"},
+            {"action": "click", "match": "Continue"},
             {"action": "click", "match": "Continue"},
             {"action": "click", "match": "Continue"},
             {"action": "click", "match": "Continue"},

@@ -40,10 +40,10 @@ class ThemeChoiceTests(unittest.TestCase):
         self.assertEqual([label for label in labels if len(label.split()) != 1], [])
 
     def test_choosing_a_theme_row_keeps_setup_open(self):
-        """Enter on a theme previews it and moves to the button; it does not close setup."""
+        """Enter on a theme previews it and moves to Continue; it does not close setup."""
         screen, previews = self._setup_screen()
         button = mock.Mock()
-        screen.query_one = lambda *args: button
+        screen.query = lambda *args: [button]
 
         screen.on_option_list_option_selected(_option_event("onb-theme-list", "cobalt"))
 
@@ -54,7 +54,7 @@ class ThemeChoiceTests(unittest.TestCase):
     def test_escape_returns_the_theme_setup_opened_with(self):
         """A theme that was only tried out is never kept by skipping setup."""
         screen, previews = self._setup_screen()
-        screen.query_one = lambda *args: mock.Mock()
+        screen.query = lambda *args: [mock.Mock()]
         screen.on_option_list_option_selected(_option_event("onb-theme-list", "cobalt"))
 
         screen.action_skip_onboarding()

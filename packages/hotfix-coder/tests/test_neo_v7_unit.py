@@ -435,10 +435,10 @@ class NeoV7UnitTests(unittest.TestCase):
             self.assertEqual(screen._first_connect_step(), "found")
             self.assertEqual(
                 screen._step_order(),
-                ["found", "route", "provider", "config", "models", "theme"],
+                ["found", "route", "provider", "config", "models"],
             )
             screen._via_found = True
-            self.assertEqual(screen._step_order(), ["found", "models", "theme"])
+            self.assertEqual(screen._step_order(), ["found", "models"])
 
             empty = OnboardingScreen(
                 {"motion": "off", "palette": "crimson", "yolo_acknowledged": True},
@@ -448,7 +448,7 @@ class NeoV7UnitTests(unittest.TestCase):
             self.assertEqual(empty._first_connect_step(), "route")
             self.assertEqual(
                 empty._step_order(),
-                ["route", "provider", "config", "models", "theme"],
+                ["route", "provider", "config", "models"],
             )
 
             add_flow = OnboardingScreen(
@@ -1153,7 +1153,7 @@ class RouteCardLayoutTests(unittest.TestCase):
         )
         self.assertEqual(
             screen._step_order(),
-            ["language", "tour_what", "tour_more", "tour_yolo", "route", "provider", "config", "models", "theme"],
+            ["language", "theme", "tour_what", "tour_more", "tour_yolo", "route", "provider", "config", "models"],
         )
 
     def test_secret_service_entry_matches_a_known_key_name(self):

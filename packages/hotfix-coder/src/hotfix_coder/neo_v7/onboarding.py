@@ -236,7 +236,10 @@ class OnboardingScreen(CenteredModal):
 
     - ``welcome``: a brand new install. The animated wordmark with one "Get Started" button.
     - ``language``: language only or language first (``language_only`` decides).
-    - ``tour_what``, ``tour_more``, ``tour_yolo``: three short pages after language.
+    - ``theme`` (first run only, right after language): "Choose Your Theme" plus the
+      live preview. Continue saves the palette and walks on. The add-model flow never
+      shows this step.
+    - ``tour_what``, ``tour_more``, ``tour_yolo``: three short pages after the theme.
       The last page asks the person to acknowledge YOLO mode before setup continues.
     - ``found`` (first run only, and only when something is already usable): connections
       already on this machine. One button connects. A link opens the normal flow.
@@ -252,7 +255,7 @@ class OnboardingScreen(CenteredModal):
       The step always shows, with the recommended model highlighted, so Enter keeps it.
       Only a found connection that already names its model goes past it.
     - ``switch`` (``single_purpose`` only): "Switch to <new> now" or "Keep <current>".
-    - ``theme`` (first run only): "You're connected" plus the theme picker.
+      First-run setup ends on ``models``. Connection confirmation lives on that page.
 
     ``start_step`` picks the entry point (``welcome``, ``language``, or ``route``).
     ``single_purpose`` is the add-model flow opened from the workspace; it closes after the
@@ -323,8 +326,12 @@ class OnboardingScreen(CenteredModal):
         self._connecting = False
         # Bumped on every step rebuild; a check that answers after the person moved on is dropped.
         self._connect_attempt = 0
-        # Set after a verified connection; the theme step then opens with "You're connected".
+        # Set after a verified connection. Choose a Model shows this confirmation.
         self._connected_note = ""
+        # Serialized rebuild: overlapping _render_step calls collapse into one pass
+        # that waits for Textual's async remove_children before mounting the next step.
+        self._render_pending = False
+        self._render_in_flight = False
         # The checked-but-unsaved connection (provider, base URL, pasted key, secret slot,
         # label, local or custom), filled by a successful check and read by the model step.
         self._pending = {}
@@ -363,6 +370,12 @@ class OnboardingScreen(CenteredModal):
             else:
                 self._step = self._first_connect_step()
         self._render_step()
+        # Textual can call on_mount before is_mounted is true. Paint anyway:
+        # compose has already created the body, and waiting leaves an empty dialog.
+        if self._render_pending:
+            self._rebuild_step_now()
+        if self._render_pending:
+            self.call_after_refresh(self._rebuild_step_now)
 
     def on_unmount(self):
         """Stop the greeting and ember timers, and any browser sign-in, when the modal closes."""
@@ -454,6 +467,10 @@ class OnboardingScreen(CenteredModal):
             return ["tour_yolo"]
         if self._started_at_language:
             order.append("language")
+            # Theme sits right after language on first run. The add-model flow
+            # never asks for a theme, and a language-only pass dismisses first.
+            if not self._single_purpose and not self._language_only:
+                order.append("theme")
         # First run always walks the tour. A later add-model flow never does.
         # A returning install that still lacks a model sees the tour until YOLO
         # is acknowledged, so the person cannot connect without that page.
@@ -463,13 +480,14 @@ class OnboardingScreen(CenteredModal):
             order.append("found")
         # A found route skips the route, provider, and key steps.
         if self._via_found:
-            order.extend(["models", "theme"])
+            order.append("models")
             return order
         order.append("route")
         if self._route == "api":
             order.append("provider")
         order.extend(["config", "models"])
-        order.append("switch" if self._single_purpose else "theme")
+        if self._single_purpose:
+            order.append("switch")
         return order
 
     def _step_number(self):
@@ -499,6 +517,76 @@ class OnboardingScreen(CenteredModal):
         return payload
 
     def _render_step(self):
+        """Ask for a rebuild of the current step.
+
+        Textual's ``remove_children`` is asynchronous. Mounting the next step
+        before the previous widgets have left collides on shared ids and can
+        leave the dialog empty. This method only marks a rebuild as pending
+        and, when none is in flight, schedules one serialized pass. Overlapping
+        callers collapse into that one pass, which always paints the latest
+        ``self._step``.
+
+        Unit tests call handlers on an unmounted screen. When the screen is
+        not attached, the rebuild runs at once so those tests still see the
+        new step without waiting on the event loop.
+        """
+        self._render_pending = True
+        # Compose creates the body before is_mounted flips. Paint as soon as
+        # those widgets can be queried, otherwise the dialog stays empty.
+        body_widgets = list(self.query("#onb-body"))
+        if not body_widgets:
+            return
+        if not self.is_attached or not list(body_widgets[0].children):
+            self._rebuild_step_now()
+            return
+        if self._render_in_flight:
+            return
+        self._render_in_flight = True
+        self.call_later(self._rebuild_step_async)
+
+    def _rebuild_step_now(self):
+        """Synchronous rebuild used for the first paint and for unmounted tests."""
+        try:
+            body = self.query_one("#onb-body", Vertical)
+            footer = self.query_one("#onb-footer", Horizontal)
+        except Exception:
+            return
+        # remove_children is asynchronous. Calling it on the first paint, then
+        # mounting at once, lets the later removal wipe the new widgets and
+        # leave the empty dialog. Only clear when something is already there,
+        # and only on this sync path when the screen is not live.
+        if list(body.children) or list(footer.children):
+            body.remove_children()
+            footer.remove_children()
+        self._render_pending = False
+        self._paint_built_step()
+
+    async def _rebuild_step_async(self):
+        """Await child removal, then paint the latest pending step.
+
+        The loop runs while ``_render_pending`` is set, so a rebuild requested
+        during ``remove_children`` is painted after the widgets have left.
+        ``_render_in_flight`` always clears in ``finally``.
+        """
+        try:
+            while self._render_pending and self.is_attached:
+                self._render_pending = False
+                body = self.query_one("#onb-body", Vertical)
+                footer = self.query_one("#onb-footer", Horizontal)
+                await body.remove_children()
+                await footer.remove_children()
+                # A newer request arrived while children were leaving. Loop
+                # and paint that latest step instead of the stale one.
+                if self._render_pending:
+                    continue
+                self._paint_built_step()
+        finally:
+            self._render_in_flight = False
+            if self._render_pending and self.is_attached:
+                self._render_in_flight = True
+                self.call_later(self._rebuild_step_async)
+
+    def _paint_built_step(self):
         """Rebuild the current step, then dress the title and fit the body to the window."""
         # Title and hint widgets are reused on every page, so nothing may stay highlighted.
         self.clear_selection()
@@ -508,6 +596,20 @@ class OnboardingScreen(CenteredModal):
         if plain:
             title.update(gradient_text(plain, BRAND_GRADIENT, bold=True))
         self._fit_body()
+
+    def _focus_later(self, selector):
+        """Focus ``selector`` after the next refresh, if that widget is still mounted.
+
+        ``query_one`` raises when a serialized rebuild has already replaced the
+        step. ``query`` returns an empty result, so a stale focus request is a
+        no-op instead of an error.
+        """
+        def _focus():
+            widgets = list(self.query(selector))
+            if widgets:
+                widgets[0].focus()
+
+        self.call_after_refresh(_focus)
 
     def _fit_body(self):
         """Cap the body height so the box never outgrows the window; a tall step scrolls inside.
@@ -522,8 +624,8 @@ class OnboardingScreen(CenteredModal):
         chrome = 10 if self._step != "welcome" else 6
         budget = max(int(self.size.height * 0.9) - chrome, 6)
         self.query_one("#onb-body").styles.max_height = budget
-        # The theme step's last row is Start chatting; the theme list gives up rows so that
-        # button stays on screen. Eight rows are the note, label, split margin, and button.
+        # The theme step's last row is Continue; the theme list gives up rows so that
+        # button stays on screen. Eight rows are the label, split margin, and button.
         for split in self.query("#onb-theme-split"):
             split.styles.height = max(3, min(13, budget - 8))
         # Same for the language step's Continue. The greeting (five rows) is decoration and
@@ -567,8 +669,8 @@ class OnboardingScreen(CenteredModal):
         body = self.query_one("#onb-body", Vertical)
         hints = self.query_one("#onb-hints", Static)
         footer = self.query_one("#onb-footer", Horizontal)
-        body.remove_children()
-        footer.remove_children()
+        # Child removal happens in the serialized rebuild, which awaits it.
+        # Calling remove_children here would race the next mount.
         footer.set_class(int(self.app.size.width or 0) < 90, "-stack")
         # The splash is the artwork alone; the title row and footer belong to the real steps.
         # Its backdrop is solid (``-splash``) so the workspace's own wordmark does not show through.
@@ -587,6 +689,12 @@ class OnboardingScreen(CenteredModal):
             body.mount(Button(t("Continue"), id="onb-lang-continue", classes="onb-primary-btn"))
             if not self._language_only:
                 footer.mount(Button(t("Skip for now. Hotfix cannot answer until a model is connected."), name="onb-skip", classes="onb-foot-btn"))
+            return
+
+        if self._step == "theme":
+            title.update(t("Choose Your Theme"))
+            self._render_theme_step(body, hints)
+            footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
             return
 
         if self._step in ("tour_what", "tour_more", "tour_yolo"):
@@ -630,11 +738,6 @@ class OnboardingScreen(CenteredModal):
             self._render_switch_step(body, hints)
             footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
             return
-        else:
-            title.update(t("You're connected") if self._connected_note else t("Choose Your Theme"))
-            self._render_theme_step(body, hints)
-            footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
-            return
         footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
         footer.mount(Button(skip_label, name="onb-skip", classes="onb-foot-btn"))
 
@@ -649,7 +752,7 @@ class OnboardingScreen(CenteredModal):
         self.call_after_refresh(self._paint_splash)
         if self._motion != "off":
             self._ember_timer = self.set_interval(0.12, self._tick_ember)
-        self.call_after_refresh(lambda: self.query_one("#onb-get-started", Button).focus())
+        self._focus_later("#onb-get-started")
 
     def _tick_ember(self):
         """Advance the splash ember so heat travels across the wordmark (same pace as the forge)."""
@@ -697,7 +800,7 @@ class OnboardingScreen(CenteredModal):
         hints.update(t("Up/Down choose") + "  " + GLYPHS["dot"] + "  " + t("Enter continue"))
         if self._motion != "off":
             self._greeting_timer = self.set_interval(2.0, self._advance_greeting)
-        self.call_after_refresh(lambda: self.query_one("#onb-language-list", OptionList).focus())
+        self._focus_later("#onb-language-list")
 
     def _render_found_step(self, body, hints):
         """Render connections already usable on this machine, with one Connect button.
@@ -728,7 +831,7 @@ class OnboardingScreen(CenteredModal):
             + "  "
             + t("Esc skip")
         )
-        self.call_after_refresh(lambda: self.query_one("#onb-found-list", OptionList).focus())
+        self._focus_later("#onb-found-list")
 
     def _render_route_step(self, body, hints):
         """Render Tier 1: Cloud API vs Local Server cards."""
@@ -758,7 +861,7 @@ class OnboardingScreen(CenteredModal):
 
         hints.update(t("Left/Right switch card") + "  " + GLYPHS["dot"] + "  " + t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
         target = "#onb-choose-api" if self._route == "api" else "#onb-choose-local"
-        self.call_after_refresh(lambda: self.query_one(target, Button).focus())
+        self._focus_later(target)
         # Textual has no stretch align, so equal size is applied after layout, twice:
         # the second pass measures the copy again at the equalized width.
         self.call_after_refresh(self._match_route_card_heights)
@@ -833,7 +936,7 @@ class OnboardingScreen(CenteredModal):
         plist.highlighted = hi
         body.mount(Button(t("Continue"), id="onb-provider-continue", classes="onb-primary-btn"))
         hints.update(t("Up/Down choose") + "  " + GLYPHS["dot"] + "  " + t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
-        self.call_after_refresh(lambda: self.query_one("#onb-provider-list", OptionList).focus())
+        self._focus_later("#onb-provider-list")
 
     def _render_config_step(self, body, hints):
         """Render the cloud Connect step: (custom URL), key field, Connect, status, and key link.
@@ -891,7 +994,7 @@ class OnboardingScreen(CenteredModal):
         body.mount(Button(t("How do I get a key?"), id="onb-key-help", classes="onb-link-btn"))
         hints.update(t("Enter connect") + "  " + GLYPHS["dot"] + "  " + t("Esc skip"))
         first = "#onb-api-url" if pid == "custom_api" else "#onb-api-key"
-        self.call_after_refresh(lambda: self.query_one(first, Input).focus())
+        self._focus_later(first)
 
     def _render_local_step(self, body, hints):
         """Render the local server form: detected servers, address, optional key, and Check.
@@ -928,21 +1031,36 @@ class OnboardingScreen(CenteredModal):
         body.mount(Button(t("Check & Continue"), id="onb-save-local", classes="onb-primary-btn"))
         body.mount(Button(t("Connect anyway"), id="onb-local-anyway", classes="onb-link-btn hidden"))
         hints.update(t("Up/Down pick server") + "  " + GLYPHS["dot"] + "  " + t("Enter connect") + "  " + GLYPHS["dot"] + "  " + t("Esc close"))
-        self.call_after_refresh(lambda: self.query_one("#onb-local-list", OptionList).focus())
+        self._focus_later("#onb-local-list")
 
     def _render_models_step(self, body, hints):
-        """Render the live model list: the check's note, a filter that also takes any id, and Use."""
+        """Render the live model list: the check's note, a filter that also takes any id, and Use.
+
+        After a certified connection this page also shows the confirmation line.
+        Phase C replaces Use This Model with Chat with Hotfix; until then a
+        connected first-run page offers Start chatting so setup can close.
+        """
         pal = get_palette(self._selected_palette)
+        if self._connected_note:
+            note = Text(GLYPHS["bullet_done"] + " ", style=pal["ok"])
+            note.append(self._connected_note, style="bold " + pal["ok"])
+            body.mount(Static(note, id="onb-connected"))
         if self._models_note:
             note = Text(GLYPHS["bullet_done"] + " ", style=pal["ok"])
             note.append(self._models_note, style=pal["ok"])
             body.mount(Static(note, id="onb-models-note"))
         body.mount(NeoInput(placeholder=t("Filter, or type any model id"), id="onb-model-filter", classes="onb-input"))
         body.mount(OptionList(id="onb-model-list", classes="modal-options"))
+        if self._added and not self._single_purpose:
+            body.mount(Button(t("Start chatting"), id="onb-done", classes="onb-primary-btn"))
+            hints.update(t("Enter continue"))
+            self.call_after_refresh(self._fill_model_list, "")
+            self._focus_later("#onb-done")
+            return
         body.mount(Button(t("Use This Model"), id="onb-use-model", classes="onb-primary-btn"))
         hints.update(t("Type to filter") + "  " + GLYPHS["dot"] + "  " + t("Up/Down choose") + "  " + GLYPHS["dot"] + "  " + t("Enter use model"))
         self.call_after_refresh(self._fill_model_list, "")
-        self.call_after_refresh(lambda: self.query_one("#onb-model-filter", Input).focus())
+        self._focus_later("#onb-model-filter")
 
     def _render_switch_step(self, body, hints):
         """Render the "Switch to <new> now / Keep <current>" question after an add."""
@@ -957,20 +1075,15 @@ class OnboardingScreen(CenteredModal):
         # from config straight to switch would collide if this reused that id.
         body.mount(Static("", id="onb-switch-status"))
         hints.update(t("Enter choose") + "  " + GLYPHS["dot"] + "  " + t("Esc keep current"))
-        self.call_after_refresh(lambda: self.query_one("#onb-switch-now", Button).focus())
+        self._focus_later("#onb-switch-now")
 
     def _render_theme_step(self, body, hints):
-        """Render the last step: the connected note, theme list with live preview, and Start chatting.
+        """Render Choose Your Theme: the list, a live preview, and Continue.
 
-        After a verified connection this is the "You're connected" screen. Picking a theme
-        is optional. Highlighting a row previews it and Enter or a click keeps it and moves
-        focus to the one big button, which closes setup and puts the cursor in the composer.
+        This step sits right after language on first run. Highlighting a row
+        previews that palette. Enter or a click keeps the highlight and moves
+        focus to Continue. Continue saves the palette and walks on to the tour.
         """
-        if self._connected_note:
-            pal = get_palette(self._selected_palette)
-            note = Text(GLYPHS["bullet_done"] + " ", style=pal["ok"])
-            note.append(self._connected_note, style="bold " + pal["ok"])
-            body.mount(Static(note, id="onb-connected"))
         body.mount(Static(t("Select a Theme (Up/Down previews live):"), classes="rail-row"))
         split = Horizontal(id="onb-theme-split")
         body.mount(split)
@@ -986,10 +1099,10 @@ class OnboardingScreen(CenteredModal):
 
         preview = Static(render_theme_preview(self._selected_palette), id="onb-theme-preview")
         split.mount(preview)
-        body.mount(Button(t("Start chatting"), id="onb-done", classes="onb-primary-btn"))
+        body.mount(Button(t("Continue"), id="onb-theme-continue", classes="onb-primary-btn"))
 
-        hints.update(t("Up/Down preview theme") + "  " + GLYPHS["dot"] + "  " + t("Enter selects, then Start chatting"))
-        self.call_after_refresh(lambda: self.query_one("#onb-theme-list", OptionList).focus())
+        hints.update(t("Up/Down preview theme") + "  " + GLYPHS["dot"] + "  " + t("Enter continue"))
+        self._focus_later("#onb-theme-list")
 
     def _set_status(self, message, kind="muted", detail=""):
         """Show ``message`` in ``#onb-status``, wrapped over as many lines as it needs.
@@ -1756,7 +1869,9 @@ class OnboardingScreen(CenteredModal):
             model=self._friendly_model(model_id),
             levels=level_text,
         )
-        self._step = "theme"
+        # Theme already happened after language. Stay on Choose a Model so the
+        # confirmation and Chat with Hotfix can live on this page (HC-031, HC-033).
+        self._step = "models"
         self._render_step()
 
     def _finish_add(self, switch):
@@ -1814,7 +1929,13 @@ class OnboardingScreen(CenteredModal):
 
     def _tour_back(self):
         """Move to the previous tour or key-help page."""
-        if self._step == "tour_more":
+        if self._step == "tour_what":
+            # First run put the theme step immediately before the tour.
+            if "theme" in self._step_order():
+                self._step = "theme"
+            elif self._started_at_language:
+                self._step = "language"
+        elif self._step == "tour_more":
             self._step = "tour_what"
         elif self._step == "tour_yolo" and not self._yolo_only:
             self._step = "tour_more"
@@ -1868,7 +1989,8 @@ class OnboardingScreen(CenteredModal):
             hints.update(t("Enter continue"))
         else:
             hints.update(t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Left back"))
-        if self._step != "tour_what" and not self._yolo_only:
+        # Theme sits before the tour on first run, so the first tour page can go Back.
+        if not self._yolo_only:
             footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
         if self._step == "tour_yolo":
             focus_id = "#onb-yolo-ok"
@@ -1876,7 +1998,7 @@ class OnboardingScreen(CenteredModal):
             focus_id = "#onb-tour-more-next"
         else:
             focus_id = "#onb-tour-what-next"
-        self.call_after_refresh(lambda: self.query_one(focus_id, Button).focus())
+        self._focus_later(focus_id)
 
     def _render_key_help_step(self, body, hints, title, footer):
         """Render one page of the OpenRouter key walkthrough."""
@@ -1903,7 +2025,7 @@ class OnboardingScreen(CenteredModal):
             focus_id = "#" + next_id
         hints.update(t("Enter continue") + "  " + GLYPHS["dot"] + "  " + t("Left back"))
         footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
-        self.call_after_refresh(lambda: self.query_one(focus_id, Button).focus())
+        self._focus_later(focus_id)
 
     def _go_back(self):
         """Step back one step in ``_step_order`` (the first step stays put)."""
@@ -1956,10 +2078,18 @@ class OnboardingScreen(CenteredModal):
             self.query_one("#onb-model-filter", Input).focus()
 
     def _advance_from_language(self):
-        """Confirm the chosen language and either dismiss or advance to the route step."""
+        """Confirm the chosen language and either dismiss or advance to the theme step."""
         if self._language_only:
             self.dismiss(self._dismiss_payload(skipped=False))
             return
+        self._step = "theme"
+        self._render_step()
+
+    def _advance_from_theme(self):
+        """Save the previewed palette and walk on to the first tour page."""
+        self._opening_palette = self._selected_palette
+        if callable(self._save_settings):
+            self._save_settings({"neo_palette": self._selected_palette})
         self._step = "tour_what"
         self._render_step()
 
@@ -2019,10 +2149,12 @@ class OnboardingScreen(CenteredModal):
                 self._on_language_preview(self._selected_language)
             self._advance_from_language()
         elif lid == "onb-theme-list":
-            # Enter or a click picks the theme but keeps setup open; the button closes it.
+            # Enter or a click picks the theme but keeps setup open; Continue walks on.
             self._selected_palette = str(event.option.id)
             self._on_palette_preview(self._selected_palette)
-            self.query_one("#onb-done", Button).focus()
+            buttons = list(self.query("#onb-theme-continue"))
+            if buttons:
+                buttons[0].focus()
         elif lid == "onb-provider-list":
             self._choose_provider(str(event.option.id))
         elif lid == "onb-found-list":
@@ -2061,6 +2193,8 @@ class OnboardingScreen(CenteredModal):
             self._render_step()
         elif bid == "onb-lang-continue":
             self._advance_from_language()
+        elif bid == "onb-theme-continue":
+            self._advance_from_theme()
         elif bid in ("onb-tour-what-next", "onb-tour-more-next") or bid.startswith("onb-key-next-"):
             self._tour_forward()
         elif bid == "onb-yolo-ok":
