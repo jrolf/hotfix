@@ -1497,6 +1497,9 @@ def default_call_params(spec):
     routing = compat.get("openRouterRouting")
     if _is_openrouter_route(spec) and isinstance(routing, dict) and routing:
         params["provider"] = dict(routing)
+    # Venice wraps the caller's system prompt unless this flag is false.
+    if str(spec.get("provider") or "") == "venice":
+        params["venice_parameters"] = {"include_venice_system_prompt": False}
 
     thinking = normalize_thinking_level(spec.get("thinking")) or "none"
     level_map = spec.get("thinking_level_map") or {}

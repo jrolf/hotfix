@@ -1231,6 +1231,41 @@ class RouteCardLayoutTests(unittest.TestCase):
         self.assertTrue(other[1].startswith("2. Choose Create Key."))
         self.assertNotIn("credit", " ".join(other).lower())
 
+    def test_fit_cell_truncates_with_dots(self):
+        """A long model cell ends with ... when it does not fit."""
+        from hotfix_coder.neo_v7.onboarding import fit_cell
+
+        self.assertEqual(fit_cell("short", 10), "short")
+        self.assertEqual(fit_cell("DeepSeek V4.1 Flash", 10), "DeepSee...")
+
+    def test_sort_setup_models_puts_certified_then_recommended_first(self):
+        """Certified rows lead; recommended ids follow among the rest."""
+        from hotfix_coder.neo_v7.onboarding import sort_setup_models
+
+        rows = [
+            {"id": "other", "certified": False},
+            {"id": "rec-b", "certified": False},
+            {"id": "done", "certified": True},
+            {"id": "rec-a", "certified": False},
+        ]
+        ordered = sort_setup_models(rows, ["rec-a", "rec-b"])
+        self.assertEqual([row["id"] for row in ordered], ["done", "rec-a", "rec-b", "other"])
+
+    def test_models_action_label_follows_certification(self):
+        """The Choose a Model button names Chat with Hotfix only after a check."""
+        from hotfix_coder.neo_v7.onboarding import models_action_label
+
+        self.assertEqual(models_action_label(True), "Chat with Hotfix")
+        self.assertEqual(models_action_label(False), "Select a model.")
+
+    def test_models_table_drops_prices_at_eighty_columns(self):
+        """At 80 columns Choose a Model keeps mark, Model, and ID only."""
+        from hotfix_coder.neo_v7.onboarding import models_table_shows_prices
+
+        self.assertFalse(models_table_shows_prices(80))
+        self.assertTrue(models_table_shows_prices(81))
+        self.assertTrue(models_table_shows_prices(130))
+
     def test_tour_capability_rows_use_four_mode_colors(self):
         """What Hotfix Can Do names four capabilities in four different hues."""
         from hotfix_coder.neo_v7.onboarding import tour_capability_rows

@@ -2168,11 +2168,13 @@ class TablePickerModal(CenteredModal):
 # Local servers and custom providers follow, then Add provider.
 MODEL_PICKER_CLOUD_ORDER = (
     "openrouter",
-    "anthropic",
     "google",
+    "anthropic",
     "openai",
     "cerebras",
     "groq",
+    "featherless",
+    "venice",
     "deepseek",
 )
 
@@ -2626,6 +2628,7 @@ class ModelPickerModal(CenteredModal):
                 continue
             rows.append(row)
             known_ids.add(str(row.get("model") or ""))
+        rows.sort(key=lambda item: (0 if item.get("certified") else 1, str(item.get("name") or item.get("model") or "")))
         if needle and needle not in known_ids:
             short = self._provider_id
             for item in self._providers:

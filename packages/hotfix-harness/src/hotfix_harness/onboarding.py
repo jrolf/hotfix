@@ -158,6 +158,101 @@ def _http_get_json(url, headers=None, timeout=1.0):
         return 0, None, str(reason)
 
 
+def _http_post_json(url, payload, headers=None, timeout=15.0):
+    """POST JSON and return ``(status_code, parsed_json_or_none, error_text)``.
+
+    Used by the OpenRouter test call after ``/key`` accepts the key. The body
+    is a tiny chat completion, not a saved conversation.
+    """
+    req_headers = {"Accept": "application/json", "Content-Type": "application/json"}
+    if isinstance(headers, dict):
+        req_headers.update(headers)
+    raw_body = json.dumps(payload or {}).encode("utf-8")
+    request = urllib.request.Request(url, data=raw_body, headers=req_headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=float(timeout)) as response:
+            status = int(getattr(response, "status", 200) or 200)
+            raw = response.read().decode("utf-8", "replace")
+            try:
+                parsed = json.loads(raw) if raw.strip() else {}
+            except ValueError:
+                parsed = None
+            return status, parsed, ""
+    except urllib.error.HTTPError as exc:
+        body = ""
+        try:
+            body = exc.read().decode("utf-8", "replace")
+        except OSError:
+            body = ""
+        parsed_err = None
+        if body.strip():
+            try:
+                parsed_err = json.loads(body)
+            except ValueError:
+                parsed_err = None
+        return int(exc.code), parsed_err, body or str(exc)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        reason = getattr(exc, "reason", exc)
+        return 0, None, str(reason)
+
+
+def _reply_has_text(payload):
+    """Return True when a chat-completions answer carries any assistant text."""
+    if not isinstance(payload, dict):
+        return False
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return False
+    first = choices[0] if isinstance(choices[0], dict) else {}
+    message = first.get("message") if isinstance(first.get("message"), dict) else {}
+    text = str(message.get("content") or first.get("text") or "").strip()
+    return bool(text)
+
+
+def prove_openrouter_key(api_key, base_url="", timeout=15.0, http_post=None):
+    """Send one tiny OpenRouter completion after ``/key`` accepted the key.
+
+    ``http_post`` is the POST helper, injectable for unit tests. Returns a
+    dict with ``ok`` (the test call answered), ``warning`` (no credit), and
+    ``message`` (the sentence setup should show).
+    """
+    clean_key = str(api_key or "").strip()
+    target_base = str(base_url or "").strip().rstrip("/") or os.environ.get("OPENROUTER_BASE_URL", "").strip().rstrip("/") or "https://openrouter.ai/api/v1"
+    poster = http_post or _http_post_json
+    try:
+        from hotfix_harness.certification import WAKE_PROMPT
+    except Exception:
+        WAKE_PROMPT = "This is a simple test to see if you are awake. Answer this question with only your numeric response: 5 + 7 ="
+    model_id = RECOMMENDED_OPENROUTER_MODELS[0]
+    body = {
+        "model": model_id,
+        "messages": [{"role": "user", "content": WAKE_PROMPT}],
+        "max_tokens": 16,
+    }
+    headers = {"Authorization": "Bearer %s" % clean_key}
+    status, payload, err_text = poster(target_base + "/chat/completions", body, headers=headers, timeout=timeout)
+    if 200 <= int(status or 0) < 300 and _reply_has_text(payload):
+        return {
+            "ok": True,
+            "warning": False,
+            "message": "OpenRouter key verified. A test call answered.",
+        }
+    detail = _extract_clean_error_message(payload, err_text)
+    lowered = (str(detail) + " " + str(err_text or "")).lower()
+    if int(status or 0) == 402 or "insufficient" in lowered or "credit" in lowered:
+        return {
+            "ok": False,
+            "warning": True,
+            "message": "Key accepted, but this account has no credit yet. Add credit at openrouter.ai/credits. Only free models will answer until then.",
+        }
+    reason = detail or err_text or ("HTTP %d" % int(status or 0))
+    return {
+        "ok": False,
+        "warning": False,
+        "message": "Key accepted. The test call could not finish: %s." % reason,
+    }
+
+
 def probe_local_endpoint(base_url, api_key="", timeout=0.4):
     """Read-only probe against an OpenAI-compatible local server (never starts or loads models).
 
@@ -722,6 +817,8 @@ CLOUD_PROVIDER_HELP = {
     "openai": ("OpenAI", "https://platform.openai.com/api-keys"),
     "cerebras": ("Cerebras", "https://cloud.cerebras.ai/"),
     "groq": ("Groq", "https://console.groq.com/keys"),
+    "featherless": ("Featherless", "https://featherless.ai/account/api-keys"),
+    "venice": ("Venice", "https://venice.ai/settings/api"),
     "deepseek": ("DeepSeek", "https://platform.deepseek.com/api_keys"),
 }
 
@@ -745,6 +842,14 @@ _NON_CHAT_MARKERS = (
     "transcri",
     "prompt-guard",
     "llama-guard",
+    "image",
+    "banana",
+    "imagen",
+    "dall-e",
+    "flux",
+    "sora",
+    "veo",
+    "audio",
 )
 
 
@@ -755,12 +860,51 @@ def _model_id_of(row):
     return str(row or "").strip()
 
 
+def _output_modalities(row):
+    """Return ``architecture.output_modalities`` when the provider sent that list."""
+    if not isinstance(row, dict):
+        return None
+    architecture = row.get("architecture")
+    if not isinstance(architecture, dict):
+        return None
+    modalities = architecture.get("output_modalities")
+    if isinstance(modalities, list):
+        return [str(item) for item in modalities]
+    return None
+
+
+def model_outputs_images(model_id, rows=None):
+    """Return True when ``model_id`` is known to make images rather than text.
+
+    A listed row with ``architecture.output_modalities`` other than exactly
+    ``["text"]`` counts. An id that contains an image marker also counts, so a
+    typed id can be refused before the wake check.
+    """
+    wanted = str(model_id or "").strip()
+    if not wanted:
+        return False
+    for row in rows or []:
+        if _model_id_of(row) != wanted:
+            continue
+        modalities = _output_modalities(row)
+        if modalities is not None and modalities != ["text"]:
+            return True
+        break
+    lowered = wanted.lower()
+    for marker in ("image", "banana", "imagen", "dall-e", "flux", "sora", "veo", "audio"):
+        if marker in lowered:
+            return True
+    return False
+
+
 def filter_chat_models(rows):
     """Keep chat models from a provider ``/models`` answer and drop the rest.
 
     ``rows`` may be bare ids or dicts. Each kept item is a dict with at least
-    ``id``. Speech, guard, embedding, and moderation ids are dropped so a short
-    list of chat models can be registered without asking the person to pick.
+    ``id``. Speech, guard, embedding, moderation, image, and audio ids are
+    dropped. A dict whose ``architecture.output_modalities`` is anything other
+    than exactly ``["text"]`` is dropped. Ids ending in ``:batch`` or ``:tee``
+    are dropped.
 
     Example::
 
@@ -774,6 +918,11 @@ def filter_chat_models(rows):
         if not model_id or model_id in seen:
             continue
         lowered = model_id.lower()
+        if lowered.endswith(":batch") or lowered.endswith(":tee"):
+            continue
+        modalities = _output_modalities(row)
+        if modalities is not None and modalities != ["text"]:
+            continue
         skip = False
         for marker in _NON_CHAT_MARKERS:
             if marker in lowered:
@@ -882,6 +1031,55 @@ def _verify_native_cloud(prov, clean_url, clean_key, timeout):
     return _verify_result(False, "%s returned HTTP %d while checking the key." % (label, status))
 
 
+def _verify_listed_cloud(prov, clean_url, clean_key, timeout):
+    """List models for Featherless or Venice. A list does not prove the key.
+
+    Featherless needs ``all=true`` or the bare call returns only a short or
+    pinned slice. Venice keeps the default text-model list. The wake check
+    during model certification is the real key proof.
+    """
+    label, keys_url = CLOUD_PROVIDER_HELP[prov]
+    if not clean_key:
+        return _verify_result(False, "Enter your %s API key (from %s)." % (label, keys_url), auth_required=True)
+    if not clean_url:
+        catalog_entry = load_models_catalog().get(prov) or {}
+        clean_url = str(provider_base_url(prov, catalog_entry) or "").rstrip("/")
+    headers = {"Authorization": "Bearer %s" % clean_key}
+    models_url = clean_url + "/models"
+    if prov == "featherless":
+        models_url = models_url + "?all=true"
+    status, payload, err_text = _http_get_json(models_url, headers=headers, timeout=timeout)
+    if 200 <= status < 300:
+        found_rows = []
+        if isinstance(payload, dict) and isinstance(payload.get("data"), list):
+            for item in payload["data"]:
+                if isinstance(item, dict) and item.get("id"):
+                    found_rows.append(dict(item))
+        found = [str(item.get("id") or "") for item in found_rows]
+        return _with_chat_models({
+            "ok": True,
+            "message": "Key saved. Pick a model to test it.",
+            "models": found,
+            "model_rows": found_rows,
+            "network_error": False,
+            "auth_required": False,
+        })
+    if status in (401, 403):
+        detail = _extract_clean_error_message(payload, err_text)
+        return _verify_result(
+            False,
+            "%s rejected that key (HTTP %d%s). Check it at %s." % (label, status, ": %s" % detail if detail else "", keys_url),
+            auth_required=True,
+        )
+    if status == 0:
+        return _verify_result(
+            False,
+            "Could not reach %s (%s). Check your internet connection." % (label, err_text),
+            network_error=True,
+        )
+    return _verify_result(False, "%s returned HTTP %d while listing models." % (label, status))
+
+
 def verify_provider_connection(provider_id, base_url="", api_key="", timeout=3.0):
     """Run a fast live handshake against ``provider_id`` before persisting setup changes.
 
@@ -903,6 +1101,9 @@ def verify_provider_connection(provider_id, base_url="", api_key="", timeout=3.0
     if prov in CLOUD_PROVIDER_HELP and not clean_key:
         label, keys_url = CLOUD_PROVIDER_HELP[prov]
         return _verify_result(False, "Enter your %s API key (from %s)." % (label, keys_url), auth_required=True)
+
+    if prov in ("featherless", "venice"):
+        return _verify_listed_cloud(prov, clean_url, clean_key, timeout)
 
     if prov == "openrouter" or "openrouter.ai" in clean_url:
         if not clean_key:
@@ -926,13 +1127,15 @@ def verify_provider_connection(provider_id, base_url="", api_key="", timeout=3.0
                     if isinstance(item, dict) and item.get("id"):
                         found_rows.append(dict(item))
             found = [str(item.get("id") or "") for item in found_rows]
+            proof = prove_openrouter_key(clean_key, base_url=target_base, timeout=15.0)
             return _with_chat_models({
                 "ok": True,
-                "message": "OpenRouter key verified.",
+                "message": proof.get("message") or "OpenRouter key verified.",
                 "models": found,
                 "model_rows": found_rows,
                 "network_error": False,
                 "auth_required": False,
+                "warning": bool(proof.get("warning")),
             })
         if status in (401, 403):
             detail = _extract_clean_error_message(payload, err_text)
@@ -1673,10 +1876,13 @@ def run_openrouter_oauth_flow(
 
 
 RECOMMENDED_OPENROUTER_MODELS = (
-    DEFAULT_OPENROUTER_MODEL,
-    "z-ai/glm-5.3",
+    "deepseek/deepseek-v4.1-flash-1214",
+    "deepseek/deepseek-v4.1-flash-1017",
     "qwen/qwen4-35b-a3b",
-    "anthropic/claude-sonnet-5.5",
+    "qwen/qwen3.8-flash",
+    "qwen/qwen3.8-27b",
+    "nvidia/nemotron-3-ultra-550b-a55b",
+    "z-ai/glm-5.3",
 )
 
 

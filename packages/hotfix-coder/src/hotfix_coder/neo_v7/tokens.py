@@ -160,11 +160,13 @@ THINK_LEVELS = [
 # used to sit under each name; they were dropped so the key status lines up in one column.
 API_PROVIDERS = [
     {"id": "openrouter", "label": "OpenRouter", "fast": True},
-    {"id": "anthropic", "label": "Anthropic Claude", "fast": False},
     {"id": "google", "label": "Google Gemini", "fast": False},
+    {"id": "anthropic", "label": "Anthropic Claude", "fast": False},
     {"id": "openai", "label": "OpenAI GPT", "fast": False},
     {"id": "cerebras", "label": "Cerebras", "fast": True},
     {"id": "groq", "label": "Groq", "fast": True},
+    {"id": "featherless", "label": "Featherless", "fast": False},
+    {"id": "venice", "label": "Venice", "fast": False},
     {"id": "deepseek", "label": "DeepSeek", "fast": False},
     {"id": "custom_api", "label": "Custom (OpenAI-compatible)", "fast": False},
 ]

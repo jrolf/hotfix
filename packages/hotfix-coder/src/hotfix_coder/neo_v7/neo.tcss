@@ -2009,6 +2009,11 @@ OnboardingScreen.narrow #onb-hints {
     display: none;
 }
 
+/* An 80x24 window needs the dialog to use the full height so Skip stays on screen. */
+OnboardingScreen.narrow #onb-shell {
+    max-height: 100%;
+}
+
 OnboardingScreen.narrow.-splash #onb-hints {
     display: block;
 }
@@ -2171,7 +2176,7 @@ OnboardingScreen.-language #onb-lang-continue {
     margin-bottom: 1;
 }
 
-#onb-model-list, #onb-found-list {
+#onb-model-list, #onb-found-list, #onb-model-table {
     height: auto;
     max-height: 12;
     margin: 1 0;

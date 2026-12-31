@@ -5109,6 +5109,16 @@ class NeoV7App(RoutinesMixin, App):
         models = {}
         meta = {}
         for item in catalog or []:
+            try:
+                from hotfix_harness.onboarding import filter_chat_models, model_outputs_images
+            except Exception:
+                filter_chat_models = None
+                model_outputs_images = None
+            model_id = str(item.get("id") or item.get("model") or "")
+            if callable(model_outputs_images) and model_outputs_images(model_id, [item]):
+                continue
+            if callable(filter_chat_models) and model_id and not filter_chat_models([item]):
+                continue
             row = _model_picker_row(item)
             if row is None:
                 continue
