@@ -848,6 +848,7 @@ APP_ACTIONS = [
     {"id": "rename", "label": mark("Rename Chat"), "hint": mark("Name this chat."), "keys": "", "slash": ["/name", "/rename"], "group": "Chats"},
     {"id": "save-chat", "label": mark("Save / Export Chat"), "hint": mark("Copy or save this chat."), "keys": "Ctrl+Y", "slash": ["/save", "/export", "/copy"], "group": "Chats"},
     {"id": "review", "label": mark("Inspect Diffs"), "hint": mark("See files this chat edited."), "keys": "", "slash": [], "group": "Your work"},
+    {"id": "workspace", "label": mark("Working Folder"), "hint": mark("Show or switch the working folder."), "keys": "", "slash": ["/cd", "/pwd"], "group": "Your work"},
     {"id": "routines", "label": mark("Routines"), "hint": mark("Saved work on a schedule."), "keys": "", "slash": ["/routines"], "group": "Your work"},
     {"id": "model", "label": mark("Model"), "hint": mark("Pick the model."), "keys": "Ctrl+P", "slash": ["/model"], "group": "Model and mode"},
     {"id": "mode", "label": mark("Mode"), "hint": mark("Pick the mode."), "keys": "Shift+Tab", "slash": ["/mode"], "group": "Model and mode"},
@@ -857,6 +858,7 @@ APP_ACTIONS = [
     {"id": "shortcuts", "label": mark("Shortcuts"), "hint": mark("List every shortcut."), "keys": "Ctrl+K", "slash": [], "group": "Keys and tools"},
     {"id": "help", "label": mark("Help"), "hint": mark("Show commands by task."), "keys": "", "slash": ["/help"], "group": "Help"},
     {"id": "info", "label": mark("Info"), "hint": mark("Show this session's setup."), "keys": "", "slash": ["/info"], "group": "Help"},
+    {"id": "hyperlog", "label": mark("Hyperlog"), "hint": mark("Show the diagnostic record, or mark a moment."), "keys": "", "slash": ["/hyperlog"], "group": "Help"},
     {"id": "logs", "label": mark("Logs"), "hint": mark("Events from this session."), "keys": "Ctrl+L", "slash": [], "group": "Help"},
 ]
 
@@ -910,6 +912,7 @@ SHORTCUT_ROWS = (
     {"group": "Chat", "id": "rename", "label": mark("Rename Chat"), "slash": "/rename", "run": "rename"},
     {"group": "Chat", "id": "save-chat", "label": mark("Save / Export Chat"), "slash": "/save", "run": "save-chat"},
     {"group": "Chat", "id": "quote", "label": mark("Quote highlighted text"), "slash": "", "run": "quote"},
+    {"group": "Your work", "id": "workspace", "label": mark("Working Folder"), "slash": "/cd", "run": "workspace"},
     {"group": "Composer", "id": "", "label": mark("Send prompt or steer active run"), "keys": "Enter", "slash": "", "fixed": True},
     {"group": "Composer", "id": "", "label": mark("Insert a newline in the composer"), "keys": "Shift+Enter / Ctrl+J", "slash": "", "fixed": True},
     {"group": "Composer", "id": "", "label": mark("Walk prompt history"), "keys": "Up / Down", "slash": "", "fixed": True},
@@ -928,6 +931,7 @@ SHORTCUT_ROWS = (
     {"group": "Help", "id": "shortcuts", "label": mark("Shortcuts"), "slash": "", "run": "shortcuts"},
     {"group": "Help", "id": "help", "label": mark("Help"), "slash": "/help", "run": "help"},
     {"group": "Help", "id": "info", "label": mark("Info"), "slash": "/info", "run": "info"},
+    {"group": "Help", "id": "hyperlog", "label": mark("Hyperlog"), "slash": "/hyperlog", "run": "hyperlog"},
     {"group": "Help", "id": "quit", "label": mark("Quit"), "slash": "", "run": "quit"},
     {"group": "Help", "id": "", "label": mark("Stop active run or close current popup"), "keys": "Esc", "slash": "", "fixed": True},
     {"group": "Help", "id": "", "label": mark("Jump to latest message in transcript"), "keys": "End", "slash": "", "fixed": True},

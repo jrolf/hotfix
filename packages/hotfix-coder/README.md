@@ -10,6 +10,7 @@ uv tool install --python 3.12 hotfix-coder
 hotfix          # launches the full-screen TUI (opens guided Step-0 model setup when unconfigured)
 hotfix setup    # interactive wizard: OpenRouter, Gemini, Claude, GPT, Cerebras, Groq, Featherless, Venice, DeepSeek, a custom API, or a local server
 hotfix doctor   # check Python, the libraries, PATH, secrets.json permissions, and the model connection
+hotfix hyperlog on   # record the next launches; hotfix hyperlog prints the zip to send
 hotfix update   # upgrade hotfix-coder using the installer that owns this environment
 hfx --repl      # scrolling terminal REPL (/setup re-opens model & credential onboarding anytime)
 hotfix studio   # included by the isolated install; pip users need hotfix-coder[studio]

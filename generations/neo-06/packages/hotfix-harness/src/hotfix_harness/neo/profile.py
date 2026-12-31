@@ -47,6 +47,7 @@ SURFACE_SETTINGS = (
     "read_before_overwrite",
     "ledger_shell_reads",
     "close_sweep",
+    "confine_to_workspace",
     "specialists",
     "plan_board",
     "branch_threshold",

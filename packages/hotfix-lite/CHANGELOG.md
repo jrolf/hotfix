@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.18.6] - 2026-12-31
+
+- Version moves with the workspace. No `hotfix-lite` behavior changed.
+
 ## [0.18.5] - 2026-12-30
 
 - Version moves with the workspace. No `hotfix-lite` behavior changed.

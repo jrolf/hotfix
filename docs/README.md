@@ -8,6 +8,8 @@ The governing rule for unit tests is [`TESTING.md`](TESTING.md). Read that docum
 
 The governing rule for library versions is [`DEPENDENCIES.md`](DEPENDENCIES.md). Read that document before changing a pin, a Python version, or the way a release checks an install.
 
+The opt-in flight recorder is [`HYPERLOG.md`](HYPERLOG.md). Ordinary launches record nothing. A person turns Hyperlog on, reproduces a failure, and sends one local zip.
+
 ## Harness generations
 
 A generation is a complete Hotfix harness. `develop` is the development line. Short-lived feature branches are fine for active work and merge back into `develop`. Every preserved generation lives as a frozen folder under [`generations/<id>`](../generations/README.md) on `develop`. The registry, [`hotfix_harness/data/generations.json`](../packages/hotfix-harness/src/hotfix_harness/data/generations.json), lists every generation a release ships and names the default. The full rule, including why a generation is never a long-lived branch, is [`HARNESS_VERSIONING.md`](HARNESS_VERSIONING.md).
@@ -84,6 +86,7 @@ To preserve it, merge the feature branch into `develop` and write the frozen fol
 - [`TERMINOLOGY.md`](TERMINOLOGY.md) - What family, series, cell, slice, auto-clone, and stage mean, and which older window, wave, and width phrases they replace.
 - [`HARNESS_MANIFEST.md`](HARNESS_MANIFEST.md) - What every default harness must do, and how one is approved.
 - [`TESTING.md`](TESTING.md) - Unit-test doctrine. The live three-package battery must finish in under 5 minutes.
+- [`HYPERLOG.md`](HYPERLOG.md) - Opt-in flight recorder. A person reproduces a failure and sends one local zip.
 - [`LEAN_INSTALL.md`](LEAN_INSTALL.md) - One-generation install for serverless and other small runtimes. `hotfix generation pack` wrote a layer zip for all 29 registered generations on 2026-12-24. The `neo-03a` wheel installed in a clean Python 3.12 container and passed `--self-check --bare`.
 
 Historical plans, certification readouts, and the earlier conversation and cost studies are kept outside this repository. The frozen folders under `generations/` are the runnable record of each generation from HFX-V7A onward.

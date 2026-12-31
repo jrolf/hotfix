@@ -24,6 +24,7 @@ Job     = Identity + Owner + Live Facts + Receipt
 | `context.py` | The frozen system prefix, token estimate, and old-tool-result elision at the context cap |
 | `policy.py` | `EVAL_POLICY` and `INTERACTIVE_POLICY` (the only profile branch), path confinement, child env, baseline test protection, the `land_write` switch, the frame, the clone rule, and the four NEO-04B switches |
 | `session.py` | `NeoSession`, the surface the conversation engine drives |
+| `workspace_cache.py` | Async breadth-first map of the working folder. A turn never waits for it. Files of 10 MB or more are recorded with their size and not read. The walk stops at 10,000 cached bodies or 240 MB. |
 | `status.py` | The `/status` render and the footer summary |
 | `events.py` | Event record shapes shared with the TUI and the SAGE adapter |
 | `graded.py` | Terminal-Bench detection, mirror sync through `./tb_exec`, visible check, and the `hotfix_neo_graded_sync` event |

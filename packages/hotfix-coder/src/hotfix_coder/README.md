@@ -4,7 +4,8 @@ Terminal user interfaces and CLI entry points (`hotfix` and `hfx`) built as thin
 
 ## Modules
 
-- [`cli.py`](cli.py): Primary `hotfix` / `hfx` command-line dispatcher, `hotfix setup`, `hotfix update`, `hotfix doctor`, `hotfix uninstall`, and `hotfix nuke` subcommands, pre-flight readiness checks for headless `-p` runs, management subcommands, `hotfix app` window actions, and `hotfix studio` plugin entry-point delegation.
+- [`cli.py`](cli.py): Primary `hotfix` / `hfx` command-line dispatcher, `hotfix setup`, `hotfix update`, `hotfix doctor`, `hotfix hyperlog`, `hotfix uninstall`, and `hotfix nuke` subcommands, pre-flight readiness checks for headless `-p` runs, management subcommands, `hotfix app` window actions, and `hotfix studio` plugin entry-point delegation.
+- [`hyperlog/`](hyperlog/README.md): Opt-in flight recorder. The sidecar samples the Hotfix process tree, the probe records Python stacks and file opens, and `hotfix hyperlog` prints the zip a person can send. Ordinary launches record nothing.
 - [`app_actions.py`](app_actions.py): `hotfix app <action> [value]` writes one JSON request under `<HOTFIX_HOME>/app-actions/<client_id>/`. The open Neo V7 window reads and deletes those files on the routines poll, then runs the same dispatcher the header icons and Settings use.
 - [`identity/CODER.md`](identity/CODER.md): The short interactive identity layer. It names Hotfix Coder, the header and Settings controls, `hotfix app` commands, next-step action ids, full file paths, the scratch folder, and keyless search.
 - [`engine_client.py`](engine_client.py) and [`engine_host.py`](engine_host.py): How Neo V7 runs another harness generation. `open_engine` returns the installed `SessionEngine` or a `RemoteEngine` backed by `engine_host.py`, a child process that imports only that generation's folder and speaks JSON lines.

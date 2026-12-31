@@ -12,6 +12,7 @@ from unittest import mock
 
 from hotfix_coder import engine_client
 from hotfix_coder.engine_client import RemoteEngine, open_engine
+from hotfix_coder import engine_host
 from hotfix_coder.engine_host import accept_current_mode_names, serve
 from hotfix_harness import HARNESS_ID
 
@@ -145,6 +146,22 @@ class HostedEngineTests(unittest.TestCase):
 
         self.assertEqual({"accepted": True}, client.submit("hello"))
         self.assertFalse(client.is_running())
+
+    def test_hyperlog_marks_name_the_call_that_reached_the_host(self):
+        """A diagnostic launch records call_begin and call_end around each host call."""
+        seen = []
+
+        def capture(name, **facts):
+            seen.append((name, facts.get("call"), facts.get("ok")))
+
+        engine_host._answer.hyperlog_mark = capture
+        self.addCleanup(lambda: setattr(engine_host._answer, "hyperlog_mark", None))
+        client, _host, _hang_up = self.connect(FakeEngine())
+        client.submit("hello")
+        names = [row[0] for row in seen]
+        self.assertIn("call_begin", names)
+        self.assertIn("call_end", names)
+        self.assertIn(("call_end", "submit", True), seen)
 
     def test_errors_keep_value_errors_and_wrap_the_rest(self):
         client, _host, _hang_up = self.connect(FakeEngine())

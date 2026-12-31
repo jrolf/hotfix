@@ -74,7 +74,7 @@ def finish(session, rt, state, result):
         checkpoint = (rt.get("checkpoint") or session.extras.get("checkpoint"))
         if checkpoint is not None:
             checkpoint("adopt")
-        apply_winner(session.cwd, kept["changed"])
+        apply_winner(session.cwd, kept["changed"], source_cwd=kept.get("folder"))
         result = dict(result)
         result["reply"] = kept.get("reply") or result.get("reply")
         result["changed_files"] = [item["path"] for item in kept["changed"]]
@@ -180,26 +180,41 @@ def _choose(primary, candidates, referee):
     return primary
 
 
+def _read_changed(cwd, label):
+    """Return the current bytes of ``label``, or ``None`` when it is gone or oversized."""
+    from hotfix_harness.neo.workspace_cache import CACHE_FILE_BYTES
+
+    full = os.path.join(cwd, label)
+    if not os.path.isfile(full):
+        return None
+    try:
+        size = os.path.getsize(full)
+    except OSError:
+        return None
+    if size >= CACHE_FILE_BYTES:
+        return None
+    try:
+        with open(full, "rb") as handle:
+            return handle.read()
+    except OSError:
+        return None
+
+
 def _primary_candidate(session, rt, result):
-    """Return the primary's change set against the turn-start snapshot."""
+    """Return the primary's change set against the turn-start snapshot.
+
+    Only files the turn recorded as changed are read. A missing cache is
+    not a failure: those files are read from the live workspace.
+    """
     state = rt.get("branch_state") or {}
     snapshot = state.get("snapshot") or {}
+    labels = list((rt.get("tool_ctx") or {}).get("changed") or [])
+    if not labels:
+        labels = list(snapshot)
     changed = []
-    current = {}
-    for dirpath, dirnames, filenames in os.walk(session.cwd):
-        dirnames[:] = [name for name in dirnames if name not in (".git", "__pycache__", ".pytest_cache")]
-        for name in filenames:
-            full = os.path.join(dirpath, name)
-            rel = os.path.relpath(full, session.cwd)
-            try:
-                with open(full, "rb") as handle:
-                    current[rel] = handle.read()
-            except OSError:
-                current[rel] = None
-    labels = sorted(set(snapshot) | set(current))
-    for label in labels:
+    for label in sorted(set(labels)):
         before = snapshot.get(label)
-        after = current.get(label)
+        after = _read_changed(session.cwd, label)
         if before == after:
             continue
         changed.append({"path": label, "before": before, "after": after})

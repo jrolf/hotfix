@@ -26,6 +26,7 @@ from hotfix_harness.neo.graded import new_graded_state
 from hotfix_harness.neo.jobs import JobTable
 from hotfix_harness.neo.policy import child_env, denied_tools, frame_for, load_baseline, policy_for, restore_baseline
 from hotfix_harness.neo.status import render_status, running_summary
+from hotfix_harness.neo.workspace_cache import WorkspaceCache
 
 CARRIED_MESSAGES = 20
 CARRIED_CHARS = 6000
@@ -145,6 +146,9 @@ class NeoSession:
         self.language = None
         self.client_capabilities = set()
         self.jobs = JobTable(tempfile.mkdtemp(prefix="neo-jobs-"), self.policy)
+        # The cache walks in the background. Construction, turns, and tools never join it.
+        self.workspace_cache = WorkspaceCache()
+        self.workspace_cache.start(self.cwd)
         self.totals = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0, "cost_usd": 0.0}
         self.turn_count = 0
         self._lock = threading.Lock()
@@ -313,9 +317,10 @@ class NeoSession:
             self._turn_started_s = time.time()
 
         rt = self._runtime(system_text)
-        rt["land"] = make_land_state(self.cwd, message, self.policy)
+        rt["land"] = make_land_state(self.cwd, message, self.policy, cache=self.workspace_cache)
+        rt["workspace_cache"] = self.workspace_cache
         rt["task_text"] = message
-        rt["artifact"] = new_artifact_state(self.cwd, self.policy)
+        rt["artifact"] = new_artifact_state(self.cwd, self.policy, cache=self.workspace_cache)
         rt["clock"] = new_clock_state(self.policy, contained=bool((rt.get("graded") or {}).get("enabled")))
         attach_branch = self.extras.get("branch_attach")
         branch_state = attach_branch(self, rt, message, system_text) if attach_branch else {"enabled": False}
@@ -576,6 +581,7 @@ class NeoSession:
     def close(self):
         """Stop every job (the process is ending or the workspace is being left)."""
         self._closed = True
+        self.workspace_cache.stop()
         self.jobs.close()
         close_extras = self.extras.get("close")
         if close_extras is not None:

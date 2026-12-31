@@ -138,6 +138,9 @@ def _set_workspace(session, args):
     except (ValueError, RuntimeError) as exc:
         return outcome(str(exc), True, "bad_path")
     said = "Workspace: %s. Files and commands work there from now; the conversation carries over." % target
+    cache = getattr(session, "workspace_cache", None)
+    if cache is not None:
+        cache.start(target)
     session.checkpoints.move(target)
     # The rest of this turn writes there, so its rules apply from now.
     rules = always_rules_text(target, home_dir=session.home_dir, trusted=is_repo_trusted(target, home_dir=session.home_dir))

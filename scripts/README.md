@@ -11,6 +11,7 @@ This directory contains pure-Python, zero-YAML release automation for the four i
 - [`freeze_generation.py`](freeze_generation.py): Writes one preserved generation into `generations/<id>/` from a git ref, a forged folder, or a `packages/` staging tree. A frozen folder is the generation. See [`docs/HARNESS_VERSIONING.md`](../docs/HARNESS_VERSIONING.md).
 - [`check_hosted_generations.py`](check_hosted_generations.py): Opens every registered generation the way Neo V7 hosts it, in a temporary `HOTFIX_HOME`, and prints one pass or fail line each. `--build-bundles` packs the frozen folders first. No model is called. After that, a route matrix prints `ROUTE` or `REFUSED` for every generation and every provider in the installed catalog. A refusal fails the check only when that generation already speaks the provider's protocol.
 - [`sync_locales.py`](sync_locales.py): Scans `hotfix_coder.neo_v7` for `t()`, `mark()`, and `localized()` keys and checks or syncs the six JSON locale catalogs under `packages/hotfix-coder/src/hotfix_coder/neo_v7/locale/`.
+- [`hyperlog_check.py`](hyperlog_check.py): Runs the real Hyperlog recorder against a stand-in that walks files and allocates past a 300 MB ceiling. It checks that samples continue, the safety stop fires, the stack dump names the stand-in function, and the audit log lists the walk. This is not part of the default unit battery.
 
 ## Quick Usage
 

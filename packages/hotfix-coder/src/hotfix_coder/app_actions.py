@@ -47,6 +47,7 @@ APP_ACTION_IDS = (
     "rename",
     "save-chat",
     "review",
+    "workspace",
     "routines",
     "model",
     "mode",
@@ -57,6 +58,7 @@ APP_ACTION_IDS = (
     "help",
     "info",
     "logs",
+    "hyperlog",
     "theme",
 )
 
