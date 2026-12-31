@@ -1274,6 +1274,9 @@ class SessionEngine:
         fresh._bound_engine = self
         fresh.on_background_done = self._wake
         previous.stop_background("workspace changed")
+        old_cache = getattr(previous, "workspace_cache", None)
+        if old_cache is not None:
+            old_cache.stop()
         self.session = fresh
 
         # The old wiring owns live MCP connections and a background connect thread. The

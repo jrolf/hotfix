@@ -19,7 +19,9 @@ PACKAGE_DIR = os.path.dirname(NEO_DIR)
 # NEO-04B adds the per-profile frame and four switches; the budget moved with them.
 # NEO-06 adds the parameter surface (profile.py and the stamp reader). Plays
 # stay outside neo/, but the surface itself is kernel data.
-KERNEL_LINE_BUDGET = 5200
+# The async workspace cache lives in neo/ because the kernel session owns it
+# and neo/ may not import plays or extras.
+KERNEL_LINE_BUDGET = 5600
 PROMPT_WORD_BUDGET = 900
 FORBIDDEN_IN_PACKAGE = ("roles", "mmu", "graph", "index", "team.py", "rpc")
 

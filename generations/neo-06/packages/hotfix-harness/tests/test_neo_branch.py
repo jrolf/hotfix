@@ -187,8 +187,8 @@ class NeoBranchTests(unittest.TestCase):
         self.assertIsNotNone(attempt_at)
         self.assertLess(last_owner_at, attempt_at)
 
-    def test_an_unscoped_workspace_is_not_snapshotted(self):
-        """A home-folder launch must not read the workspace into memory."""
+    def test_an_unscoped_workspace_is_not_copied_for_a_branch(self):
+        """A home-folder launch may cache, but a second attempt must not copy home."""
         import hotfix_harness.plays.branch as branch
 
         root = make_workspace({"Pictures/huge.bin": "x" * 100})
@@ -200,10 +200,8 @@ class NeoBranchTests(unittest.TestCase):
         finally:
             branch.is_unscoped_workspace = original
 
-    def test_attach_skips_the_snapshot_when_the_workspace_is_unscoped(self):
-        """A greeting in an unscoped workspace leaves branching off and reads no files."""
-        import hotfix_harness.plays.branch as branch
-
+    def test_attach_does_not_snapshot_on_the_turn_path(self):
+        """A greeting returns without walking the workspace for a branch snapshot."""
         root = make_workspace({"app.py": "x = 1\n"})
         session, chat, events = make_session(
             root,
@@ -211,24 +209,20 @@ class NeoBranchTests(unittest.TestCase):
             profile="interactive",
             neo_profile="neo-06b",
         )
-        original = branch.is_unscoped_workspace
-        branch.is_unscoped_workspace = lambda cwd=None: True
-        try:
-            result = session.run_turn("hello")
-        finally:
-            branch.is_unscoped_workspace = original
+        result = session.run_turn("hello")
         started = _play_events(events, "started")
         self.assertEqual(started, [])
         self.assertEqual(result["reply"], "Hello.")
+        session.close()
 
     def test_a_file_past_the_snapshot_cap_is_not_read_whole(self):
-        """One oversized file makes the snapshot refuse rather than allocate it."""
+        """One oversized file makes a branch snapshot refuse rather than allocate it."""
         import hotfix_harness.plays.branch as branch
 
         root = make_workspace({"app.py": "x = 1\n"})
         huge = os.path.join(root, "blob.bin")
         with open(huge, "wb") as handle:
-            handle.write(b"a" * (branch.SNAPSHOT_FILE_BYTES + 1))
+            handle.write(b"a" * branch.SNAPSHOT_FILE_BYTES)
         self.assertIsNone(branch._snapshot(root))
 
 
