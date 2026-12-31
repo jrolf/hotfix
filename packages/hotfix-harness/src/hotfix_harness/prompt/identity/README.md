@@ -1,6 +1,6 @@
 # Hotfix Identity Layer (`prompt/identity/`)
 
-This directory holds Hotfix's identity and collaboration character as plain Markdown that the agent itself can read at `@self/prompt/identity/`. It applies only to interactive sessions (`profile="interactive"`: Hotfix Coder, Hotfix Studio, and RPC clients). Eval sessions (`profile="eval"`, SAGE-50-V1 and SAGE-100-V1) never see any of it, so eval frames stay byte-identical.
+This directory holds Hotfix's identity and collaboration character as plain Markdown that the agent itself can read at `@self/prompt/identity/`. It applies only to interactive sessions (`profile="interactive"`: Hotfix Coder, Hotfix Studio, and RPC clients). Eval sessions (`profile="eval"`, SAGE-20-V1, SAGE-50-V1, and SAGE-100-V1) never see any of it, so eval frames stay byte-identical.
 
 ## Files and where they land in the context
 

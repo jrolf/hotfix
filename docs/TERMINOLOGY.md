@@ -30,7 +30,7 @@ These older uses named an evaluation grouping. They now use **slice**:
 | quiet window | A comparison run with nothing else on the host | quiet slice |
 | first window | The first scoring batch of a series, including which models that batch contains | first slice |
 
-A **slice** is a collection of evaluation cells that belong together: one interleaved comparison run, a replicate pair, or a campaign scored under one jail and one judge. SAGE already used slice for NSS aggregation, for the `local-55` and `docker-45` worker units, and for the retired development slice. Those senses stay. Say **comparison slice** when the distinction from a worker slice matters.
+A **slice** is a collection of evaluation cells that belong together: one interleaved comparison run, a replicate pair, or a campaign scored under one jail and one judge. SAGE already used slice for NSS aggregation, for the `local-55` and `docker-45` worker units, and for the retired development slice. Those senses stay. Say **comparison slice** when the distinction from a worker slice matters. The principal eval is `SAGE-50-V1`. `SAGE-20-V1` is the 20-task fast learning screen derived from SAGE-50. When the owner says "Sage 20" or "SAGE-20", that means `SAGE-20-V1`. Pins, defaults, and published comparisons still use SAGE-50.
 
 Time, dollars, and NSS may be compared only inside one run. Arms from different slices may be compared on AP, passes, turns, and tokens.
 
