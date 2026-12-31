@@ -6,6 +6,8 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 ### Added
 
+- `neo-05` is a second working folder: NEO-04B with every behavioral setting on one parameter surface. Spark (`neo-05a`), Flame (`neo-05b`), and Blaze (`neo-05c`) are profiles stamped from that tree. The tier names `hfx-spark`, `hfx-flame`, and `hfx-blaze` resolve to those ids. Nothing in this series is frozen, released, or made the default.
+- `neo-06` is a third working folder: NEO-05 with a doubt meter, a second attempt, and a blind referee. Spark (`neo-06a`), Flame (`neo-06b`), and Blaze (`neo-06c`) are profiles stamped from that tree. Every tier has the mechanism; a tier is a threshold. A winner is chosen by blind model judgment from evidence, and the primary stands by default. Nothing in this series is frozen, released, or made the default. The tier names still point at the 05 variants.
 - First launch asks for a theme right after language, then walks What Hotfix Can Do, Make Hotfix Yours, and the YOLO warning.
 - Choose a Model is a table. Chat with Hotfix closes setup only after the highlighted model is certified.
 - Featherless and Venice are named cloud providers.
