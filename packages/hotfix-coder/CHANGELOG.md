@@ -1,6 +1,10 @@
 # Changelog (`hotfix-coder`)
 
-## [Unreleased]
+## [0.18.5] - 2026-12-30
+
+### Fixed
+
+- At 80 columns the scripted probes open Chat History, New Chat, and Save Chat with slash commands, because the header keeps only Settings.
 
 ### Added
 

@@ -111,6 +111,10 @@ def _run_one(probe, cache, vault, batch):
         world["kind"] = "host"
         world["size"] = size
         scenario["world"] = world
+        # At 80 columns the header keeps only Settings. The same actions stay
+        # reachable from slash commands, so the narrow run uses those.
+        if size == "narrow":
+            scenario = _narrow_scenario(probe["id"], scenario)
         folder = os.path.join(cache, batch)
         os.makedirs(folder, exist_ok=True)
         scenario_path = os.path.join(folder, scenario["id"] + ".json")
@@ -439,6 +443,41 @@ def _icon_tooltip():
         {"action": "hover", "match": "\U0001F4AC"},
         {"action": "stop", "reason": "goal_met"},
     ], world={"fixture": "calc", "tooltips": True})
+
+
+def _narrow_scenario(probe_id, scenario):
+    """Return the narrow form of a probe whose header icon is hidden at 80 columns.
+
+    Settings stays on the narrow header. History, New Chat, and Save stay
+    available as slash commands, which is the path a person still has.
+    """
+    person = dict(scenario.get("person") or {})
+    if probe_id == "icon-tooltips":
+        person["steps"] = [
+            {"action": "hover", "match": "\u2699"},
+            {"action": "stop", "reason": "goal_met"},
+        ]
+    elif probe_id == "new-chat-menu":
+        person["steps"] = [
+            {"action": "say", "text": "hello"},
+            {"action": "say", "text": "/new"},
+            {"action": "click", "match": "Open in a new window"},
+            {"action": "stop", "reason": "goal_met"},
+        ]
+    elif probe_id == "save-chat-menu":
+        person["steps"] = [
+            {"action": "say", "text": "hello"},
+            {"action": "say", "text": "/save"},
+            {"action": "click", "match": "Save as Markdown"},
+            {"action": "say", "text": "/save"},
+            {"action": "click", "match": "Save full record"},
+            {"action": "stop", "reason": "goal_met"},
+        ]
+    else:
+        return scenario
+    scenario = dict(scenario)
+    scenario["person"] = person
+    return scenario
 
 
 def _new_chat_menu():
@@ -945,9 +984,15 @@ def _check_topbar(record_dir, size):
 
 
 def _check_icon_tooltip(record_dir, size):
-    """Hovering History should show its name and what it does."""
-    del size
+    """Hovering History should show its name and what it does.
+
+    On a narrow window History is hidden, so the same check hovers Settings.
+    """
     seen = _seen(record_dir)
+    if size == "narrow":
+        if "Settings" not in seen or "theme" not in seen:
+            return False, "The Settings hover card did not appear."
+        return True, "The Settings hover card named and described the icon."
     if "History" not in seen or "past chats" not in seen:
         return False, "The History hover card did not appear."
     return True, "The History hover card named and described the icon."

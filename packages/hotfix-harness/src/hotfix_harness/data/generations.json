@@ -1,5 +1,5 @@
 {
-  "default": "neo-04b",
+  "default": "neo-06b",
   "tiers": {
     "hfx-spark": "neo-05a",
     "hfx-flame": "neo-05b",
@@ -69,7 +69,7 @@
     {
       "id": "neo-04b",
       "label": "NEO-04B",
-      "status": "default",
+      "status": "experimental",
       "summary": "NEO-04A with the eval request frame and clone rule of NEO-03A; the interactive frame is unchanged.",
       "host_modes": [
         "rpc",
@@ -139,8 +139,8 @@
     {
       "id": "neo-06b",
       "label": "NEO-06B",
-      "status": "experimental",
-      "summary": "NEO-06 Flame: middle propensity to branch. Built from the neo-06 working folder.",
+      "status": "default",
+      "summary": "NEO-06 Flame: middle propensity to branch. Built from the neo-06 working folder. The default.",
       "host_modes": [
         "rpc",
         "team"
