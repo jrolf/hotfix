@@ -189,6 +189,14 @@ The badge after the brand (`NEO-03A`) names the harness answering this window. C
 
 The installed generation runs in this process. Any other runs behind `engine_client.RemoteEngine`, which offers only the members the hosted engine has, so guard optional engine members with `hasattr` or `getattr` as the rest of `app.py` does. If the hosted process dies, the person is told, typed text stays in the composer, and `/harness` or the badge is the way out. For a hosted harness, Settings and `/self` show its identity and folder; its skills and MCP servers read as `-`.
 
+### Dictation
+
+Hold `Ctrl+Space` or `Cmd+Space`, speak, and release. The transcript lands in the composer at the caret. Enter sends it as usual. The microphone is open only while the key is held. Esc while holding or transcribing discards the take. A tap shorter than 0.35 s sends nothing. Silence sends nothing. Recording stops at 120 seconds.
+
+`Cmd+Space` works only in terminals that forward Command keys, and only after Spotlight no longer owns that chord. `Ctrl+Space` works everywhere. The Mic chip is a mouse hold-to-talk and appears only when dictation is on.
+
+Setup lives in Settings, tab 6 Dictation, and in `/voice`. First-run setup offers the same flow once. Providers are OpenRouter, ElevenLabs, and Deepgram. The ranked OpenRouter shortlist is in [`dictation/catalog.json`](../dictation/catalog.json). Audio never touches disk. Leading and trailing quiet are trimmed before upload. The pause experiment shipped `max_pause_seconds` 0, so middle pauses stay as spoken. See [`dictation/README.md`](../dictation/README.md).
+
 ## Known gaps
 
 - Hotfix Studio and the rich REPL ignore `hotfix_next_steps` for now, so sessions there simply show no chips.

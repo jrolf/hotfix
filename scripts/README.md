@@ -12,6 +12,9 @@ This directory contains pure-Python, zero-YAML release automation for the four i
 - [`check_hosted_generations.py`](check_hosted_generations.py): Opens every registered generation the way Neo V7 hosts it, in a temporary `HOTFIX_HOME`, and prints one pass or fail line each. `--build-bundles` packs the frozen folders first. No model is called. After that, a route matrix prints `ROUTE` or `REFUSED` for every generation and every provider in the installed catalog. A refusal fails the check only when that generation already speaks the provider's protocol.
 - [`sync_locales.py`](sync_locales.py): Scans `hotfix_coder.neo_v7` for `t()`, `mark()`, and `localized()` keys and checks or syncs the six JSON locale catalogs under `packages/hotfix-coder/src/hotfix_coder/neo_v7/locale/`.
 - [`hyperlog_check.py`](hyperlog_check.py): Runs the real Hyperlog recorder against a stand-in that walks files and allocates past a 300 MB ceiling. It checks that samples continue, the safety stop fires, the stack dump names the stand-in function, and the audit log lists the walk. This is not part of the default unit battery.
+- [`dictation_pause_lab.py`](dictation_pause_lab.py): Speaks synthetic coding phrases, sweeps the pause-squeeze settings, and can send those clips to the five OpenRouter models. Clips and reports land in `~/.hotfix/dictation-lab/`.
+- [`dictation_bench.py`](dictation_bench.py): Times prepare and encode for 5, 30, and 120 second clips against the 100 ms budget, and times the squeeze of a 120 second clip against 5 ms.
+- [`dictation_bakeoff.py`](dictation_bakeoff.py): Owner-run ranking. `record` captures 20 coding prompts and 8 think-aloud prompts. `run` sends every clip to every catalog model and prints word error rate, median latency, and cost.
 
 ## Quick Usage
 

@@ -52,4 +52,17 @@ MAI-Transcribe 2.5 rose by 1.04 percentage points. On the clip `print the api re
 
 MAI-Transcribe 2.5 still rose by 0.52 percentage points, and the same clip still came back as `respond` at 1.5 seconds. A 2.0 second pause on that one clip restored `response`, but the ship rule stops at 1.5 and then ships 0. `catalog.json` therefore keeps `max_pause_seconds` at 0. Leading and trailing quiet are still trimmed. Middle pauses stay as spoken. The owner bake-off can raise the number later if a real voice wants the middle cuts back.
 
-The measured bench numbers land here after `scripts/dictation_bench.py` runs.
+## Bench
+
+`scripts/dictation_bench.py` on this machine, median of five runs after one warm-up:
+
+| Seconds | Rate | Prepare ms | Encode ms | Total ms | Squeeze ms |
+| --- | --- | --- | --- | --- | --- |
+| 5 | 16000 | 0.20 | 0.87 | 1.08 | 0.08 |
+| 5 | 48000 | 3.39 | 0.89 | 4.27 | 0.08 |
+| 30 | 16000 | 0.84 | 5.63 | 6.46 | 0.18 |
+| 30 | 48000 | 19.15 | 5.46 | 24.62 | 0.17 |
+| 120 | 16000 | 2.27 | 22.24 | 24.52 | 0.60 |
+| 120 | 48000 | 74.98 | 22.93 | 97.90 | 0.62 |
+
+The 30 second totals sit under the 100 ms budget. The 120 second squeeze sits under 5 ms.
