@@ -4797,6 +4797,8 @@ class NeoV7App(RoutinesMixin, DictationMixin, App):
             self._show_hyperlog(arg)
         elif action_id == "logs":
             self.open_logs_modal()
+        elif action_id == "dictation":
+            self.open_dictation_setup()
         elif action_id == "theme":
             self._run_theme_command(arg)
 
@@ -4852,6 +4854,9 @@ class NeoV7App(RoutinesMixin, DictationMixin, App):
             return True
         if command == "/info":
             self.run_app_action("info")
+            return True
+        if command in ("/voice", "/dictation"):
+            self.run_app_action("dictation")
             return True
         return False
 
@@ -6195,6 +6200,11 @@ class NeoV7App(RoutinesMixin, DictationMixin, App):
                 self._settings[key] = value
                 if key == "rail":
                     self._persist_rail()
+                if key == "dictation_enabled" and callable(self._save_settings):
+                    self._save_settings({"dictation_enabled": bool(value)})
+                    self._sync_mic_chip()
+                    if value:
+                        self._dictation_warm()
                 self._apply_settings()
             self._log("settings", "Updated %s -> %s" % (key, value))
 
@@ -6239,6 +6249,8 @@ class NeoV7App(RoutinesMixin, DictationMixin, App):
                 )
             elif action in ("help", "info", "logs", "shortcuts", "rename"):
                 self.run_app_action(action)
+            elif action in ("dictation_setup", "dictation_try"):
+                self.open_dictation_setup()
             else:
                 self._focus_composer()
 
