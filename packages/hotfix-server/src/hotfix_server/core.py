@@ -14,6 +14,7 @@ import threading
 import time
 
 from hotfix_server import client
+from hotfix_server import governor
 from hotfix_server import listener
 from hotfix_server import routes
 from hotfix_server import settings
@@ -101,29 +102,39 @@ def touch_heartbeat(home_dir):
 
 
 def sample_memory(state):
-    """Return a small budget sample for status and doctor."""
-    rss_mb = 0
-    try:
-        import subprocess
-
-        completed = subprocess.run(
-            ["ps", "-o", "rss=", "-p", str(os.getpid())],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-        text = (completed.stdout or "").strip()
-        if text:
-            rss_mb = int(text.split()[0]) / 1024.0
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        rss_mb = 0
-    return {
-        "core_mb": rss_mb,
-        "total_mb": rss_mb,
-        "running_turns": 0,
+    """Return a budget sample for status, doctor, and the governor."""
+    table = governor.process_table()
+    core_pid = os.getpid()
+    root = state.get("keeper_pid") or core_pid
+    if not root:
+        root = core_pid
+    core_mb = governor.tree_rss_mb(table, core_pid)
+    total_mb = governor.tree_rss_mb(table, root)
+    workers = {}
+    running = 0
+    for key, info in (state.get("workers") or {}).items():
+        pid = 0
+        busy = False
+        last_used = 0
+        if isinstance(info, dict):
+            pid = info.get("pid") or 0
+            busy = bool(info.get("busy"))
+            last_used = info.get("last_used") or 0
+        rss_mb = governor.tree_rss_mb(table, pid) if pid else 0
+        workers[key] = {"rss_mb": rss_mb, "busy": busy, "last_used": last_used, "pid": pid}
+        if busy:
+            running += 1
+    sample = {
+        "core_mb": core_mb,
+        "total_mb": total_mb,
+        "running_turns": running,
         "queue_depth": 0,
         "hold": bool(state.get("hold")),
+        "workers": workers,
+        "table": table,
     }
+    state["sample"] = sample
+    return sample
 
 
 def do(state, name, **args):
@@ -211,8 +222,91 @@ def build_state(home_dir=None):
         "port": 0,
         "httpd": None,
         "workers": {},
+        "sample": {},
+        "cpu_high_since": None,
+        "last_cpu": time.process_time(),
+        "last_cpu_wall": time.monotonic(),
     }
     return state
+
+
+def apply_actions(state, actions, sample):
+    """Apply governor actions. Worker kills are logged; later slices own the workers."""
+    home_dir = state["home_dir"]
+    table = sample.get("table") or []
+    hold = False
+    for item in actions or []:
+        action = item.get("action")
+        key = item.get("key") or ""
+        reason = item.get("reason") or ""
+        if action == "hold":
+            hold = True
+            continue
+        if action == "recycle-core":
+            store.log_event("recycle-core", {"reason": reason}, home_dir)
+            state["exit_code"] = 75
+            state["stop"] = True
+            continue
+        worker = (state.get("workers") or {}).get(key) or {}
+        pid = worker.get("pid") if isinstance(worker, dict) else 0
+        if action in ("kill-worker", "end-idle") and pid:
+            governor.kill_tree(table, pid)
+            store.log_event(action, {"key": key, "reason": reason, "pid": pid}, home_dir)
+            state["workers"].pop(key, None)
+    # Hold lasts until a later sample finds the ladder back at normal.
+    state["hold"] = hold
+
+
+def _cpu_percent(state):
+    """Return this process's CPU use since the last governor sample, as a percent."""
+    now_cpu = time.process_time()
+    now_wall = time.monotonic()
+    delta_cpu = now_cpu - (state.get("last_cpu") or now_cpu)
+    delta_wall = now_wall - (state.get("last_cpu_wall") or now_wall)
+    state["last_cpu"] = now_cpu
+    state["last_cpu_wall"] = now_wall
+    if delta_wall <= 0:
+        return 0
+    return 100.0 * delta_cpu / delta_wall
+
+
+def _rotate_logs(state):
+    """Rotate keeper and core logs when they pass the size limit."""
+    values = state.get("settings") or {}
+    max_bytes = values.get("log_max_bytes") or 5242880
+    keep = values.get("log_keep") or 3
+    log_dir = os.path.join(store.server_home(state["home_dir"]), "logs")
+    for name in ("core.log", "keeper.log"):
+        store.rotate(os.path.join(log_dir, name), max_bytes, keep)
+
+
+def governor_loop(state):
+    """Sample memory, apply the ladder, rotate logs, and recycle a busy core."""
+    while not state.get("stop"):
+        try:
+            sample = sample_memory(state)
+            actions = governor.decide(sample, state.get("settings") or {})
+            apply_actions(state, actions, sample)
+            _rotate_logs(state)
+            running = sample.get("running_turns") or 0
+            percent = _cpu_percent(state)
+            if percent > 50 and running == 0:
+                if state.get("cpu_high_since") is None:
+                    state["cpu_high_since"] = time.monotonic()
+                elif time.monotonic() - state["cpu_high_since"] >= 60:
+                    store.log_event("recycle-core", {"reason": "cpu"}, state["home_dir"])
+                    state["exit_code"] = 75
+                    state["stop"] = True
+            else:
+                state["cpu_high_since"] = None
+        except Exception as exc:
+            store.log_event("governor-error", {"error": str(exc)}, state["home_dir"])
+        workers = state.get("workers") or {}
+        wait = 2 if workers else 15
+        slept = 0
+        while slept < wait and not state.get("stop"):
+            time.sleep(0.2)
+            slept += 0.2
 
 
 def stop_core(state, reason="stopped"):
@@ -260,6 +354,9 @@ def main():
         beat = threading.Thread(target=_beat_loop, args=(state,), name="hotfix-core-beat")
         beat.daemon = True
         beat.start()
+        gov = threading.Thread(target=governor_loop, args=(state,), name="hotfix-core-governor")
+        gov.daemon = True
+        gov.start()
         store.log_event("started", {"port": state["port"]}, home_dir)
         while not state.get("stop"):
             time.sleep(0.2)

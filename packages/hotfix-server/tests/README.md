@@ -17,3 +17,4 @@ The governing rule for Hotfix unit tests is [`docs/TESTING.md`](../../../docs/TE
 - [`test_launcher.py`](test_launcher.py): plist and systemd command text.
 - [`test_keeper.py`](test_keeper.py): backoff and the next-step decision.
 - [`test_client.py`](test_client.py): a stale heartbeat reads as not running.
+- [`test_governor.py`](test_governor.py): `ps` parsing, tree memory, each decide rule, and ending a child that allocated 60 MB.

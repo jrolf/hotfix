@@ -15,3 +15,4 @@ The resident Hotfix server. It imports only the Python standard library. It does
 - [`launcher.py`](launcher.py): the launch entry for this login session, built as text and applied.
 - [`keeper.py`](keeper.py): starts the core, watches the heartbeat, and restarts after a crash.
 - [`core.py`](core.py): the resident process that holds the lock, the token, and the control API.
+- [`governor.py`](governor.py): sample the process tree, decide budget actions, and end a tree.

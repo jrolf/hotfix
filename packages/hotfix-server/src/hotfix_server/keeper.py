@@ -14,6 +14,7 @@ import threading
 import time
 
 from hotfix_server import client
+from hotfix_server import governor
 from hotfix_server import settings
 from hotfix_server import store
 
@@ -60,24 +61,13 @@ def next_step(exit_code, crash_times, now):
 
 
 def _core_rss_mb(pid):
-    """Return the resident memory of ``pid`` in megabytes, or 0."""
-    try:
-        completed = subprocess.run(
-            ["ps", "-o", "rss=", "-p", str(int(pid))],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        return 0
-    text = (completed.stdout or "").strip()
-    if not text:
-        return 0
-    try:
-        rss_kb = int(text.split()[0])
-    except ValueError:
-        return 0
-    return rss_kb / 1024.0
+    """Return the resident memory of the core process, in megabytes."""
+    table = governor.process_table()
+    rss = 0
+    for row in table:
+        if row.get("pid") == int(pid):
+            rss = (row.get("rss_kb") or 0) / 1024.0
+    return rss
 
 
 def _end_tree(pid):
