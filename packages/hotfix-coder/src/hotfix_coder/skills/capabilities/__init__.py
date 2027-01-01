@@ -75,6 +75,8 @@ def client_session_settings():
         "credential_slots": client_credential_slots(),
         "services": load_services(),
         "secret_patterns": [
-            {"service": e["id"], "name": e["name"], "pattern": e["key_pattern"]} for e in load_services()
+            {"service": e["id"], "name": e["name"], "pattern": e["key_pattern"]}
+            for e in load_services()
+            if e.get("key_pattern")
         ],
     }
