@@ -53,7 +53,11 @@ class ServicesRegistryTests(unittest.TestCase):
         assert "GITHUB_TOKEN" in names
         assert "BRAVE_API_KEY" in names
         assert "HF_TOKEN" in names
+        assert "DEEPGRAM_API_KEY" in names
         assert settings["credential_slots"]
+        patterns = [row["pattern"] for row in settings["secret_patterns"]]
+        assert "" not in patterns
+        assert all(patterns)
 
 
 if __name__ == "__main__":

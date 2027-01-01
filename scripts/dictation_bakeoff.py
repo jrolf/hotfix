@@ -22,8 +22,11 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CODER_SRC = os.path.join(ROOT, "packages", "hotfix-coder", "src")
+HARNESS_SRC = os.path.join(ROOT, "packages", "hotfix-harness", "src")
 if CODER_SRC not in sys.path:
     sys.path.insert(0, CODER_SRC)
+if HARNESS_SRC not in sys.path:
+    sys.path.insert(0, HARNESS_SRC)
 
 from hotfix_coder.dictation import audio
 from hotfix_coder.dictation import capture
@@ -198,16 +201,7 @@ def run_models():
             costs = []
             for item in manifest.get("coding") or []:
                 samples = load_wav(os.path.join(folder, item["file"]))
-                squeezed, removed, has_speech = audio.squeeze_silence(
-                    samples,
-                    max_pause=float(settings.get("max_pause_seconds", 0)),
-                    lead=float(settings.get("lead_seconds", 0.15)),
-                    tail=float(settings.get("tail_seconds", 0.25)),
-                    ratio=float(settings.get("sound_ratio", 3.0)),
-                    min_frames=int(settings.get("min_sound_frames", 3)),
-                )
-                use = squeezed if has_speech else samples
-                result = transcribe_clip(provider_id, model_id, use)
+                result = transcribe_clip(provider_id, model_id, samples)
                 wers.append(word_error_rate(item["text"], result.get("text") or ""))
                 latencies.append(float(result.get("latency_ms") or 0))
                 costs.append(float(result.get("cost") or 0))
