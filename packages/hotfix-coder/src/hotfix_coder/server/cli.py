@@ -8,6 +8,7 @@ the server package.
 """
 
 import argparse
+import getpass
 import os
 import stat
 import sys
@@ -293,6 +294,158 @@ def _cmd_doctor(args):
     return 0
 
 
+def _need_server():
+    """Raise ``ValueError`` when the server is off."""
+    from hotfix_server import client
+
+    if not client.is_running(_home()):
+        raise ValueError("The Hotfix server is off. Run hotfix server up first.")
+
+
+def _cmd_bot(args):
+    """Dispatch ``hotfix server bot ...``."""
+    from hotfix_server import bots
+    from hotfix_server import client
+    from hotfix_server import store
+
+    action = args.bot_command
+    home = _home()
+    if action == "list":
+        if not client.is_running(home):
+            rows = bots.list_bots(home)
+            if not rows:
+                sys.stdout.write("No bots.\n")
+                return 0
+            for bot in rows:
+                sys.stdout.write("%s @%s\n" % (bot["id"], bot.get("username") or ""))
+            return 0
+        body = client.call("GET", "/v1/bots", home_dir=home)
+        rows = body.get("bots") or []
+        if not rows:
+            sys.stdout.write("No bots.\n")
+            return 0
+        for bot in rows:
+            sys.stdout.write(
+                "%s @%s %s %s\n"
+                % (bot.get("id"), bot.get("username") or "", bot.get("mode") or "", bot.get("health") or "")
+            )
+        return 0
+
+    if caller_kind() == "agent":
+        sys.stderr.write(AGENT_STOP_REFUSAL + "\n")
+        return 1
+    _need_server()
+
+    if action == "add":
+        token = getpass.getpass("Telegram bot token: ")
+        bot_id = bots.bot_id_from_token(token)
+        slot = bots.token_slot(bot_id)
+        from hotfix_harness.sovereignty.secrets import delete_secret
+        from hotfix_harness.sovereignty.secrets import set_secret
+
+        set_secret(slot, token, home)
+        folder = args.folder or os.getcwd()
+        folder = os.path.abspath(os.path.expanduser(folder))
+        try:
+            bot = client.call(
+                "POST",
+                "/v1/bots",
+                {"token_slot": slot, "folder": folder},
+                home_dir=home,
+            )
+        except (client.ServerError, client.ServerDown, ValueError) as exc:
+            delete_secret(slot, home)
+            raise ValueError(str(exc))
+        sys.stdout.write("Added bot %s @%s\n" % (bot.get("id"), bot.get("username") or ""))
+        return 0
+
+    bot_id = args.bot_id
+    if action == "remove":
+        client.call("DELETE", "/v1/bots/%s" % bot_id, home_dir=home)
+        sys.stdout.write("Removed bot %s\n" % bot_id)
+        return 0
+    if action == "pause":
+        client.call("POST", "/v1/bots/%s/pause" % bot_id, home_dir=home)
+        sys.stdout.write("Paused bot %s\n" % bot_id)
+        return 0
+    if action == "resume":
+        client.call("POST", "/v1/bots/%s/resume" % bot_id, home_dir=home)
+        sys.stdout.write("Resumed bot %s\n" % bot_id)
+        return 0
+    if action == "pair":
+        body = client.call("POST", "/v1/bots/%s/pair" % bot_id, home_dir=home)
+        sys.stdout.write("Pairing code: %s\n" % body.get("code"))
+        sys.stdout.write("Expires in %s seconds.\n" % (body.get("ttl") or 600))
+        return 0
+    raise ValueError("Unknown bot command.")
+
+
+def _ago(ts):
+    """Return a short age string for a unix timestamp."""
+    if not ts:
+        return "never"
+    delta = max(0, int(time.time() - float(ts)))
+    if delta < 60:
+        return "%ss ago" % delta
+    if delta < 3600:
+        return "%sm ago" % (delta // 60)
+    return "%sh ago" % (delta // 3600)
+
+
+def _cmd_chats(args):
+    """Print one line per conversation."""
+    from hotfix_server import bots
+    from hotfix_server import chats
+    from hotfix_server import client
+
+    home = _home()
+    bot_ids = []
+    if args.bot_id:
+        bot_ids = [args.bot_id]
+    else:
+        bot_ids = [bot["id"] for bot in bots.list_bots(home)]
+    if client.is_running(home) and args.bot_id:
+        body = client.call("GET", "/v1/bots/%s/chats" % args.bot_id, home_dir=home)
+        rows = body.get("chats") or []
+    else:
+        rows = []
+        for bot_id in bot_ids:
+            rows.extend(chats.list_chats(bot_id, home))
+    if not rows:
+        sys.stdout.write("No chats.\n")
+        return 0
+    for chat in rows:
+        member = chat.get("member") or {}
+        sys.stdout.write(
+            "%s %s in=%s out=%s last=%s turn=%s\n"
+            % (
+                chat.get("bot_id"),
+                member.get("name") or chat.get("chat_id"),
+                chat.get("messages_in") or 0,
+                chat.get("messages_out") or 0,
+                _ago(chat.get("last_message_ts")),
+                chat.get("last_turn_state") or "",
+            )
+        )
+    return 0
+
+
+def _cmd_chat_show(args):
+    """Print one conversation record."""
+    from hotfix_server import chats
+    from hotfix_server import client
+
+    home = _home()
+    if client.is_running(home):
+        chat = client.call("GET", "/v1/chats/%s/%s" % (args.bot_id, args.chat_id), home_dir=home)
+    else:
+        chat = chats.load_chat(args.bot_id, args.chat_id, home)
+        if chat is None:
+            raise ValueError("Unknown chat.")
+    sys.stdout.write("%s\n" % chat)
+    return 0
+
+
 def build_parser():
     """Return the ``hotfix server`` argument parser."""
     parser = argparse.ArgumentParser(prog="hotfix server")
@@ -317,6 +470,29 @@ def build_parser():
 
     doctor = sub.add_parser("doctor", help="Check consent, launch, heartbeat, and budget.")
     doctor.set_defaults(handler=_cmd_doctor)
+
+    bot = sub.add_parser("bot", help="Add, list, or pair a Telegram bot.")
+    bot_sub = bot.add_subparsers(dest="bot_command")
+    bot_add = bot_sub.add_parser("add", help="Register a bot token from a hidden prompt.")
+    bot_add.add_argument("--folder", default="")
+    bot_add.set_defaults(handler=_cmd_bot)
+    bot_list = bot_sub.add_parser("list", help="List registered bots.")
+    bot_list.set_defaults(handler=_cmd_bot)
+    for name in ("remove", "pause", "resume", "pair"):
+        item = bot_sub.add_parser(name)
+        item.add_argument("bot_id")
+        item.set_defaults(handler=_cmd_bot)
+
+    chats = sub.add_parser("chats", help="List conversations.")
+    chats.add_argument("bot_id", nargs="?")
+    chats.set_defaults(handler=_cmd_chats)
+
+    chat = sub.add_parser("chat", help="Show one conversation.")
+    chat_sub = chat.add_subparsers(dest="chat_command")
+    chat_show = chat_sub.add_parser("show")
+    chat_show.add_argument("bot_id")
+    chat_show.add_argument("chat_id")
+    chat_show.set_defaults(handler=_cmd_chat_show)
 
     return parser
 

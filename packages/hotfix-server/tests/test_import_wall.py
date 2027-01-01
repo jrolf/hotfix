@@ -32,6 +32,8 @@ IMPORTS = (
     "hotfix_server.keeper",
     "hotfix_server.core",
     "hotfix_server.governor",
+    "hotfix_server.telegram",
+    "hotfix_server.updates",
 )
 
 

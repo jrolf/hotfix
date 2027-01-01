@@ -126,6 +126,64 @@ def handle(request, home_dir, do):
                 rows = rows[-limit:]
             return _ok({"name": name, "lines": rows})
 
+        if method == "GET" and path == "/v1/bots":
+            rows = []
+            for bot in bots.list_bots(home_dir):
+                cursor = bots.load_cursor(bot["id"], home_dir)
+                row = dict(bot)
+                row["mode"] = cursor.get("mode")
+                row["health"] = cursor.get("health")
+                rows.append(row)
+            return _ok({"bots": rows})
+
+        if method == "POST" and path == "/v1/bots":
+            token_slot = body.get("token_slot") or ""
+            folder = body.get("folder") or ""
+            if not token_slot:
+                return _error(400, "token_slot is required")
+            bot = do("bot_add", token_slot=token_slot, folder=folder)
+            return _ok(bot)
+
+        parts = path.strip("/").split("/")
+        if len(parts) == 3 and parts[0] == "v1" and parts[1] == "bots":
+            bot_id = parts[2]
+            if method == "DELETE":
+                return _ok(do("bot_remove", bot_id=bot_id) or {"ok": True})
+        if len(parts) == 4 and parts[0] == "v1" and parts[1] == "bots":
+            bot_id = parts[2]
+            action = parts[3]
+            if method == "POST" and action == "pause":
+                return _ok(do("bot_pause", bot_id=bot_id))
+            if method == "POST" and action == "resume":
+                return _ok(do("bot_resume", bot_id=bot_id))
+            if method == "POST" and action == "pair":
+                return _ok(do("bot_pair", bot_id=bot_id))
+            if method == "GET" and action == "chats":
+                rows = []
+                for chat in chats.list_chats(bot_id, home_dir):
+                    rows.append(chat)
+                return _ok({"chats": rows})
+
+        if len(parts) == 4 and parts[0] == "v1" and parts[1] == "chats" and method == "GET":
+            bot_id = parts[2]
+            chat_id = parts[3]
+            chat = chats.load_chat(bot_id, chat_id, home_dir)
+            if chat is None:
+                return _error(404, "not found")
+            return _ok(chat)
+
+        if len(parts) == 5 and parts[0] == "v1" and parts[1] == "chats" and parts[4] == "messages" and method == "GET":
+            bot_id = parts[2]
+            chat_id = parts[3]
+            limit_text = _query_value(query, "limit", "50")
+            try:
+                limit = int(limit_text)
+            except ValueError:
+                return _error(400, "limit must be a number")
+            path_log = os.path.join(chats.chat_dir(bot_id, chat_id, home_dir), "messages.jsonl")
+            rows = store.read_lines(path_log, limit=limit)
+            return _ok({"messages": rows})
+
         return _error(404, "not found")
     except ValueError as exc:
         return _error(400, str(exc))

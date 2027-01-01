@@ -18,3 +18,7 @@ The governing rule for Hotfix unit tests is [`docs/TESTING.md`](../../../docs/TE
 - [`test_keeper.py`](test_keeper.py): backoff and the next-step decision.
 - [`test_client.py`](test_client.py): a stale heartbeat reads as not running.
 - [`test_governor.py`](test_governor.py): `ps` parsing, tree memory, each decide rule, and ending a child that allocated 60 MB.
+- [`test_telegram.py`](test_telegram.py): fake transport, error classification, token redaction, and `read_update`.
+- [`test_core_updates.py`](test_core_updates.py): pairing, strangers, duplicates, stale messages, groups, commands, and the warm-cool sequence.
+- [`server_fixtures.py`](server_fixtures.py): shared bot, state, and transport fakes. Not a test module.
+- [`smoke_server.py`](smoke_server.py): loopback smoke against a fake Bot API. Not collected by the unit runner.

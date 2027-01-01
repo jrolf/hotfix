@@ -19,6 +19,7 @@ from hotfix_server import listener
 from hotfix_server import routes
 from hotfix_server import settings
 from hotfix_server import store
+from hotfix_server import updates
 import hotfix_server
 
 
@@ -150,9 +151,24 @@ def do(state, name, **args):
         state["stop"] = True
         return {"ok": True}
     if name == "config_put":
-        updates = args.get("updates") or {}
-        return settings.save(updates, state["home_dir"])
+        updates_body = args.get("updates") or {}
+        return settings.save(updates_body, state["home_dir"])
+    if name == "bot_add":
+        return updates.bot_add(state, args.get("token_slot"), args.get("folder") or "")
+    if name == "bot_remove":
+        return updates.bot_remove(state, args.get("bot_id"))
+    if name == "bot_pause":
+        return updates.bot_pause(state, args.get("bot_id"))
+    if name == "bot_resume":
+        return updates.bot_resume(state, args.get("bot_id"))
+    if name == "bot_pair":
+        return updates.bot_pair(state, args.get("bot_id"))
     raise ValueError("Unknown action: %s" % name)
+
+
+def handle_update(state, bot_id, update, now_ts):
+    """Handle one Telegram update. Tests call this with fake send functions."""
+    return updates.handle_update(state, bot_id, update, now_ts)
 
 
 def _bind_listener(state, token):
@@ -344,8 +360,11 @@ def main():
         state["exit_code"] = 0
         state["stop"] = True
 
-    signal.signal(signal.SIGTERM, _on_term)
-    signal.signal(signal.SIGINT, _on_term)
+    # Signal handlers can only be installed on the main thread. A smoke or a
+    # test that starts the core in a side thread still needs a working loop.
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, _on_term)
+        signal.signal(signal.SIGINT, _on_term)
 
     try:
         _bind_listener(state, state["token"])
@@ -357,6 +376,7 @@ def main():
         gov = threading.Thread(target=governor_loop, args=(state,), name="hotfix-core-governor")
         gov.daemon = True
         gov.start()
+        updates.start_watchers(state)
         store.log_event("started", {"port": state["port"]}, home_dir)
         while not state.get("stop"):
             time.sleep(0.2)
