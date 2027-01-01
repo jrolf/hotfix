@@ -147,7 +147,6 @@ def word_error_rate(reference, hypothesis):
 def load_wav(path):
     """Return 16 kHz mono samples from a WAV written by ``record``."""
     import wave
-    import numpy
 
     with wave.open(path, "rb") as handle:
         rate = handle.getframerate()
