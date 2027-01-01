@@ -39,4 +39,7 @@ The governing rule for what may enter this suite is [`docs/TESTING.md`](../../..
 - [`test_capabilities_skill.py`](test_capabilities_skill.py): Each service guide follows the fixed template, and the capabilities skill is discovered through the harness `skill_dirs` seam.
 - [`test_v7a_workspace.py`](test_v7a_workspace.py): Remaining Textual pilots for `/cd` and `/pwd`. Named exception in [`docs/TESTING.md`](../../../docs/TESTING.md).
 - [`test_v7a_identity.py`](test_v7a_identity.py): Remaining Textual pilots for the banner, badge, `/self`, and picker. Named exception in [`docs/TESTING.md`](../../../docs/TESTING.md).
+- [`test_server_cli.py`](test_server_cli.py): Agent refusal, no-terminal refusal, consent with a fake `input_fn`, and `status` when the server is off.
+- [`test_server_seams.py`](test_server_seams.py): Importing `hotfix_coder.cli` does not load `hotfix_server`, and the two home-path functions agree.
+- [`test_server_worker.py`](test_server_worker.py): One worker turn with a fake engine, the Telegram header, a stop file, a numbered question, a key prompt, and session resume.
 - [`neo_v7_fixtures.py`](neo_v7_fixtures.py): Shared `FakeEngine` stub. `current_model()` reports `certified`, and catalog rows carry `certified` plus `thinking_levels`. Not a test module.

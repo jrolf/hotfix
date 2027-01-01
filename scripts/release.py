@@ -86,6 +86,7 @@ def check_changelogs_for_version(root, version_str):
         root / "packages" / "hotfix-coder" / "CHANGELOG.md",
         root / "packages" / "hotfix-studio" / "CHANGELOG.md",
         root / "packages" / "hotfix-lite" / "CHANGELOG.md",
+        root / "packages" / "hotfix-server" / "CHANGELOG.md",
     ]
     needle = "[%s]" % version_str
     for path in targets:
@@ -181,6 +182,7 @@ def run_all_unit_tests(root, python_bin, durations=None):
         str(root / "packages" / "hotfix-coder" / "src"),
         str(root / "packages" / "hotfix-studio" / "src"),
         str(root / "packages" / "hotfix-lite" / "src"),
+        str(root / "packages" / "hotfix-server" / "src"),
     ]
     env = dict(os.environ)
     existing_pp = env.get("PYTHONPATH", "")
@@ -189,7 +191,7 @@ def run_all_unit_tests(root, python_bin, durations=None):
     env["HOTFIX_HOME"] = home
     env["TFC_HOME"] = home
     try:
-        for pkg_name in ("hotfix-harness", "hotfix-coder", "hotfix-studio", "hotfix-lite"):
+        for pkg_name in ("hotfix-harness", "hotfix-coder", "hotfix-studio", "hotfix-lite", "hotfix-server"):
             pkg_dir = root / "packages" / pkg_name
             proc = run_timed(
                 "unittest:%s" % pkg_name,
@@ -210,6 +212,49 @@ def run_all_unit_tests(root, python_bin, durations=None):
     finally:
         shutil.rmtree(home, ignore_errors=True)
     return results
+
+
+def run_server_battery_alone(root, durations):
+    """Run the server battery in an environment that holds only ``hotfix-server``.
+
+    ``hotfix-server`` declares no dependencies, so this environment has no
+    Textual, Rich, NumPy, or other Hotfix package. An import of any of those
+    fails the gate here even if the ordinary battery, which has every package
+    on ``PYTHONPATH``, would still pass.
+    """
+    import dependency_env
+
+    durations = durations if durations is not None else {}
+    with tempfile.TemporaryDirectory(prefix="hotfix-server-alone-") as tmp:
+        venv_python = dependency_env.build_env(
+            ["./packages/hotfix-server"],
+            Path(tmp) / "venv",
+            cwd=root,
+        )
+        env = dict(os.environ)
+        env.pop("PYTHONPATH", None)
+        home = tempfile.mkdtemp(prefix="hotfix-server-alone-home-")
+        env["HOTFIX_HOME"] = home
+        env["TFC_HOME"] = home
+        try:
+            proc = run_timed(
+                "unittest:hotfix-server-alone",
+                [str(venv_python), "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"],
+                UNIT_TEST_TIMEOUT_S,
+                durations,
+                cwd=str(root / "packages" / "hotfix-server"),
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+        if proc.returncode != 0:
+            raise RuntimeError(
+                "Server battery failed in a bare environment:\n%s\n%s" % (proc.stdout, proc.stderr)
+            )
+        match = re.search(r"Ran (\d+) tests?", proc.stderr)
+        return int(match.group(1)) if match else 0
 
 
 def next_version(current):
@@ -270,6 +315,7 @@ def run_probes_gate(root, python_bin, durations):
         str(root / "packages" / "hotfix-coder" / "src"),
         str(root / "packages" / "hotfix-studio" / "src"),
         str(root / "packages" / "hotfix-lite" / "src"),
+        str(root / "packages" / "hotfix-server" / "src"),
     ]
     env["PYTHONPATH"] = os.pathsep.join(src_paths)
     env["HOTFIX_HOME"] = home
@@ -751,7 +797,7 @@ def _create_git_tag_and_github_release(root, version_str, dist_dir, create_gh_re
             "--title",
             "Hotfix %s" % tag_name,
             "--notes",
-            "Release %s of hotfix-harness, hotfix-coder, hotfix-studio, and hotfix-lite. See CHANGELOG.md for details." % tag_name,
+            "Release %s of hotfix-harness, hotfix-coder, hotfix-studio, hotfix-lite, and hotfix-server. See CHANGELOG.md for details." % tag_name,
         ] + assets
         subprocess.run(cmd, cwd=str(root), check=True, timeout=GH_RELEASE_TIMEOUT_S)
     return tag_name
@@ -762,7 +808,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Zero-YAML release verification and publishing driver for jrolf/hotfix."
     )
-    parser.add_argument("--set-version", default="", help="Synchronize a new PEP 440 version across all four packages.")
+    parser.add_argument("--set-version", default="", help="Synchronize a new PEP 440 version across all five packages.")
     parser.add_argument("--bump", action="store_true", help="Set the workspace to the smallest version step after the latest release tag.")
     parser.add_argument("--allow-version-jump", action="store_true", help="Allow a version that is not the smallest step after the latest release.")
     parser.add_argument("--skip-tests", action="store_true", help="Skip full unittest suite when re-verifying built wheels.")
@@ -888,6 +934,7 @@ def _run_release(args, root, python_bin, durations, holder):
     test_counts = {}
     if not args.skip_tests:
         test_counts = run_all_unit_tests(root, python_bin, durations=durations)
+        test_counts["hotfix-server-alone"] = run_server_battery_alone(root, durations)
         if not args.reserve_pypi:
             run_probes_gate(root, python_bin, durations)
 

@@ -16,7 +16,7 @@ import tempfile
 import tomllib
 
 
-PACKAGES = ("hotfix-harness", "hotfix-lite", "hotfix-studio", "hotfix-coder")
+PACKAGES = ("hotfix-harness", "hotfix-lite", "hotfix-studio", "hotfix-server", "hotfix-coder")
 # A pip environment always contains these. They are the installer, not a Hotfix library.
 INSTALLER_PACKAGES = ("pip", "setuptools", "wheel")
 
@@ -37,7 +37,7 @@ def _libraries():
 
 
 def declared_pins(root):
-    """Return the exact pins declared by the four live packages.
+    """Return the exact pins declared by the five live packages.
 
     ``runtime`` maps each third-party library to its version. ``build`` maps
     each build requirement. ``problems`` names any requirement that is not an
@@ -195,7 +195,7 @@ def env_problems(declared, resolved, hotfix_version=""):
 
 
 def main(argv=None):
-    """Build an environment from the four source folders and compare it with the pins."""
+    """Build an environment from the five source folders and compare it with the pins."""
     parser = argparse.ArgumentParser(description="Compare a fresh install with the Hotfix pins.")
     parser.parse_args(argv)
     root = repo_root()

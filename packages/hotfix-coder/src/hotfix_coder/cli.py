@@ -611,6 +611,11 @@ def main(argv=None):
 
         return routines_main(raw_args[1:])
 
+    if raw_args and raw_args[0] == "server":
+        from hotfix_coder.server.cli import main as server_main
+
+        return server_main(raw_args[1:])
+
     if raw_args and raw_args[0] == "app":
         from hotfix_coder.app_actions import run_app_cli
 
