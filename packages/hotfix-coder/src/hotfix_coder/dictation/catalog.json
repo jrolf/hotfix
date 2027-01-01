@@ -2,7 +2,7 @@
   "checked": "2027-01-01",
   "max_seconds": 120,
   "audio": {
-    "max_pause_seconds": 1.0,
+    "max_pause_seconds": 0,
     "lead_seconds": 0.15,
     "tail_seconds": 0.25,
     "sound_ratio": 3.0,

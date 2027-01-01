@@ -20,6 +20,36 @@ Everything Hotfix does between key release and the first byte sent stays under 1
 
 ## Audio numbers
 
-The four numbers live in `catalog.json` under `audio`. A pause of 1 second or less is never touched. A longer pause becomes exactly 1 second. Silence before the first word keeps its last 150 ms. Silence after the last word keeps its first 250 ms. `max_pause_seconds` of 0 turns the middle cuts off and leaves only the edge trim.
+The four numbers live in `catalog.json` under `audio`. Silence before the first word keeps its last 150 ms. Silence after the last word keeps its first 250 ms. `sound_ratio` 3.0 and `min_sound_frames` 3 decide which 20 ms frames count as sound. `max_pause_seconds` of 0 turns the middle cuts off and leaves only the edge trim.
 
-The pause experiment and the measured bench numbers are recorded below once those runs finish.
+## Pause experiment
+
+`scripts/dictation_pause_lab.py` spoke 12 coding phrases with macOS `say`, built 8 clips with gaps on both sides of the 1 second line, and mixed each clip three ways: digital silence, noise at 0.002 RMS, and noise at 0.01 RMS. The offline sweep covered `sound_ratio` 2, 3, 4, `min_sound_frames` 1, 3, 5, and `max_pause_seconds` 0.6, 0.8, 1.0, 1.5. Speech lost was 0 ms at every setting. The catalog defaults `sound_ratio` 3.0, `min_sound_frames` 3, and a 1.0 second pause passed the offline lines: longest pause left 1.000 s, share removed 0.341, squeeze of 120 seconds 1.9 ms.
+
+The transcribe run sent the 8 noise-free clips and the 8 loudest-noise clips to each of the five OpenRouter models twice: edge-trimmed only, and fully squeezed. Word error rate is a fraction. Seconds are audio seconds sent across the 16 clips.
+
+### max_pause_seconds 1.0
+
+| Model | Trimmed WER | Squeezed WER | Marks trimmed | Marks squeezed | Median ms trimmed | Median ms squeezed | Seconds trimmed | Seconds squeezed |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| elevenlabs/scribe-v3 | 0.0869 | 0.0718 | 50 | 52 | 734 | 700 | 163.2 | 98.3 |
+| microsoft/mai-transcribe-2.5 | 0.0386 | 0.0490 | 54 | 54 | 760 | 696 | 163.2 | 98.3 |
+| x-ai/grok-stt-2.0 | 0.0609 | 0.0609 | 43 | 39 | 738 | 675 | 163.2 | 98.3 |
+| mistralai/voxtral-mini-transcribe-3-1 | 0.0427 | 0.0407 | 54 | 54 | 1277 | 1012 | 163.2 | 98.3 |
+| assemblyai/universal-3-6-pro | 0.0296 | 0.0248 | 54 | 54 | 756 | 586 | 163.2 | 98.3 |
+
+MAI-Transcribe 2.5 rose by 1.04 percentage points. On the clip `print the api response...` the squeezed take came back as `respond` on three retries, while the edge-trimmed take stayed `response`. The ship rule allows at most 0.5 percentage points, so 1.0 failed.
+
+### max_pause_seconds 1.5
+
+| Model | Trimmed WER | Squeezed WER | Marks trimmed | Marks squeezed | Median ms trimmed | Median ms squeezed | Seconds trimmed | Seconds squeezed |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| elevenlabs/scribe-v3 | 0.0973 | 0.0969 | 50 | 52 | 792 | 720 | 163.2 | 108.7 |
+| microsoft/mai-transcribe-2.5 | 0.0386 | 0.0438 | 54 | 54 | 782 | 768 | 163.2 | 108.7 |
+| x-ai/grok-stt-2.0 | 0.0678 | 0.0609 | 40 | 43 | 750 | 727 | 163.2 | 108.7 |
+| mistralai/voxtral-mini-transcribe-3-1 | 0.0427 | 0.0427 | 54 | 54 | 1114 | 1094 | 163.2 | 108.7 |
+| assemblyai/universal-3-6-pro | 0.0296 | 0.0248 | 54 | 54 | 1070 | 996 | 163.2 | 108.7 |
+
+MAI-Transcribe 2.5 still rose by 0.52 percentage points, and the same clip still came back as `respond` at 1.5 seconds. A 2.0 second pause on that one clip restored `response`, but the ship rule stops at 1.5 and then ships 0. `catalog.json` therefore keeps `max_pause_seconds` at 0. Leading and trailing quiet are still trimmed. Middle pauses stay as spoken. The owner bake-off can raise the number later if a real voice wants the middle cuts back.
+
+The measured bench numbers land here after `scripts/dictation_bench.py` runs.
