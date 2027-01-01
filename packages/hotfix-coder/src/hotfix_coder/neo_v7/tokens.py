@@ -73,6 +73,8 @@ GLYPHS = {
     "spark": "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588",
     "block_full": "\u2588",
     "block_light": "\u2591",
+    "mic": "\u25c9",
+    "rec": "\u25cf",
 }
 
 from rich.text import Text
@@ -235,6 +237,7 @@ SHORTCUT_GROUPS = [
             ("Alt+Enter / Ctrl+Enter", mark("Insert a newline (terminal fallback)")),
             ("Up / Down", mark("Walk prompt history on first/last line")),
             ("Ctrl+G", mark("Quote highlighted text into composer")),
+            ("Hold Ctrl+Space / Cmd+Space", mark("Dictate into the composer")),
         ],
     ),
     (
@@ -543,6 +546,10 @@ DEFAULT_SETTINGS = {
     # ``transcript_window`` off builds every turn, which is the pre-0.16 behavior.
     "transcript_window": True,
     "transcript_buffer_lines": 2000,
+    "dictation_enabled": False,
+    "dictation_provider": "",
+    "dictation_model": "",
+    "dictation_offered": False,
 }
 
 
@@ -860,6 +867,7 @@ APP_ACTIONS = [
     {"id": "info", "label": mark("Info"), "hint": mark("Show this session's setup."), "keys": "", "slash": ["/info"], "group": "Help"},
     {"id": "hyperlog", "label": mark("Hyperlog"), "hint": mark("Show the diagnostic record, or mark a moment."), "keys": "", "slash": ["/hyperlog"], "group": "Help"},
     {"id": "logs", "label": mark("Logs"), "hint": mark("Events from this session."), "keys": "Ctrl+L", "slash": [], "group": "Help"},
+    {"id": "dictation", "label": mark("Dictation"), "hint": mark("Speak instead of typing."), "keys": "Ctrl+Space", "slash": ["/voice", "/dictation"], "group": "Keys and tools"},
 ]
 
 
