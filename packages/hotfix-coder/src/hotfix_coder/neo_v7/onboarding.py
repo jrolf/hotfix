@@ -625,6 +625,8 @@ class OnboardingScreen(CenteredModal):
             # Theme sits right after language on first run. The add-model flow
             # never asks for a theme, and a language-only pass dismisses first.
             if not self._single_purpose and not self._language_only:
+                if self._offer_dictation():
+                    order.append("dictation")
                 order.append("theme")
         # First run always walks the tour. A later add-model flow never does.
         # A returning install that still lacks a model sees the tour until YOLO
@@ -636,6 +638,8 @@ class OnboardingScreen(CenteredModal):
         # A found route skips the route, provider, and key steps.
         if self._via_found:
             order.append("models")
+            if self._offer_dictation():
+                order.append("dictation")
             return order
         order.append("route")
         if self._route == "api":
@@ -643,6 +647,8 @@ class OnboardingScreen(CenteredModal):
         order.extend(["config", "models"])
         if self._single_purpose:
             order.append("switch")
+        elif self._offer_dictation() and "dictation" not in order:
+            order.append("dictation")
         return order
 
     def _step_number(self):
@@ -896,6 +902,12 @@ class OnboardingScreen(CenteredModal):
             lang_row.mount(Button(t("Continue"), id="onb-lang-continue", classes="onb-primary-btn"))
             if not self._language_only:
                 footer.mount(Button(t("Skip for now. Hotfix cannot answer until a model is connected."), name="onb-skip", classes="onb-foot-btn"))
+            return
+
+        if self._step == "dictation":
+            title.update(t("Talk Instead of Typing"))
+            self._render_dictation_step(body, hints)
+            footer.mount(Button(t("Back"), name="onb-back", classes="onb-foot-btn"))
             return
 
         if self._step == "theme":
@@ -2099,6 +2111,10 @@ class OnboardingScreen(CenteredModal):
                 except Exception as exc:
                     self._set_model_status(str(exc))
                     return
+            if "dictation" in self._step_order() and self._step_order()[-1] == "dictation":
+                self._step = "dictation"
+                self._render_step()
+                return
             self.dismiss(self._dismiss_payload(skipped=False))
             return
         self._set_model_status(t("Pick a model from the list to test it."))
@@ -2282,6 +2298,61 @@ class OnboardingScreen(CenteredModal):
         self._local_custom = False
         self._step = "provider" if route == "api" else "config"
         self._render_step()
+
+    def _offer_dictation(self):
+        """Return True when the optional dictation page should appear."""
+        if self._single_purpose or self._language_only or self._yolo_only:
+            return False
+        return not bool(self._settings.get("dictation_offered"))
+
+    def _save_dictation_offered(self):
+        """Remember that the dictation offer was shown."""
+        self._settings["dictation_offered"] = True
+        if callable(self._save_settings):
+            self._save_settings({"dictation_offered": True})
+
+    def _skip_dictation_offer(self):
+        """Save the offer as seen and walk on."""
+        self._save_dictation_offered()
+        self._leave_dictation_offer()
+
+    def _open_dictation_setup(self):
+        """Open setup, then walk on when it closes."""
+        from hotfix_coder.neo_v7.dictation_ui import DictationSetupScreen
+
+        self._save_dictation_offered()
+        self.app.push_screen(
+            DictationSetupScreen(
+                self._settings,
+                save_settings=self._save_settings,
+                motion=self._settings.get("motion", "full"),
+            ),
+            lambda result: self._leave_dictation_offer(),
+        )
+
+    def _leave_dictation_offer(self):
+        """Move to the next step after the dictation offer, or dismiss."""
+        # The offer is already saved, so ``_step_order`` no longer lists it.
+        # First run still has theme ahead. A found-route finish dismisses.
+        if self._started_at_language and not self._language_only:
+            self._step = "theme"
+            self._render_step()
+            return
+        self.dismiss(self._dismiss_payload(skipped=False))
+
+    def _render_dictation_step(self, body, hints):
+        """Render the optional dictation offer. Focus starts on Not Now."""
+        body.mount(
+            Static(
+                t("Hold Ctrl+Space, speak, and your words appear in the prompt. The microphone is on only while you hold the key.")
+            )
+        )
+        row = Horizontal(classes="onb-primary-row")
+        body.mount(row)
+        row.mount(Button(t("Set Up Dictation"), id="onb-dictation-setup", classes="onb-primary-btn"))
+        row.mount(Button(t("Not Now"), id="onb-dictation-skip", classes="onb-primary-btn"))
+        hints.update(t("Enter skip"))
+        self._focus_later("#onb-dictation-skip")
 
     def _yolo_acknowledged(self):
         """Return True when the person has already accepted YOLO mode."""
@@ -2491,10 +2562,17 @@ class OnboardingScreen(CenteredModal):
             self._certify_highlighted_model()
 
     def _advance_from_language(self):
-        """Confirm the chosen language and either dismiss or advance to the theme step."""
+        """Confirm the chosen language and either dismiss or advance to the next step."""
         if self._language_only:
             self.dismiss(self._dismiss_payload(skipped=False))
             return
+        order = self._step_order()
+        if "language" in order:
+            index = order.index("language")
+            if index + 1 < len(order):
+                self._step = order[index + 1]
+                self._render_step()
+                return
         self._step = "theme"
         self._render_step()
 
@@ -2619,6 +2697,10 @@ class OnboardingScreen(CenteredModal):
             self._advance_from_language()
         elif bid == "onb-theme-continue":
             self._advance_from_theme()
+        elif bid == "onb-dictation-setup":
+            self._open_dictation_setup()
+        elif bid == "onb-dictation-skip":
+            self._skip_dictation_offer()
         elif bid in ("onb-tour-what-next", "onb-tour-more-next") or bid.startswith("onb-key-next-"):
             self._tour_forward()
         elif bid == "onb-yolo-ok":
