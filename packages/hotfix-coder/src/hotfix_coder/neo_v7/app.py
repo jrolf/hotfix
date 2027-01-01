@@ -3472,7 +3472,7 @@ class NeoV7App(RoutinesMixin, App):
         self._accept_dropped_paths(getattr(event, "paths", None) or [])
 
     def on_neo_composer_clipboard_image_requested(self, event):
-        """Attach a clipboard image, or paste text when Ctrl+V finds none."""
+        """Attach a clipboard image after an empty paste."""
         self._attach_counter += 1
         number = self._attach_counter
         item = {
@@ -3490,14 +3490,13 @@ class NeoV7App(RoutinesMixin, App):
         }
         self._attachments.append(item)
         self._sync_attach_tray()
-        explicit = bool(getattr(event, "explicit", False))
         self.run_worker(
-            lambda: self._clipboard_image_worker(number, explicit),
+            lambda: self._clipboard_image_worker(number),
             thread=True,
             group="attach",
         )
 
-    def _clipboard_image_worker(self, number, explicit):
+    def _clipboard_image_worker(self, number):
         """Save the clipboard image, then hand the result back to the UI thread."""
         from hotfix_coder.neo_v7.image_reading import grab_clipboard_image
 
@@ -3505,10 +3504,10 @@ class NeoV7App(RoutinesMixin, App):
         os.makedirs(folder, exist_ok=True)
         dest = os.path.join(folder, "att_%02d.png" % int(number))
         ok = grab_clipboard_image(dest)
-        self.call_from_thread(self._clipboard_image_done, number, explicit, ok, dest)
+        self.call_from_thread(self._clipboard_image_done, number, ok, dest)
 
-    def _clipboard_image_done(self, number, explicit, ok, dest):
-        """Keep the clipboard image, or fall back to a text paste."""
+    def _clipboard_image_done(self, number, ok, dest):
+        """Keep the clipboard image, or drop the placeholder when none was found."""
         item = self._attachment_by_number(number)
         if item is None:
             return
@@ -3518,16 +3517,6 @@ class NeoV7App(RoutinesMixin, App):
             self._start_image_reading(item)
             return
         self._drop_attachment_number(number)
-        if not explicit:
-            return
-        try:
-            composer = self.query_one("#neo-composer")
-            before = composer.text
-            composer.action_paste()
-            if composer.text == before:
-                self.notify(t("No image on the clipboard."))
-        except Exception:
-            self.notify(t("No image on the clipboard."))
 
     def _start_image_reading(self, item):
         """Ask the active model to read one staged image, off the UI thread."""

@@ -1250,16 +1250,7 @@ class NeoComposer(TextArea):
     # macOS Terminal.app keeps Cmd+X / Cmd+C / Cmd+A for its own menu.
     BINDINGS = [
         Binding("super+a", "select_all", "Select all", show=False),
-        # Ctrl+V asks the app to read a clipboard image. When the clipboard holds
-        # only text, the app falls back to the ordinary paste, so this binding
-        # does not take text paste away. Windows Terminal keeps Ctrl+V for its
-        # own paste, so Alt+V is the image key there.
-        Binding("ctrl+v", "paste_image", "Paste image", show=False, priority=True),
     ]
-    if sys.platform == "win32":
-        BINDINGS = list(BINDINGS) + [
-            Binding("alt+v", "paste_image", "Paste image", show=False, priority=True),
-        ]
 
     class Submitted(Message):
         """Posted when the user presses Enter to send or steer."""
@@ -1276,16 +1267,15 @@ class NeoComposer(TextArea):
             self.paths = list(paths or [])
 
     class ClipboardImageRequested(Message):
-        """Posted when the person asks to attach a clipboard image.
+        """Posted when an empty paste may mean the clipboard holds an image.
 
-        ``explicit`` is True for Ctrl+V (and Alt+V on Windows). It is False when
-        an empty paste is the only signal, which is what some terminals send
-        when the clipboard holds an image and no text.
+        Terminals often send no text when the clipboard holds a screenshot and
+        no text. The app then reads the OS clipboard itself. Ordinary text
+        paste, including Ctrl+V, stays a text paste.
         """
 
-        def __init__(self, explicit):
+        def __init__(self):
             super().__init__()
-            self.explicit = bool(explicit)
 
     def __init__(self, *args, modifier_probe=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -1316,15 +1306,11 @@ class NeoComposer(TextArea):
         if not str(event.text or "").strip():
             event.prevent_default()
             event.stop()
-            self.post_message(self.ClipboardImageRequested(False))
+            self.post_message(self.ClipboardImageRequested())
             return
         if callable(self.mask_fn):
             event.text = self.mask_fn(event.text)
         # Textual then runs ``TextArea._on_paste`` itself; calling super() here would insert twice.
-
-    def action_paste_image(self):
-        """Ask the app to attach a clipboard image, falling back to a text paste."""
-        self.post_message(self.ClipboardImageRequested(True))
 
     def record_sent(self, text):
         """Remember a sent prompt for Up/Down history recall."""

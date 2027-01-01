@@ -6,7 +6,7 @@ All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotf
 
 ### Added
 
-- Neo V7 can attach text files and screenshots from the composer. A drop, a pasted path, or Ctrl+V stages a chip, and send gives the agent the file text or a reading of the image from the active model.
+- Neo V7 can attach text files and screenshots from the composer. A drop, a pasted path, or an empty paste of a clipboard screenshot stages a chip, and send gives the agent the file text or a reading of the image from the active model. Ctrl+V stays a text paste.
 
 ## [0.18.6] - 2026-12-31
 

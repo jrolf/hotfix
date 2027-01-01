@@ -1,8 +1,8 @@
 """Clipboard screenshots and the one model call that reads them.
 
 Neo V7 cannot receive image bytes through the terminal paste event. On an
-empty paste, or on Ctrl+V, the app asks this module to save whatever image
-is on the OS clipboard as a PNG. A second call sends that PNG to the active
+empty paste, the app asks this module to save whatever image is on the OS
+clipboard as a PNG. Ordinary text paste stays a text paste. A second call sends that PNG to the active
 model and returns a text reading. The agent later sees the reading, not the
 pixels: the harness submit path is still a string.
 
