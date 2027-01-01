@@ -75,6 +75,8 @@ PACKAGE_SPECS = [
         "import_name": "hotfix_server",
         "required_wheel_members": [
             "hotfix_server/__init__.py",
+            "hotfix_server/core.py",
+            "hotfix_server/keeper.py",
         ],
     },
 ]
@@ -316,6 +318,7 @@ def _smoke_verify_wheels(out_dir, version):
             [str(venv_dir / "bin" / "hfx"), "--self-check", "--bare"],
             [str(venv_dir / "bin" / "hotfix-studio"), "--self-check"],
             [str(venv_dir / "bin" / "hotfix"), "studio", "--self-check"],
+            [str(venv_dir / "bin" / "hotfix"), "server", "status"],
         ]
         results = {}
         clean_home = tmp_path / "home"

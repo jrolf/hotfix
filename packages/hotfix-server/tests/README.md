@@ -12,3 +12,8 @@ The governing rule for Hotfix unit tests is [`docs/TESTING.md`](../../../docs/TE
 - [`test_chats.py`](test_chats.py): chat files, queues, leases, reply splitting, and pipe messages.
 - [`test_admit.py`](test_admit.py): the memory ladder, admission reasons, and worker picks.
 - [`test_import_wall.py`](test_import_wall.py): importing the server modules loads no other Hotfix package, NumPy, Textual, or Rich.
+- [`test_listener.py`](test_listener.py): each HTTP refusal, with a real server on a free port.
+- [`test_routes.py`](test_routes.py): control routes with a fake `do`.
+- [`test_launcher.py`](test_launcher.py): plist and systemd command text.
+- [`test_keeper.py`](test_keeper.py): backoff and the next-step decision.
+- [`test_client.py`](test_client.py): a stale heartbeat reads as not running.

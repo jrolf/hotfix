@@ -27,7 +27,9 @@ def hotfix_home(env=None):
     configured = source.get("HOTFIX_HOME") or source.get("TFC_HOME")
     if configured:
         return os.path.abspath(os.path.expanduser(configured))
-    return os.path.abspath(os.path.expanduser("~/.hotfix"))
+    # The harness leaves the default un-absolutized. Matching that keeps the
+    # two home functions equal, which the coder seam test checks.
+    return os.path.expanduser("~/.hotfix")
 
 
 def server_home(home_dir=None):

@@ -1,0 +1,335 @@
+"""``hotfix server``: status, start, stop, logs, and doctor.
+
+An agent's shell carries ``HOTFIX_RUN_ID``, ``HOTFIX_CLIENT_ID``, or
+``HOTFIX_SERVER_TURN``. From there, turning the server on or off is refused.
+A person in a terminal consents and confirms. ``hotfix_server`` is imported
+inside functions, never at module top, so opening Hotfix Coder does not load
+the server package.
+"""
+
+import argparse
+import os
+import stat
+import sys
+import time
+
+
+AGENT_REFUSAL = (
+    "Only the person can turn the Hotfix server on. Ask them to run "
+    "`hotfix server up` in a terminal."
+)
+AGENT_STOP_REFUSAL = (
+    "Only the person can change the Hotfix server. Ask them to run the "
+    "command in a terminal."
+)
+NO_TERMINAL = "hotfix server up needs an interactive terminal."
+
+
+def caller_kind(environ=None):
+    """Return ``agent`` when a Hotfix agent marker is set, otherwise ``person``."""
+    environ = os.environ if environ is None else environ
+    if environ.get("HOTFIX_RUN_ID") or environ.get("HOTFIX_CLIENT_ID") or environ.get("HOTFIX_SERVER_TURN"):
+        return "agent"
+    return "person"
+
+
+def worker_argv():
+    """Return the command the core uses to start one conversation worker."""
+    return [sys.executable, "-m", "hotfix_coder", "server", "worker"]
+
+
+def _home():
+    """Return the Hotfix home without importing the server at module top."""
+    from hotfix_server.store import hotfix_home
+
+    return hotfix_home()
+
+
+def _cmd_status(args):
+    """Print whether the server is on, off, or not set up. Always exits 0."""
+    from hotfix_server import client
+    from hotfix_server import settings
+
+    home = _home()
+    if client.is_running(home):
+        info = client.runtime(home)
+        sys.stdout.write("Hotfix server: on\n")
+        sys.stdout.write("port: %s\n" % info.get("port"))
+        sys.stdout.write("pid: %s\n" % info.get("pid"))
+        return 0
+    if not settings.consent(home):
+        sys.stdout.write("Hotfix server: not set up\n")
+        return 0
+    sys.stdout.write("Hotfix server: off\n")
+    return 0
+
+
+def _tail_core_log(home, lines=20):
+    """Return the last lines of ``logs/core.log``, or an empty string."""
+    from hotfix_server import store
+
+    path = os.path.join(store.server_home(home), "logs", "core.log")
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            rows = handle.read().splitlines()
+    except OSError:
+        return ""
+    return "\n".join(rows[-lines:])
+
+
+def _wait_running(home, wanted, seconds=10):
+    """Wait up to ``seconds`` for ``is_running`` to become ``wanted``."""
+    from hotfix_server import client
+
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if client.is_running(home) == wanted:
+            return True
+        time.sleep(0.2)
+    return client.is_running(home) == wanted
+
+
+def cmd_up(args, input_fn=None, isatty_fn=None, environ=None):
+    """Turn the server on after consent and a confirmation.
+
+    There is no flag that skips the confirmation. ``input_fn`` and
+    ``isatty_fn`` replace ``input`` and ``sys.stdin.isatty`` in tests.
+    """
+    from hotfix_server import client
+    from hotfix_server import launcher
+    from hotfix_server import settings
+    import hotfix_server
+
+    input_fn = input if input_fn is None else input_fn
+    if isatty_fn is None:
+        isatty_fn = sys.stdin.isatty
+    if caller_kind(environ) == "agent":
+        sys.stderr.write(AGENT_REFUSAL + "\n")
+        return 1
+    if not isatty_fn():
+        sys.stderr.write(NO_TERMINAL + "\n")
+        return 1
+    home = _home()
+    if client.is_running(home):
+        sys.stdout.write("Hotfix server: already on\n")
+        return 0
+    if not settings.consent(home):
+        for line in settings.CONSENT_LINES:
+            sys.stdout.write(line + "\n")
+        answer = input_fn("Type yes to accept: ")
+        if str(answer).strip() != "yes":
+            sys.stdout.write("Hotfix server: not started\n")
+            return 1
+        settings.record_consent(hotfix_server.__version__, time.time(), home)
+    else:
+        answer = input_fn("Turn the Hotfix server on? [y/N] ")
+        if str(answer).strip().lower() not in ("y", "yes"):
+            sys.stdout.write("Hotfix server: not started\n")
+            return 1
+    facts = launcher.entry_facts(home, worker_argv())
+    launcher.turn_on(home, facts)
+    if _wait_running(home, True, 10):
+        sys.stdout.write("Hotfix server: on\n")
+        return 0
+    launcher.turn_off(home)
+    sys.stderr.write("Hotfix server failed to start.\n")
+    tail = _tail_core_log(home)
+    if tail:
+        sys.stderr.write(tail + "\n")
+    return 1
+
+
+def _cmd_up(args):
+    """Argparse wrapper for ``up``."""
+    return cmd_up(args)
+
+
+def _refuse_agent(environ=None):
+    """Return True after printing a refusal when the caller is an agent."""
+    if caller_kind(environ) == "agent":
+        sys.stderr.write(AGENT_STOP_REFUSAL + "\n")
+        return True
+    return False
+
+
+def cmd_down(args, environ=None):
+    """Ask the core to stop, wait, then remove the launch entry."""
+    from hotfix_server import client
+    from hotfix_server import launcher
+
+    if _refuse_agent(environ):
+        return 1
+    home = _home()
+    if client.is_running(home):
+        try:
+            client.call("POST", "/v1/shutdown", home_dir=home)
+        except (client.ServerDown, client.ServerError):
+            pass
+        _wait_running(home, False, 10)
+    launcher.turn_off(home)
+    sys.stdout.write("Hotfix server: off\n")
+    return 0
+
+
+def _cmd_down(args):
+    """Argparse wrapper for ``down``."""
+    return cmd_down(args)
+
+
+def cmd_restart(args, environ=None):
+    """Ask the core to recycle, then wait until it is running again."""
+    from hotfix_server import client
+
+    if _refuse_agent(environ):
+        return 1
+    home = _home()
+    if not client.is_running(home):
+        sys.stderr.write("Hotfix server: off\n")
+        return 1
+    client.call("POST", "/v1/restart", home_dir=home)
+    # The keeper starts a fresh core at once after exit 75. Give it a moment
+    # to drop, then wait for the new heartbeat.
+    time.sleep(0.3)
+    if _wait_running(home, True, 10):
+        sys.stdout.write("Hotfix server: on\n")
+        return 0
+    sys.stderr.write("Hotfix server failed to restart.\n")
+    return 1
+
+
+def _cmd_restart(args):
+    """Argparse wrapper for ``restart``."""
+    return cmd_restart(args)
+
+
+def _cmd_logs(args):
+    """Print the tail of the core or keeper log."""
+    from hotfix_server import client
+    from hotfix_server import store
+
+    home = _home()
+    name = args.name or "core"
+    lines = args.lines or 200
+    if client.is_running(home):
+        try:
+            body = client.call(
+                "GET",
+                "/v1/logs?name=%s&lines=%s" % (name, lines),
+                home_dir=home,
+            )
+            for line in body.get("lines") or []:
+                sys.stdout.write(line + "\n")
+            return 0
+        except (client.ServerDown, client.ServerError):
+            pass
+    path = os.path.join(store.server_home(home), "logs", "%s.log" % name)
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            rows = handle.read().splitlines()
+    except OSError:
+        rows = []
+    for line in rows[-int(lines):]:
+        sys.stdout.write(line + "\n")
+    return 0
+
+
+def _cmd_doctor(args):
+    """Print one line each for the checks a person can run on this machine."""
+    from hotfix_server import client
+    from hotfix_server import launcher
+    from hotfix_server import settings
+    from hotfix_server import store
+
+    home = _home()
+    consent = settings.consent(home)
+    sys.stdout.write("consent: %s\n" % ("yes" if consent else "no"))
+    sys.stdout.write("launch entry: %s\n" % ("present" if launcher.launch_entry_present(home) else "absent"))
+    info = client.runtime(home)
+    keeper_pid = info.get("keeper_pid") or 0
+    core_pid = info.get("pid") or 0
+    sys.stdout.write("keeper pid: %s (%s)\n" % (keeper_pid, "alive" if client.process_alive(keeper_pid) else "dead"))
+    sys.stdout.write("core pid: %s (%s)\n" % (core_pid, "alive" if client.process_alive(core_pid) else "dead"))
+    age = client.heartbeat_age(home)
+    if age is None:
+        sys.stdout.write("heartbeat: missing\n")
+    else:
+        sys.stdout.write("heartbeat age: %.1fs\n" % age)
+    health = "no"
+    if client.is_running(home):
+        try:
+            body = client.call("GET", "/v1/health", home_dir=home)
+            if body.get("ok"):
+                health = "yes"
+        except (client.ServerDown, client.ServerError):
+            health = "no"
+    sys.stdout.write("health: %s\n" % health)
+    token_path = os.path.join(store.server_home(home), "control.token")
+    mode_text = "missing"
+    try:
+        mode = stat.S_IMODE(os.stat(token_path).st_mode)
+        mode_text = oct(mode)
+    except OSError:
+        pass
+    sys.stdout.write("token mode: %s\n" % mode_text)
+    found = settings.problems(settings.load(home))
+    if found:
+        sys.stdout.write("settings: %s\n" % " ".join(found))
+    else:
+        sys.stdout.write("settings: ok\n")
+    values = settings.load(home)
+    core_mb = 0
+    if client.is_running(home):
+        try:
+            status = client.call("GET", "/v1/status", home_dir=home)
+            budget = status.get("budget") or {}
+            core_mb = budget.get("core_mb") or 0
+        except (client.ServerDown, client.ServerError):
+            core_mb = 0
+    sys.stdout.write(
+        "memory: core %.1f MB (recycle %s, kill %s)\n"
+        % (core_mb, values.get("core_recycle_mb"), values.get("core_kill_mb"))
+    )
+    sys.stdout.write("cpu budget: idle under 10 percent, design target under 1 percent\n")
+    return 0
+
+
+def build_parser():
+    """Return the ``hotfix server`` argument parser."""
+    parser = argparse.ArgumentParser(prog="hotfix server")
+    sub = parser.add_subparsers(dest="command")
+
+    status = sub.add_parser("status", help="Show whether the Hotfix server is on.")
+    status.set_defaults(handler=_cmd_status)
+
+    up = sub.add_parser("up", help="Turn the Hotfix server on.")
+    up.set_defaults(handler=_cmd_up)
+
+    down = sub.add_parser("down", help="Turn the Hotfix server off.")
+    down.set_defaults(handler=_cmd_down)
+
+    restart = sub.add_parser("restart", help="Restart the Hotfix server.")
+    restart.set_defaults(handler=_cmd_restart)
+
+    logs = sub.add_parser("logs", help="Print the tail of a server log.")
+    logs.add_argument("--name", default="core", choices=("core", "keeper"))
+    logs.add_argument("--lines", type=int, default=200)
+    logs.set_defaults(handler=_cmd_logs)
+
+    doctor = sub.add_parser("doctor", help="Check consent, launch, heartbeat, and budget.")
+    doctor.set_defaults(handler=_cmd_doctor)
+
+    return parser
+
+
+def main(argv):
+    """Run one ``hotfix server`` command and return its exit code."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not args.command:
+        parser.print_help()
+        return 0
+    try:
+        return args.handler(args)
+    except (OSError, ValueError) as exc:
+        sys.stderr.write("hotfix server: %s\n" % exc)
+        return 1

@@ -9,3 +9,9 @@ The resident Hotfix server. It imports only the Python standard library. It does
 - [`bots.py`](bots.py): the bot registry, pairing, roles, and the per-bot cold and warm step.
 - [`chats.py`](chats.py): conversations, message logs, queues, the lease, reply splitting, and pipe message shapes.
 - [`admit.py`](admit.py): the admission step and the memory ladder, as pure functions.
+- [`listener.py`](listener.py): the loopback HTTP adapter, with Origin, Host, body, token, and in-flight checks.
+- [`routes.py`](routes.py): control routes as functions from a request dict to a response dict.
+- [`client.py`](client.py): a small caller of the control API.
+- [`launcher.py`](launcher.py): the launch entry for this login session, built as text and applied.
+- [`keeper.py`](keeper.py): starts the core, watches the heartbeat, and restarts after a crash.
+- [`core.py`](core.py): the resident process that holds the lock, the token, and the control API.

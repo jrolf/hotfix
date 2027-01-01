@@ -25,6 +25,12 @@ IMPORTS = (
     "hotfix_server.bots",
     "hotfix_server.chats",
     "hotfix_server.admit",
+    "hotfix_server.listener",
+    "hotfix_server.routes",
+    "hotfix_server.client",
+    "hotfix_server.launcher",
+    "hotfix_server.keeper",
+    "hotfix_server.core",
 )
 
 

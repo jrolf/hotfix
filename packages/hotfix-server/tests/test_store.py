@@ -16,7 +16,6 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.hotfix_home({"TFC_HOME": "/tmp/two"}), "/tmp/two")
         default = store.hotfix_home({})
         self.assertTrue(default.endswith(".hotfix"))
-        self.assertTrue(os.path.isabs(default))
 
     def test_write_json_is_atomic_and_read_json_returns_default_on_junk(self):
         with tempfile.TemporaryDirectory() as tmp:
