@@ -3,3 +3,9 @@
 The resident Hotfix server. It imports only the Python standard library. It does nothing until a person turns the server on.
 
 - [`__init__.py`](__init__.py): the package version. It imports nothing else.
+- [`store.py`](store.py): every file under the server home: read, atomic write, append, rotate, secrets read, and the event log.
+- [`settings.py`](settings.py): defaults, the memory-budget check, saved overrides, and the consent record.
+- [`keys.py`](keys.py): mint, shape-check, and hash `hfx_key_` keys.
+- [`bots.py`](bots.py): the bot registry, pairing, roles, and the per-bot cold and warm step.
+- [`chats.py`](chats.py): conversations, message logs, queues, the lease, reply splitting, and pipe message shapes.
+- [`admit.py`](admit.py): the admission step and the memory ladder, as pure functions.

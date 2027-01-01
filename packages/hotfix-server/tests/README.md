@@ -5,3 +5,10 @@ Hermetic unit tests for the Hotfix server. Run them with `python -m unittest dis
 The governing rule for Hotfix unit tests is [`docs/TESTING.md`](../../../docs/TESTING.md).
 
 - [`test_package.py`](test_package.py): the package version is a non-empty string.
+- [`test_store.py`](test_store.py): home path, atomic JSON, line logs, rotation, secrets read, and events.
+- [`test_settings.py`](test_settings.py): defaults, budget validation, save refusal, and consent.
+- [`test_keys.py`](test_keys.py): key mint, shape-check order, and digest.
+- [`test_bots.py`](test_bots.py): token shape, registry files, the mode step, and pairing.
+- [`test_chats.py`](test_chats.py): chat files, queues, leases, reply splitting, and pipe messages.
+- [`test_admit.py`](test_admit.py): the memory ladder, admission reasons, and worker picks.
+- [`test_import_wall.py`](test_import_wall.py): importing the server modules loads no other Hotfix package, NumPy, Textual, or Rich.
