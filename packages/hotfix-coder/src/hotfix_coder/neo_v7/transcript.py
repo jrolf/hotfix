@@ -100,12 +100,15 @@ class UserMessage(Vertical):
     keep their text where the old border and padding put it.
     """
 
-    def __init__(self, text, turn_id=0, stamp="", allow_undo=False, **kwargs):
+    def __init__(self, text, turn_id=0, stamp="", allow_undo=False, attachments=None, **kwargs):
         super().__init__(classes="neo-user-msg", **kwargs)
         self._text = str(text or "")
         self.turn_id = turn_id
         self._stamp = str(stamp or local_hhmmss_cc())
         self._allow_undo = bool(allow_undo)
+        # Chip dicts from the attachment block: label, name, and kind. The card
+        # shows them under the body. They are not clickable in this version.
+        self._attachments = list(attachments or [])
         # Collapsed long messages start closed. Rebuild sets this from the segment.
         self._expanded = False
 
@@ -135,13 +138,19 @@ class UserMessage(Vertical):
                 for button in user_message_action_buttons(self._allow_undo):
                     yield button
         shown, collapsed = collapse_text(self._text, COLLAPSE_TRIGGER_CHARS, COLLAPSE_VIEW_CHARS)
-        if collapsed and not self._expanded:
-            yield Static(shown, classes="neo-user-body")
-            yield Button(t("expand to see more"), classes="neo-inline-btn neo-collapse-toggle")
-        else:
-            yield Static(self._text, classes="neo-user-body")
-            if collapsed:
-                yield Button(t("show less"), classes="neo-inline-btn neo-collapse-toggle")
+        if self._text:
+            if collapsed and not self._expanded:
+                yield Static(shown, classes="neo-user-body")
+                yield Button(t("expand to see more"), classes="neo-inline-btn neo-collapse-toggle")
+            else:
+                yield Static(self._text, classes="neo-user-body")
+                if collapsed:
+                    yield Button(t("show less"), classes="neo-inline-btn neo-collapse-toggle")
+        if self._attachments:
+            parts = []
+            for chip in self._attachments:
+                parts.append("%s %s" % (chip.get("label") or "", chip.get("name") or ""))
+            yield Static("  ".join(parts), classes="neo-user-attachments")
 
     def border_color_at(self, x, y):
         """Return the perimeter color for cell ``(x, y)``, or None off the perimeter."""
