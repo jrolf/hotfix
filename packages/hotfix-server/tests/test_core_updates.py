@@ -66,7 +66,8 @@ class CoreUpdateTests(unittest.TestCase):
         update = server_fixtures.message_update(1, "hello", date=now - 700)
         core.handle_update(self.state, server_fixtures.BOT_ID, update, now)
         self.assertIn("Hotfix was offline when this arrived. Send it again if you still need it.", self._texts())
-        self.assertNotIn("Message received. Turns arrive in the next step.", self._texts())
+        queued = chats.queue(server_fixtures.BOT_ID, "99", self.home)
+        self.assertEqual(queued, [])
         chat = chats.load_chat(server_fixtures.BOT_ID, "99", self.home)
         self.assertEqual(chat["missed"], 1)
 
@@ -86,9 +87,11 @@ class CoreUpdateTests(unittest.TestCase):
         texts = self._texts()
         self.assertTrue(any(item.startswith("Commands:") for item in texts))
         self.assertIn("No turn has run yet.", texts)
-        self.assertIn("Nothing is running.", texts)
+        self.assertIn("Stopping the current turn.", texts)
         self.assertIn("Started a new session.", texts)
-        self.assertIn("Message received. Turns arrive in the next step.", texts)
+        queued = chats.queue(server_fixtures.BOT_ID, "99", self.home)
+        self.assertEqual(len(queued), 1)
+        self.assertEqual(queued[0]["text"], "hello")
 
     def test_step_mode_warms_holds_during_a_turn_and_cools(self):
         cursor = dict(bots.CURSOR_DEFAULTS)

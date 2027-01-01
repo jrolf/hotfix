@@ -82,6 +82,7 @@ To preserve it, merge the feature branch into `develop` and write the frozen fol
 - [`MODEL_CERTIFICATION.md`](MODEL_CERTIFICATION.md) - A provider is connected only after a model answers the wake question.
 - [`MODES.md`](MODES.md) - The interactive modes.
 - [`ROUTINES.md`](ROUTINES.md) - Saved agent work that runs on demand, on a schedule, or after another routine.
+- [`SERVER.md`](SERVER.md) - The opt-in Hotfix server: Telegram text chat, limits, and the `hotfix server` command.
 - [`NEO_FAMILY.md`](NEO_FAMILY.md) - The NEO harness family and its frozen folders.
 - [`TERMINOLOGY.md`](TERMINOLOGY.md) - What family, series, cell, slice, auto-clone, and stage mean, and which older window, wave, and width phrases they replace.
 - [`HARNESS_MANIFEST.md`](HARNESS_MANIFEST.md) - What every default harness must do, and how one is approved.

@@ -80,16 +80,19 @@ def main():
     os.environ["HOTFIX_HOME"] = home
     settings.save({"telegram_api": "http://127.0.0.1:%s" % api_port, "control_port": 18791, "cold_check_seconds": 5}, home)
     server_fixtures.save_bot(home, paired=True)
+    stub = os.path.join(HERE, "stub_worker.py")
+    os.environ["HOTFIX_SERVER_WORKER"] = json.dumps([sys.executable, stub])
     FakeBotApi.updates = [server_fixtures.message_update(1, "hello from smoke", date=time.time())]
 
     passed = {"ok": False}
 
     def wait_and_stop():
-        """Watch for the fixed reply, then ask the core to stop."""
+        """Watch for the echo reply, then ask the core to stop."""
         deadline = time.time() + 15
         while time.time() < deadline:
             for item in FakeBotApi.sent:
-                if item.get("text") == "Message received. Turns arrive in the next step.":
+                text = item.get("text") or ""
+                if text.startswith("echo:") and "hello from smoke" in text:
                     passed["ok"] = True
                     break
             if passed["ok"]:

@@ -172,6 +172,25 @@ def handle(request, home_dir, do):
                 return _error(404, "not found")
             return _ok(chat)
 
+        if len(parts) == 5 and parts[0] == "v1" and parts[1] == "chats" and parts[4] == "turns" and method == "GET":
+            bot_id = parts[2]
+            chat_id = parts[3]
+            path_log = os.path.join(chats.chat_dir(bot_id, chat_id, home_dir), "turns.jsonl")
+            return _ok({"turns": store.read_lines(path_log)})
+
+        if len(parts) == 5 and parts[0] == "v1" and parts[1] == "chats" and method == "POST":
+            bot_id = parts[2]
+            chat_id = parts[3]
+            action = parts[4]
+            if action == "stop":
+                return _ok(do("chat_stop", bot_id=bot_id, chat_id=chat_id))
+            if action == "pause":
+                return _ok(do("chat_pause", bot_id=bot_id, chat_id=chat_id))
+            if action == "resume":
+                return _ok(do("chat_resume", bot_id=bot_id, chat_id=chat_id))
+            if action == "new":
+                return _ok(do("chat_new", bot_id=bot_id, chat_id=chat_id))
+
         if len(parts) == 5 and parts[0] == "v1" and parts[1] == "chats" and parts[4] == "messages" and method == "GET":
             bot_id = parts[2]
             chat_id = parts[3]

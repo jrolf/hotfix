@@ -34,6 +34,7 @@ IMPORTS = (
     "hotfix_server.governor",
     "hotfix_server.telegram",
     "hotfix_server.updates",
+    "hotfix_server.turns",
 )
 
 

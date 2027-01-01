@@ -446,6 +446,32 @@ def _cmd_chat_show(args):
     return 0
 
 
+def _cmd_chat_control(args):
+    """Stop, start a new session, pause, or resume one conversation."""
+    from hotfix_server import client
+
+    if caller_kind() == "agent":
+        sys.stderr.write(AGENT_STOP_REFUSAL + "\n")
+        return 1
+    _need_server()
+    home = _home()
+    action = args.chat_command
+    client.call(
+        "POST",
+        "/v1/chats/%s/%s/%s" % (args.bot_id, args.chat_id, action),
+        home_dir=home,
+    )
+    sys.stdout.write("Chat %s %s: %s\n" % (args.bot_id, args.chat_id, action))
+    return 0
+
+
+def _cmd_worker(args):
+    """Hidden worker entry. The core starts this; a person does not."""
+    from hotfix_coder.server.worker import main as worker_main
+
+    return worker_main([args.bot_id, args.chat_id])
+
+
 def build_parser():
     """Return the ``hotfix server`` argument parser."""
     parser = argparse.ArgumentParser(prog="hotfix server")
@@ -493,6 +519,16 @@ def build_parser():
     chat_show.add_argument("bot_id")
     chat_show.add_argument("chat_id")
     chat_show.set_defaults(handler=_cmd_chat_show)
+    for name in ("stop", "new", "pause", "resume"):
+        item = chat_sub.add_parser(name)
+        item.add_argument("bot_id")
+        item.add_argument("chat_id")
+        item.set_defaults(handler=_cmd_chat_control)
+
+    worker = sub.add_parser("worker", help=argparse.SUPPRESS)
+    worker.add_argument("bot_id")
+    worker.add_argument("chat_id")
+    worker.set_defaults(handler=_cmd_worker)
 
     return parser
 

@@ -19,6 +19,7 @@ from hotfix_server import listener
 from hotfix_server import routes
 from hotfix_server import settings
 from hotfix_server import store
+from hotfix_server import turns
 from hotfix_server import updates
 import hotfix_server
 
@@ -163,6 +164,14 @@ def do(state, name, **args):
         return updates.bot_resume(state, args.get("bot_id"))
     if name == "bot_pair":
         return updates.bot_pair(state, args.get("bot_id"))
+    if name == "chat_stop":
+        return turns.chat_stop(state, args.get("bot_id"), args.get("chat_id"))
+    if name == "chat_pause":
+        return turns.chat_pause(state, args.get("bot_id"), args.get("chat_id"))
+    if name == "chat_resume":
+        return turns.chat_resume(state, args.get("bot_id"), args.get("chat_id"))
+    if name == "chat_new":
+        return turns.chat_new(state, args.get("bot_id"), args.get("chat_id"))
     raise ValueError("Unknown action: %s" % name)
 
 
@@ -377,10 +386,14 @@ def main():
         gov.daemon = True
         gov.start()
         updates.start_watchers(state)
+        dispatch = threading.Thread(target=turns.dispatcher_loop, args=(state,), name="hotfix-dispatch")
+        dispatch.daemon = True
+        dispatch.start()
         store.log_event("started", {"port": state["port"]}, home_dir)
         while not state.get("stop"):
             time.sleep(0.2)
     finally:
+        turns.shutdown_workers(state)
         stop_core(state, "stopped")
     return int(state.get("exit_code") or 0)
 

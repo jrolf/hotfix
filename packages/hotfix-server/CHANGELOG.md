@@ -9,3 +9,4 @@
 - Process: keeper, core, loopback control API, launcher, and the `hotfix server` command.
 - Governor: memory ladder, worker caps, core recycle, and log rotation.
 - Telegram: Bot API client, pairing, cold and warm watching, and bot commands.
+- Turns: headless workers, the queue, result handling, and conversation commands.

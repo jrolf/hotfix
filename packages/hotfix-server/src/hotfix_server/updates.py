@@ -145,14 +145,29 @@ def handle_command(state, bot, chat, parsed, now_ts):
         send_chat(state, bot_id, chat_id, HELP_TEXT)
         return
     if name == "/status":
-        send_chat(state, bot_id, chat_id, "No turn has run yet.")
+        rows = chats.recent_turns(bot_id, chat_id, 0, state["home_dir"])
+        if not rows:
+            send_chat(state, bot_id, chat_id, "No turn has run yet.")
+            return
+        last = rows[-1]
+        send_chat(
+            state,
+            bot_id,
+            chat_id,
+            "model %s, harness %s, state %s"
+            % (last.get("model") or "", last.get("harness") or "", last.get("state") or ""),
+        )
         return
     if name == "/stop":
-        send_chat(state, bot_id, chat_id, "Nothing is running.")
+        from hotfix_server import turns
+
+        turns.chat_stop(state, bot_id, chat_id)
+        send_chat(state, bot_id, chat_id, "Stopping the current turn.")
         return
     if name == "/new":
-        chat["session_serial"] = (chat.get("session_serial") or 0) + 1
-        chats.save_chat(chat, state["home_dir"])
+        from hotfix_server import turns
+
+        turns.chat_new(state, bot_id, chat_id)
         send_chat(state, bot_id, chat_id, "Started a new session.")
         return
     send_chat(state, bot_id, chat_id, HELP_TEXT)
@@ -241,7 +256,19 @@ def handle_update(state, bot_id, update, now_ts):
     if parsed.get("kind") == "command":
         handle_command(state, bot, chat, parsed, now_ts)
         return
-    send_chat(state, bot_id, chat["chat_id"], FIXED_REPLY)
+    from hotfix_server import turns
+
+    turns.enqueue_text(
+        state,
+        bot_id,
+        chat["chat_id"],
+        {
+            "text": parsed.get("text") or "",
+            "ts": now_ts,
+            "update_id": parsed.get("update_id") or 0,
+            "user_id": parsed.get("user_id"),
+        },
+    )
 
 
 def _set_health(state, bot_id, health, detail=""):

@@ -158,56 +158,63 @@ def follow(engine, message, folder, advanced, started):
                 handle.write(line + "\n")
 
     engine.add_listener(_listen)
-    engine.submit(message)
+    try:
+        engine.submit(message)
 
-    time_limit = float(advanced["time_limit_minutes"] or 0) * 60
-    spend_limit = float(advanced["spend_limit_dollars"] or 0)
-    stopped_by = ""
-    abort_deadline = 0.0
-    while engine.is_running():
-        if stopped_by:
-            if time.monotonic() > abort_deadline:
-                break
-        else:
-            if os.path.exists(os.path.join(folder, "stop")):
-                stopped_by = "Stopped by request."
-            elif time_limit and time.monotonic() - started > time_limit:
-                stopped_by = "Stopped at the time limit of %g minutes." % advanced["time_limit_minutes"]
-            elif spend_limit and seen["dollars"] > spend_limit:
-                stopped_by = "Stopped at the spend limit of $%.2f." % spend_limit
+        time_limit = float(advanced["time_limit_minutes"] or 0) * 60
+        spend_limit = float(advanced["spend_limit_dollars"] or 0)
+        stopped_by = ""
+        abort_deadline = 0.0
+        while engine.is_running():
             if stopped_by:
-                engine.abort()
-                abort_deadline = time.monotonic() + ABORT_WAIT_S
-        time.sleep(POLL_S)
+                if time.monotonic() > abort_deadline:
+                    break
+            else:
+                if os.path.exists(os.path.join(folder, "stop")):
+                    stopped_by = "Stopped by request."
+                elif time_limit and time.monotonic() - started > time_limit:
+                    stopped_by = "Stopped at the time limit of %g minutes." % advanced["time_limit_minutes"]
+                elif spend_limit and seen["dollars"] > spend_limit:
+                    stopped_by = "Stopped at the spend limit of $%.2f." % spend_limit
+                if stopped_by:
+                    engine.abort()
+                    abort_deadline = time.monotonic() + ABORT_WAIT_S
+            time.sleep(POLL_S)
 
-    # Events arrive on another thread, so the last one can land just after the turn ends.
-    settle = time.monotonic() + 2.0
-    while seen["result"] is None and not stopped_by and time.monotonic() < settle:
-        time.sleep(0.05)
+        # Events arrive on another thread, so the last one can land just after the turn ends.
+        settle = time.monotonic() + 2.0
+        while seen["result"] is None and not stopped_by and time.monotonic() < settle:
+            time.sleep(0.05)
 
-    result = seen["result"] or {}
-    reply = str(result.get("reply") or "")
-    summary, outcome = read_reply(reply)
-    found = {
-        "reply": reply,
-        "outcome": outcome,
-        "dollars": round(seen["dollars"], 6) if seen["priced"] else None,
-        "changed_files": list(result.get("changed_files") or []),
-    }
-    if stopped_by:
-        found.update({"state": "stopped", "summary": stopped_by})
-    elif result.get("error"):
-        found.update({"state": "failed", "summary": str(result["error"])[:SUMMARY_CHARS]})
-    elif result.get("suspended"):
-        found.update({"state": "needs_you", "summary": summary or "The run stopped to ask a question."})
-    elif not result:
-        reason = getattr(engine, "stopped", "") or "The harness ended without a result."
-        found.update({"state": "failed", "summary": reason})
-    elif not reply.strip():
-        found.update({"state": "failed", "summary": "The model returned no answer."})
-    else:
-        found.update({"state": "succeeded", "summary": summary})
-    return found
+        result = seen["result"] or {}
+        reply = str(result.get("reply") or "")
+        summary, outcome = read_reply(reply)
+        found = {
+            "reply": reply,
+            "outcome": outcome,
+            "dollars": round(seen["dollars"], 6) if seen["priced"] else None,
+            "changed_files": list(result.get("changed_files") or []),
+        }
+        if stopped_by:
+            found.update({"state": "stopped", "summary": stopped_by})
+        elif result.get("error"):
+            found.update({"state": "failed", "summary": str(result["error"])[:SUMMARY_CHARS]})
+        elif result.get("suspended"):
+            found.update({"state": "needs_you", "summary": summary or "The run stopped to ask a question."})
+        elif not result:
+            reason = getattr(engine, "stopped", "") or "The harness ended without a result."
+            found.update({"state": "failed", "summary": reason})
+        elif not reply.strip():
+            found.update({"state": "failed", "summary": "The model returned no answer."})
+        else:
+            found.update({"state": "succeeded", "summary": summary})
+        return found
+    finally:
+        # A long-lived engine calls follow once per turn. Leaving the listener
+        # attached would stack one more callback on every later turn.
+        remove = getattr(engine, "remove_listener", None)
+        if callable(remove):
+            remove(_listen)
 
 
 def clean_transcript(text, steps=""):

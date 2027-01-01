@@ -14,7 +14,8 @@ The resident Hotfix server. It imports only the Python standard library. It does
 - [`client.py`](client.py): a small caller of the control API.
 - [`launcher.py`](launcher.py): the launch entry for this login session, built as text and applied.
 - [`keeper.py`](keeper.py): starts the core, watches the heartbeat, and restarts after a crash.
-- [`core.py`](core.py): the resident process that holds the lock, the token, and the control API.
+- [`core.py`](core.py): the resident process that holds the lock, the token, the watchers, and the dispatcher.
 - [`governor.py`](governor.py): sample the process tree, decide budget actions, and end a tree.
 - [`telegram.py`](telegram.py): the Telegram Bot API client on `http.client`.
 - [`updates.py`](updates.py): update handling, pairing, and the cold sweeper and warm pollers.
+- [`turns.py`](turns.py): the queue, the dispatcher, result handling, and worker supervision.
