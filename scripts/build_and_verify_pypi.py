@@ -1,9 +1,11 @@
 """Build, inspect, and smoke-verify PyPI sdist and wheel artifacts for the Hotfix monorepo.
 
-Builds all three decoupled packages in topological dependency order:
+Builds all five packages in topological dependency order:
   1. hotfix-harness  (pure Python engine on thoughtflow + numpy)
-  2. hotfix-coder    (terminal TUI/REPL client, CLI: hotfix, hfx)
+  2. hotfix-lite     (lean single-generation harness)
   3. hotfix-studio   (browser IDE and multi-harness arena, CLI: hotfix-studio, hotfix studio)
+  4. hotfix-server   (opt-in background server, standard library only)
+  5. hotfix-coder    (terminal TUI/REPL client, CLI: hotfix, hfx)
 
 When --version-override (such as 0.0.1a0 for PyPI namespace reservation) is supplied,
 this script stages a clean temporary copy of the workspace and rewrites package versions
@@ -65,6 +67,14 @@ PACKAGE_SPECS = [
         "required_wheel_members": [
             "hotfix_lite/__init__.py",
             "hotfix_lite/handler.py",
+        ],
+    },
+    {
+        "dir_name": "hotfix-server",
+        "dist_prefix": "hotfix_server",
+        "import_name": "hotfix_server",
+        "required_wheel_members": [
+            "hotfix_server/__init__.py",
         ],
     },
 ]
@@ -143,7 +153,7 @@ def _apply_version_override(staged_root, version_str):
             count=1,
         )
         text = re.sub(
-            r"(hotfix-(?:harness|studio|lite)(?:\[[^\]]*\])?==)[0-9A-Za-z._-]+",
+            r"(hotfix-(?:harness|studio|lite|server)(?:\[[^\]]*\])?==)[0-9A-Za-z._-]+",
             r"\g<1>%s" % version_str,
             text,
         )
@@ -332,9 +342,9 @@ def _smoke_verify_wheels(out_dir, version):
 
 
 def main(argv=None):
-    """CLI entrypoint for building, auditing, and smoke-testing all three Hotfix PyPI packages."""
+    """CLI entrypoint for building, auditing, and smoke-testing all five Hotfix PyPI packages."""
     parser = argparse.ArgumentParser(
-        description="Build and verify hotfix-harness, hotfix-coder, and hotfix-studio distributions."
+        description="Build and verify hotfix-harness, hotfix-coder, hotfix-studio, hotfix-lite, and hotfix-server distributions."
     )
     parser.add_argument(
         "--version-override",

@@ -1,5 +1,11 @@
 # Changelog (`hotfix-coder`)
 
+## [Unreleased]
+
+### Added
+
+- Hotfix server: `hotfix-coder` pins the new `hotfix-server` package. The server stays off until a person turns it on.
+
 ## [0.18.6] - 2026-12-31
 
 ### Added

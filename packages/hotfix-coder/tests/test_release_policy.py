@@ -31,7 +31,7 @@ class ReleasePolicyTests(unittest.TestCase):
         self.assertEqual(release.next_version("1.2.3"), "1.2.4")
 
     def test_declared_pins_are_exact(self):
-        """Every live requirement is an exact pin, and the four packages agree."""
+        """Every live requirement is an exact pin, and the five packages agree."""
         import dependency_env
 
         declared = dependency_env.declared_pins(ROOT)
