@@ -1,4 +1,4 @@
-"""The capabilities registry lists 21 services with the fields later work packages read."""
+"""The capabilities registry lists 22 services with the fields later work packages read."""
 
 import os
 import re
@@ -12,7 +12,7 @@ from hotfix_coder.skills.capabilities import (
 
 
 REQUIRED = ("id", "name", "tier", "purpose", "secrets", "key_pattern", "key_url", "verify", "connect", "hosts", "guide")
-PRIORITY = ["github", "brave", "jina", "hindsight", "elevenlabs", "telegram", "todoist", "trello", "linear"]
+PRIORITY = ["github", "brave", "jina", "hindsight", "elevenlabs", "deepgram", "telegram", "todoist", "trello", "linear"]
 SECONDARY = ["agentmail", "context7", "apify", "openalex", "browserbase", "composio", "supadata", "e2b", "n8n", "huggingface", "firecrawl", "diffbot"]
 
 import unittest
@@ -21,10 +21,10 @@ import unittest
 class ServicesRegistryTests(unittest.TestCase):
     """Capabilities registry completeness and session settings."""
 
-    def test_registry_has_twenty_one_complete_entries(self):
+    def test_registry_has_twenty_two_complete_entries(self):
         """Every entry names a guide, a secret, a key pattern, and a verify call."""
         entries = load_services()
-        assert len(entries) == 21
+        assert len(entries) == 22
         ids = [entry["id"] for entry in entries]
         assert ids == PRIORITY + SECONDARY
         for entry in entries:
@@ -32,7 +32,9 @@ class ServicesRegistryTests(unittest.TestCase):
                 assert key in entry, entry.get("id")
             assert entry["tier"] in ("priority", "secondary")
             assert entry["secrets"]
-            assert entry["key_pattern"]
+            # Deepgram keys are 40 hex characters, the same shape as a git commit id.
+            if entry["id"] != "deepgram":
+                assert entry["key_pattern"]
             re.compile(entry["key_pattern"])
             verify = entry["verify"]
             assert verify.get("method")

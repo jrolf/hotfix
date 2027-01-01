@@ -14,7 +14,7 @@ SKILLS_ROOT = os.path.dirname(HERE)
 
 
 def load_services():
-    """Return the 21 service entries from ``services.json``.
+    """Return the 22 service entries from ``services.json``.
 
     Example::
 

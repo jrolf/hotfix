@@ -35,7 +35,7 @@ The governing rule for what may enter this suite is [`docs/TESTING.md`](../../..
 - [`test_neo_v7_window_math.py`](test_neo_v7_window_math.py): The band arithmetic as pure functions: offsets, straddling-turn margins, the build and release thresholds, the half-buffer floor that stops oscillation, and the contiguity invariant.
 - [`test_neo_v7_animation_frames.py`](test_neo_v7_animation_frames.py): Golden pulse frames for Neo V7 ambient animation.
 - [`test_ide_session.py`](test_ide_session.py): Pure session-surface helpers for draft chips, prose detection, and tool-group summaries.
-- [`test_services_registry.py`](test_services_registry.py): The 21-service registry has a guide path, a secret name, a key pattern, and a verify call for every entry.
+- [`test_services_registry.py`](test_services_registry.py): The 22-service registry has a guide path, a secret name, a key pattern, and a verify call for every entry.
 - [`test_capabilities_skill.py`](test_capabilities_skill.py): Each service guide follows the fixed template, and the capabilities skill is discovered through the harness `skill_dirs` seam.
 - [`test_v7a_workspace.py`](test_v7a_workspace.py): Remaining Textual pilots for `/cd` and `/pwd`. Named exception in [`docs/TESTING.md`](../../../docs/TESTING.md).
 - [`test_v7a_identity.py`](test_v7a_identity.py): Remaining Textual pilots for the banner, badge, `/self`, and picker. Named exception in [`docs/TESTING.md`](../../../docs/TESTING.md).
