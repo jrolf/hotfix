@@ -1,5 +1,11 @@
 # Changelog (`hotfix-coder`)
 
+## [Unreleased]
+
+### Changed
+
+- Dictation pins `sounddevice==0.5.6`, `soundfile==0.14.0`, `cffi==2.1.1`, and `pycparser==3.13`. Both audio libraries are imported only when dictation runs. On Linux, capture needs the system package `libportaudio2`.
+
 ## [0.18.6] - 2026-12-31
 
 ### Added

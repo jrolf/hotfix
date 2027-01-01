@@ -20,20 +20,24 @@ class ParsePinTests(unittest.TestCase):
 
 
 class TestedLibraryTests(unittest.TestCase):
-    def test_checkout_pins_name_the_twelve_tested_libraries(self):
-        """A source checkout reads the same twelve pins the release installs."""
+    def test_checkout_pins_name_the_sixteen_tested_libraries(self):
+        """A source checkout reads the same sixteen pins the release installs."""
         pins = libraries.tested_libraries()
         self.assertEqual(
             sorted(pins),
             [
+                "cffi",
                 "linkify-it-py",
                 "markdown-it-py",
                 "mdit-py-plugins",
                 "mdurl",
                 "numpy",
                 "platformdirs",
+                "pycparser",
                 "pygments",
                 "rich",
+                "sounddevice",
+                "soundfile",
                 "textual",
                 "thoughtflow",
                 "typing-extensions",
