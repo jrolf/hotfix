@@ -140,6 +140,17 @@ class DictationSttTests(unittest.TestCase):
         self.assertIn("smart_format=true", request["path"])
         self.assertIn("language=en", request["path"])
         self.assertIn("keyterm=regex", request["path"])
+        spaced = stt.build_request(
+            "deepgram",
+            "nova-3",
+            "dg-key",
+            b"flac-bytes",
+            "audio/flac",
+            "dictation.flac",
+            "en",
+            ["feature/composer dictation"],
+        )
+        self.assertIn("keyterm=feature%2Fcomposer%20dictation", spaced["path"])
         self.assertEqual(request["headers"]["Authorization"], "Token dg-key")
         self.assertEqual(request["headers"]["Content-Type"], "audio/flac")
         self.assertEqual(request["body"], b"flac-bytes")

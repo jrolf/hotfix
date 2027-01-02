@@ -13,6 +13,7 @@ import http.client
 import json
 import os
 import time
+import urllib.parse
 import uuid
 
 from hotfix_coder.dictation import audio
@@ -333,11 +334,12 @@ def _elevenlabs_request(model, key, audio_bytes, content_type, filename, languag
 
 def _deepgram_request(model, key, audio_bytes, content_type, language, keyterms):
     """Build the Deepgram listen request with a raw audio body."""
-    query = ["model=%s" % model, "smart_format=true"]
+    encoded_model = urllib.parse.quote(str(model or ""), safe="")
+    query = ["model=%s" % encoded_model, "smart_format=true"]
     if language:
-        query.append("language=%s" % language)
+        query.append("language=%s" % urllib.parse.quote(str(language), safe=""))
     for term in keyterms:
-        query.append("keyterm=%s" % term)
+        query.append("keyterm=%s" % urllib.parse.quote(str(term), safe=""))
     path = "/v1/listen?" + "&".join(query)
     headers = {
         "Authorization": "Token %s" % key,

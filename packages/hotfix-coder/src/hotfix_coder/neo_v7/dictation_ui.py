@@ -75,6 +75,18 @@ class DictationSetupScreen(CenteredModal):
         if event.widget is self:
             self.dismiss(None)
 
+    def on_unmount(self):
+        """Stop a try recording if the screen leaves while the mic is open."""
+        self._try_stop()
+        parent = getattr(super(), "on_unmount", None)
+        if callable(parent):
+            parent()
+
+    def dismiss(self, result=None):
+        """Stop a try recording, then close the setup screen."""
+        self._try_stop()
+        super().dismiss(result)
+
     def _has_key(self, provider_id=None):
         """Return True when a key for the provider is saved or pending."""
         provider = catalog.provider_entry(provider_id or self._provider_id)
@@ -92,6 +104,7 @@ class DictationSetupScreen(CenteredModal):
 
     def _render_step(self):
         """Rebuild the body for ``self._step``."""
+        self._try_stop()
         body = self.query_one("#dict-body", Vertical)
         body.remove_children()
         hints = self.query_one("#dict-hints", Static)
@@ -286,8 +299,24 @@ class DictationSetupScreen(CenteredModal):
             event.stop()
             self._try_begin()
 
+    def _try_stop(self):
+        """Stop a try recording and drop any in-flight try transcript."""
+        self._attempt += 1
+        if self._try_timer is not None:
+            self._try_timer.stop()
+            self._try_timer = None
+        recorder = self._try_recorder
+        self._try_recorder = None
+        if recorder is not None:
+            recorder.cancel()
+
     def _try_begin(self):
         """Start a try recording."""
+        if os.environ.get("SSH_CONNECTION"):
+            self.query_one("#dict-try-text", Static).update(
+                t("Dictation needs a local microphone. This session is over SSH.")
+            )
+            return
         if self._try_recorder is not None:
             self._try_repeats += 1
             self._try_last_seen = time.time()
@@ -386,6 +415,7 @@ class DictationMixin:
         self._dict_timer = None
         self._dict_source = ""
         self._dict_tick_count = 0
+        self._dict_connect_gen = 0
 
     def action_dictation_key(self):
         """Bound action for Ctrl+Space and Cmd+Space."""
@@ -428,19 +458,32 @@ class DictationMixin:
         self._dict_tick_count = 0
         self._dict_probe = hold.make_hold_probe()
         provider = catalog.dictation_config(self._settings).get("provider")
-        worker = threading.Thread(target=self._dictation_open_connection, args=(provider,), daemon=True)
+        self._dict_connect_gen += 1
+        connect_gen = self._dict_connect_gen
+        worker = threading.Thread(
+            target=self._dictation_open_connection,
+            args=(provider, connect_gen),
+            daemon=True,
+        )
         worker.start()
         box = self.query_one("#neo-composer-box")
         box.add_class("dictating")
         self._dictation_paint()
         self._dict_timer = self.set_interval(TICK_SECONDS, self._dictation_tick)
 
-    def _dictation_open_connection(self, provider):
+    def _dictation_open_connection(self, provider, connect_gen):
         """Open the HTTPS connection while the person is speaking."""
         try:
             connection = stt.open_connection(provider)
         except Exception:
             connection = None
+        if connect_gen != self._dict_connect_gen:
+            if connection is not None:
+                try:
+                    connection.close()
+                except Exception:
+                    pass
+            return
         self._dict_connection = connection
 
     def _dictation_tick(self):
@@ -499,14 +542,16 @@ class DictationMixin:
         self._dictation_paint()
         self._dict_attempt += 1
         attempt = self._dict_attempt
+        connection = self._dict_connection
+        self._dict_connection = None
         worker = threading.Thread(
             target=self._dictation_work,
-            args=(attempt, raw, rate, channels),
+            args=(attempt, raw, rate, channels, connection),
             daemon=True,
         )
         worker.start()
 
-    def _dictation_work(self, attempt, raw, rate, channels):
+    def _dictation_work(self, attempt, raw, rate, channels, connection):
         """Prepare and transcribe off the interface thread."""
         started = time.time()
         settings = catalog.load_catalog().get("audio") or {}
@@ -525,6 +570,11 @@ class DictationMixin:
                 "cost": 0.0,
                 "no_speech": True,
             }
+            if connection is not None:
+                try:
+                    connection.close()
+                except Exception:
+                    pass
             self.call_from_thread(self._dictation_done, attempt, result)
             return
         config = catalog.dictation_config(self._settings)
@@ -539,12 +589,16 @@ class DictationMixin:
             key,
             prepared["samples"],
             keyterms=terms,
-            connection=self._dict_connection,
+            connection=connection,
         )
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:
+                pass
         result["prep_ms"] = prep_ms + int(result.get("prep_ms") or 0)
         result["removed_seconds"] = prepared.get("removed_seconds") or 0.0
         result["seconds_sent"] = prepared.get("seconds") or 0.0
-        self._dict_connection = None
         self.call_from_thread(self._dictation_done, attempt, result)
 
     def _dictation_done(self, attempt, result):
@@ -590,6 +644,7 @@ class DictationMixin:
     def _dictation_cancel(self):
         """Stop everything, bump the attempt, and restore the composer box."""
         self._dict_attempt += 1
+        self._dict_connect_gen += 1
         if self._dict_timer is not None:
             self._dict_timer.stop()
             self._dict_timer = None
