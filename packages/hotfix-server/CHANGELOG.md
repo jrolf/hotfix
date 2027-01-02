@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Status now reports the real queue depth. A bot stays warm while one of its turns is running. `GET /v1/events` long-polls the audit trail.
+
 ### Added
 
 - First package. `hotfix-server` ships with Hotfix and does nothing until a person turns the server on.

@@ -57,6 +57,25 @@ def _cmd_status(args):
         sys.stdout.write("Hotfix server: on\n")
         sys.stdout.write("port: %s\n" % info.get("port"))
         sys.stdout.write("pid: %s\n" % info.get("pid"))
+        try:
+            status = client.call("GET", "/v1/status", home_dir=home)
+        except (client.ServerDown, client.ServerError):
+            return 0
+        budget = status.get("budget") or {}
+        sys.stdout.write("uptime: %.0fs\n" % (status.get("uptime") or 0))
+        sys.stdout.write("memory: %.1f MB total, %.1f MB core\n" % (
+            budget.get("total_mb") or 0,
+            budget.get("core_mb") or 0,
+        ))
+        sys.stdout.write("running turns: %s\n" % (status.get("running_turns") or 0))
+        sys.stdout.write("queue depth: %s\n" % (status.get("queue_depth") or 0))
+        bots = status.get("bots") or []
+        sys.stdout.write("bots: %s\n" % len(bots))
+        for bot in bots:
+            sys.stdout.write(
+                "  %s @%s %s %s\n"
+                % (bot.get("id"), bot.get("username") or "", bot.get("mode") or "", bot.get("health") or "")
+            )
         return 0
     if not settings.consent(home):
         sys.stdout.write("Hotfix server: not set up\n")
@@ -264,6 +283,7 @@ def _cmd_doctor(args):
         except (client.ServerDown, client.ServerError):
             health = "no"
     sys.stdout.write("health: %s\n" % health)
+    sys.stdout.write("port: %s\n" % (info.get("port") or "none"))
     token_path = os.path.join(store.server_home(home), "control.token")
     mode_text = "missing"
     try:
@@ -279,17 +299,54 @@ def _cmd_doctor(args):
         sys.stdout.write("settings: ok\n")
     values = settings.load(home)
     core_mb = 0
+    total_mb = 0
+    queue_depth = 0
+    bots = []
     if client.is_running(home):
         try:
             status = client.call("GET", "/v1/status", home_dir=home)
             budget = status.get("budget") or {}
             core_mb = budget.get("core_mb") or 0
+            total_mb = budget.get("total_mb") or 0
+            queue_depth = status.get("queue_depth") or 0
+            bots = status.get("bots") or []
         except (client.ServerDown, client.ServerError):
             core_mb = 0
     sys.stdout.write(
         "memory: core %.1f MB (recycle %s, kill %s)\n"
         % (core_mb, values.get("core_recycle_mb"), values.get("core_kill_mb"))
     )
+    sys.stdout.write(
+        "memory: total %.1f MB (admit %s, trim %s, kill %s, cap %s)\n"
+        % (
+            total_mb,
+            values.get("admit_line_mb"),
+            values.get("trim_line_mb"),
+            values.get("kill_line_mb"),
+            values.get("total_cap_mb"),
+        )
+    )
+    sys.stdout.write("queue depth: %s\n" % queue_depth)
+    from hotfix_server import bots as bot_store
+
+    disk_bots = bot_store.list_bots(home)
+    if not disk_bots:
+        sys.stdout.write("bots: none\n")
+    for bot in disk_bots:
+        token = store.read_secret(bot.get("token_slot") or "", home)
+        token_state = "present" if token else "missing"
+        cursor = bot_store.load_cursor(bot["id"], home)
+        sys.stdout.write(
+            "bot %s: token %s, health %s, mode %s\n"
+            % (bot["id"], token_state, cursor.get("health") or "ok", cursor.get("mode") or "cold")
+        )
+    spend_path = os.path.join(store.server_home(home), "spend.json")
+    spend = store.read_json(spend_path, default={})
+    day = time.strftime("%Y-%m-%d")
+    today = 0
+    if isinstance(spend, dict):
+        today = spend.get(day) or 0
+    sys.stdout.write("spend today: %s\n" % today)
     sys.stdout.write("cpu budget: idle under 10 percent, design target under 1 percent\n")
     return 0
 

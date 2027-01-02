@@ -73,6 +73,36 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(result["status"], 200)
         self.assertEqual(settings.load(self.home)["control_port"], 8801)
 
+    def test_events_return_at_once_when_timeout_is_zero(self):
+        store.log_event("started", {"port": 8791}, self.home)
+        result = self._handle("GET", "/v1/events", query={"after": ["0"], "timeout": ["0"]})
+        self.assertEqual(result["status"], 200)
+        self.assertEqual(len(result["body"]["events"]), 1)
+        self.assertEqual(result["body"]["events"][0]["kind"], "started")
+        self.assertEqual(result["body"]["cursor"], 1)
+        again = self._handle("GET", "/v1/events", query={"after": ["1"], "timeout": ["0"]})
+        self.assertEqual(again["body"]["events"], [])
+
+    def test_status_queue_depth_falls_back_to_disk_when_sample_omits_it(self):
+        from hotfix_server import bots
+        from hotfix_server import chats
+
+        bots.save_bot({"id": "1"}, self.home)
+        chats.save_chat({"bot_id": "1", "chat_id": "9"}, self.home)
+        chats.enqueue("1", "9", {"text": "wait"}, 5, self.home)
+
+        def sample_without_depth(name, **args):
+            if name == "sample":
+                return {"core_mb": 12, "total_mb": 12, "running_turns": 0}
+            return self._do(name, **args)
+
+        result = routes.handle(
+            {"method": "GET", "path": "/v1/status", "query": {}, "body": {}},
+            self.home,
+            sample_without_depth,
+        )
+        self.assertEqual(result["body"]["queue_depth"], 1)
+
     def test_logs_return_the_tail(self):
         log_dir = os.path.join(store.server_home(self.home), "logs")
         os.makedirs(log_dir, exist_ok=True)

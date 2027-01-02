@@ -19,6 +19,7 @@ from hotfix_server import listener
 from hotfix_server import routes
 from hotfix_server import settings
 from hotfix_server import store
+from hotfix_server import chats
 from hotfix_server import turns
 from hotfix_server import updates
 import hotfix_server
@@ -130,7 +131,7 @@ def sample_memory(state):
         "core_mb": core_mb,
         "total_mb": total_mb,
         "running_turns": running,
-        "queue_depth": 0,
+        "queue_depth": chats.queue_depth(state["home_dir"]),
         "hold": bool(state.get("hold")),
         "workers": workers,
         "table": table,
