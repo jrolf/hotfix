@@ -24,6 +24,7 @@ HEADER_IDS = (
     "neo-history-btn",
     "neo-review-btn",
     "neo-routines-btn",
+    "neo-server-btn",
     "neo-save-btn",
     "neo-logs-btn",
     "neo-settings-btn",

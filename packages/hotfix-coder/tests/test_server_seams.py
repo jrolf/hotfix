@@ -35,6 +35,24 @@ class ServerSeamTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.strip(), "no")
 
+    def test_importing_neo_v7_app_does_not_load_hotfix_server(self):
+        script = (
+            "import sys\n"
+            "import hotfix_coder.neo_v7.app\n"
+            "print('yes' if 'hotfix_server' in sys.modules else 'no')\n"
+        )
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.pathsep.join([SRC, HARNESS_SRC, SERVER_SRC])
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), "no")
+
     def test_hotfix_home_matches_the_harness_for_three_environments(self):
         cases = [
             {"HOTFIX_HOME": "/tmp/hfx-one"},

@@ -35,6 +35,22 @@ class ServerCliTests(unittest.TestCase):
         self.assertEqual(cli.caller_kind({"HOTFIX_CLIENT_ID": "c1"}), "agent")
         self.assertEqual(cli.caller_kind({"HOTFIX_SERVER_TURN": "1"}), "agent")
 
+    def test_agent_up_from_a_window_writes_a_proposal(self):
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            code = cli.cmd_up(
+                None,
+                input_fn=lambda prompt: "yes",
+                isatty_fn=lambda: True,
+                environ={"HOTFIX_CLIENT_ID": "win-9"},
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("Shown to the person", out.getvalue())
+        from hotfix_coder.server.proposals import take_proposals
+
+        taken = take_proposals("win-9", self.home)
+        self.assertEqual(taken[0]["kind"], "up")
+
     def test_agent_up_is_refused(self):
         err = io.StringIO()
         with mock.patch("sys.stderr", err):

@@ -1,7 +1,7 @@
 """The standard Hotfix top bar, shared by the chat and the Routines dashboard.
 
 ``NeoHeader`` builds the rail toggle, brand, harness badge, chat name, clock, and
-the seven ``HEADER_ICONS`` buttons. The chat mounts one. The Routines screen
+the ``HEADER_ICONS`` buttons. The chat mounts one. The Routines screen
 mounts a second copy so the top row never disappears. Lookups that paint the
 chat header go through the main screen or the header instance, never through
 ``App.query``, so the Routines copy is never mistaken for the chat's.

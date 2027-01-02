@@ -24,6 +24,11 @@ AGENT_STOP_REFUSAL = (
     "command in a terminal."
 )
 NO_TERMINAL = "hotfix server up needs an interactive terminal."
+NO_WINDOW = (
+    "This needs the person's approval, and no Hotfix Coder window is open to show it. "
+    "Ask them to make this change in Hotfix Coder or with hotfix server in a terminal."
+)
+SHOWN = "Shown to the person. Stop and wait for their answer."
 
 
 def caller_kind(environ=None):
@@ -109,6 +114,34 @@ def _wait_running(home, wanted, seconds=10):
     return client.is_running(home) == wanted
 
 
+def _agent_window(environ=None):
+    """Return the Coder window id when an agent can propose, or ``""``."""
+    environ = os.environ if environ is None else environ
+    if caller_kind(environ) != "agent":
+        return ""
+    if environ.get("HOTFIX_RUN_ID") or environ.get("HOTFIX_SERVER_TURN"):
+        return ""
+    client_id = environ.get("HOTFIX_CLIENT_ID") or ""
+    if not client_id or client_id == "headless":
+        return ""
+    return client_id
+
+
+def _propose(kind, summary, extra=None, environ=None):
+    """Write a proposal for the open window. Return True when it was shown."""
+    client_id = _agent_window(environ)
+    if not client_id:
+        return False
+    from hotfix_coder.server.proposals import save_proposal
+
+    proposal = {"kind": kind, "summary": summary, "client_id": client_id}
+    if extra:
+        proposal.update(extra)
+    save_proposal(proposal, _home())
+    sys.stdout.write(SHOWN + "\n")
+    return True
+
+
 def cmd_up(args, input_fn=None, isatty_fn=None, environ=None):
     """Turn the server on after consent and a confirmation.
 
@@ -124,6 +157,8 @@ def cmd_up(args, input_fn=None, isatty_fn=None, environ=None):
     if isatty_fn is None:
         isatty_fn = sys.stdin.isatty
     if caller_kind(environ) == "agent":
+        if _propose("up", "Turn the Hotfix server on.", environ=environ):
+            return 0
         sys.stderr.write(AGENT_REFUSAL + "\n")
         return 1
     if not isatty_fn():
@@ -172,12 +207,25 @@ def _refuse_agent(environ=None):
     return False
 
 
+def _propose_or_refuse(kind, summary, extra=None, environ=None):
+    """Propose a change from an agent window, or refuse. Return True when handled."""
+    if caller_kind(environ) != "agent":
+        return False
+    if _propose(kind, summary, extra=extra, environ=environ):
+        return True
+    sys.stderr.write(AGENT_STOP_REFUSAL + "\n")
+    return True
+
+
 def cmd_down(args, environ=None):
     """Ask the core to stop, wait, then remove the launch entry."""
     from hotfix_server import client
     from hotfix_server import launcher
 
-    if _refuse_agent(environ):
+    if caller_kind(environ) == "agent":
+        if _propose("down", "Turn the Hotfix server off.", environ=environ):
+            return 0
+        sys.stderr.write(AGENT_STOP_REFUSAL + "\n")
         return 1
     home = _home()
     if client.is_running(home):
@@ -389,6 +437,10 @@ def _cmd_bot(args):
         return 0
 
     if caller_kind() == "agent":
+        if action == "add":
+            slot = args.token_slot or ""
+            if _propose("bot_add", "Add a Telegram bot.", extra={"token_slot": slot, "folder": args.folder or ""}):
+                return 0
         sys.stderr.write(AGENT_STOP_REFUSAL + "\n")
         return 1
     _need_server()

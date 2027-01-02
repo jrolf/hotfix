@@ -4,6 +4,9 @@
 
 ### Added
 
+- `hotfix server status` prints budget, bots, and queue depth. `hotfix server doctor` prints the port, each bot's token and poll health, total memory, queue depth, and today's spend.
+- The top bar has a satellite-dish Server icon. `/server` opens the Server area. An agent change writes a proposal card for the open window.
+
 - Hotfix server: `hotfix-coder` pins the new `hotfix-server` package. The server stays off until a person turns it on.
 
 ## [0.18.6] - 2026-12-31

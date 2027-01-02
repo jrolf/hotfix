@@ -16,11 +16,13 @@ hotfix server status
 hotfix server down
 ```
 
-The first `up` prints five consent sentences. Type `yes` to accept. Later starts ask `Turn the Hotfix server on? [y/N]`. There is no flag that skips the confirmation. The command refuses when there is no interactive terminal, and it refuses an agent's shell.
+The first `up` prints five consent sentences. Type `yes` to accept. Later starts ask `Turn the Hotfix server on? [y/N]`. There is no flag that skips the confirmation. The command refuses when there is no interactive terminal.
 
-`hotfix server restart` recycles a running server. `hotfix server logs` prints the tail of `core.log`. `hotfix server doctor` prints consent, the launch entry, pids, heartbeat age, health, token mode, settings, and memory.
+In Hotfix Coder, the satellite-dish icon in the top bar, or `/server`, opens the Server area. The first start there shows the same five consent sentences. The click is the approval.
 
-An agent cannot turn the server on or off, add a bot, or change a conversation. Those requests are refused with a sentence that asks the person to run the command in a terminal.
+`hotfix server restart` recycles a running server. `hotfix server logs` prints the tail of `core.log`. `hotfix server doctor` prints consent, the launch entry, pids, heartbeat age, health, the bound port, token mode, settings, memory against the ladder, each bot's token and poll health, queue depth, and today's spend. `hotfix server status` prints on or off, then budget, bots, and queue depth when the server is on.
+
+An agent that asks to turn the server on, turn it off, or add a bot writes a proposal. The open Coder window shows a card. With no window, the command refuses and asks the person to run it in a terminal.
 
 ## Logout, reboot, sleep
 
@@ -93,7 +95,7 @@ A conversation folder holds `chat.json`, `queue.json`, `lease.json`, `messages.j
 
 | Command | What it does |
 | --- | --- |
-| `hotfix server status` | On, off, or not set up |
+| `hotfix server status` | On, off, or not set up, with budget, bots, and queue depth when on |
 | `hotfix server up` | Consent, confirm, start |
 | `hotfix server down` | Stop |
 | `hotfix server restart` | Recycle the core |

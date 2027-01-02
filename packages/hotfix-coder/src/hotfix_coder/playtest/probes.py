@@ -967,9 +967,9 @@ def _seen(record_dir):
 
 
 def _check_topbar(record_dir, size):
-    """Wide rows show seven icons in order; a narrow row keeps only Settings."""
+    """Wide rows show eight icons in order; a narrow row keeps only Settings."""
     top = (_screen(record_dir).splitlines() or [""])[0]
-    icons = ("\u26a1", "\U0001F4AC", "\U0001F4BE", "\U0001F501", "\U0001F511", "\U0001F52C", "\u2699")
+    icons = ("\u26a1", "\U0001F4AC", "\U0001F4BE", "\U0001F501", "\U0001F4E1", "\U0001F511", "\U0001F52C", "\u2699")
     if size == "narrow":
         if "\u2699" not in top:
             return False, "The narrow top row did not keep Settings: %r" % top
@@ -979,8 +979,8 @@ def _check_topbar(record_dir, size):
         return True, "The narrow top row kept only Settings."
     places = [top.find(icon) for icon in icons]
     if -1 in places or places != sorted(places):
-        return False, "The top row did not show the seven icons in order: %r" % top
-    return True, "The seven icons were on the top row in order."
+        return False, "The top row did not show the eight icons in order: %r" % top
+    return True, "The eight icons were on the top row in order."
 
 
 def _check_icon_tooltip(record_dir, size):
