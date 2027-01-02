@@ -179,6 +179,14 @@ The top bar is `NeoHeader` (`header.py`), shared by the chat and the Routines da
 
 The Cloud and Local cards in setup are as tall as their content: `_match_route_card_heights` gives both copy blocks the taller one's rows instead of stretching the cards.
 
+## File and screenshot attachments
+
+Drop a text file or an image onto the Hotfix window, or paste a path that names an existing file. A clipboard screenshot can also arrive as an empty paste: when the terminal's ordinary paste key finds an image and no text, Hotfix reads the OS clipboard and stages the screenshot. Ctrl+V stays a text paste. Each accepted file becomes a chip in a tray inside the composer box. Click the chip, or press Backspace while the composer is empty, to remove it. Send includes the staged files even when the text box is empty. A slash command leaves the tray staged.
+
+The harness still receives one string. The person's text comes first, then a blank line, then a block that starts with `[Hotfix attachments]` and ends with `[End Hotfix attachments]`. A text file is inlined, or the first 200 lines plus a note to read the rest with `read_slice` when the file is over 24,000 characters or the turn is over 48,000 characters. An image is not sent as pixels. At drop time Hotfix Coder makes one background call to the active model and asks it to transcribe the visible text and describe the screen. That reading is what the agent receives, labeled as a machine reading the person has not checked. The call uses the active route and costs one extra model request per image. A model that cannot accept images fails the chip, and send waits until the chip is removed.
+
+Copies live in `<session-id>.attachments` beside the session record. A draft holds at most 8 files. Any file over 20 MB is refused, and a text file over 2 MB is refused. PDF, audio, video, archives, folders, and secret files such as `secrets.json` and `*.pem` are refused with a toast. PNG, JPEG, GIF, and WebP are sent to the model as they are. TIFF, BMP, and HEIC are converted with `sips` on macOS and refused on other platforms. The sent card shows the chip labels and not the block. Copy and Save replace the block with one `Attached:` line.
+
 ## Key prompt
 
 A `secret_input` question has no choices, so `QuestionCard(secret=True)` draws one masked field (`Paste the key and press Enter`) and the transcript records only `Key entered`. The card opens with `Paste your %(name)s key.` from the event's `secret_name`, then the agent's purpose. Skip sends `Continue without that key.` the same way a composer message does, and never types into the masked field. Get a key opens the registry key page when `secret_name` matches a known service. A message typed in the composer closes the open card. The harness decides what arrived (`StrategistSession._checked_key`): a chat sentence is passed to the agent and nothing is saved, a key the service rejects is not saved, and a key is checked before it is stored.

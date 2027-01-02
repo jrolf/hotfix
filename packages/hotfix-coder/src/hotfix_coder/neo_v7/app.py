@@ -37,6 +37,7 @@ from hotfix_coder.neo_v7.i18n import (
 from hotfix_coder.neo_v7.kit import (
     CredentialEditModal,
     HeatLine,
+    AttachmentTray,
     CommandList,
     LogsModal,
     NeoComposer,
@@ -553,6 +554,18 @@ class NeoV7App(RoutinesMixin, App):
         self._last_stream_ts = 0.0
         # Set when a new message is mounted before the engine echoes it.
         self._pending_echo_text = ""
+        # Files and screenshots staged on the current draft. Cleared on send and
+        # when the session id changes. A harness switch keeps the same session,
+        # so the chips stay.
+        self._attachments = []
+        self._attach_counter = 0
+        self._send_after_reading = False
+        # Attachment block of each sent turn, kept so Edit then Send can put the
+        # same files back on the replacement message.
+        self._turn_blocks = {}
+        # Routes that already refused image input. A later screenshot on the
+        # same route fails at once instead of calling the model again.
+        self._vision_refused = set()
         self._active_lanes = {}
         self._active_groups = {}
         self._open_group_id = None
@@ -759,6 +772,7 @@ class NeoV7App(RoutinesMixin, App):
                 with Vertical(id="neo-dock"):
                     yield CommandList()
                     with Vertical(id="neo-composer-box"):
+                        yield AttachmentTray()
                         with Horizontal(id="neo-composer-main"):
                             yield NeoComposer(
                                 "",
@@ -989,9 +1003,18 @@ class NeoV7App(RoutinesMixin, App):
                 from hotfix_coder.environment_notice import strip_environment_notice
 
                 content = strip_environment_notice(content)
-                self._turn_prompts[tid] = content
-                user = UserMessage(content, turn_id=tid, allow_undo=True)
-                self._bind_segment(user, self._record_segment("user", {"text": content, "stamp": user._stamp}, turn=tid))
+                visible, chips, block = self._visible_attachment_parts(content)
+                self._turn_prompts[tid] = visible
+                self._turn_blocks[tid] = block
+                user = UserMessage(visible, turn_id=tid, allow_undo=True, attachments=chips)
+                self._bind_segment(
+                    user,
+                    self._record_segment(
+                        "user",
+                        {"text": visible, "stamp": user._stamp, "attachments": chips},
+                        turn=tid,
+                    ),
+                )
                 self._mount_to_stage(user, turn_id=tid)
             elif role == "assistant" and content and tid:
                 pipe = TurnPipe(turn_id=tid, palette_name=self._settings["palette"])
@@ -1547,6 +1570,16 @@ class NeoV7App(RoutinesMixin, App):
         # the session id and so keeps the list; New Chat and History start it over.
         if session_id != self._state.get("session_id"):
             self._state["files"] = []
+            # Staged chips belong to one chat. A harness switch or a rename keeps
+            # the session id, so the chips stay. Older test stubs have no tray.
+            if hasattr(self, "_attachments"):
+                self._attachments = []
+                self._attach_counter = 0
+                self._send_after_reading = False
+                self._turn_blocks = {}
+                sync = getattr(self, "_sync_attach_tray", None)
+                if callable(sync):
+                    sync()
         self._state["session_id"] = session_id
         name = ""
         if hasattr(self._engine, "state"):
@@ -2412,6 +2445,7 @@ class NeoV7App(RoutinesMixin, App):
                     turn_id=tid,
                     stamp=data.get("stamp") or "",
                     allow_undo=not str(data.get("text") or "").startswith("Selected:"),
+                    attachments=data.get("attachments") or [],
                 )
                 user.segment_id = segment["id"]
                 user._expanded = bool((segment.get("data") or {}).get("collapse_open"))
@@ -3308,6 +3342,324 @@ class NeoV7App(RoutinesMixin, App):
             )
         )
 
+    def _attachments_folder(self):
+        """Return the folder that holds this session's attachment copies."""
+        from hotfix_coder.neo_v7.attachments import attachments_dir
+        from hotfix_harness.conversation import store
+
+        session = getattr(self._engine, "session", None)
+        cwd = getattr(session, "cwd", None) or self._state.get("cwd") or "."
+        sessions_dir = getattr(self._engine, "sessions_dir", None) or store.default_sessions_dir()
+        session_id = self._state.get("session_id") or getattr(session, "session_id", "") or ""
+        return attachments_dir(sessions_dir, cwd, session_id)
+
+    def _sync_attach_tray(self):
+        """Redraw the composer tray from the staged attachments."""
+        try:
+            tray = self.query_one("#neo-attach-tray")
+        except Exception:
+            return
+        setter = getattr(tray, "set_items", None)
+        if callable(setter):
+            setter(self._attachments)
+
+    def _attachment_refusal_text(self, reason, name):
+        """Return the toast for a file that cannot be attached."""
+        if reason == "secret":
+            return t("%(name)s cannot be attached.", name=name)
+        if reason == "too_large" or reason == "text_too_large":
+            return t("%(name)s is too large to attach.", name=name)
+        if reason == "pdf":
+            return t("PDF files cannot be attached yet.")
+        if reason == "missing":
+            return t("%(name)s is gone.", name=name)
+        return t("Only text files and images can be attached.")
+
+    def _accept_dropped_paths(self, paths):
+        """Stage each dropped path as a chip. Copying runs off the UI thread."""
+        from hotfix_coder.neo_v7.attachments import MAX_ATTACHMENTS, classify_file
+
+        for path in list(paths or []):
+            if len(self._attachments) >= MAX_ATTACHMENTS:
+                self.notify(t("You can attach at most %(count)d files.", count=MAX_ATTACHMENTS), severity="warning")
+                return
+            name = os.path.basename(path)
+            verdict = classify_file(path)
+            if not verdict.get("ok"):
+                self.notify(self._attachment_refusal_text(verdict.get("reason"), name), severity="warning")
+                continue
+            self._attach_counter += 1
+            number = self._attach_counter
+            kind = verdict.get("kind") or "text"
+            label_kind = "Image" if kind == "image" else "File"
+            item = {
+                "number": number,
+                "kind": kind,
+                "name": name,
+                "label": "%s #%d" % (label_kind, number),
+                "path": "",
+                "chars": 0,
+                "status": "reading",
+                "reading": "",
+                "reader": "",
+                "image_format": verdict.get("image_format") or "",
+                "source": path,
+            }
+            self._attachments.append(item)
+            self._sync_attach_tray()
+            self.run_worker(
+                lambda staged=item: self._stage_attachment_worker(staged),
+                thread=True,
+                group="attach",
+            )
+
+    def _stage_attachment_worker(self, item):
+        """Copy one staged file into the session folder, then start an image reading."""
+        from hotfix_coder.neo_v7.attachments import stage_file
+
+        try:
+            staged = stage_file(
+                item.get("source") or "",
+                self._attachments_folder(),
+                item.get("number") or 0,
+                item.get("kind") or "text",
+                name=item.get("name"),
+            )
+        except Exception as exc:
+            self.call_from_thread(self._attachment_stage_failed, item.get("number"), str(exc))
+            return
+        self.call_from_thread(self._attachment_stage_done, item.get("number"), staged)
+
+    def _attachment_stage_failed(self, number, detail):
+        """Drop a chip whose copy failed and say so."""
+        self._drop_attachment_number(number)
+        self.notify(t("Could not attach that file: %(detail)s", detail=detail), severity="warning")
+
+    def _attachment_stage_done(self, number, staged):
+        """Record the vault path. Text is ready; an image still needs a reading."""
+        item = self._attachment_by_number(number)
+        if item is None:
+            return
+        item["path"] = staged.get("path") or ""
+        item["chars"] = staged.get("chars") or 0
+        if item.get("kind") == "image":
+            item["status"] = "reading"
+            self._sync_attach_tray()
+            self._start_image_reading(item)
+            return
+        item["status"] = "ready"
+        self._sync_attach_tray()
+        self._maybe_send_after_reading()
+
+    def _attachment_by_number(self, number):
+        """Return the staged attachment with ``number``, or None."""
+        for item in self._attachments:
+            if int(item.get("number") or 0) == int(number or 0):
+                return item
+        return None
+
+    def _drop_attachment_number(self, number):
+        """Remove the staged attachment with ``number`` and redraw the tray."""
+        kept = []
+        for item in self._attachments:
+            if int(item.get("number") or 0) != int(number or 0):
+                kept.append(item)
+        self._attachments = kept
+        self._sync_attach_tray()
+
+    def on_neo_composer_files_dropped(self, event):
+        """Stage files dropped or pasted as paths into the composer."""
+        self._accept_dropped_paths(getattr(event, "paths", None) or [])
+
+    def on_neo_composer_clipboard_image_requested(self, event):
+        """Attach a clipboard image after an empty paste."""
+        self._attach_counter += 1
+        number = self._attach_counter
+        item = {
+            "number": number,
+            "kind": "image",
+            "name": "Screenshot.png",
+            "label": "Image #%d" % number,
+            "path": "",
+            "chars": 0,
+            "status": "reading",
+            "reading": "",
+            "reader": "",
+            "image_format": "png",
+            "source": "",
+        }
+        self._attachments.append(item)
+        self._sync_attach_tray()
+        self.run_worker(
+            lambda: self._clipboard_image_worker(number),
+            thread=True,
+            group="attach",
+        )
+
+    def _clipboard_image_worker(self, number):
+        """Save the clipboard image, then hand the result back to the UI thread."""
+        from hotfix_coder.neo_v7.image_reading import grab_clipboard_image
+
+        folder = self._attachments_folder()
+        os.makedirs(folder, exist_ok=True)
+        dest = os.path.join(folder, "att_%02d.png" % int(number))
+        ok = grab_clipboard_image(dest)
+        self.call_from_thread(self._clipboard_image_done, number, ok, dest)
+
+    def _clipboard_image_done(self, number, ok, dest):
+        """Keep the clipboard image, or drop the placeholder when none was found."""
+        item = self._attachment_by_number(number)
+        if item is None:
+            return
+        if ok:
+            item["path"] = dest
+            item["source"] = dest
+            self._start_image_reading(item)
+            return
+        self._drop_attachment_number(number)
+
+    def _start_image_reading(self, item):
+        """Ask the active model to read one staged image, off the UI thread."""
+        if self._engine is None:
+            item["status"] = "failed"
+            item["reason"] = "no engine"
+            self._sync_attach_tray()
+            return
+        try:
+            from hotfix_harness.onboarding import uses_runtime_llm_builder
+
+            if not uses_runtime_llm_builder(self._engine):
+                item["status"] = "failed"
+                item["reason"] = "this session cannot call a model"
+                self._sync_attach_tray()
+                self.notify(
+                    t("%(model)s could not read %(label)s. Remove it, or switch to a model that accepts images.",
+                      model="This session", label=item.get("label") or "the image"),
+                    severity="warning",
+                    timeout=8,
+                )
+                return
+        except Exception:
+            item["status"] = "failed"
+            self._sync_attach_tray()
+            return
+        current = self._engine_current_model() or {}
+        route = "%s/%s" % (current.get("provider") or "", current.get("model") or "")
+        if route in self._vision_refused:
+            item["status"] = "failed"
+            item["reason"] = "image input refused"
+            self._sync_attach_tray()
+            self.notify(
+                t("%(model)s could not read %(label)s. Remove it, or switch to a model that accepts images.",
+                  model=current.get("model") or route, label=item.get("label") or "the image"),
+                severity="warning",
+                timeout=8,
+            )
+            return
+        item["status"] = "reading"
+        self._sync_attach_tray()
+        self.run_worker(
+            lambda staged=item, model=current, route_key=route: self._image_reading_worker(staged, model, route_key),
+            thread=True,
+            group="attach-read",
+        )
+
+    def _image_reading_worker(self, item, current, route):
+        """Convert the image if needed and call the model. Runs on a worker thread."""
+        from hotfix_coder.neo_v7.image_reading import (
+            mime_for_format,
+            pick_reading_level,
+            read_image_with_model,
+            to_model_image,
+        )
+
+        path = item.get("path") or ""
+        image_format = item.get("image_format") or "png"
+        model_path = to_model_image(path, image_format, os.path.dirname(path) or ".")
+        if not model_path:
+            result = {"ok": False, "reason": "this image format cannot be read on this computer"}
+        else:
+            session = getattr(self._engine, "session", None)
+            result = read_image_with_model(
+                model_path,
+                mime_for_format("png" if model_path.endswith(".png") else image_format),
+                current.get("provider") or "",
+                current.get("model") or "",
+                pick_reading_level(current),
+                home_dir=getattr(session, "home_dir", None),
+                cwd=getattr(session, "cwd", None),
+            )
+        self.call_from_thread(self._after_image_reading, item.get("number"), result, route)
+
+    def _after_image_reading(self, number, result, route):
+        """Store a finished reading, or mark the chip failed."""
+        item = self._attachment_by_number(number)
+        if item is None:
+            return
+        if result and result.get("ok"):
+            item["status"] = "ready"
+            item["reading"] = result.get("text") or ""
+            current = self._engine_current_model() or {}
+            item["reader"] = current.get("model") or ""
+            self._sync_attach_tray()
+            self._maybe_send_after_reading()
+            return
+        item["status"] = "failed"
+        reason = str((result or {}).get("reason") or "")
+        lowered = reason.lower()
+        if "image" in lowered or "vision" in lowered or "multimodal" in lowered:
+            self._vision_refused.add(route)
+        current = self._engine_current_model() or {}
+        self.notify(
+            t("%(model)s could not read %(label)s. Remove it, or switch to a model that accepts images.",
+              model=current.get("model") or route, label=item.get("label") or "the image"),
+            severity="warning",
+            timeout=8,
+        )
+        self._sync_attach_tray()
+        self._maybe_send_after_reading()
+
+    def _maybe_send_after_reading(self):
+        """Send the draft that was waiting on an image reading, once none are still reading."""
+        if not self._send_after_reading:
+            return
+        for item in self._attachments:
+            if item.get("status") == "reading":
+                return
+        self._send_after_reading = False
+        try:
+            composer = self.query_one("#neo-composer")
+            self._send_from_composer(composer.text)
+        except Exception:
+            return
+
+    def remove_last_attachment(self):
+        """Remove the last staged chip. Return True when one was removed."""
+        if not self._attachments:
+            return False
+        self._attachments.pop()
+        self._sync_attach_tray()
+        return True
+
+    def _remove_attachment_button(self, button_id):
+        """Remove the chip whose button id is ``neo-attach-<number>``."""
+        text = str(button_id or "")
+        if not text.startswith("neo-attach-"):
+            return
+        try:
+            number = int(text.split("-")[-1])
+        except ValueError:
+            return
+        self._drop_attachment_number(number)
+
+    def _visible_attachment_parts(self, text):
+        """Return ``(visible, chips, block)`` after the environment notice is stripped."""
+        from hotfix_coder.environment_notice import strip_environment_notice
+        from hotfix_coder.neo_v7.attachments import split_attachment_block
+
+        stripped = strip_environment_notice(str(text or ""))
+        return split_attachment_block(stripped)
+
     def _cannot_send(self, text):
         """Return True, and say why, when ``text`` cannot be sent right now.
 
@@ -3333,14 +3685,60 @@ class NeoV7App(RoutinesMixin, App):
         An open edit is closed first, so a slash command typed while editing runs as
         usual and leaves the conversation alone.
         """
+        from hotfix_coder.neo_v7.attachments import compose_message, parse_dropped_paths
+
         text = str(text or "").strip()
-        if not text or self._cannot_send(text):
+        dropped = parse_dropped_paths(text)
+        if dropped:
+            # Some terminals type a dropped path instead of pasting it. Treat a
+            # composer that holds only those paths as a drop, and do not send.
+            try:
+                self.query_one("#neo-composer", NeoComposer).clear()
+            except Exception:
+                pass
+            self._accept_dropped_paths(dropped)
             return
+        attachments = list(getattr(self, "_attachments", None) or [])
+        if not text and not attachments:
+            return
+        if text.startswith("/"):
+            if self._cannot_send(text):
+                return
+            comp = self.query_one("#neo-composer", NeoComposer)
+            comp.record_sent(text)
+            comp.clear()
+            edit_tid = self._end_edit()
+            self._submit_prompt(text, edit_tid=edit_tid)
+            return
+        for item in attachments:
+            if item.get("status") == "failed":
+                self.notify(t("Remove the attachment that could not be read, then send."), severity="warning")
+                return
+        for item in attachments:
+            if item.get("status") == "reading" or not item.get("path"):
+                self._send_after_reading = True
+                self.notify(t("Reading the image, then sending..."))
+                return
+        if text and self._cannot_send(text):
+            return
+        if not text and self._cannot_send(""):
+            return
+        payload = compose_message(text, attachments)
+        edit_tid = self._editing_tid
+        if edit_tid and not attachments:
+            block = (getattr(self, "_turn_blocks", None) or {}).get(edit_tid) or ""
+            if block:
+                payload = text + "\n\n" + block
         comp = self.query_one("#neo-composer", NeoComposer)
-        comp.record_sent(text)
+        comp.record_sent(text or payload)
         comp.clear()
+        self._attachments = []
+        self._send_after_reading = False
+        sync = getattr(self, "_sync_attach_tray", None)
+        if callable(sync):
+            sync()
         edit_tid = self._end_edit()
-        self._submit_prompt(text, edit_tid=edit_tid)
+        self._submit_prompt(payload, edit_tid=edit_tid)
 
     def _submit_prompt(self, prompt, edit_tid=0):
         """Handle slash commands or submit a real prompt to ``SessionEngine``.
@@ -3350,7 +3748,10 @@ class NeoV7App(RoutinesMixin, App):
         text = str(prompt or "").strip()
         if not text or self._cannot_send(text):
             return
-        self._last_prompt = text
+        from hotfix_coder.neo_v7.attachments import split_attachment_block
+
+        visible, _chips, _block = split_attachment_block(text)
+        self._last_prompt = visible or text
         self._resume_follow()
 
         if self._handle_local_slash(text):
@@ -3476,7 +3877,10 @@ class NeoV7App(RoutinesMixin, App):
         result = self._engine.submit(text)
         if isinstance(result, dict):
             if result.get("queued"):
-                self._mount_to_stage(NoticeLine(t("Queued: %(text)s", text=text[:80])))
+                from hotfix_coder.neo_v7.attachments import split_attachment_block
+
+                shown, _chips, _block = split_attachment_block(text)
+                self._mount_to_stage(NoticeLine(t("Queued: %(text)s", text=(shown or text)[:80])))
                 self.notify(t("Queued behind active run"))
 
     def retry_last_prompt(self):
@@ -3754,15 +4158,17 @@ class NeoV7App(RoutinesMixin, App):
             self._turn_file_paths = []
             self._steer_cards = []
             self._turn_replies[tid] = ""
-            self._turn_prompts[tid] = str(ev.get("text") or "")
+            visible, chips, block = self._visible_attachment_parts(ev.get("text") or "")
+            self._turn_prompts[tid] = visible
+            self._turn_blocks[tid] = block
             self._state["team"] = []
             self._clear_live_segment_maps()
-            user = UserMessage(ev.get("text") or "", turn_id=tid, stamp=ev.get("stamp") or "", allow_undo=True)
+            user = UserMessage(visible, turn_id=tid, stamp=ev.get("stamp") or "", allow_undo=True, attachments=chips)
             self._bind_segment(
                 user,
                 self._record_segment(
                     "user",
-                    {"text": str(ev.get("text") or ""), "stamp": user._stamp},
+                    {"text": visible, "stamp": user._stamp, "attachments": chips},
                     turn=tid,
                 ),
             )
@@ -4500,6 +4906,7 @@ class NeoV7App(RoutinesMixin, App):
                     line = NoticeLine(text)
                     self._bind_segment(line, self._record_segment("notice", {"text": text}, turn=0))
                     self._mount_to_stage(line)
+                self._vision_refused = set()
                 self._certify_active_model_if_needed()
         elif kind == "theme_changed":
             # The sender already saved its choice; only follow it here.
@@ -5081,8 +5488,10 @@ class NeoV7App(RoutinesMixin, App):
                 text = str(self._engine.transcript_markdown() or "").strip()
                 if text:
                     from hotfix_coder.environment_notice import strip_environment_notices_from_transcript
+                    from hotfix_coder.neo_v7.attachments import strip_attachment_blocks_from_transcript
 
-                    return strip_environment_notices_from_transcript(text)
+                    text = strip_environment_notices_from_transcript(text)
+                    return strip_attachment_blocks_from_transcript(text)
             except Exception:
                 pass
         return copy_chat_from_model(self._segments)
@@ -5995,6 +6404,7 @@ class NeoV7App(RoutinesMixin, App):
             setter(self._settings["language"])
         for composer in self.query("#neo-composer"):
             composer.mask_fn = getattr(engine, "mask_secrets", None)
+        self._vision_refused = set()
 
         self._set_running(False)
         self._refresh_from_engine()
@@ -6629,6 +7039,8 @@ class NeoV7App(RoutinesMixin, App):
                 self.open_model_modal()
         elif bid == "neo-think-btn":
             self.open_think_modal()
+        elif event.button.has_class("neo-attach-chip"):
+            self._remove_attachment_button(bid)
         elif bid == "neo-primary-btn":
             # Send always sends; during a run ``_submit_prompt`` turns it into a steer.
             self._send_from_composer(self.query_one("#neo-composer", NeoComposer).text)

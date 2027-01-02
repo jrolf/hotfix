@@ -381,6 +381,32 @@ Screen.narrow #neo-rail {
     border: round $neo-line;
 }
 
+#neo-attach-tray {
+    height: 1;
+    width: 100%;
+    overflow: hidden;
+}
+
+.neo-attach-chip {
+    width: auto;
+    min-width: 8;
+    height: 1;
+    margin: 0 1 0 0;
+    padding: 0 1;
+    border: none;
+    background: $neo-raised;
+    color: $neo-ice;
+}
+
+.neo-attach-chip:hover {
+    background: $neo-lift;
+    color: $neo-paper;
+}
+
+.neo-attach-chip.-failed {
+    color: $neo-warn;
+}
+
 #neo-composer-box.focused {
     border: round $neo-ice;
 }
@@ -608,6 +634,13 @@ Screen.narrow .neo-user-msg .neo-inline-btn {
     height: auto;
     width: 1fr;
     color: $neo-paper;
+    margin: 0 3 1 3;
+}
+
+.neo-user-attachments {
+    height: auto;
+    width: 1fr;
+    color: $neo-ice;
     margin: 0 3 1 3;
 }
 
