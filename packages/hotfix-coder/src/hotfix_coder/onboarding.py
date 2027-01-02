@@ -1166,6 +1166,23 @@ def run_cli_removal(mode="uninstall", yes=False, dry_run=False, out=None, run_cm
         except OSError as exc:
             _emit("Could not remove the routines scheduler: %s" % exc)
 
+    # The Hotfix server is a login-session process. Uninstall must stop it
+    # before the packages go away, or the keeper would keep running.
+    try:
+        from hotfix_server import client as server_client
+        from hotfix_server import launcher as server_launcher
+
+        if server_client.is_running(plan["data_home"]) or server_launcher.launch_entry_present(plan["data_home"]):
+            try:
+                if server_client.is_running(plan["data_home"]):
+                    server_client.call("POST", "/v1/shutdown", home_dir=plan["data_home"])
+            except (server_client.ServerDown, server_client.ServerError, OSError):
+                pass
+            server_launcher.turn_off(plan["data_home"])
+            _emit("Stopped the Hotfix server.")
+    except ImportError:
+        pass
+
     runner = run_cmd or subprocess.run
     for cmd in plan["commands"]:
         _emit("Running: %s" % " ".join(cmd))

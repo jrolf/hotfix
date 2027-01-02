@@ -18,7 +18,7 @@ The default Hotfix unit battery is the three package runs that `scripts/release.
 python -m unittest discover -s tests -p 'test_*.py'
 ```
 
-Run once in each of `packages/hotfix-harness`, `packages/hotfix-coder`, and `packages/hotfix-studio`, with `PYTHONPATH` set to the three package `src` trees. That combined wall time must stay under 5 minutes on this class of workstation, including ordinary machine load. `packages/hotfix-lite` has its own small battery and does not raise that ceiling.
+Run once in each of `packages/hotfix-harness`, `packages/hotfix-coder`, and `packages/hotfix-studio`, with `PYTHONPATH` set to the three package `src` trees. That combined wall time must stay under 5 minutes on this class of workstation, including ordinary machine load. `packages/hotfix-lite` and `packages/hotfix-server` each have their own small battery and do not raise that ceiling.
 
 The ceiling is a product requirement. A battery that cannot finish in a few minutes cannot be applied ten times while a feature branch is being made ready for `develop`. Slow tests also hide hangs: a 45-second poll looks like progress until the suite is killed.
 
@@ -53,7 +53,7 @@ These are different evaluation layers. They have their own commands, their own t
 | --- | --- | --- | --- |
 | Unit battery | Cheap contracts of the live packages | `packages/*/tests` | Yes. Must finish under 5 minutes. |
 | Generation self-check | A forged or bundled generation can import, declare identity, and pass its own unit tests | `hotfix generation test <id>` | No. Run when a generation folder is built or shipped. |
-| Release gate | Sanitization, changelogs, exact pins, the four unit batteries in an environment built from those pins, the scripted probes, frozen-folder hash packing, wheel build, a real install of those wheels, and an update rehearsal | `python3 scripts/release.py` | The unit portion is the battery above, run on the pinned libraries. The probes follow. Frozen generation folders are proved by `GENERATION.json` and `source_hash`, then packed. Their historical suites are not re-run. Wheel smokes are not unit tests. |
+| Release gate | Sanitization, changelogs, exact pins, the five unit batteries in an environment built from those pins, the scripted probes, frozen-folder hash packing, wheel build, a real install of those wheels, and an update rehearsal | `python3 scripts/release.py` | The unit portion is the battery above, run on the pinned libraries. The probes follow. Frozen generation folders are proved by `GENERATION.json` and `source_hash`, then packed. Their historical suites are not re-run. Wheel smokes are not unit tests. |
 | Playtest | A simulated person in a closed world, with a written debrief | `packages/hotfix-coder/playtests` | No. |
 | Live onboarding | A real OpenRouter key can complete setup | `HOTFIX_LIVE_ONBOARDING` | No. Skipped unless that variable is set. |
 | Slow / perf | Turn-count scaling, DOM query cost, long synthetic sessions | `HFX_SLOW` or a dedicated perf command | No. |

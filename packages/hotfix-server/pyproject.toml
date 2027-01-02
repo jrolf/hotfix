@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hotfix-server"
+version = "0.18.6"
+description = "Opt-in background server for Hotfix: Telegram chat, resource limits, and a local control API."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12"
+authors = [
+    { name = "James A. Rolfsen", email = "james@think.dev" }
+]
+# Exact versions on purpose. See docs/DEPENDENCIES.md before changing one.
+# This package imports only the Python standard library.
+dependencies = []
+
+[project.urls]
+Homepage = "https://hotfixcoder.com"
+Source = "https://github.com/jrolf/hotfix/tree/main/packages/hotfix-server"
+Repository = "https://github.com/jrolf/hotfix"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hotfix_server"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/README.md",
+    "/LICENSE",
+    "/CHANGELOG.md",
+]

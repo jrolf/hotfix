@@ -53,6 +53,7 @@ The harness compiles every model call through **Zone 1** frozen role identity, *
 | [`packages/hotfix-harness`](packages/hotfix-harness/README.md) | `hotfix-harness` | `hotfix-harness` | Pure-Python cognitive engine, `SessionEngine`, and JSONL RPC server (zero Textual/Rich deps) |
 | [`packages/hotfix-coder`](packages/hotfix-coder/README.md) | `hotfix-coder` | `hotfix`, `hfx` | Full-screen Textual interface, 12 themes, 3-pane `--tui`, Rich `--repl`, and `hotfix studio` plugin host |
 | [`packages/hotfix-studio`](packages/hotfix-studio/README.md) | `hotfix-studio` | `hotfix-studio`, `hotfix studio` | Localhost browser IDE, 4-Zone MMU inspector, scratch worktree Arena (`Adopt`/`Discard`), and Control Room |
+| [`packages/hotfix-server`](packages/hotfix-server/README.md) | `hotfix-server` | (none; started with `hotfix server`) | Opt-in background server: Telegram chat, resource limits, and a local control API |
 
 ## Evaluation
 
