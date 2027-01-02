@@ -24,10 +24,6 @@ AGENT_STOP_REFUSAL = (
     "command in a terminal."
 )
 NO_TERMINAL = "hotfix server up needs an interactive terminal."
-NO_WINDOW = (
-    "This needs the person's approval, and no Hotfix Coder window is open to show it. "
-    "Ask them to make this change in Hotfix Coder or with hotfix server in a terminal."
-)
 SHOWN = "Shown to the person. Stop and wait for their answer."
 
 
@@ -205,16 +201,6 @@ def _refuse_agent(environ=None):
         sys.stderr.write(AGENT_STOP_REFUSAL + "\n")
         return True
     return False
-
-
-def _propose_or_refuse(kind, summary, extra=None, environ=None):
-    """Propose a change from an agent window, or refuse. Return True when handled."""
-    if caller_kind(environ) != "agent":
-        return False
-    if _propose(kind, summary, extra=extra, environ=environ):
-        return True
-    sys.stderr.write(AGENT_STOP_REFUSAL + "\n")
-    return True
 
 
 def cmd_down(args, environ=None):

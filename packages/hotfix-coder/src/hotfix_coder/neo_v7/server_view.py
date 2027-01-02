@@ -32,7 +32,6 @@ def icon_state(home_dir=None):
                 trouble = True
     sample_path = os.path.join(store.server_home(home_dir), "runtime.json")
     runtime = store.read_json(sample_path, default={})
-    values = settings.load(home_dir)
     # Budget trouble is known only while the server is on and has written a sample
     # into status. The icon stays cheap: a stale heartbeat is already "off".
     if runtime.get("state") == "on" and client.heartbeat_age(home_dir) is not None:

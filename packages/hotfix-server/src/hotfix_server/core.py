@@ -189,9 +189,6 @@ def do(state, name, **args):
     if name == "chat_reply":
         updates.send_chat(state, args.get("bot_id"), args.get("chat_id"), args.get("text") or "")
         return {"ok": True}
-    if name == "ingress_reload":
-        _bind_ingress(state)
-        return {"ok": True}
     raise ValueError("Unknown action: %s" % name)
 
 
