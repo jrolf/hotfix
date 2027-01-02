@@ -2,6 +2,12 @@
 
 All notable changes across the `jrolf/hotfix` workspace (`hotfix-harness`, `hotfix-coder`, and `hotfix-studio`) are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Hotfix server: a new `hotfix-server` package ships with Hotfix and does nothing until a person turns the server on.
+
 ## [0.18.6] - 2026-12-31
 
 ### Added

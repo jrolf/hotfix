@@ -1,0 +1,217 @@
+"""Control API routes as functions from a request dict to a response dict.
+
+Reads come from the files on disk. Actions that change the running process go
+through ``do(name, **args)``. Tests pass a fake ``do``.
+"""
+
+import os
+import time
+
+from hotfix_server import bots
+from hotfix_server import chats
+from hotfix_server import settings
+from hotfix_server import store
+import hotfix_server
+
+
+def _ok(body):
+    """Return a 200 response."""
+    return {"status": 200, "body": body}
+
+
+def _error(status, message):
+    """Return an error response with one sentence."""
+    return {"status": status, "body": {"error": message}}
+
+
+def _query_value(query, name, default=""):
+    """Return the first value of a query key, or ``default``."""
+    values = (query or {}).get(name)
+    if not values:
+        return default
+    return values[0]
+
+
+def _bot_status_rows(home_dir):
+    """Return each bot with its mode and health, for the status page."""
+    rows = []
+    for bot in bots.list_bots(home_dir):
+        cursor = bots.load_cursor(bot["id"], home_dir)
+        rows.append({
+            "id": bot["id"],
+            "username": bot.get("username") or "",
+            "enabled": bot.get("enabled"),
+            "mode": cursor.get("mode") or "cold",
+            "health": cursor.get("health") or "ok",
+        })
+    return rows
+
+
+def _queue_depth(home_dir):
+    """Return the number of waiting messages across every chat."""
+    total = 0
+    for bot in bots.list_bots(home_dir):
+        for chat in chats.list_chats(bot["id"], home_dir):
+            total += len(chats.queue(bot["id"], chat["chat_id"], home_dir))
+    return total
+
+
+def handle(request, home_dir, do):
+    """Return ``{"status", "body"}`` for one control request."""
+    method = (request.get("method") or "GET").upper()
+    path = request.get("path") or ""
+    query = request.get("query") or {}
+    body = request.get("body") or {}
+
+    try:
+        if method == "GET" and path == "/v1/health":
+            return _ok({"ok": True})
+
+        if method == "GET" and path == "/v1/status":
+            runtime = store.read_json(
+                os.path.join(store.server_home(home_dir), "runtime.json"),
+                default={},
+            )
+            started = runtime.get("started_at") or 0
+            uptime = 0
+            if started:
+                uptime = max(0, time.time() - float(started))
+            sample = do("sample") or {}
+            return _ok({
+                "runtime": runtime,
+                "version": hotfix_server.__version__,
+                "uptime": uptime,
+                "budget": sample,
+                "bots": _bot_status_rows(home_dir),
+                "running_turns": sample.get("running_turns") or 0,
+                "queue_depth": sample.get("queue_depth")
+                if sample.get("queue_depth") is not None
+                else _queue_depth(home_dir),
+            })
+
+        if method == "POST" and path == "/v1/shutdown":
+            return _ok(do("shutdown") or {"ok": True})
+
+        if method == "POST" and path == "/v1/restart":
+            return _ok(do("restart") or {"ok": True})
+
+        if method == "GET" and path == "/v1/config":
+            return _ok(settings.load(home_dir))
+
+        if method == "PUT" and path == "/v1/config":
+            found = settings.problems(_merged_config(home_dir, body))
+            if found:
+                return {"status": 400, "body": {"error": " ".join(found), "problems": found}}
+            saved = do("config_put", updates=body)
+            return _ok(saved if saved is not None else settings.load(home_dir))
+
+        if method == "GET" and path == "/v1/logs":
+            name = _query_value(query, "name", "core")
+            lines_text = _query_value(query, "lines", "200")
+            try:
+                limit = int(lines_text)
+            except ValueError:
+                return _error(400, "lines must be a number")
+            if name not in ("core", "keeper"):
+                return _error(400, "name must be core or keeper")
+            path_log = os.path.join(store.server_home(home_dir), "logs", "%s.log" % name)
+            text = ""
+            try:
+                with open(path_log, "r", encoding="utf-8", errors="replace") as handle_log:
+                    text = handle_log.read()
+            except OSError:
+                text = ""
+            rows = text.splitlines()
+            if limit > 0:
+                rows = rows[-limit:]
+            return _ok({"name": name, "lines": rows})
+
+        if method == "GET" and path == "/v1/bots":
+            rows = []
+            for bot in bots.list_bots(home_dir):
+                cursor = bots.load_cursor(bot["id"], home_dir)
+                row = dict(bot)
+                row["mode"] = cursor.get("mode")
+                row["health"] = cursor.get("health")
+                rows.append(row)
+            return _ok({"bots": rows})
+
+        if method == "POST" and path == "/v1/bots":
+            token_slot = body.get("token_slot") or ""
+            folder = body.get("folder") or ""
+            if not token_slot:
+                return _error(400, "token_slot is required")
+            bot = do("bot_add", token_slot=token_slot, folder=folder)
+            return _ok(bot)
+
+        parts = path.strip("/").split("/")
+        if len(parts) == 3 and parts[0] == "v1" and parts[1] == "bots":
+            bot_id = parts[2]
+            if method == "DELETE":
+                return _ok(do("bot_remove", bot_id=bot_id) or {"ok": True})
+        if len(parts) == 4 and parts[0] == "v1" and parts[1] == "bots":
+            bot_id = parts[2]
+            action = parts[3]
+            if method == "POST" and action == "pause":
+                return _ok(do("bot_pause", bot_id=bot_id))
+            if method == "POST" and action == "resume":
+                return _ok(do("bot_resume", bot_id=bot_id))
+            if method == "POST" and action == "pair":
+                return _ok(do("bot_pair", bot_id=bot_id))
+            if method == "GET" and action == "chats":
+                rows = []
+                for chat in chats.list_chats(bot_id, home_dir):
+                    rows.append(chat)
+                return _ok({"chats": rows})
+
+        if len(parts) == 4 and parts[0] == "v1" and parts[1] == "chats" and method == "GET":
+            bot_id = parts[2]
+            chat_id = parts[3]
+            chat = chats.load_chat(bot_id, chat_id, home_dir)
+            if chat is None:
+                return _error(404, "not found")
+            return _ok(chat)
+
+        if len(parts) == 5 and parts[0] == "v1" and parts[1] == "chats" and parts[4] == "turns" and method == "GET":
+            bot_id = parts[2]
+            chat_id = parts[3]
+            path_log = os.path.join(chats.chat_dir(bot_id, chat_id, home_dir), "turns.jsonl")
+            return _ok({"turns": store.read_lines(path_log)})
+
+        if len(parts) == 5 and parts[0] == "v1" and parts[1] == "chats" and method == "POST":
+            bot_id = parts[2]
+            chat_id = parts[3]
+            action = parts[4]
+            if action == "stop":
+                return _ok(do("chat_stop", bot_id=bot_id, chat_id=chat_id))
+            if action == "pause":
+                return _ok(do("chat_pause", bot_id=bot_id, chat_id=chat_id))
+            if action == "resume":
+                return _ok(do("chat_resume", bot_id=bot_id, chat_id=chat_id))
+            if action == "new":
+                return _ok(do("chat_new", bot_id=bot_id, chat_id=chat_id))
+
+        if len(parts) == 5 and parts[0] == "v1" and parts[1] == "chats" and parts[4] == "messages" and method == "GET":
+            bot_id = parts[2]
+            chat_id = parts[3]
+            limit_text = _query_value(query, "limit", "50")
+            try:
+                limit = int(limit_text)
+            except ValueError:
+                return _error(400, "limit must be a number")
+            path_log = os.path.join(chats.chat_dir(bot_id, chat_id, home_dir), "messages.jsonl")
+            rows = store.read_lines(path_log, limit=limit)
+            return _ok({"messages": rows})
+
+        return _error(404, "not found")
+    except ValueError as exc:
+        return _error(400, str(exc))
+
+
+def _merged_config(home_dir, updates):
+    """Return current settings overlaid with ``updates``, for a pre-check."""
+    values = settings.load(home_dir)
+    if isinstance(updates, dict):
+        for key, value in updates.items():
+            values[key] = value
+    return values

@@ -16,3 +16,4 @@ hotfix-harness = { workspace = true }
 hotfix-coder = { workspace = true }
 hotfix-studio = { workspace = true }
 hotfix-lite = { workspace = true }
+hotfix-server = { workspace = true }

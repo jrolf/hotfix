@@ -5,6 +5,7 @@
 ### Added
 
 - Hold `Ctrl+Space` or `Cmd+Space` to dictate into the Neo V7 composer. The transcript lands at the caret for review before Enter. OpenRouter, ElevenLabs, and Deepgram are the providers. First-run setup offers dictation once. Settings has a Dictation tab, and `/voice` opens setup.
+- Hotfix server: `hotfix-coder` pins the new `hotfix-server` package. The server stays off until a person turns it on.
 
 ### Changed
 

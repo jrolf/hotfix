@@ -7,6 +7,7 @@ members = [
     "hotfix-coder",
     "hotfix-harness",
     "hotfix-lite",
+    "hotfix-server",
     "hotfix-studio",
     "hotfix-workspace",
 ]
@@ -104,6 +105,7 @@ dependencies = [
     { name = "cffi" },
     { name = "hotfix-harness", extra = ["embed"] },
     { name = "hotfix-lite" },
+    { name = "hotfix-server" },
     { name = "hotfix-studio" },
     { name = "linkify-it-py" },
     { name = "markdown-it-py" },
@@ -130,6 +132,7 @@ requires-dist = [
     { name = "cffi", specifier = "==2.1.1" },
     { name = "hotfix-harness", extras = ["embed"], editable = "packages/hotfix-harness" },
     { name = "hotfix-lite", editable = "packages/hotfix-lite" },
+    { name = "hotfix-server", editable = "packages/hotfix-server" },
     { name = "hotfix-studio", editable = "packages/hotfix-studio" },
     { name = "hotfix-studio", marker = "extra == 'studio'", editable = "packages/hotfix-studio" },
     { name = "linkify-it-py", specifier = "==2.2.3" },
@@ -178,6 +181,11 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [{ name = "hotfix-harness", editable = "packages/hotfix-harness" }]
+
+[[package]]
+name = "hotfix-server"
+version = "0.18.6"
+source = { editable = "packages/hotfix-server" }
 
 [[package]]
 name = "hotfix-studio"
