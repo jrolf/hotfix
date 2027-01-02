@@ -1,5 +1,7 @@
 """The Server area: a full screen over chat, shaped like the Routines dashboard."""
 
+import os
+
 from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
 from textual.widgets import Button, OptionList, Static
@@ -46,8 +48,9 @@ class ServerScreen(Screen):
             yield Button(t("Resume"), id="server-resume")
             yield Button(t("Stop"), id="server-stop")
             yield Button(t("New session"), id="server-new")
-            yield Button(t("Take over"), id="server-take", disabled=True)
-            yield Button(t("Continue in Coder"), id="server-continue", disabled=True)
+            yield Button(t("Take over"), id="server-take")
+            yield Button(t("Continue in Coder"), id="server-continue")
+            yield Button(t("Release"), id="server-release")
             yield Button(t("Mint key"), id="server-mint")
             yield Button(t("Revoke key"), id="server-revoke")
             yield Button(t("Ingress on"), id="server-ingress-on")
@@ -91,7 +94,7 @@ class ServerScreen(Screen):
                 listing.add_option(Option(view.bot_line(row), id="bot:%s" % row["bot"]["id"]))
         elif self._page == "chats":
             head.update("Conversations")
-            body.update("Take over and Continue in Coder arrive in a later slice.")
+            body.update("Open a conversation, then Take over or Continue in Coder.")
             for chat in data.get("chats") or []:
                 listing.add_option(Option(view.chat_line(chat), id="chat:%s:%s" % (chat.get("bot_id"), chat.get("chat_id"))))
         elif self._page == "chat":
@@ -149,7 +152,7 @@ class ServerScreen(Screen):
         lines = [
             view.chat_line(chat),
             "session: %s" % chats.session_id(chat),
-            "Take over and Continue in Coder arrive in a later slice.",
+            "Take over holds this conversation. Continue in Coder opens the same session.",
             "",
         ]
         lines.extend(messages)
@@ -260,6 +263,41 @@ class ServerScreen(Screen):
             elif bid == "server-ingress-off":
                 client.call("PUT", "/v1/config", {"ingress_enabled": 0}, home_dir=home)
                 self._message = "Ingress off."
+            elif bid == "server-take" and self._chat_id:
+                holder = "coder:%s" % (os.environ.get("HOTFIX_CLIENT_ID") or "window")
+                client.call(
+                    "POST",
+                    "/v1/chats/%s/%s/lease" % (self._bot_id, self._chat_id),
+                    {"holder": holder},
+                    home_dir=home,
+                )
+                attach = getattr(self.app, "attach_server_chat", None)
+                if callable(attach):
+                    attach(self._bot_id, self._chat_id, continue_session=False)
+                self._message = "Taken over."
+            elif bid == "server-continue" and self._chat_id:
+                holder = "coder:%s" % (os.environ.get("HOTFIX_CLIENT_ID") or "window")
+                client.call(
+                    "POST",
+                    "/v1/chats/%s/%s/lease" % (self._bot_id, self._chat_id),
+                    {"holder": holder},
+                    home_dir=home,
+                )
+                attach = getattr(self.app, "attach_server_chat", None)
+                if callable(attach):
+                    attach(self._bot_id, self._chat_id, continue_session=True)
+                self.dismiss(None)
+                return
+            elif bid == "server-release" and self._chat_id:
+                client.call(
+                    "POST",
+                    "/v1/chats/%s/%s/release" % (self._bot_id, self._chat_id),
+                    home_dir=home,
+                )
+                release = getattr(self.app, "release_server_chat", None)
+                if callable(release):
+                    release()
+                self._message = "Released."
         except Exception as exc:
             self._message = str(exc)
         self.reload()

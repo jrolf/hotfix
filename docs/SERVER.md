@@ -115,9 +115,10 @@ A conversation folder holds `chat.json`, `queue.json`, `lease.json`, `messages.j
 
 Ingress is off until it is turned on. It listens on loopback. A request needs a valid `hfx_key_` key. Every invalid key gets the same `401`. `POST /v1/hooks/<id>` stores the event and answers `202`.
 
+A Coder window can take a conversation with Take over or Continue in Coder. The lease lasts 60 seconds unless the window renews it. Continue opens the conversation's own session folder, so desk and phone share one session.
+
 ## Not built yet
 
-- Slice 8: handing a conversation to a Coder window.
 - Slice 9: Linux and Windows end-to-end passes and the 24 hour soak.
 
 Images, audio, group chats, and agent-to-agent talk are also out of this version.

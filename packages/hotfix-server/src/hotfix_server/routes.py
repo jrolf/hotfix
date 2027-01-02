@@ -277,6 +277,12 @@ def handle(request, home_dir, do):
                 return _ok(do("chat_new", bot_id=bot_id, chat_id=chat_id))
             if action == "send":
                 return _ok(do("chat_send", bot_id=bot_id, chat_id=chat_id, text=body.get("text") or ""))
+            if action == "lease":
+                return _ok(do("chat_lease", bot_id=bot_id, chat_id=chat_id, holder=body.get("holder") or "coder:window"))
+            if action == "release":
+                return _ok(do("chat_release", bot_id=bot_id, chat_id=chat_id))
+            if action == "reply":
+                return _ok(do("chat_reply", bot_id=bot_id, chat_id=chat_id, text=body.get("text") or ""))
 
         if len(parts) == 5 and parts[0] == "v1" and parts[1] == "chats" and parts[4] == "messages" and method == "GET":
             bot_id = parts[2]

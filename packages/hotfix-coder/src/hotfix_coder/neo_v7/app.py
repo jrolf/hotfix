@@ -889,6 +889,19 @@ class NeoV7App(ServerMixin, RoutinesMixin, App):
 
     def on_unmount(self):
         """Detach engine listener cleanly."""
+        attach = getattr(self, "_server_attach", None)
+        if attach:
+            try:
+                from hotfix_server import client
+                from hotfix_server.store import hotfix_home
+
+                client.call(
+                    "POST",
+                    "/v1/chats/%s/%s/release" % (attach["bot_id"], attach["chat_id"]),
+                    home_dir=hotfix_home(),
+                )
+            except Exception:
+                pass
         if self._bridge is not None:
             self._bridge.detach()
         closer = getattr(self._engine, "close", None)
@@ -4380,6 +4393,9 @@ class NeoV7App(ServerMixin, RoutinesMixin, App):
                 self._active_prose.finish()
                 self._active_prose = None
             self._active_prose_id = None
+            reply = getattr(self, "server_reply_if_attached", None)
+            if callable(reply):
+                reply(self._turn_replies.get(tid) or ev.get("reply") or "")
             # Older long replies collapse once this turn leaves the recent window.
             for block in self.query(ProseBlock):
                 block.apply_collapse()

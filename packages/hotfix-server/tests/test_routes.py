@@ -103,6 +103,18 @@ class RouteTests(unittest.TestCase):
         )
         self.assertEqual(result["body"]["queue_depth"], 1)
 
+    def test_lease_release_and_reply_call_do(self):
+        leased = self._handle("POST", "/v1/chats/1/9/lease", {"holder": "coder:win"})
+        self.assertEqual(leased["status"], 200)
+        released = self._handle("POST", "/v1/chats/1/9/release")
+        self.assertEqual(released["status"], 200)
+        replied = self._handle("POST", "/v1/chats/1/9/reply", {"text": "hello"})
+        self.assertEqual(replied["status"], 200)
+        names = [item[0] for item in self.calls]
+        self.assertIn("chat_lease", names)
+        self.assertIn("chat_release", names)
+        self.assertIn("chat_reply", names)
+
     def test_logs_return_the_tail(self):
         log_dir = os.path.join(store.server_home(self.home), "logs")
         os.makedirs(log_dir, exist_ok=True)

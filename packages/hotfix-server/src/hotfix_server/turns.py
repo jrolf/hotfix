@@ -495,6 +495,41 @@ def dispatcher_loop(state):
         time.sleep(0.5)
 
 
+LEASE_GRACE_SECONDS = 5
+
+
+def chat_lease(state, bot_id, chat_id, holder):
+    """Give the conversation to a Coder window. The server never refuses.
+
+    If a server turn is running, it gets a short grace period, then stops.
+    """
+    chat = chats.load_chat(bot_id, chat_id, state["home_dir"])
+    if chat is None:
+        raise ValueError("Unknown chat.")
+    now_ts = time.time()
+    chats.take_lease(bot_id, chat_id, holder, now_ts, state["home_dir"])
+    key = worker_key(bot_id, chat_id)
+    worker = (state.get("workers") or {}).get(key)
+    if isinstance(worker, dict) and worker.get("busy"):
+        def stop_later():
+            time.sleep(LEASE_GRACE_SECONDS)
+            if chats.lease_holder(bot_id, chat_id, time.time(), state["home_dir"]) != "server":
+                chat_stop(state, bot_id, chat_id)
+
+        thread = threading.Thread(target=stop_later, name="hotfix-lease-grace")
+        thread.daemon = True
+        thread.start()
+    store.log_event("lease", {"bot_id": bot_id, "chat_id": chat_id, "holder": holder}, state["home_dir"])
+    return {"ok": True, "holder": holder}
+
+
+def chat_release(state, bot_id, chat_id):
+    """Return the conversation to the server."""
+    chats.release_lease(bot_id, chat_id, state["home_dir"])
+    store.log_event("release", {"bot_id": bot_id, "chat_id": chat_id}, state["home_dir"])
+    return {"ok": True}
+
+
 def chat_stop(state, bot_id, chat_id):
     """Write the stop file for one conversation."""
     work = os.path.join(chats.chat_dir(bot_id, chat_id, state["home_dir"]), "work")

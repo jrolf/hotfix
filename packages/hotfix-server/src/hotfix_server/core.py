@@ -181,6 +181,13 @@ def do(state, name, **args):
     if name == "chat_send":
         updates.send_chat(state, args.get("bot_id"), args.get("chat_id"), args.get("text") or "")
         return {"ok": True}
+    if name == "chat_lease":
+        return turns.chat_lease(state, args.get("bot_id"), args.get("chat_id"), args.get("holder") or "coder:window")
+    if name == "chat_release":
+        return turns.chat_release(state, args.get("bot_id"), args.get("chat_id"))
+    if name == "chat_reply":
+        updates.send_chat(state, args.get("bot_id"), args.get("chat_id"), args.get("text") or "")
+        return {"ok": True}
     if name == "ingress_reload":
         _bind_ingress(state)
         return {"ok": True}
