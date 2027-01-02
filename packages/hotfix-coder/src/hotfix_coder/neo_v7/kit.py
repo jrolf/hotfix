@@ -2894,7 +2894,7 @@ class SettingsModal(CenteredModal):
         settings.setdefault("saved_palette", settings.get("palette"))
 
     def compose(self):
-        """Compose ``TabbedContent`` with Appearance, Model, Keys, and Environment."""
+        """Compose ``TabbedContent`` with Model, Keys, Customize, Environment, Appearance, and Dictation."""
         with Vertical(classes="modal-shell-settings"):
             yield localized(Static("", classes="modal-title"), "Settings", prefix=GLYPHS["gear"] + " ")
             with TabbedContent(initial=self._initial_tab, classes="settings-tabs"):
@@ -2921,13 +2921,6 @@ class SettingsModal(CenteredModal):
                         yield DataTable(id="set-env-kv", classes="settings-kv", show_header=False)
                         yield localized(Static("", classes="settings-label"), "ACTIONS")
                         yield OptionList(id="set-env-actions", classes="modal-options")
-                with TabPane(t("6 Dictation"), id="tab-dictation"):
-                    with VerticalScroll(classes="settings-pane"):
-                        yield localized(Static("", classes="settings-label"), "DICTATION")
-                        yield OptionList(id="set-dictation-list", classes="modal-options")
-                        yield DataTable(id="set-dictation-kv", classes="settings-kv", show_header=False)
-                        yield localized(Static("", classes="settings-label"), "ACTIONS")
-                        yield OptionList(id="set-dictation-actions", classes="modal-options")
                 with TabPane(t("5 Appearance"), id="tab-appearance"):
                     with VerticalScroll(classes="settings-pane"):
                         yield localized(Static("", classes="settings-label"), "THEME")
@@ -2940,6 +2933,13 @@ class SettingsModal(CenteredModal):
                         yield OptionList(id="set-density-list", classes="modal-options")
                         yield localized(Static("", classes="settings-label"), "MOTION LEVEL")
                         yield OptionList(id="set-motion-list", classes="modal-options")
+                with TabPane(t("6 Dictation"), id="tab-dictation"):
+                    with VerticalScroll(classes="settings-pane"):
+                        yield localized(Static("", classes="settings-label"), "DICTATION")
+                        yield OptionList(id="set-dictation-list", classes="modal-options")
+                        yield DataTable(id="set-dictation-kv", classes="settings-kv", show_header=False)
+                        yield localized(Static("", classes="settings-label"), "ACTIONS")
+                        yield OptionList(id="set-dictation-actions", classes="modal-options")
             yield Static("", id="set-status", classes="modal-hints")
             yield Static(
                 t("Left/Right switch tabs") + "  " + GLYPHS["dot"] + "  " + t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select"),

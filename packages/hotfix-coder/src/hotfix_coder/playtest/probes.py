@@ -1478,13 +1478,13 @@ def _settings_tab_order():
 
 
 def _check_settings_tab_order(record_dir, size):
-    """Settings tabs should read Model, Keys, Customize, Environment, Appearance."""
+    """Settings tabs should read Model, Keys, Customize, Environment, Appearance, Dictation."""
     del size
     text = _screen(record_dir)
-    order = ("1 Model", "2 Keys", "3 Customize", "4 Environment", "5 Appearance")
+    order = ("1 Model", "2 Keys", "3 Customize", "4 Environment", "5 Appearance", "6 Dictation")
     places = [text.find(label) for label in order]
     if -1 in places or places != sorted(places):
-        return False, "Settings tabs were not in Model, Keys, Customize, Environment, Appearance order."
+        return False, "Settings tabs were not in Model, Keys, Customize, Environment, Appearance, Dictation order."
     return True, "Settings opened on the numbered tabs in order."
 
 

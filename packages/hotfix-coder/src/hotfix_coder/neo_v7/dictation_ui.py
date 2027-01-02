@@ -226,6 +226,20 @@ class DictationSetupScreen(CenteredModal):
                 return
         self.dismiss(None)
 
+    def on_input_submitted(self, event):
+        """Enter in the key field connects. Enter in the model field uses the typed id."""
+        iid = event.input.id or ""
+        if iid == "dict-key":
+            self._pending_key = str(event.input.value or "").strip()
+            if self._pending_key:
+                self._go_next()
+            return
+        if iid == "dict-model-typed":
+            typed = str(event.input.value or "").strip()
+            if typed:
+                self._model_id = typed
+                self._go_next()
+
     def on_button_pressed(self, event):
         """Handle Back, Not Now, Connect, Done, and Keyboard settings."""
         bid = event.button.id or ""
