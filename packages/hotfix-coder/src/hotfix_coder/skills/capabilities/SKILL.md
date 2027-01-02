@@ -1,6 +1,6 @@
 ---
 name: capabilities
-trigger: Connect an outside service (GitHub, Brave Search, Jina, Telegram, Hugging Face and 17 more), get or store an API key, or test a key
+trigger: Connect an outside service (GitHub, Brave Search, Jina, Telegram, Hugging Face and 18 more), get or store an API key, or test a key
 ---
 
 # Capabilities
@@ -30,7 +30,8 @@ Use this skill when the user wants Hotfix to reach an outside service, asks how 
 | Brave Search | `brave` | Web search with real organic results. This is the first key to add for web research | `services/brave.md` |
 | Jina | `jina` | Fetch a page as clean Markdown. Fetching works without a key at a lower rate limit | `services/jina.md` |
 | Hindsight | `hindsight` | Store and recall long-term memories for this agent | `services/hindsight.md` |
-| ElevenLabs | `elevenlabs` | Turn text into speech and manage ElevenLabs voices | `services/elevenlabs.md` |
+| ElevenLabs | `elevenlabs` | Turn text into speech, transcribe speech, and manage ElevenLabs voices | `services/elevenlabs.md` |
+| Deepgram | `deepgram` | Transcribe speech with Deepgram Nova-3 | `services/deepgram.md` |
 | Telegram | `telegram` | Send and receive Telegram messages through a bot token | `services/telegram.md` |
 | Todoist | `todoist` | Read and update Todoist projects and tasks | `services/todoist.md` |
 | Trello | `trello` | Read and update Trello boards, lists, and cards | `services/trello.md` |

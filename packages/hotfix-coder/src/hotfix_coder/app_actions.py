@@ -61,6 +61,7 @@ APP_ACTION_IDS = (
     "logs",
     "hyperlog",
     "theme",
+    "dictation",
 )
 
 

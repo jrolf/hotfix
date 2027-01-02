@@ -1259,6 +1259,24 @@ class NeoComposer(TextArea):
             super().__init__()
             self.text = text
 
+    class FilesDropped(Message):
+        """Posted when a paste is one or more existing file paths."""
+
+        def __init__(self, paths):
+            super().__init__()
+            self.paths = list(paths or [])
+
+    class ClipboardImageRequested(Message):
+        """Posted when an empty paste may mean the clipboard holds an image.
+
+        Terminals often send no text when the clipboard holds a screenshot and
+        no text. The app then reads the OS clipboard itself. Ordinary text
+        paste, including Ctrl+V, stays a text paste.
+        """
+
+        def __init__(self):
+            super().__init__()
+
     def __init__(self, *args, modifier_probe=None, **kwargs):
         super().__init__(*args, **kwargs)
         self._history = []
@@ -1268,7 +1286,28 @@ class NeoComposer(TextArea):
         self.mask_fn = None
 
     async def _on_paste(self, event):
-        """Mask pasted keys through the engine before the text is inserted."""
+        """Turn a dropped path or an empty image paste into an attachment, else mask keys.
+
+        A terminal delivers a file drop as pasted text. When every token is an
+        existing file, the path must not land in the box: the app stages a chip
+        instead. An empty paste is how several terminals report a clipboard
+        image. ``prevent_default`` stops ``TextArea._on_paste`` from also
+        inserting the text, because Textual skips the rest of the handler chain
+        once the default action is prevented.
+        """
+        from hotfix_coder.neo_v7.attachments import parse_dropped_paths
+
+        paths = parse_dropped_paths(event.text)
+        if paths:
+            event.prevent_default()
+            event.stop()
+            self.post_message(self.FilesDropped(paths))
+            return
+        if not str(event.text or "").strip():
+            event.prevent_default()
+            event.stop()
+            self.post_message(self.ClipboardImageRequested())
+            return
         if callable(self.mask_fn):
             event.text = self.mask_fn(event.text)
         # Textual then runs ``TextArea._on_paste`` itself; calling super() here would insert twice.
@@ -1300,6 +1339,12 @@ class NeoComposer(TextArea):
     async def _on_key(self, event):
         """Layered newline/submit router: protocol keys -> OS modifier probe -> backslash -> submit."""
         key = str(event.key or "")
+        if key == "backspace" and self.text == "":
+            remover = getattr(self.app, "remove_last_attachment", None)
+            if callable(remover) and remover():
+                event.prevent_default()
+                event.stop()
+                return
         if is_newline_key(key):
             event.prevent_default()
             event.stop()
@@ -1655,6 +1700,45 @@ class CommandList(Vertical):
             lines.append("%s %s  %s" % (mark, row.get("command") or "", hint))
         for widget in self.query("#neo-command-rows"):
             widget.update("\n".join(lines))
+
+
+class AttachmentTray(Horizontal):
+    """One row of removable attachment chips, hidden while the draft has none.
+
+    The tray sits inside the composer box, above the text. ``set_items`` rebuilds
+    the chips from the app's attachment records. A chip that is still being read
+    ends with ``reading...`` instead of the remove mark, and a chip the model
+    could not read takes the ``-failed`` class.
+    """
+
+    def __init__(self, **kwargs):
+        super().__init__(id="neo-attach-tray", **kwargs)
+        self.display = False
+        self._items = []
+
+    def set_items(self, attachments):
+        """Replace the chips with ``attachments`` and hide the tray when the list is empty."""
+        from hotfix_coder.neo_v7.attachments import short_attachment_name
+
+        self._items = list(attachments or [])
+        self.display = bool(self._items)
+        for child in list(self.children):
+            child.remove()
+        for item in self._items:
+            number = int(item.get("number") or 0)
+            label = str(item.get("label") or "")
+            name = short_attachment_name(item.get("name") or "")
+            status = str(item.get("status") or "")
+            if status == "reading":
+                caption = "%s %s  %s" % (label, name, t("reading..."))
+            else:
+                caption = "%s %s  x" % (label, name)
+            classes = "neo-attach-chip"
+            if status == "failed":
+                classes += " -failed"
+            button = Button(caption, id="neo-attach-%d" % number, classes=classes)
+            button.tooltip = t("Remove")
+            self.mount(button)
 
 
 class NewChatConfirmModal(CenteredModal):
@@ -2894,7 +2978,7 @@ class SettingsModal(CenteredModal):
         settings.setdefault("saved_palette", settings.get("palette"))
 
     def compose(self):
-        """Compose ``TabbedContent`` with Appearance, Model, Keys, and Environment."""
+        """Compose ``TabbedContent`` with Model, Keys, Customize, Environment, Appearance, and Dictation."""
         with Vertical(classes="modal-shell-settings"):
             yield localized(Static("", classes="modal-title"), "Settings", prefix=GLYPHS["gear"] + " ")
             with TabbedContent(initial=self._initial_tab, classes="settings-tabs"):
@@ -2933,6 +3017,13 @@ class SettingsModal(CenteredModal):
                         yield OptionList(id="set-density-list", classes="modal-options")
                         yield localized(Static("", classes="settings-label"), "MOTION LEVEL")
                         yield OptionList(id="set-motion-list", classes="modal-options")
+                with TabPane(t("6 Dictation"), id="tab-dictation"):
+                    with VerticalScroll(classes="settings-pane"):
+                        yield localized(Static("", classes="settings-label"), "DICTATION")
+                        yield OptionList(id="set-dictation-list", classes="modal-options")
+                        yield DataTable(id="set-dictation-kv", classes="settings-kv", show_header=False)
+                        yield localized(Static("", classes="settings-label"), "ACTIONS")
+                        yield OptionList(id="set-dictation-actions", classes="modal-options")
             yield Static("", id="set-status", classes="modal-hints")
             yield Static(
                 t("Left/Right switch tabs") + "  " + GLYPHS["dot"] + "  " + t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select"),
@@ -2949,6 +3040,7 @@ class SettingsModal(CenteredModal):
         self._populate_keys()
         self._populate_env()
         self._populate_customize()
+        self._populate_dictation()
         self._focus_active_tab()
 
     def _fill_radio_list(self, list_id, options, current):
@@ -3060,6 +3152,36 @@ class SettingsModal(CenteredModal):
         acts.add_option(Option(t("Shortcuts"), id="shortcuts"))
         acts.add_option(Option(t("Rename chat"), id="rename"))
 
+    def _populate_dictation(self):
+        """Fill the Dictation radio list, summary table, and action list."""
+        from hotfix_coder.dictation import capture
+        from hotfix_coder.dictation import catalog
+        from hotfix_coder.neo_v7.dictation_view import settings_rows
+        from hotfix_harness.sovereignty.secrets import get_secret
+
+        enabled = bool(self._settings.get("dictation_enabled"))
+        self._fill_radio_list(
+            "set-dictation-list",
+            [("on", t("On")), ("off", t("Off"))],
+            "on" if enabled else "off",
+        )
+        config = catalog.dictation_config(self._settings)
+        provider = catalog.provider_entry(config.get("provider"))
+        secret = ""
+        if provider is not None:
+            secret = str(provider.get("secret") or "")
+        has_key = bool(secret and get_secret(secret))
+        mic = capture.microphone_status()
+        tbl = self.query_one("#set-dictation-kv", DataTable)
+        tbl.clear(columns=True)
+        tbl.add_columns(t("Setting"), t("Value"))
+        for label, value in settings_rows(config, mic, has_key):
+            tbl.add_row(label, value)
+        acts = self.query_one("#set-dictation-actions", OptionList)
+        acts.clear_options()
+        acts.add_option(Option(t("Set up or change provider..."), id="dictation_setup"))
+        acts.add_option(Option(t("Try dictation..."), id="dictation_try"))
+
     def _populate_customize(self):
         """Fill the read-only Customize inventory from the live session."""
         tbl = self.query_one("#set-customize-kv", DataTable)
@@ -3092,6 +3214,7 @@ class SettingsModal(CenteredModal):
             self._populate_keys()
             self._populate_env()
             self._populate_customize()
+            self._populate_dictation()
             self._mark_saved()
         elif lid == "set-palette-list":
             self._on_update("palette", oid)
@@ -3109,15 +3232,29 @@ class SettingsModal(CenteredModal):
             self._on_update("motion", oid)
             self._populate_appearance()
             self._mark_saved()
+        elif lid == "set-dictation-list":
+            self._on_update("dictation_enabled", oid == "on")
+            self._populate_dictation()
+            self._mark_saved()
+            if oid == "on":
+                from hotfix_coder.dictation import catalog
+                from hotfix_harness.sovereignty.secrets import get_secret
+
+                config = catalog.dictation_config(self._settings)
+                if catalog.config_problem(config, get_secret):
+                    self.dismiss("dictation_setup")
+                    return
         elif lid in ("set-model-actions", "set-keys-actions", "set-env-actions"):
             self.dismiss("replay_onboarding" if oid.startswith("replay_onboarding") else oid)
+        elif lid == "set-dictation-actions":
+            self.dismiss(oid)
 
     def _mark_saved(self):
         """Tell the person the choice was kept and how to return to the chat."""
         for node in self.query("#set-status"):
             node.update(t("Saved."))
 
-    TAB_ORDER = ("tab-model", "tab-keys", "tab-customize", "tab-env", "tab-appearance")
+    TAB_ORDER = ("tab-model", "tab-keys", "tab-customize", "tab-env", "tab-appearance", "tab-dictation")
 
     def on_key(self, event):
         """Left/Right move between tabs, as the hint line promises, unless a text field has focus."""

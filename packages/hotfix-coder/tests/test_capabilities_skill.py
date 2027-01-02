@@ -1,4 +1,4 @@
-"""The capabilities skill, its 21 guides, the Keys screen groups, and the Add key flow."""
+"""The capabilities skill, its 22 guides, the Keys screen groups, and the Add key flow."""
 
 import os
 
