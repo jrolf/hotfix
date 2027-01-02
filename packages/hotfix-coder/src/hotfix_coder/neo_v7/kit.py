@@ -1259,6 +1259,24 @@ class NeoComposer(TextArea):
             super().__init__()
             self.text = text
 
+    class FilesDropped(Message):
+        """Posted when a paste is one or more existing file paths."""
+
+        def __init__(self, paths):
+            super().__init__()
+            self.paths = list(paths or [])
+
+    class ClipboardImageRequested(Message):
+        """Posted when an empty paste may mean the clipboard holds an image.
+
+        Terminals often send no text when the clipboard holds a screenshot and
+        no text. The app then reads the OS clipboard itself. Ordinary text
+        paste, including Ctrl+V, stays a text paste.
+        """
+
+        def __init__(self):
+            super().__init__()
+
     def __init__(self, *args, modifier_probe=None, **kwargs):
         super().__init__(*args, **kwargs)
         self._history = []
@@ -1268,7 +1286,28 @@ class NeoComposer(TextArea):
         self.mask_fn = None
 
     async def _on_paste(self, event):
-        """Mask pasted keys through the engine before the text is inserted."""
+        """Turn a dropped path or an empty image paste into an attachment, else mask keys.
+
+        A terminal delivers a file drop as pasted text. When every token is an
+        existing file, the path must not land in the box: the app stages a chip
+        instead. An empty paste is how several terminals report a clipboard
+        image. ``prevent_default`` stops ``TextArea._on_paste`` from also
+        inserting the text, because Textual skips the rest of the handler chain
+        once the default action is prevented.
+        """
+        from hotfix_coder.neo_v7.attachments import parse_dropped_paths
+
+        paths = parse_dropped_paths(event.text)
+        if paths:
+            event.prevent_default()
+            event.stop()
+            self.post_message(self.FilesDropped(paths))
+            return
+        if not str(event.text or "").strip():
+            event.prevent_default()
+            event.stop()
+            self.post_message(self.ClipboardImageRequested())
+            return
         if callable(self.mask_fn):
             event.text = self.mask_fn(event.text)
         # Textual then runs ``TextArea._on_paste`` itself; calling super() here would insert twice.
@@ -1300,6 +1339,12 @@ class NeoComposer(TextArea):
     async def _on_key(self, event):
         """Layered newline/submit router: protocol keys -> OS modifier probe -> backslash -> submit."""
         key = str(event.key or "")
+        if key == "backspace" and self.text == "":
+            remover = getattr(self.app, "remove_last_attachment", None)
+            if callable(remover) and remover():
+                event.prevent_default()
+                event.stop()
+                return
         if is_newline_key(key):
             event.prevent_default()
             event.stop()
@@ -1655,6 +1700,45 @@ class CommandList(Vertical):
             lines.append("%s %s  %s" % (mark, row.get("command") or "", hint))
         for widget in self.query("#neo-command-rows"):
             widget.update("\n".join(lines))
+
+
+class AttachmentTray(Horizontal):
+    """One row of removable attachment chips, hidden while the draft has none.
+
+    The tray sits inside the composer box, above the text. ``set_items`` rebuilds
+    the chips from the app's attachment records. A chip that is still being read
+    ends with ``reading...`` instead of the remove mark, and a chip the model
+    could not read takes the ``-failed`` class.
+    """
+
+    def __init__(self, **kwargs):
+        super().__init__(id="neo-attach-tray", **kwargs)
+        self.display = False
+        self._items = []
+
+    def set_items(self, attachments):
+        """Replace the chips with ``attachments`` and hide the tray when the list is empty."""
+        from hotfix_coder.neo_v7.attachments import short_attachment_name
+
+        self._items = list(attachments or [])
+        self.display = bool(self._items)
+        for child in list(self.children):
+            child.remove()
+        for item in self._items:
+            number = int(item.get("number") or 0)
+            label = str(item.get("label") or "")
+            name = short_attachment_name(item.get("name") or "")
+            status = str(item.get("status") or "")
+            if status == "reading":
+                caption = "%s %s  %s" % (label, name, t("reading..."))
+            else:
+                caption = "%s %s  x" % (label, name)
+            classes = "neo-attach-chip"
+            if status == "failed":
+                classes += " -failed"
+            button = Button(caption, id="neo-attach-%d" % number, classes=classes)
+            button.tooltip = t("Remove")
+            self.mount(button)
 
 
 class NewChatConfirmModal(CenteredModal):
