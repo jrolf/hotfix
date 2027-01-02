@@ -89,6 +89,7 @@ from hotfix_coder.neo_v7.header import format_header_date as _format_header_date
 from hotfix_coder.neo_v7.header import format_header_time as _format_header_time
 from hotfix_coder.neo_v7.rail import NeoRail
 from hotfix_coder.neo_v7.routines_ui import RoutineCard, RoutinesMixin
+from hotfix_coder.neo_v7.dictation_ui import DictationMixin
 from hotfix_coder.neo_v7.model import (
     append_segment,
     copy_chat_from_model,
@@ -370,7 +371,7 @@ class _ControlsRow(Horizontal):
             painter()
 
 
-class NeoV7App(RoutinesMixin, App):
+class NeoV7App(RoutinesMixin, DictationMixin, App):
     """Live Neo V7 interface bound to ``SessionEngine`` (with fixture mode for tests/shots)."""
 
     CSS_PATH = "neo.tcss"
@@ -425,6 +426,7 @@ class NeoV7App(RoutinesMixin, App):
         Binding("end", "jump_latest", "Jump to latest", id="end"),
         Binding("ctrl+q", "quit_app", "Quit", priority=True, id="quit"),
         Binding("escape", "handle_escape", "Stop / Close", priority=True, id="escape"),
+        Binding("ctrl+@,ctrl+at,ctrl+space,super+space", "dictation_key", "Dictate", priority=True, show=False),
     ]
 
     def __init__(
@@ -470,6 +472,9 @@ class NeoV7App(RoutinesMixin, App):
                 self._settings["rail"] = saved_rail
             if cfg.get("yolo_acknowledged"):
                 self._settings["yolo_acknowledged"] = True
+            for key in ("dictation_enabled", "dictation_provider", "dictation_model", "dictation_offered"):
+                if key in cfg:
+                    self._settings[key] = cfg.get(key)
             saved_keymap = cfg.get("keymap")
             if isinstance(saved_keymap, dict):
                 self._settings["keymap"] = dict(saved_keymap)
@@ -481,6 +486,7 @@ class NeoV7App(RoutinesMixin, App):
         active_lang = normalize_language(self._settings.get("language")) or self._saved_language or "en"
         self._settings["language"] = active_lang
         set_language(active_lang)
+        self._dictation_start_state()
         super().__init__()
         # Error containment (see ``_handle_exception``): None means "contain unless
         # headless"; tests set True to exercise the boundary.
@@ -772,6 +778,7 @@ class NeoV7App(RoutinesMixin, App):
                 with Vertical(id="neo-dock"):
                     yield CommandList()
                     with Vertical(id="neo-composer-box"):
+                        yield Static("", id="neo-dictation-status")
                         yield AttachmentTray()
                         with Horizontal(id="neo-composer-main"):
                             yield NeoComposer(
@@ -785,6 +792,7 @@ class NeoV7App(RoutinesMixin, App):
                             yield Button("", id="neo-mode-btn", classes="neo-chip-btn")
                             yield Button("", id="neo-model-btn", classes="neo-chip-btn")
                             yield Button("", id="neo-think-btn", classes="neo-chip-btn")
+                            yield Button("", id="neo-mic-btn", classes="neo-chip-btn")
                             yield Static("", id="neo-controls-spacer")
                             yield Static(t("Session: %(amount)s", amount="$0.0000"), id="neo-session-cost")
                             yield _CreditLink("", id="neo-credit-link")
@@ -831,6 +839,8 @@ class NeoV7App(RoutinesMixin, App):
         # From here the screen is usable, so later errors are contained, not fatal.
         self._ui_ready = True
         self._routines_start()
+        self._sync_mic_chip()
+        self._dictation_warm()
 
         opening_onboarding = False
         if self._start_scenario:
@@ -1147,6 +1157,7 @@ class NeoV7App(RoutinesMixin, App):
             self._refresh_from_engine()
             self._apply_settings()
             self._sync_chips()
+            self._sync_mic_chip()
             self._sync_rail()
             self._log("onboard", "Completed (%s)" % result.get("model", ""))
             added = result.get("added")
@@ -1453,6 +1464,10 @@ class NeoV7App(RoutinesMixin, App):
             self._note_input(typed=True)
         elif isinstance(event, events.MouseEvent):
             self._note_input(typed=False)
+        if isinstance(event, events.MouseDown) and self._dictation_mouse_down(event):
+            return
+        if isinstance(event, events.MouseUp) and self._dictation_mouse_up(event):
+            return
         if isinstance(event, events.MouseEvent) and not event.is_forwarded:
             self._input_recorder.note(event, type(self.screen).__name__)
             if isinstance(event, events.MouseMove) and event.button == 0 and getattr(self.screen, "_selecting", False):
@@ -5189,6 +5204,8 @@ class NeoV7App(RoutinesMixin, App):
             self._show_hyperlog(arg)
         elif action_id == "logs":
             self.open_logs_modal()
+        elif action_id == "dictation":
+            self.open_dictation_setup()
         elif action_id == "theme":
             self._run_theme_command(arg)
 
@@ -5244,6 +5261,9 @@ class NeoV7App(RoutinesMixin, App):
             return True
         if command == "/info":
             self.run_app_action("info")
+            return True
+        if command in ("/voice", "/dictation"):
+            self.run_app_action("dictation")
             return True
         return False
 
@@ -6590,6 +6610,11 @@ class NeoV7App(RoutinesMixin, App):
                 self._settings[key] = value
                 if key == "rail":
                     self._persist_rail()
+                if key == "dictation_enabled" and callable(self._save_settings):
+                    self._save_settings({"dictation_enabled": bool(value)})
+                    self._sync_mic_chip()
+                    if value:
+                        self._dictation_warm()
                 self._apply_settings()
             self._log("settings", "Updated %s -> %s" % (key, value))
 
@@ -6634,6 +6659,8 @@ class NeoV7App(RoutinesMixin, App):
                 )
             elif action in ("help", "info", "logs", "shortcuts", "rename"):
                 self.run_app_action(action)
+            elif action in ("dictation_setup", "dictation_try"):
+                self.open_dictation_setup()
             else:
                 self._focus_composer()
 
@@ -6833,6 +6860,9 @@ class NeoV7App(RoutinesMixin, App):
 
     def action_handle_escape(self):
         """Dismiss an open modal, stop an active run, or cancel an open edit."""
+        if getattr(self, "_dict_state", "idle") != "idle":
+            self._dictation_cancel()
+            return
         if self._routines_escape():
             return
         if isinstance(self.screen, ModalScreen):

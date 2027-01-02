@@ -4,7 +4,7 @@ Written from the provider's public documentation. Date checked: 2026-12-20.
 
 ## What it unlocks
 
-Turn text into speech and manage ElevenLabs voices.
+Turn text into speech, transcribe speech, and manage ElevenLabs voices.
 
 ## Plans and no-cost tier
 

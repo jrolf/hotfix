@@ -55,7 +55,7 @@
     "id": "elevenlabs",
     "name": "ElevenLabs",
     "tier": "priority",
-    "purpose": "Turn text into speech and manage ElevenLabs voices.",
+    "purpose": "Turn text into speech, transcribe speech, and manage ElevenLabs voices.",
     "secrets": ["ELEVENLABS_API_KEY"],
     "key_pattern": "\\bsk_[A-Za-z0-9]{20,}\\b",
     "key_url": "https://elevenlabs.io/app/settings/api-keys",
@@ -63,6 +63,19 @@
     "connect": "http",
     "hosts": ["api.elevenlabs.io"],
     "guide": "services/elevenlabs.md"
+  },
+  {
+    "id": "deepgram",
+    "name": "Deepgram",
+    "tier": "priority",
+    "purpose": "Transcribe speech with Deepgram Nova-3.",
+    "secrets": ["DEEPGRAM_API_KEY"],
+    "key_pattern": "",
+    "key_url": "https://console.deepgram.com",
+    "verify": {"method": "GET", "url": "https://api.deepgram.com/v1/projects", "status": 200, "header": "Authorization", "scheme": "Token"},
+    "connect": "http",
+    "hosts": ["api.deepgram.com"],
+    "guide": "services/deepgram.md"
   },
   {
     "id": "telegram",

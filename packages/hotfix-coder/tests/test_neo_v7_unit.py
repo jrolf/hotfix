@@ -472,10 +472,10 @@ class NeoV7UnitTests(unittest.TestCase):
             self.assertEqual(screen._first_connect_step(), "found")
             self.assertEqual(
                 screen._step_order(),
-                ["found", "route", "provider", "config", "models"],
+                ["found", "route", "provider", "config", "models", "dictation"],
             )
             screen._via_found = True
-            self.assertEqual(screen._step_order(), ["found", "models"])
+            self.assertEqual(screen._step_order(), ["found", "models", "dictation"])
 
             empty = OnboardingScreen(
                 {"motion": "off", "palette": "crimson", "yolo_acknowledged": True},
@@ -485,7 +485,7 @@ class NeoV7UnitTests(unittest.TestCase):
             self.assertEqual(empty._first_connect_step(), "route")
             self.assertEqual(
                 empty._step_order(),
-                ["route", "provider", "config", "models"],
+                ["route", "provider", "config", "models", "dictation"],
             )
 
             add_flow = OnboardingScreen(
@@ -1092,6 +1092,8 @@ class RouteCardLayoutTests(unittest.TestCase):
         self.assertIn("Menu", help_text)
         self.assertIn("/help", help_text)
         self.assertIn("/cd", help_text)
+        self.assertIn("/voice", help_text)
+        self.assertIn("/dictation", slash_commands())
         self.assertIn("Chats", help_text)
         info = format_info_report(
             {
@@ -1182,8 +1184,34 @@ class RouteCardLayoutTests(unittest.TestCase):
         )
         self.assertEqual(
             screen._step_order(),
-            ["language", "theme", "tour_what", "tour_more", "tour_yolo", "route", "provider", "config", "models"],
+            ["language", "dictation", "theme", "tour_what", "tour_more", "tour_yolo", "route", "provider", "config", "models"],
         )
+
+    def test_dictation_offer_is_first_run_only(self):
+        """The dictation offer is on a first run, absent in the add-model flow, and absent once offered."""
+        from hotfix_coder.neo_v7.onboarding import OnboardingScreen
+
+        first = OnboardingScreen(
+            {"motion": "off", "palette": "crimson"},
+            lambda name: None,
+            start_step="language",
+            found_routes=[],
+        )
+        self.assertIn("dictation", first._step_order())
+        add_flow = OnboardingScreen(
+            {"motion": "off", "palette": "crimson"},
+            lambda name: None,
+            single_purpose=True,
+            found_routes=[],
+        )
+        self.assertNotIn("dictation", add_flow._step_order())
+        offered = OnboardingScreen(
+            {"motion": "off", "palette": "crimson", "dictation_offered": True},
+            lambda name: None,
+            start_step="language",
+            found_routes=[],
+        )
+        self.assertNotIn("dictation", offered._step_order())
 
     def test_named_cloud_providers_leave_custom_off_the_list(self):
         """Custom Connection is a button, so the named list has no custom_api row."""

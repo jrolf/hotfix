@@ -1,0 +1,99 @@
+{
+  "checked": "2027-01-01",
+  "max_seconds": 120,
+  "audio": {
+    "max_pause_seconds": 0,
+    "lead_seconds": 0.15,
+    "tail_seconds": 0.25,
+    "sound_ratio": 3.0,
+    "min_sound_frames": 3
+  },
+  "providers": [
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "secret": "OPENROUTER_API_KEY",
+      "key_url": "https://openrouter.ai/keys",
+      "host": "openrouter.ai",
+      "note": "Uses your OpenRouter key. One bill.",
+      "models": [
+        {
+          "id": "elevenlabs/scribe-v3",
+          "name": "Scribe v3",
+          "why": "Most accurate. Best default.",
+          "upload": "flac",
+          "keyterms": true
+        },
+        {
+          "id": "microsoft/mai-transcribe-2.5",
+          "name": "MAI-Transcribe 2.5",
+          "why": "Accurate in many languages. Lowest price.",
+          "upload": "flac",
+          "keyterms": true
+        },
+        {
+          "id": "x-ai/grok-stt-2.0",
+          "name": "Grok STT 2.0",
+          "why": "Fastest answer.",
+          "upload": "flac",
+          "keyterms": true
+        },
+        {
+          "id": "mistralai/voxtral-mini-transcribe-3-1",
+          "name": "Voxtral Mini Transcribe 3.1",
+          "why": "Accurate. EU vendor, no data kept.",
+          "upload": "flac",
+          "keyterms": true
+        },
+        {
+          "id": "assemblyai/universal-3-6-pro",
+          "name": "Universal-3.6 Pro",
+          "why": "Fastest for short English.",
+          "upload": "wav",
+          "keyterms": true
+        }
+      ]
+    },
+    {
+      "id": "elevenlabs",
+      "name": "ElevenLabs",
+      "secret": "ELEVENLABS_API_KEY",
+      "key_url": "https://elevenlabs.io/app/settings/api-keys",
+      "host": "api.elevenlabs.io",
+      "note": "Direct to ElevenLabs.",
+      "models": [
+        {
+          "id": "scribe_v3",
+          "name": "Scribe v3",
+          "why": "Most accurate.",
+          "upload": "flac",
+          "keyterms": true
+        },
+        {
+          "id": "scribe_v2",
+          "name": "Scribe v2",
+          "why": "Previous version.",
+          "upload": "flac",
+          "keyterms": true
+        }
+      ]
+    },
+    {
+      "id": "deepgram",
+      "name": "Deepgram",
+      "secret": "DEEPGRAM_API_KEY",
+      "key_url": "https://console.deepgram.com",
+      "host": "api.deepgram.com",
+      "note": "Direct to Deepgram. $200 starting credit.",
+      "models": [
+        {
+          "id": "nova-3",
+          "name": "Nova-3",
+          "why": "Fast general model.",
+          "upload": "flac",
+          "keyterms": true
+        }
+      ]
+    }
+  ]
+}

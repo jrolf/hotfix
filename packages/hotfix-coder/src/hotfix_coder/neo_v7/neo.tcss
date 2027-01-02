@@ -415,6 +415,28 @@ Screen.narrow #neo-rail {
     border: round $neo-brass-deep;
 }
 
+#neo-composer-box.dictating {
+    border: round $neo-error;
+}
+
+#neo-dictation-status {
+    height: 1;
+    display: none;
+    color: $neo-error;
+}
+
+#neo-composer-box.dictating #neo-dictation-status {
+    display: block;
+}
+
+#neo-mic-btn {
+    display: none;
+}
+
+#neo-mic-btn.-on {
+    display: block;
+}
+
 #neo-composer-main {
     height: auto;
     width: 100%;

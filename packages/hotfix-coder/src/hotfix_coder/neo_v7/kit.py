@@ -2978,7 +2978,7 @@ class SettingsModal(CenteredModal):
         settings.setdefault("saved_palette", settings.get("palette"))
 
     def compose(self):
-        """Compose ``TabbedContent`` with Appearance, Model, Keys, and Environment."""
+        """Compose ``TabbedContent`` with Model, Keys, Customize, Environment, Appearance, and Dictation."""
         with Vertical(classes="modal-shell-settings"):
             yield localized(Static("", classes="modal-title"), "Settings", prefix=GLYPHS["gear"] + " ")
             with TabbedContent(initial=self._initial_tab, classes="settings-tabs"):
@@ -3017,6 +3017,13 @@ class SettingsModal(CenteredModal):
                         yield OptionList(id="set-density-list", classes="modal-options")
                         yield localized(Static("", classes="settings-label"), "MOTION LEVEL")
                         yield OptionList(id="set-motion-list", classes="modal-options")
+                with TabPane(t("6 Dictation"), id="tab-dictation"):
+                    with VerticalScroll(classes="settings-pane"):
+                        yield localized(Static("", classes="settings-label"), "DICTATION")
+                        yield OptionList(id="set-dictation-list", classes="modal-options")
+                        yield DataTable(id="set-dictation-kv", classes="settings-kv", show_header=False)
+                        yield localized(Static("", classes="settings-label"), "ACTIONS")
+                        yield OptionList(id="set-dictation-actions", classes="modal-options")
             yield Static("", id="set-status", classes="modal-hints")
             yield Static(
                 t("Left/Right switch tabs") + "  " + GLYPHS["dot"] + "  " + t("Up/Down move") + "  " + GLYPHS["dot"] + "  " + t("Enter select"),
@@ -3033,6 +3040,7 @@ class SettingsModal(CenteredModal):
         self._populate_keys()
         self._populate_env()
         self._populate_customize()
+        self._populate_dictation()
         self._focus_active_tab()
 
     def _fill_radio_list(self, list_id, options, current):
@@ -3144,6 +3152,36 @@ class SettingsModal(CenteredModal):
         acts.add_option(Option(t("Shortcuts"), id="shortcuts"))
         acts.add_option(Option(t("Rename chat"), id="rename"))
 
+    def _populate_dictation(self):
+        """Fill the Dictation radio list, summary table, and action list."""
+        from hotfix_coder.dictation import capture
+        from hotfix_coder.dictation import catalog
+        from hotfix_coder.neo_v7.dictation_view import settings_rows
+        from hotfix_harness.sovereignty.secrets import get_secret
+
+        enabled = bool(self._settings.get("dictation_enabled"))
+        self._fill_radio_list(
+            "set-dictation-list",
+            [("on", t("On")), ("off", t("Off"))],
+            "on" if enabled else "off",
+        )
+        config = catalog.dictation_config(self._settings)
+        provider = catalog.provider_entry(config.get("provider"))
+        secret = ""
+        if provider is not None:
+            secret = str(provider.get("secret") or "")
+        has_key = bool(secret and get_secret(secret))
+        mic = capture.microphone_status()
+        tbl = self.query_one("#set-dictation-kv", DataTable)
+        tbl.clear(columns=True)
+        tbl.add_columns(t("Setting"), t("Value"))
+        for label, value in settings_rows(config, mic, has_key):
+            tbl.add_row(label, value)
+        acts = self.query_one("#set-dictation-actions", OptionList)
+        acts.clear_options()
+        acts.add_option(Option(t("Set up or change provider..."), id="dictation_setup"))
+        acts.add_option(Option(t("Try dictation..."), id="dictation_try"))
+
     def _populate_customize(self):
         """Fill the read-only Customize inventory from the live session."""
         tbl = self.query_one("#set-customize-kv", DataTable)
@@ -3176,6 +3214,7 @@ class SettingsModal(CenteredModal):
             self._populate_keys()
             self._populate_env()
             self._populate_customize()
+            self._populate_dictation()
             self._mark_saved()
         elif lid == "set-palette-list":
             self._on_update("palette", oid)
@@ -3193,15 +3232,29 @@ class SettingsModal(CenteredModal):
             self._on_update("motion", oid)
             self._populate_appearance()
             self._mark_saved()
+        elif lid == "set-dictation-list":
+            self._on_update("dictation_enabled", oid == "on")
+            self._populate_dictation()
+            self._mark_saved()
+            if oid == "on":
+                from hotfix_coder.dictation import catalog
+                from hotfix_harness.sovereignty.secrets import get_secret
+
+                config = catalog.dictation_config(self._settings)
+                if catalog.config_problem(config, get_secret):
+                    self.dismiss("dictation_setup")
+                    return
         elif lid in ("set-model-actions", "set-keys-actions", "set-env-actions"):
             self.dismiss("replay_onboarding" if oid.startswith("replay_onboarding") else oid)
+        elif lid == "set-dictation-actions":
+            self.dismiss(oid)
 
     def _mark_saved(self):
         """Tell the person the choice was kept and how to return to the chat."""
         for node in self.query("#set-status"):
             node.update(t("Saved."))
 
-    TAB_ORDER = ("tab-model", "tab-keys", "tab-customize", "tab-env", "tab-appearance")
+    TAB_ORDER = ("tab-model", "tab-keys", "tab-customize", "tab-env", "tab-appearance", "tab-dictation")
 
     def on_key(self, event):
         """Left/Right move between tabs, as the hint line promises, unless a text field has focus."""
