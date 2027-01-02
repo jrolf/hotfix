@@ -21,6 +21,8 @@ class ServerScreen(Screen):
         self._page = page if page in view.PAGES else "overview"
         self._bot_id = ""
         self._chat_id = ""
+        self._key_id = ""
+        self._hook_id = ""
         self._data = None
         self._message = ""
 
@@ -29,7 +31,7 @@ class ServerScreen(Screen):
         yield NeoHeader(rename=False, routines_copy=True)
         with Horizontal(id="server-toolbar"):
             yield Button(t("Back"), id="server-back")
-            for page in ("overview", "bots", "chats", "settings", "logs"):
+            for page in ("overview", "bots", "chats", "keys", "hooks", "settings", "logs"):
                 yield Button(page, id="server-tab-%s" % page)
         yield Static("", id="server-head", markup=False)
         yield OptionList(id="server-list")
@@ -46,6 +48,10 @@ class ServerScreen(Screen):
             yield Button(t("New session"), id="server-new")
             yield Button(t("Take over"), id="server-take", disabled=True)
             yield Button(t("Continue in Coder"), id="server-continue", disabled=True)
+            yield Button(t("Mint key"), id="server-mint")
+            yield Button(t("Revoke key"), id="server-revoke")
+            yield Button(t("Ingress on"), id="server-ingress-on")
+            yield Button(t("Ingress off"), id="server-ingress-off")
         yield Static("", id="server-message", markup=False)
 
     def on_mount(self):
@@ -91,6 +97,22 @@ class ServerScreen(Screen):
         elif self._page == "chat":
             head.update("Conversation")
             body.update(self._chat_detail(data))
+        elif self._page == "keys":
+            head.update("Keys")
+            body.update("Mint shows the raw key once. Ingress is a second opt-in and stays on loopback.")
+            for row in data.get("keys") or []:
+                listing.add_option(Option(
+                    "%s %s %s" % (row.get("id"), row.get("label") or "", row.get("status")),
+                    id="key:%s" % row.get("id"),
+                ))
+        elif self._page == "hooks":
+            head.update("Hooks")
+            body.update("A hook stores the event and answers at once. Work never runs in the request.")
+            for row in data.get("hooks") or []:
+                listing.add_option(Option(
+                    "%s %s" % (row.get("id"), row.get("action") or "inbox"),
+                    id="hook:%s" % row.get("id"),
+                ))
         elif self._page == "settings":
             head.update("Settings")
             values = data.get("settings") or {}
@@ -151,6 +173,12 @@ class ServerScreen(Screen):
     def on_option_list_option_selected(self, event):
         """Open a bot or a conversation."""
         option_id = event.option.id or ""
+        if option_id.startswith("key:"):
+            self._key_id = option_id.split(":", 1)[1]
+            return
+        if option_id.startswith("hook:"):
+            self._hook_id = option_id.split(":", 1)[1]
+            return
         if option_id.startswith("bot:"):
             self._bot_id = option_id.split(":", 1)[1]
             self._page = "chats"
@@ -220,6 +248,18 @@ class ServerScreen(Screen):
             elif bid == "server-new" and self._chat_id:
                 client.call("POST", "/v1/chats/%s/%s/new" % (self._bot_id, self._chat_id), home_dir=home)
                 self._message = "New session."
+            elif bid == "server-mint":
+                minted = client.call("POST", "/v1/keys", {"label": "coder"}, home_dir=home)
+                self._message = "Key (shown once): %s" % minted.get("key")
+            elif bid == "server-revoke" and self._key_id:
+                client.call("DELETE", "/v1/keys/%s" % self._key_id, home_dir=home)
+                self._message = "Revoked."
+            elif bid == "server-ingress-on":
+                client.call("PUT", "/v1/config", {"ingress_enabled": 1}, home_dir=home)
+                self._message = "Ingress on."
+            elif bid == "server-ingress-off":
+                client.call("PUT", "/v1/config", {"ingress_enabled": 0}, home_dir=home)
+                self._message = "Ingress off."
         except Exception as exc:
             self._message = str(exc)
         self.reload()

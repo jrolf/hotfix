@@ -105,11 +105,18 @@ A conversation folder holds `chat.json`, `queue.json`, `lease.json`, `messages.j
 | `hotfix server bot list` | List bots |
 | `hotfix server bot pair <id>` | Print a pairing code |
 | `hotfix server chats` | List conversations |
+| `hotfix server key mint` | Mint a key. The raw key is shown once. |
+| `hotfix server key list` | List keys by label and last use |
+| `hotfix server key revoke <id>` | Revoke a key |
+| `hotfix server hook add <id>` | Add a webhook. Default action is inbox. |
+| `hotfix server hook list` | List hooks |
+| `hotfix server hook remove <id>` | Remove a hook |
+| `hotfix server send <bot> <chat> <text>` | Send one message to one conversation |
+
+Ingress is off until it is turned on. It listens on loopback. A request needs a valid `hfx_key_` key. Every invalid key gets the same `401`. `POST /v1/hooks/<id>` stores the event and answers `202`.
 
 ## Not built yet
 
-- Slice 6: Hotfix Coder screens, the top-bar icon, and approval cards.
-- Slice 7: the ingress listener, the API key registry, and webhooks.
 - Slice 8: handing a conversation to a Coder window.
 - Slice 9: Linux and Windows end-to-end passes and the 24 hour soak.
 

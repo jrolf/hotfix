@@ -132,6 +132,13 @@ class ServerMixin:
                     pass
             launcher.turn_off(home)
             return
+        if kind == "key_mint":
+            minted = client.call("POST", "/v1/keys", {"label": proposal.get("label") or ""}, home_dir=home)
+            self.notify("Key (shown once): %s" % minted.get("key"), timeout=20)
+            return
+        if kind == "ingress_on":
+            client.call("PUT", "/v1/config", {"ingress_enabled": 1}, home_dir=home)
+            return
         if kind == "bot_add":
             client.call(
                 "POST",

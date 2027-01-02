@@ -574,6 +574,100 @@ def _cmd_chat_control(args):
     return 0
 
 
+def _cmd_key(args):
+    """Dispatch ``hotfix server key ...``."""
+    from hotfix_server import client
+
+    action = args.key_command
+    if action == "list":
+        _need_server()
+        body = client.call("GET", "/v1/keys", home_dir=_home())
+        rows = body.get("keys") or []
+        if not rows:
+            sys.stdout.write("No keys.\n")
+            return 0
+        for row in rows:
+            sys.stdout.write(
+                "%s %s %s last %s\n"
+                % (row.get("id"), row.get("label") or "", row.get("status"), row.get("last_used") or 0)
+            )
+        return 0
+    if caller_kind() == "agent":
+        if action == "mint":
+            if _propose("key_mint", "Mint an API key.", extra={"label": args.label or ""}):
+                return 0
+        sys.stderr.write(AGENT_STOP_REFUSAL + "\n")
+        return 1
+    _need_server()
+    if action == "mint":
+        body = client.call("POST", "/v1/keys", {"label": args.label or ""}, home_dir=_home())
+        sys.stdout.write("Key (shown once): %s\n" % body.get("key"))
+        record = body.get("record") or {}
+        sys.stdout.write("id: %s\n" % record.get("id"))
+        return 0
+    if action == "revoke":
+        client.call("DELETE", "/v1/keys/%s" % args.key_id, home_dir=_home())
+        sys.stdout.write("Revoked %s\n" % args.key_id)
+        return 0
+    raise ValueError("Unknown key command.")
+
+
+def _cmd_hook(args):
+    """Dispatch ``hotfix server hook ...``."""
+    from hotfix_server import client
+
+    action = args.hook_command
+    if action == "list":
+        _need_server()
+        body = client.call("GET", "/v1/hooks", home_dir=_home())
+        rows = body.get("hooks") or []
+        if not rows:
+            sys.stdout.write("No hooks.\n")
+            return 0
+        for row in rows:
+            sys.stdout.write("%s %s\n" % (row.get("id"), row.get("action") or "inbox"))
+        return 0
+    if caller_kind() == "agent":
+        sys.stderr.write(AGENT_STOP_REFUSAL + "\n")
+        return 1
+    _need_server()
+    if action == "add":
+        client.call(
+            "POST",
+            "/v1/hooks",
+            {
+                "id": args.hook_id,
+                "action": args.action,
+                "routine_id": args.routine or "",
+                "bot_id": args.bot or "",
+                "chat_id": args.chat or "",
+            },
+            home_dir=_home(),
+        )
+        sys.stdout.write("Hook %s added.\n" % args.hook_id)
+        return 0
+    if action == "remove":
+        client.call("DELETE", "/v1/hooks/%s" % args.hook_id, home_dir=_home())
+        sys.stdout.write("Hook %s removed.\n" % args.hook_id)
+        return 0
+    raise ValueError("Unknown hook command.")
+
+
+def _cmd_send(args):
+    """Send one message to one conversation. Agents may do this."""
+    from hotfix_server import client
+
+    _need_server()
+    client.call(
+        "POST",
+        "/v1/chats/%s/%s/send" % (args.bot_id, args.chat_id),
+        {"text": args.text},
+        home_dir=_home(),
+    )
+    sys.stdout.write("Sent.\n")
+    return 0
+
+
 def _cmd_worker(args):
     """Hidden worker entry. The core starts this; a person does not."""
     from hotfix_coder.server.worker import main as worker_main
@@ -633,6 +727,38 @@ def build_parser():
         item.add_argument("bot_id")
         item.add_argument("chat_id")
         item.set_defaults(handler=_cmd_chat_control)
+
+    key = sub.add_parser("key", help="Mint, list, or revoke an API key.")
+    key_sub = key.add_subparsers(dest="key_command")
+    key_mint = key_sub.add_parser("mint")
+    key_mint.add_argument("--label", default="")
+    key_mint.set_defaults(handler=_cmd_key)
+    key_list = key_sub.add_parser("list")
+    key_list.set_defaults(handler=_cmd_key)
+    key_revoke = key_sub.add_parser("revoke")
+    key_revoke.add_argument("key_id")
+    key_revoke.set_defaults(handler=_cmd_key)
+
+    hook = sub.add_parser("hook", help="Add, list, or remove a webhook.")
+    hook_sub = hook.add_subparsers(dest="hook_command")
+    hook_add = hook_sub.add_parser("add")
+    hook_add.add_argument("hook_id")
+    hook_add.add_argument("--action", default="inbox", choices=("inbox", "routine", "message"))
+    hook_add.add_argument("--routine", default="")
+    hook_add.add_argument("--bot", default="")
+    hook_add.add_argument("--chat", default="")
+    hook_add.set_defaults(handler=_cmd_hook)
+    hook_list = hook_sub.add_parser("list")
+    hook_list.set_defaults(handler=_cmd_hook)
+    hook_remove = hook_sub.add_parser("remove")
+    hook_remove.add_argument("hook_id")
+    hook_remove.set_defaults(handler=_cmd_hook)
+
+    send = sub.add_parser("send", help="Send one message to one conversation.")
+    send.add_argument("bot_id")
+    send.add_argument("chat_id")
+    send.add_argument("text")
+    send.set_defaults(handler=_cmd_send)
 
     worker = sub.add_parser("worker", help=argparse.SUPPRESS)
     worker.add_argument("bot_id")

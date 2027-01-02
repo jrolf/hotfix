@@ -9,6 +9,8 @@ import time
 
 from hotfix_server import bots
 from hotfix_server import chats
+from hotfix_server import hooks
+from hotfix_server import keys
 from hotfix_server import settings
 from hotfix_server import store
 import hotfix_server
@@ -134,6 +136,47 @@ def handle(request, home_dir, do):
             saved = do("config_put", updates=body)
             return _ok(saved if saved is not None else settings.load(home_dir))
 
+        if method == "GET" and path == "/v1/keys":
+            rows = []
+            for row in keys.load_keys(home_dir):
+                rows.append(keys.public_row(row))
+            return _ok({"keys": rows})
+
+        if method == "POST" and path == "/v1/keys":
+            minted = keys.mint_record(
+                label=body.get("label") or "",
+                routes=body.get("routes"),
+                home_dir=home_dir,
+            )
+            return _ok(minted)
+
+        if method == "DELETE" and path.startswith("/v1/keys/"):
+            key_id = path[len("/v1/keys/"):]
+            row = keys.revoke(key_id, home_dir)
+            if row is None:
+                return _error(404, "not found")
+            return _ok(row)
+
+        if method == "GET" and path == "/v1/hooks":
+            return _ok({"hooks": hooks.load_hooks(home_dir)})
+
+        if method == "POST" and path == "/v1/hooks":
+            record = hooks.add_hook(
+                body.get("id") or "",
+                action=body.get("action") or "inbox",
+                routine_id=body.get("routine_id") or "",
+                bot_id=body.get("bot_id") or "",
+                chat_id=body.get("chat_id") or "",
+                home_dir=home_dir,
+            )
+            return _ok(record)
+
+        if method == "DELETE" and path.startswith("/v1/hooks/"):
+            hook_id = path[len("/v1/hooks/"):]
+            if not hooks.remove_hook(hook_id, home_dir):
+                return _error(404, "not found")
+            return _ok({"ok": True})
+
         if method == "GET" and path == "/v1/events":
             after_text = _query_value(query, "after", "0")
             timeout_text = _query_value(query, "timeout", "5")
@@ -232,6 +275,8 @@ def handle(request, home_dir, do):
                 return _ok(do("chat_resume", bot_id=bot_id, chat_id=chat_id))
             if action == "new":
                 return _ok(do("chat_new", bot_id=bot_id, chat_id=chat_id))
+            if action == "send":
+                return _ok(do("chat_send", bot_id=bot_id, chat_id=chat_id, text=body.get("text") or ""))
 
         if len(parts) == 5 and parts[0] == "v1" and parts[1] == "chats" and parts[4] == "messages" and method == "GET":
             bot_id = parts[2]

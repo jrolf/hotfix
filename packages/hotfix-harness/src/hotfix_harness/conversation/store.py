@@ -336,7 +336,7 @@ _SECRET_KEY_EXEMPT = frozenset((
     "prompt_tokens", "prompt_tokens_est", "cap_tokens", "max_tokens", "completion_tokens",
     "total_tokens", "token_count", "tokens_used", "key_count", "keys",
 ))
-_SECRET_VALUE_PREFIXES = ("sk-or-", "sk-ant-", "sk-proj-", "ghp_", "gho_", "jina_", "bsa")
+_SECRET_VALUE_PREFIXES = ("sk-or-", "sk-ant-", "sk-proj-", "ghp_", "gho_", "jina_", "bsa", "hfx_key_")
 
 
 def _looks_secret(key, value):

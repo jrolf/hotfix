@@ -7,7 +7,7 @@ The header icon reads files only: consent, ``runtime.json``, and the age of
 import os
 import time
 
-PAGES = ("overview", "bots", "chats", "chat", "settings", "logs")
+PAGES = ("overview", "bots", "chats", "chat", "keys", "hooks", "settings", "logs")
 
 
 def icon_state(home_dir=None):
@@ -74,6 +74,15 @@ def read_data(home_dir=None):
             "chats": len(chats_for_bot),
             "last_ts": last_ts,
         })
+    key_rows = []
+    hook_rows = []
+    if running:
+        try:
+            key_rows = (client.call("GET", "/v1/keys", home_dir=home_dir).get("keys") or [])
+            hook_rows = (client.call("GET", "/v1/hooks", home_dir=home_dir).get("hooks") or [])
+        except (client.ServerDown, client.ServerError):
+            key_rows = []
+            hook_rows = []
     spend = store.read_json(os.path.join(store.server_home(home_dir), "spend.json"), default={})
     day = time.strftime("%Y-%m-%d")
     today = 0
@@ -96,6 +105,8 @@ def read_data(home_dir=None):
         "settings": settings.load(home_dir),
         "bots": bot_rows,
         "chats": chat_rows,
+        "keys": key_rows,
+        "hooks": hook_rows,
         "spend_today": today,
         "log": log_text,
         "events": events,

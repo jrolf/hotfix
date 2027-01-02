@@ -1,5 +1,11 @@
 # Changelog (`hotfix-harness`)
 
+## [Unreleased]
+
+### Added
+
+- Pasted Hotfix server keys (`hfx_key_` plus 33 letters or digits) are masked before a model sees them.
+
 ## [0.18.6] - 2026-12-31
 
 ### Added
