@@ -19,6 +19,10 @@ from hotfix_server import listener
 from hotfix_server import routes
 from hotfix_server import settings
 from hotfix_server import store
+from hotfix_server import chats
+from hotfix_server import disk
+from hotfix_server import hooks
+from hotfix_server import ingress
 from hotfix_server import turns
 from hotfix_server import updates
 import hotfix_server
@@ -130,7 +134,7 @@ def sample_memory(state):
         "core_mb": core_mb,
         "total_mb": total_mb,
         "running_turns": running,
-        "queue_depth": 0,
+        "queue_depth": chats.queue_depth(state["home_dir"]),
         "hold": bool(state.get("hold")),
         "workers": workers,
         "table": table,
@@ -153,7 +157,10 @@ def do(state, name, **args):
         return {"ok": True}
     if name == "config_put":
         updates_body = args.get("updates") or {}
-        return settings.save(updates_body, state["home_dir"])
+        saved = settings.save(updates_body, state["home_dir"])
+        if "ingress_enabled" in updates_body or "ingress_port" in updates_body:
+            _bind_ingress(state)
+        return saved
     if name == "bot_add":
         return updates.bot_add(state, args.get("token_slot"), args.get("folder") or "")
     if name == "bot_remove":
@@ -172,6 +179,16 @@ def do(state, name, **args):
         return turns.chat_resume(state, args.get("bot_id"), args.get("chat_id"))
     if name == "chat_new":
         return turns.chat_new(state, args.get("bot_id"), args.get("chat_id"))
+    if name == "chat_send":
+        updates.send_chat(state, args.get("bot_id"), args.get("chat_id"), args.get("text") or "")
+        return {"ok": True}
+    if name == "chat_lease":
+        return turns.chat_lease(state, args.get("bot_id"), args.get("chat_id"), args.get("holder") or "coder:window")
+    if name == "chat_release":
+        return turns.chat_release(state, args.get("bot_id"), args.get("chat_id"))
+    if name == "chat_reply":
+        updates.send_chat(state, args.get("bot_id"), args.get("chat_id"), args.get("text") or "")
+        return {"ok": True}
     raise ValueError("Unknown action: %s" % name)
 
 
@@ -205,6 +222,36 @@ def _bind_listener(state, token):
     raise RuntimeError("Could not bind a control port: %s" % last_error)
 
 
+def _bind_ingress(state):
+    """Start or stop the ingress listener to match settings."""
+    old = state.get("ingress_httpd")
+    if old is not None:
+        try:
+            old.shutdown()
+        except Exception:
+            pass
+        try:
+            old.server_close()
+        except Exception:
+            pass
+        state["ingress_httpd"] = None
+    values = settings.load(state["home_dir"])
+    state["settings"] = values
+    if not values.get("ingress_enabled"):
+        return None
+
+    def handle(request):
+        """Close over state so hook actions can send a notice."""
+        state["send_notice"] = lambda bot_id, chat_id, text: updates.send_chat(state, bot_id, chat_id, text)
+        return ingress.handle(request, state)
+
+    port = int(values.get("ingress_port") or 8792)
+    server = listener.serve_ingress("127.0.0.1", port, handle)
+    state["ingress_httpd"] = server
+    state["ingress_port"] = port
+    return server
+
+
 def _beat_loop(state):
     """Print ``beat`` and touch the heartbeat file every 5 seconds."""
     while not state.get("stop"):
@@ -212,6 +259,10 @@ def _beat_loop(state):
         sys.stdout.flush()
         try:
             touch_heartbeat(state["home_dir"])
+        except OSError:
+            pass
+        try:
+            disk.enforce_disk_cap(state["home_dir"])
         except OSError:
             pass
         waited = 0
@@ -226,6 +277,9 @@ def build_state(home_dir=None):
         home_dir = store.hotfix_home()
     os.makedirs(store.server_home(home_dir), exist_ok=True)
     os.makedirs(os.path.join(store.server_home(home_dir), "logs"), exist_ok=True)
+    peers_path = os.path.join(store.server_home(home_dir), "peers.json")
+    if not os.path.exists(peers_path):
+        store.write_json(peers_path, [])
     values = settings.load(home_dir)
     found = settings.problems(values)
     if found:
@@ -246,6 +300,7 @@ def build_state(home_dir=None):
         "keeper_pid": keeper_pid,
         "port": 0,
         "httpd": None,
+        "ingress_httpd": None,
         "workers": {},
         "sample": {},
         "cpu_high_since": None,
@@ -347,6 +402,16 @@ def stop_core(state, reason="stopped"):
             httpd.server_close()
         except Exception:
             pass
+    ingress_httpd = state.get("ingress_httpd")
+    if ingress_httpd is not None:
+        try:
+            ingress_httpd.shutdown()
+        except Exception:
+            pass
+        try:
+            ingress_httpd.server_close()
+        except Exception:
+            pass
     write_runtime(state, "off", reason)
     path = _lock_path(state["home_dir"])
     try:
@@ -377,6 +442,7 @@ def main():
 
     try:
         _bind_listener(state, state["token"])
+        _bind_ingress(state)
         write_runtime(state, "on", "")
         touch_heartbeat(home_dir)
         beat = threading.Thread(target=_beat_loop, args=(state,), name="hotfix-core-beat")

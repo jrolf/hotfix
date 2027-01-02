@@ -16,11 +16,13 @@ hotfix server status
 hotfix server down
 ```
 
-The first `up` prints five consent sentences. Type `yes` to accept. Later starts ask `Turn the Hotfix server on? [y/N]`. There is no flag that skips the confirmation. The command refuses when there is no interactive terminal, and it refuses an agent's shell.
+The first `up` prints five consent sentences. Type `yes` to accept. Later starts ask `Turn the Hotfix server on? [y/N]`. There is no flag that skips the confirmation. The command refuses when there is no interactive terminal.
 
-`hotfix server restart` recycles a running server. `hotfix server logs` prints the tail of `core.log`. `hotfix server doctor` prints consent, the launch entry, pids, heartbeat age, health, token mode, settings, and memory.
+In Hotfix Coder, the satellite-dish icon in the top bar, or `/server`, opens the Server area. The first start there shows the same five consent sentences. The click is the approval.
 
-An agent cannot turn the server on or off, add a bot, or change a conversation. Those requests are refused with a sentence that asks the person to run the command in a terminal.
+`hotfix server restart` recycles a running server. `hotfix server logs` prints the tail of `core.log`. `hotfix server doctor` prints consent, the launch entry, pids, heartbeat age, health, the bound port, token mode, settings, memory against the ladder, each bot's token and poll health, queue depth, and today's spend. `hotfix server status` prints on or off, then budget, bots, and queue depth when the server is on.
+
+An agent that asks to turn the server on, turn it off, or add a bot writes a proposal. The open Coder window shows a card. With no window, the command refuses and asks the person to run it in a terminal.
 
 ## Logout, reboot, sleep
 
@@ -93,7 +95,7 @@ A conversation folder holds `chat.json`, `queue.json`, `lease.json`, `messages.j
 
 | Command | What it does |
 | --- | --- |
-| `hotfix server status` | On, off, or not set up |
+| `hotfix server status` | On, off, or not set up, with budget, bots, and queue depth when on |
 | `hotfix server up` | Consent, confirm, start |
 | `hotfix server down` | Stop |
 | `hotfix server restart` | Recycle the core |
@@ -103,12 +105,30 @@ A conversation folder holds `chat.json`, `queue.json`, `lease.json`, `messages.j
 | `hotfix server bot list` | List bots |
 | `hotfix server bot pair <id>` | Print a pairing code |
 | `hotfix server chats` | List conversations |
+| `hotfix server key mint` | Mint a key. The raw key is shown once. |
+| `hotfix server key list` | List keys by label and last use |
+| `hotfix server key revoke <id>` | Revoke a key |
+| `hotfix server hook add <id>` | Add a webhook. Default action is inbox. |
+| `hotfix server hook list` | List hooks |
+| `hotfix server hook remove <id>` | Remove a hook |
+| `hotfix server send <bot> <chat> <text>` | Send one message to one conversation |
+
+Ingress is off until it is turned on. It listens on loopback. A request needs a valid `hfx_key_` key. Every invalid key gets the same `401`. `POST /v1/hooks/<id>` stores the event and answers `202`.
+
+A Coder window can take a conversation with Take over or Continue in Coder. The lease lasts 60 seconds unless the window renews it. Continue opens the conversation's own session folder, so desk and phone share one session.
+
+## Platforms
+
+The macOS path is the one this version is built and checked on. Linux and Windows have launch text and, on Windows, process sampling written, but they have not been run end to end. Treat Linux and Windows as untested until those passes are done.
+
+## Soak
+
+`python3 scripts/server_soak.py` runs the server idle for 24 hours and under scripted load for one hour. It fails if idle memory passes 500 MB or CPU passes 10 percent. A shorter check uses `--idle-seconds` and `--load-seconds`.
+
+## Disk
+
+The server folder is capped at 500 MB. Oldest inbox files go first, then oldest logs.
 
 ## Not built yet
 
-- Slice 6: Hotfix Coder screens, the top-bar icon, and approval cards.
-- Slice 7: the ingress listener, the API key registry, and webhooks.
-- Slice 8: handing a conversation to a Coder window.
-- Slice 9: Linux and Windows end-to-end passes and the 24 hour soak.
-
-Images, audio, group chats, and agent-to-agent talk are also out of this version.
+Images, audio, group chats, and agent-to-agent talk are out of this version.

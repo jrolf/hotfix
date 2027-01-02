@@ -35,6 +35,9 @@ IMPORTS = (
     "hotfix_server.telegram",
     "hotfix_server.updates",
     "hotfix_server.turns",
+    "hotfix_server.hooks",
+    "hotfix_server.ingress",
+    "hotfix_server.disk",
 )
 
 

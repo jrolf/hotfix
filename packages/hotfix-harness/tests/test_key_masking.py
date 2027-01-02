@@ -97,6 +97,12 @@ class DetectionTests(unittest.TestCase):
             masked, items = vault.mask_text(text, PATTERNS)
             self.assertEqual((masked, items), (text, []))
 
+    def test_hotfix_server_key_is_masked(self):
+        key = "hfx_key_" + ("A" * 33)
+        masked, items = vault.mask_text("ingress key " + key, PATTERNS)
+        self.assertNotIn(key, masked)
+        self.assertTrue(items)
+
     def test_mask_text_same_value_same_reference(self):
         masked, items = vault.mask_text("token: %s and again %s" % (A, A), PATTERNS)
         self.assertEqual(len(items), 1)

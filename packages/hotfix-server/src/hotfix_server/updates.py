@@ -25,6 +25,18 @@ TEXT_ONLY_REPLY = "Only text messages are supported for now."
 GROUP_NOTE = "ignored"
 
 
+def _bot_turn_running(state, bot_id):
+    """Return True when any worker for this bot is in a turn."""
+    for worker in (state.get("workers") or {}).values():
+        if not isinstance(worker, dict):
+            continue
+        if str(worker.get("bot_id") or "") != str(bot_id):
+            continue
+        if worker.get("busy"):
+            return True
+    return False
+
+
 def bot_token(bot, home_dir):
     """Return the bot token from secrets, or ``""``."""
     slot = bot.get("token_slot") or bots.token_slot(bot.get("id"))
@@ -352,7 +364,7 @@ def poll_bot(state, bot_id, poll_seconds):
     bots.save_cursor(bot_id, cursor, home_dir)
     state.setdefault("network_backoff", {})[bot_id] = 2
     warm_window = (state.get("settings") or {}).get("warm_window_seconds") or 3600
-    turn_running = False
+    turn_running = _bot_turn_running(state, bot_id)
     cursor, _reason = bots.step_mode(
         cursor,
         now_ts,
@@ -442,6 +454,7 @@ def warm_loop(state, bot_id):
             cursor,
             time.time(),
             warm_window,
+            turn_running=_bot_turn_running(state, bot_id),
             enabled=bot.get("enabled", True),
         )
         bots.save_cursor(bot_id, cursor, home_dir)
@@ -492,6 +505,7 @@ def wake_loop(state):
                     cursor,
                     wall,
                     warm_window,
+                    turn_running=_bot_turn_running(state, bot["id"]),
                     enabled=bot.get("enabled", True),
                 )
                 bots.save_cursor(bot["id"], cursor, home_dir)

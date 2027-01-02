@@ -28,6 +28,16 @@ class ChatTests(unittest.TestCase):
             self.assertEqual(len(recent), 1)
             self.assertEqual(recent[0]["state"], "failed")
 
+    def test_queue_depth_counts_waiting_messages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            from hotfix_server import bots
+
+            bots.save_bot({"id": "1", "username": "b"}, tmp)
+            chats.save_chat({"bot_id": "1", "chat_id": "9"}, tmp)
+            chats.enqueue("1", "9", {"text": "a"}, 5, tmp)
+            chats.enqueue("1", "9", {"text": "b"}, 5, tmp)
+            self.assertEqual(chats.queue_depth(tmp), 2)
+
     def test_queue_respects_the_cap(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertTrue(chats.enqueue("1", "9", {"text": "a"}, 2, tmp))

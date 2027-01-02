@@ -17,6 +17,7 @@ _LOCK = threading.Lock()
 REF_RE = re.compile(r"hfx-secret-[0-9A-F]{4}")
 _KEYWORD_RE = re.compile(r"(key|token|secret|password|passwd|bearer)", re.IGNORECASE)
 _GENERAL_RE = re.compile(r"[A-Za-z0-9_\-]{24,}")
+_HOTFIX_KEY_RE = re.compile(r"hfx_key_[A-Za-z0-9]{33}")
 _UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _HASH_RE = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
 _HEX_RE = re.compile(r"[0-9a-fA-F]+")
@@ -157,6 +158,11 @@ def detect_secrets(text, patterns):
         return []
     found = []
     taken = []
+    for match in _HOTFIX_KEY_RE.finditer(text):
+        value = match.group(0)
+        span = match.span()
+        found.append({"value": value, "service": "hotfix-server", "start": span[0], "end": span[1]})
+        taken.append(span)
     # Prefixed shapes go first so a bare hex or random pattern cannot claim part of them.
     for row in sorted(patterns or [], key=lambda r: str(r.get("pattern", "")).startswith("\\b[")):
         try:

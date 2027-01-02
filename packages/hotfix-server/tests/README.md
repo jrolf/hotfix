@@ -23,4 +23,6 @@ The governing rule for Hotfix unit tests is [`docs/TESTING.md`](../../../docs/TE
 - [`server_fixtures.py`](server_fixtures.py): shared bot, state, and transport fakes. Not a test module.
 - [`smoke_server.py`](smoke_server.py): loopback smoke against a fake Bot API. Not collected by the unit runner.
 - [`test_core_turns.py`](test_core_turns.py): queue, dispatch, results, pause, spend, and interrupted workers.
+- [`test_ingress.py`](test_ingress.py): identical 401s, a hook that stores and answers 202, a routine hook, and the peer stub.
+- [`test_disk.py`](test_disk.py): the 500 MB cap drops the oldest inbox file first.
 - [`stub_worker.py`](stub_worker.py): a tiny worker that echoes each turn. Used by the smoke. Not a test module.

@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from hotfix_server import bots
 from hotfix_server import chats
 from hotfix_server import core
+from hotfix_server import updates
 import server_fixtures
 
 
@@ -92,6 +93,18 @@ class CoreUpdateTests(unittest.TestCase):
         queued = chats.queue(server_fixtures.BOT_ID, "99", self.home)
         self.assertEqual(len(queued), 1)
         self.assertEqual(queued[0]["text"], "hello")
+
+    def test_bot_stays_warm_while_a_turn_is_running(self):
+        self.state["workers"] = {
+            "123456789-99": {"bot_id": server_fixtures.BOT_ID, "busy": True},
+        }
+        self.assertTrue(updates._bot_turn_running(self.state, server_fixtures.BOT_ID))
+        cursor = dict(bots.CURSOR_DEFAULTS)
+        cursor["mode"] = "warm"
+        cursor["last_user_ts"] = 100
+        cursor, reason = bots.step_mode(cursor, 100 + 3601, 3600, turn_running=True)
+        self.assertEqual(reason, "turn-running")
+        self.assertEqual(cursor["mode"], "warm")
 
     def test_step_mode_warms_holds_during_a_turn_and_cools(self):
         cursor = dict(bots.CURSOR_DEFAULTS)

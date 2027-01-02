@@ -259,11 +259,16 @@ def _generation_opener(cwd, client_overrides):
     are newer than any launch flag), in the current ``workspace``. ``session_id``
     names the new session when there is nothing to ``resume``.
     """
-    def opener(generation_id, resume="", workspace="", carry=None, session_id="default"):
+    def opener(generation_id, resume="", workspace="", carry=None, session_id="default", sessions_dir=""):
         overrides = dict(client_overrides)
         overrides.update(carry or {})
         return open_engine(
-            generation_id, workspace or cwd, overrides=overrides, resume=resume, session_id=session_id,
+            generation_id,
+            workspace or cwd,
+            overrides=overrides,
+            resume=resume,
+            session_id=session_id,
+            sessions_dir=sessions_dir,
         )
 
     return opener

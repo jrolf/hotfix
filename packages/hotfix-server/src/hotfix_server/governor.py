@@ -1,8 +1,8 @@
 """Sample process memory and decide which budget actions to take.
 
-On macOS and Linux one ``ps`` call lists every process. The tree under the
-keeper (or under the core, when there is no keeper) is the budget. Windows
-sampling is not implemented yet; that is a later slice. ``decide`` is pure.
+On macOS and Linux one ``ps`` call lists every process. On Windows a process
+snapshot fills the same rows. The tree under the keeper (or under the core,
+when there is no keeper) is the budget. ``decide`` is pure.
 """
 
 import os
@@ -13,9 +13,6 @@ import time
 
 from hotfix_server import admit
 from hotfix_server import store
-
-
-_WINDOWS_LOGGED = False
 
 
 def parse_ps(text):
@@ -35,14 +32,74 @@ def parse_ps(text):
     return rows
 
 
-def process_table():
-    """Return the process table on macOS and Linux. Windows returns []."""
-    global _WINDOWS_LOGGED
-    if sys.platform.startswith("win"):
-        if not _WINDOWS_LOGGED:
-            store.log_event("governor", {"detail": "memory sampling is not implemented on Windows yet"})
-            _WINDOWS_LOGGED = True
+def _windows_table():
+    """Return pid, ppid, and rss_kb rows on Windows through the process snapshot."""
+    import ctypes
+    from ctypes import wintypes
+
+    TH32CS_SNAPPROCESS = 0x00000002
+    kernel32 = ctypes.windll.kernel32
+    psapi = ctypes.windll.psapi
+
+    class PROCESSENTRY32(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", ctypes.c_long),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", ctypes.c_char * 260),
+        ]
+
+    class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("PageFaultCount", wintypes.DWORD),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+        ]
+
+    snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if snapshot == -1:
         return []
+    entry = PROCESSENTRY32()
+    entry.dwSize = ctypes.sizeof(PROCESSENTRY32)
+    rows = []
+    ok = kernel32.Process32First(snapshot, ctypes.byref(entry))
+    while ok:
+        pid = int(entry.th32ProcessID)
+        ppid = int(entry.th32ParentProcessID)
+        rss_kb = 0
+        handle = kernel32.OpenProcess(0x0410, False, pid)
+        if handle:
+            counters = PROCESS_MEMORY_COUNTERS()
+            counters.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)
+            if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+                rss_kb = int(counters.WorkingSetSize // 1024)
+            kernel32.CloseHandle(handle)
+        rows.append({"pid": pid, "ppid": ppid, "rss_kb": rss_kb})
+        ok = kernel32.Process32Next(snapshot, ctypes.byref(entry))
+    kernel32.CloseHandle(snapshot)
+    return rows
+
+
+def process_table():
+    """Return the process table on macOS, Linux, and Windows."""
+    if sys.platform.startswith("win"):
+        try:
+            return _windows_table()
+        except Exception:
+            return []
     try:
         completed = subprocess.run(
             ["ps", "-axo", "pid=,ppid=,rss="],

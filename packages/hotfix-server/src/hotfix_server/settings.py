@@ -39,10 +39,13 @@ DEFAULTS = {
     "daily_spend_limit_usd": 5.0,
     "log_max_bytes": 5242880,
     "log_keep": 3,
+    "ingress_enabled": 0,
+    "ingress_port": 8792,
 }
 
 # Keys whose values are text, not numbers. Everything else in DEFAULTS is a number.
 TEXT_KEYS = ("telegram_api",)
+FLAG_KEYS = ("ingress_enabled",)
 
 CONSENT_LINES = [
     "The Hotfix server keeps running after Hotfix Coder closes.",
@@ -101,6 +104,10 @@ def problems(values):
         if key in TEXT_KEYS:
             if not isinstance(value, str) or not value.strip():
                 found.append("%s must be a non-empty string." % key)
+            continue
+        if key in FLAG_KEYS:
+            if value not in (0, 1, True, False):
+                found.append("%s must be 0 or 1." % key)
             continue
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             found.append("%s must be a number." % key)

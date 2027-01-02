@@ -158,3 +158,110 @@ def serve(host, port, handle, token):
     thread.start()
     server._hotfix_thread = thread
     return server
+
+
+def serve_ingress(host, port, handle):
+    """Start the ingress listener. Auth is an API key, not the control token.
+
+    Control routes are not served here. The body cap is 256 KiB. A non-object
+    JSON body is kept as parsed data so a webhook can send a list or a string.
+    """
+    in_flight = {"count": 0}
+    lock = threading.Lock()
+
+    class Handler(BaseHTTPRequestHandler):
+        """One ingress request."""
+
+        timeout = SOCKET_TIMEOUT
+
+        def log_message(self, format, *args):
+            """Stay quiet."""
+            return
+
+        def _write(self, status, body):
+            """Write one JSON response."""
+            payload = json.dumps(body if body is not None else {}).encode("utf-8")
+            self.send_response(int(status))
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def _refuse_or_dispatch(self):
+            """Apply ingress admission, then call ``handle``."""
+            with lock:
+                if in_flight["count"] >= MAX_IN_FLIGHT:
+                    self._write(503, {"error": "too many requests"})
+                    return
+                in_flight["count"] += 1
+            try:
+                if self.headers.get("Origin"):
+                    self._write(403, {"error": "origin refused"})
+                    return
+                length_text = self.headers.get("Content-Length") or "0"
+                try:
+                    length = int(length_text)
+                except ValueError:
+                    self._write(400, {"error": "bad content length"})
+                    return
+                if length > MAX_BODY:
+                    self._write(413, {"error": "body too large"})
+                    return
+                raw = b""
+                if length > 0:
+                    raw = self.rfile.read(length)
+                parsed = urlparse(self.path)
+                body = {}
+                if raw:
+                    try:
+                        body = json.loads(raw.decode("utf-8"))
+                    except ValueError:
+                        body = raw.decode("utf-8", errors="replace")
+                query = parse_qs(parsed.query)
+                headers = {}
+                for name in self.headers:
+                    headers[name] = self.headers.get(name)
+                request = {
+                    "method": self.command,
+                    "path": parsed.path,
+                    "query": query,
+                    "body": body,
+                    "headers": headers,
+                    "address": self.client_address[0] if self.client_address else "",
+                }
+                try:
+                    result = handle(request)
+                except Exception as exc:
+                    self._write(500, {"error": str(exc)})
+                    return
+                status = 500
+                payload = {"error": "bad handler result"}
+                if isinstance(result, dict):
+                    status = result.get("status") or 500
+                    payload = result.get("body")
+                    if payload is None:
+                        payload = {}
+                self._write(status, payload)
+            finally:
+                with lock:
+                    in_flight["count"] -= 1
+
+        def do_GET(self):
+            """Handle GET."""
+            self._refuse_or_dispatch()
+
+        def do_POST(self):
+            """Handle POST."""
+            self._refuse_or_dispatch()
+
+        def do_DELETE(self):
+            """Handle DELETE."""
+            self._refuse_or_dispatch()
+
+    server = ThreadingHTTPServer((host, int(port)), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, name="hotfix-server-ingress")
+    thread.daemon = True
+    thread.start()
+    server._hotfix_thread = thread
+    return server

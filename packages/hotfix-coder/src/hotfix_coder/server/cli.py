@@ -24,6 +24,7 @@ AGENT_STOP_REFUSAL = (
     "command in a terminal."
 )
 NO_TERMINAL = "hotfix server up needs an interactive terminal."
+SHOWN = "Shown to the person. Stop and wait for their answer."
 
 
 def caller_kind(environ=None):
@@ -57,6 +58,25 @@ def _cmd_status(args):
         sys.stdout.write("Hotfix server: on\n")
         sys.stdout.write("port: %s\n" % info.get("port"))
         sys.stdout.write("pid: %s\n" % info.get("pid"))
+        try:
+            status = client.call("GET", "/v1/status", home_dir=home)
+        except (client.ServerDown, client.ServerError):
+            return 0
+        budget = status.get("budget") or {}
+        sys.stdout.write("uptime: %.0fs\n" % (status.get("uptime") or 0))
+        sys.stdout.write("memory: %.1f MB total, %.1f MB core\n" % (
+            budget.get("total_mb") or 0,
+            budget.get("core_mb") or 0,
+        ))
+        sys.stdout.write("running turns: %s\n" % (status.get("running_turns") or 0))
+        sys.stdout.write("queue depth: %s\n" % (status.get("queue_depth") or 0))
+        bots = status.get("bots") or []
+        sys.stdout.write("bots: %s\n" % len(bots))
+        for bot in bots:
+            sys.stdout.write(
+                "  %s @%s %s %s\n"
+                % (bot.get("id"), bot.get("username") or "", bot.get("mode") or "", bot.get("health") or "")
+            )
         return 0
     if not settings.consent(home):
         sys.stdout.write("Hotfix server: not set up\n")
@@ -90,6 +110,34 @@ def _wait_running(home, wanted, seconds=10):
     return client.is_running(home) == wanted
 
 
+def _agent_window(environ=None):
+    """Return the Coder window id when an agent can propose, or ``""``."""
+    environ = os.environ if environ is None else environ
+    if caller_kind(environ) != "agent":
+        return ""
+    if environ.get("HOTFIX_RUN_ID") or environ.get("HOTFIX_SERVER_TURN"):
+        return ""
+    client_id = environ.get("HOTFIX_CLIENT_ID") or ""
+    if not client_id or client_id == "headless":
+        return ""
+    return client_id
+
+
+def _propose(kind, summary, extra=None, environ=None):
+    """Write a proposal for the open window. Return True when it was shown."""
+    client_id = _agent_window(environ)
+    if not client_id:
+        return False
+    from hotfix_coder.server.proposals import save_proposal
+
+    proposal = {"kind": kind, "summary": summary, "client_id": client_id}
+    if extra:
+        proposal.update(extra)
+    save_proposal(proposal, _home())
+    sys.stdout.write(SHOWN + "\n")
+    return True
+
+
 def cmd_up(args, input_fn=None, isatty_fn=None, environ=None):
     """Turn the server on after consent and a confirmation.
 
@@ -105,6 +153,8 @@ def cmd_up(args, input_fn=None, isatty_fn=None, environ=None):
     if isatty_fn is None:
         isatty_fn = sys.stdin.isatty
     if caller_kind(environ) == "agent":
+        if _propose("up", "Turn the Hotfix server on.", environ=environ):
+            return 0
         sys.stderr.write(AGENT_REFUSAL + "\n")
         return 1
     if not isatty_fn():
@@ -158,7 +208,10 @@ def cmd_down(args, environ=None):
     from hotfix_server import client
     from hotfix_server import launcher
 
-    if _refuse_agent(environ):
+    if caller_kind(environ) == "agent":
+        if _propose("down", "Turn the Hotfix server off.", environ=environ):
+            return 0
+        sys.stderr.write(AGENT_STOP_REFUSAL + "\n")
         return 1
     home = _home()
     if client.is_running(home):
@@ -264,6 +317,7 @@ def _cmd_doctor(args):
         except (client.ServerDown, client.ServerError):
             health = "no"
     sys.stdout.write("health: %s\n" % health)
+    sys.stdout.write("port: %s\n" % (info.get("port") or "none"))
     token_path = os.path.join(store.server_home(home), "control.token")
     mode_text = "missing"
     try:
@@ -279,17 +333,54 @@ def _cmd_doctor(args):
         sys.stdout.write("settings: ok\n")
     values = settings.load(home)
     core_mb = 0
+    total_mb = 0
+    queue_depth = 0
+    bots = []
     if client.is_running(home):
         try:
             status = client.call("GET", "/v1/status", home_dir=home)
             budget = status.get("budget") or {}
             core_mb = budget.get("core_mb") or 0
+            total_mb = budget.get("total_mb") or 0
+            queue_depth = status.get("queue_depth") or 0
+            bots = status.get("bots") or []
         except (client.ServerDown, client.ServerError):
             core_mb = 0
     sys.stdout.write(
         "memory: core %.1f MB (recycle %s, kill %s)\n"
         % (core_mb, values.get("core_recycle_mb"), values.get("core_kill_mb"))
     )
+    sys.stdout.write(
+        "memory: total %.1f MB (admit %s, trim %s, kill %s, cap %s)\n"
+        % (
+            total_mb,
+            values.get("admit_line_mb"),
+            values.get("trim_line_mb"),
+            values.get("kill_line_mb"),
+            values.get("total_cap_mb"),
+        )
+    )
+    sys.stdout.write("queue depth: %s\n" % queue_depth)
+    from hotfix_server import bots as bot_store
+
+    disk_bots = bot_store.list_bots(home)
+    if not disk_bots:
+        sys.stdout.write("bots: none\n")
+    for bot in disk_bots:
+        token = store.read_secret(bot.get("token_slot") or "", home)
+        token_state = "present" if token else "missing"
+        cursor = bot_store.load_cursor(bot["id"], home)
+        sys.stdout.write(
+            "bot %s: token %s, health %s, mode %s\n"
+            % (bot["id"], token_state, cursor.get("health") or "ok", cursor.get("mode") or "cold")
+        )
+    spend_path = os.path.join(store.server_home(home), "spend.json")
+    spend = store.read_json(spend_path, default={})
+    day = time.strftime("%Y-%m-%d")
+    today = 0
+    if isinstance(spend, dict):
+        today = spend.get(day) or 0
+    sys.stdout.write("spend today: %s\n" % today)
     sys.stdout.write("cpu budget: idle under 10 percent, design target under 1 percent\n")
     return 0
 
@@ -332,6 +423,10 @@ def _cmd_bot(args):
         return 0
 
     if caller_kind() == "agent":
+        if action == "add":
+            slot = args.token_slot or ""
+            if _propose("bot_add", "Add a Telegram bot.", extra={"token_slot": slot, "folder": args.folder or ""}):
+                return 0
         sys.stderr.write(AGENT_STOP_REFUSAL + "\n")
         return 1
     _need_server()
@@ -465,6 +560,100 @@ def _cmd_chat_control(args):
     return 0
 
 
+def _cmd_key(args):
+    """Dispatch ``hotfix server key ...``."""
+    from hotfix_server import client
+
+    action = args.key_command
+    if action == "list":
+        _need_server()
+        body = client.call("GET", "/v1/keys", home_dir=_home())
+        rows = body.get("keys") or []
+        if not rows:
+            sys.stdout.write("No keys.\n")
+            return 0
+        for row in rows:
+            sys.stdout.write(
+                "%s %s %s last %s\n"
+                % (row.get("id"), row.get("label") or "", row.get("status"), row.get("last_used") or 0)
+            )
+        return 0
+    if caller_kind() == "agent":
+        if action == "mint":
+            if _propose("key_mint", "Mint an API key.", extra={"label": args.label or ""}):
+                return 0
+        sys.stderr.write(AGENT_STOP_REFUSAL + "\n")
+        return 1
+    _need_server()
+    if action == "mint":
+        body = client.call("POST", "/v1/keys", {"label": args.label or ""}, home_dir=_home())
+        sys.stdout.write("Key (shown once): %s\n" % body.get("key"))
+        record = body.get("record") or {}
+        sys.stdout.write("id: %s\n" % record.get("id"))
+        return 0
+    if action == "revoke":
+        client.call("DELETE", "/v1/keys/%s" % args.key_id, home_dir=_home())
+        sys.stdout.write("Revoked %s\n" % args.key_id)
+        return 0
+    raise ValueError("Unknown key command.")
+
+
+def _cmd_hook(args):
+    """Dispatch ``hotfix server hook ...``."""
+    from hotfix_server import client
+
+    action = args.hook_command
+    if action == "list":
+        _need_server()
+        body = client.call("GET", "/v1/hooks", home_dir=_home())
+        rows = body.get("hooks") or []
+        if not rows:
+            sys.stdout.write("No hooks.\n")
+            return 0
+        for row in rows:
+            sys.stdout.write("%s %s\n" % (row.get("id"), row.get("action") or "inbox"))
+        return 0
+    if caller_kind() == "agent":
+        sys.stderr.write(AGENT_STOP_REFUSAL + "\n")
+        return 1
+    _need_server()
+    if action == "add":
+        client.call(
+            "POST",
+            "/v1/hooks",
+            {
+                "id": args.hook_id,
+                "action": args.action,
+                "routine_id": args.routine or "",
+                "bot_id": args.bot or "",
+                "chat_id": args.chat or "",
+            },
+            home_dir=_home(),
+        )
+        sys.stdout.write("Hook %s added.\n" % args.hook_id)
+        return 0
+    if action == "remove":
+        client.call("DELETE", "/v1/hooks/%s" % args.hook_id, home_dir=_home())
+        sys.stdout.write("Hook %s removed.\n" % args.hook_id)
+        return 0
+    raise ValueError("Unknown hook command.")
+
+
+def _cmd_send(args):
+    """Send one message to one conversation. Agents may do this."""
+    from hotfix_server import client
+
+    _need_server()
+    client.call(
+        "POST",
+        "/v1/chats/%s/%s/send" % (args.bot_id, args.chat_id),
+        {"text": args.text},
+        home_dir=_home(),
+    )
+    sys.stdout.write("Sent.\n")
+    return 0
+
+
 def _cmd_worker(args):
     """Hidden worker entry. The core starts this; a person does not."""
     from hotfix_coder.server.worker import main as worker_main
@@ -524,6 +713,38 @@ def build_parser():
         item.add_argument("bot_id")
         item.add_argument("chat_id")
         item.set_defaults(handler=_cmd_chat_control)
+
+    key = sub.add_parser("key", help="Mint, list, or revoke an API key.")
+    key_sub = key.add_subparsers(dest="key_command")
+    key_mint = key_sub.add_parser("mint")
+    key_mint.add_argument("--label", default="")
+    key_mint.set_defaults(handler=_cmd_key)
+    key_list = key_sub.add_parser("list")
+    key_list.set_defaults(handler=_cmd_key)
+    key_revoke = key_sub.add_parser("revoke")
+    key_revoke.add_argument("key_id")
+    key_revoke.set_defaults(handler=_cmd_key)
+
+    hook = sub.add_parser("hook", help="Add, list, or remove a webhook.")
+    hook_sub = hook.add_subparsers(dest="hook_command")
+    hook_add = hook_sub.add_parser("add")
+    hook_add.add_argument("hook_id")
+    hook_add.add_argument("--action", default="inbox", choices=("inbox", "routine", "message"))
+    hook_add.add_argument("--routine", default="")
+    hook_add.add_argument("--bot", default="")
+    hook_add.add_argument("--chat", default="")
+    hook_add.set_defaults(handler=_cmd_hook)
+    hook_list = hook_sub.add_parser("list")
+    hook_list.set_defaults(handler=_cmd_hook)
+    hook_remove = hook_sub.add_parser("remove")
+    hook_remove.add_argument("hook_id")
+    hook_remove.set_defaults(handler=_cmd_hook)
+
+    send = sub.add_parser("send", help="Send one message to one conversation.")
+    send.add_argument("bot_id")
+    send.add_argument("chat_id")
+    send.add_argument("text")
+    send.set_defaults(handler=_cmd_send)
 
     worker = sub.add_parser("worker", help=argparse.SUPPRESS)
     worker.add_argument("bot_id")

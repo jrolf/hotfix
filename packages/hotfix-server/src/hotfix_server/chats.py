@@ -164,6 +164,17 @@ def queue(bot_id, chat_id, home_dir=None):
     return data
 
 
+def queue_depth(home_dir=None):
+    """Return the number of waiting messages across every chat."""
+    from hotfix_server import bots
+
+    total = 0
+    for bot in bots.list_bots(home_dir):
+        for chat in list_chats(bot["id"], home_dir):
+            total += len(queue(bot["id"], chat["chat_id"], home_dir))
+    return total
+
+
 def enqueue(bot_id, chat_id, item, cap, home_dir=None):
     """Append ``item`` to the queue. Return False when the queue is already at ``cap``."""
     items = queue(bot_id, chat_id, home_dir)

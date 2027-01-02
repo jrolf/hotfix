@@ -89,6 +89,7 @@ from hotfix_coder.neo_v7.header import format_header_date as _format_header_date
 from hotfix_coder.neo_v7.header import format_header_time as _format_header_time
 from hotfix_coder.neo_v7.rail import NeoRail
 from hotfix_coder.neo_v7.routines_ui import RoutineCard, RoutinesMixin
+from hotfix_coder.neo_v7.server_ui import ServerMixin
 from hotfix_coder.neo_v7.dictation_ui import DictationMixin
 from hotfix_coder.neo_v7.model import (
     append_segment,
@@ -371,7 +372,7 @@ class _ControlsRow(Horizontal):
             painter()
 
 
-class NeoV7App(RoutinesMixin, DictationMixin, App):
+class NeoV7App(ServerMixin, RoutinesMixin, DictationMixin, App):
     """Live Neo V7 interface bound to ``SessionEngine`` (with fixture mode for tests/shots)."""
 
     CSS_PATH = "neo.tcss"
@@ -839,6 +840,7 @@ class NeoV7App(RoutinesMixin, DictationMixin, App):
         # From here the screen is usable, so later errors are contained, not fatal.
         self._ui_ready = True
         self._routines_start()
+        self._server_start()
         self._sync_mic_chip()
         self._dictation_warm()
 
@@ -911,6 +913,19 @@ class NeoV7App(RoutinesMixin, DictationMixin, App):
 
     def on_unmount(self):
         """Detach engine listener cleanly."""
+        attach = getattr(self, "_server_attach", None)
+        if attach:
+            try:
+                from hotfix_server import client
+                from hotfix_server.store import hotfix_home
+
+                client.call(
+                    "POST",
+                    "/v1/chats/%s/%s/release" % (attach["bot_id"], attach["chat_id"]),
+                    home_dir=hotfix_home(),
+                )
+            except Exception:
+                pass
         if self._bridge is not None:
             self._bridge.detach()
         closer = getattr(self._engine, "close", None)
@@ -4799,6 +4814,9 @@ class NeoV7App(RoutinesMixin, DictationMixin, App):
                 self._active_prose.finish()
                 self._active_prose = None
             self._active_prose_id = None
+            reply = getattr(self, "server_reply_if_attached", None)
+            if callable(reply):
+                reply(self._turn_replies.get(tid) or ev.get("reply") or "")
             # Older long replies collapse once this turn leaves the recent window.
             for block in self.query(ProseBlock):
                 block.apply_collapse()
@@ -5181,6 +5199,8 @@ class NeoV7App(RoutinesMixin, DictationMixin, App):
                 self._refresh_from_engine()
         elif action_id == "routines":
             self.open_routines()
+        elif action_id == "server":
+            self.open_server()
         elif action_id == "model":
             self.open_model_modal()
         elif action_id == "mode":
@@ -7017,9 +7037,18 @@ class NeoV7App(RoutinesMixin, DictationMixin, App):
 
         header_ids = {
             "neo-rail-btn", "neo-harness-btn", "neo-header-name", "neo-history-btn",
-            "neo-review-btn", "neo-routines-btn", "neo-save-btn", "neo-keys-btn",
+            "neo-review-btn", "neo-routines-btn", "neo-server-btn", "neo-save-btn", "neo-keys-btn",
             "neo-shortcuts-btn", "neo-settings-btn",
         }
+        from hotfix_coder.neo_v7.server_screen import ServerScreen
+
+        if isinstance(self.screen, ServerScreen) and bid in header_ids:
+            event.stop()
+            if bid in ("neo-server-btn", "neo-header-name"):
+                return
+            self.screen.dismiss(None)
+            self.call_after_refresh(lambda chosen=bid: self._run_header_button(chosen))
+            return
         if isinstance(self.screen, RoutinesScreen) and bid in header_ids:
             event.stop()
             if bid in ("neo-routines-btn", "neo-header-name"):
@@ -7040,6 +7069,8 @@ class NeoV7App(RoutinesMixin, DictationMixin, App):
             self.open_review_modal()
         elif bid == "neo-routines-btn":
             self.open_routines()
+        elif bid == "neo-server-btn":
+            self.open_server()
         elif bid == "neo-save-btn":
             self.open_save_chat_menu()
         elif bid == "neo-keys-btn":

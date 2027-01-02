@@ -4,6 +4,10 @@
 
 ### Added
 
+- `hotfix server status` prints budget, bots, and queue depth. `hotfix server doctor` prints the port, each bot's token and poll health, total memory, queue depth, and today's spend.
+- The top bar has a satellite-dish Server icon. `/server` opens the Server area. An agent change writes a proposal card for the open window.
+- `hotfix server key`, `hook`, and `send`. The Server area has Keys and Hooks pages.
+- Take over and Continue in Coder share a conversation session with Telegram.
 - Hold `Ctrl+Space` or `Cmd+Space` to dictate into the Neo V7 composer. The transcript lands at the caret for review before Enter. OpenRouter, ElevenLabs, and Deepgram are the providers. First-run setup offers dictation once. Settings has a Dictation tab, and `/voice` opens setup.
 - Hotfix server: `hotfix-coder` pins the new `hotfix-server` package. The server stays off until a person turns it on.
 

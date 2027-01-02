@@ -157,3 +157,11 @@ class CoreTurnTests(unittest.TestCase):
         self.assertEqual(chat["last_turn_state"], "interrupted")
         texts = [item["text"] for item in self.state["sent"]]
         self.assertIn(turns.INTERRUPTED_NOTICE, texts)
+
+    def test_lease_holds_the_chat_and_release_returns_it(self):
+        turns.chat_lease(self.state, server_fixtures.BOT_ID, "99", "coder:win")
+        holder = chats.lease_holder(server_fixtures.BOT_ID, "99", time.time(), self.home)
+        self.assertEqual(holder, "coder:win")
+        turns.chat_release(self.state, server_fixtures.BOT_ID, "99")
+        holder = chats.lease_holder(server_fixtures.BOT_ID, "99", time.time(), self.home)
+        self.assertEqual(holder, "server")
