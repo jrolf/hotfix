@@ -20,6 +20,7 @@ from hotfix_server import routes
 from hotfix_server import settings
 from hotfix_server import store
 from hotfix_server import chats
+from hotfix_server import disk
 from hotfix_server import hooks
 from hotfix_server import ingress
 from hotfix_server import turns
@@ -261,6 +262,10 @@ def _beat_loop(state):
         sys.stdout.flush()
         try:
             touch_heartbeat(state["home_dir"])
+        except OSError:
+            pass
+        try:
+            disk.enforce_disk_cap(state["home_dir"])
         except OSError:
             pass
         waited = 0

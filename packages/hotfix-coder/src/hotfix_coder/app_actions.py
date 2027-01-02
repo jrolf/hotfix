@@ -49,6 +49,7 @@ APP_ACTION_IDS = (
     "review",
     "workspace",
     "routines",
+    "server",
     "model",
     "mode",
     "thinking",

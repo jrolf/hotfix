@@ -117,8 +117,18 @@ Ingress is off until it is turned on. It listens on loopback. A request needs a 
 
 A Coder window can take a conversation with Take over or Continue in Coder. The lease lasts 60 seconds unless the window renews it. Continue opens the conversation's own session folder, so desk and phone share one session.
 
+## Platforms
+
+The macOS path is the one this version is built and checked on. Linux and Windows have launch text and, on Windows, process sampling written, but they have not been run end to end. Treat Linux and Windows as untested until those passes are done.
+
+## Soak
+
+`python3 scripts/server_soak.py` runs the server idle for 24 hours and under scripted load for one hour. It fails if idle memory passes 500 MB or CPU passes 10 percent. A shorter check uses `--idle-seconds` and `--load-seconds`.
+
+## Disk
+
+The server folder is capped at 500 MB. Oldest inbox files go first, then oldest logs.
+
 ## Not built yet
 
-- Slice 9: Linux and Windows end-to-end passes and the 24 hour soak.
-
-Images, audio, group chats, and agent-to-agent talk are also out of this version.
+Images, audio, group chats, and agent-to-agent talk are out of this version.
